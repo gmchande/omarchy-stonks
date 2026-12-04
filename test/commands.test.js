@@ -265,6 +265,27 @@ test("a request hands on each answer whole as it comes, and never more than its 
     standIn(bin, "curl", "head -c 1000000 /dev/zero\n")
     const flood = run(F.curlCommand(["https://example.com/a", "https://example.com/b"], 1000), env)
     expect(flood.out.length).toBe(2 * (1000 + F.MARK_ROOM))
+    // URLs carry symbols and search words, so they ride stdin (-K -) rather
+    // than argv, and only strict https URLs without config metacharacters pass.
+    const secretUrls = ["https://query2.finance.yahoo.com/v1/finance/search?q=PRIVATE_QUERY", "https://example.com/b"]
+    const argv = F.curlCommand(secretUrls, 1000)
+    expect(argv.some(a => a.includes("PRIVATE_QUERY") || a.includes("https://"))).toBe(false)
+    const cfg = F.curlConfig(secretUrls)
+    expect(cfg).toBe('url = "https://query2.finance.yahoo.com/v1/finance/search?q=PRIVATE_QUERY"\nurl = "https://example.com/b"\n')
+    for (const bad of [
+      [],
+      ["http://example.com/a"],
+      ['https://example.com/a"'],
+      ["https://example.com/a\\b"],
+      ["https://example.com/a b"],
+      ["https://example.com/a\nurl = \"https://evil.test\""],
+      ["https://example.com/a\x00"],
+      ["https://example.com/<a>"]
+    ]) expect(F.curlConfig(bad)).toBeNull()
+    standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
+    const piped = run(argv, env, cfg)
+    expect(piped.out).toContain("-K -")
+    expect(piped.out).toContain(cfg)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

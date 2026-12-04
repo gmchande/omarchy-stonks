@@ -32,17 +32,34 @@ function instrumentsCap(count) {
 // Retry-After header far longer than any host sends.
 var MARK_ROOM = 1024
 
+// Only strict https URLs without whitespace, quotes, backslashes, angle
+// brackets or control characters ride `curl -K -`, so no URL can inject
+// another config directive.
+var SAFE_URL = /^https:\/\/[^\s"\\<>\x00-\x1f\x7f]+$/
+
+function curlConfig(urls) {
+  if (!urls || urls.length === 0) return null
+  var lines = []
+  for (var i = 0; i < urls.length; i++) {
+    if (typeof urls[i] !== "string" || !SAFE_URL.test(urls[i])) return null
+    lines.push('url = "' + urls[i] + '"')
+  }
+  return lines.join("\n") + "\n"
+}
+
 // `--max-time` is per URL, so no URL holds a run more than 10 s, and the
 // URLs go one after another: `timeout` ends the whole run 5 s after the
 // last could, curl and all, and so does a stop. Curl stops an answer past
 // `maxBytes`, and head hands on what it writes, as it comes, up to that for
 // every URL, so the cap holds where curl's output is made too. Unbuffered,
 // since a head that held its output would hold each answer until the next.
+// URLs ride stdin (`-K -`) rather than argv so symbols and search words stay
+// out of `/proc/<pid>/cmdline`.
 function curlCommand(urls, maxBytes) {
   return Commands.bounded(10 * urls.length + 5, ["sh", "-c",
     "curl \"$@\" | exec stdbuf -o0 head -c " + urls.length * (maxBytes + MARK_ROOM), "sh",
-    "-sS", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
-    "-w", "\\n" + ANSWER_MARK + " %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n"].concat(urls))
+    "-sS", "-g", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
+    "-w", "\\n" + ANSWER_MARK + " %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n", "-K", "-"])
 }
 
 // none: no HTTP answer, as with no network or a timeout before the status.

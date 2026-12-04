@@ -21,6 +21,7 @@ Item {
   property bool told: false
   property bool stopped: false
   property bool refusedStop: false
+  property string config: ""
   property var chunks: []
   property var got: []
 
@@ -29,6 +30,7 @@ Item {
   signal ended(var answers)
 
   function send(urls, cap) {
+    var cfg = Fetch.curlConfig(urls)
     root.count = urls.length
     root.sentUnder = gate ? gate.pauses : 0
     root.told = false
@@ -37,12 +39,20 @@ Item {
     root.chunks = []
     root.got = []
     root.out = true
+    if (!cfg) {
+      root.config = ""
+      Qt.callLater(function() { if (root.out && !proc.running) root.end() })
+      return
+    }
+    root.config = cfg
     proc.command = Fetch.curlCommand(urls, cap)
+    proc.stdinEnabled = true
     proc.running = true
   }
 
   function stop() {
     root.stopped = true
+    root.config = ""
     proc.running = false
   }
 
@@ -100,8 +110,18 @@ Item {
       splitMarker: "\n"
       onRead: function(line) { root.readLine(line) }
     }
+    onStarted: {
+      if (root.config !== "") write(root.config)
+      root.config = ""
+      stdinEnabled = false
+    }
     // SplitParser drains all buffered lines before `running` turns false,
     // and a command that fails to start ends here too with no answers.
-    onRunningChanged: if (!running && root.out) root.end()
+    onRunningChanged: {
+      if (!running) {
+        root.config = ""
+        if (root.out) root.end()
+      }
+    }
   }
 }
