@@ -331,11 +331,14 @@ Harness {
     }
 
     // Tall enough that every listing's row is in sight: a row out of sight
-    // works out no freshness, so it could say nothing either way.
+    // works out no freshness, so it could say nothing either way. Wait for
+    // rowsInSight and any expired screen check so open-triggered asks land
+    // before the step sets up its next fault.
     function openWindow() {
       app.floatingWindow.implicitHeight = 1000
       app.open("{}")
-      tryVerify(function() { return app.opened && service.openSurfaces.length === 1 }, 3000)
+      tryVerify(function() { return app.opened && service.openSurfaces.length === 1 && (service.rowsInSight().length > 0 || service.symbols.length === 0) }, 3000)
+      answerScreens()
       settle()
     }
     function closeWindow() {
@@ -946,7 +949,7 @@ Harness {
       }
       service.persist({ sounds: true })
       verify(within(3000, function() { return service.soundsOn }), "sounds never turned on")
-      runCommand(["sh", "-c", "echo 1 > \"$0/pw-dump.delay\"", harness.state])
+      runCommand(["sh", "-c", "echo off > \"$0/dnd\" && echo 1 > \"$0/pw-dump.delay\"", harness.state])
       hyprlandStandIn.monitors = { values: [screenStandIn] }
       startAt(at(harness.wed7 + 86400, 15, 59) + 55)()
       var closeFrom = bells()
@@ -1083,20 +1086,24 @@ Harness {
       // than hammering the remaining URLs in the batch.
       startAt(at(harness.wed7, 14, 0))()
       openWindow()
+      var nest5YBefore = harness.calls("NEST.history")
+      touch("history.NEST.hold")
+      body.selectRange("5Y")
+      var nest5YHeld = within(5000, function() { return harness.calls("NEST.history") === nest5YBefore + 1 })
       var ref429From = harness.requests().length
       touch("YAHOO.refuse")
-      body.selectRange("5Y")
+      remove("history.NEST.hold")
       var ref429Hit = within(5000, function() {
-        return harness.requests().slice(ref429From).some(function(l) { return / 429$/.test(l) })
+        return harness.requests().slice(ref429From).some(function(l) { return /^history (?!NEST )/.test(l) && / 429$/.test(l) })
       })
-      // Time for any second 429 that must not go.
-      within(600, function() {
+      // Time past the 0.5 s stand-in round trip for any second 429 that must not go.
+      within(800, function() {
         return harness.requests().slice(ref429From).filter(function(l) { return / 429$/.test(l) }).length > 1
       })
       var ref429Count = harness.requests().slice(ref429From).filter(function(l) { return / 429$/.test(l) }).length
       remove("YAHOO.refuse")
       harness.check("a non-streaming multi-URL fetch stops on the first 429 instead of hammering remaining URLs",
-        ref429Hit && ref429Count === 1, ["hit=" + ref429Hit, "429s=" + ref429Count].join(" "))
+        nest5YHeld && ref429Hit && ref429Count === 1, ["held=" + nest5YHeld, "hit=" + ref429Hit, "429s=" + ref429Count].join(" "))
       body.selectRange("1D")
       closeWindow()
 
@@ -1244,7 +1251,7 @@ Harness {
       // list with a delisted 404 symbol still quiets per-row warnings when
       // Yahoo actually goes offline.
       var savedSettings = service.fileSettings
-      service.save(Object.assign({}, savedSettings, { symbols: ["ZZZZBADSYM"], lists: [], list: "", featured: "ZZZZBADSYM" }))
+      service.persist({ symbols: ["ZZZZBADSYM"], lists: [], list: "", featured: "ZZZZBADSYM" })
       openWindow()
       var badLanded = within(5000, function() {
         var e = service.entries["ZZZZBADSYM"]
@@ -1272,7 +1279,7 @@ Harness {
       // Now a mixed list (NEST + KILN + delisted ZZZZBADSYM) going offline
       // during regular hours: yahooDown still turns on so rows stay quiet.
       var mon7 = sat5 + 2 * 86400
-      service.save(Object.assign({}, savedSettings, { symbols: ["NEST", "KILN", "ZZZZBADSYM"], lists: [], list: "", featured: "NEST" }))
+      service.persist({ symbols: ["NEST", "KILN", "ZZZZBADSYM"], lists: [], list: "", featured: "NEST" })
       startAt(at(mon7, 11, 0))()
       var mixedReady = within(5000, function() {
         return !!service.quotes["NEST"] && !!service.quotes["KILN"]
@@ -1286,7 +1293,7 @@ Harness {
         && !!nestRow && !/^!/.test(nestRow.detail) && !!kilnRow && !/^!/.test(kilnRow.detail)
       remove("YAHOO.offline")
       gate.gate = Object.assign({}, gate.gate, { left: gate.capacity, filledAt: service.now, pause: "", pausedUntil: 0, refusals: 0, silences: 0, loneOut: false })
-      service.save(savedSettings)
+      service.persist(savedSettings)
       within(5000, function() { return service.allSymbols.indexOf("SPY") >= 0 })
       harness.check("a 1-symbol 404 list says No data for this symbol, icon pill hover never repeats No data, and a mixed list with a 404 symbol still quiets rows when Yahoo goes offline",
         badLanded && badNotDown && badSaysSymbol && iconFailClean && mixedDown,

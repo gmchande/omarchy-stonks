@@ -175,11 +175,18 @@ Panel {
       }
 
       // Keys reach the body's map first; any it leaves go on to the catcher.
+      // Auto-repeated x/X are swallowed here so holding Omarchy's delete key
+      // removes one row per press instead of cascading through PanelKeyCatcher.
       Item {
         id: bodyKeys
         objectName: "bodyKeys"
+        function pressKey(event) {
+          if (keyCatcher.blocked) return false
+          if (event.isAutoRepeat && (event.text === "x" || event.text === "X")) return true
+          return root.body.pressKey(event)
+        }
         Keys.onPressed: function(event) {
-          if (!keyCatcher.blocked && root.body.pressKey(event)) event.accepted = true
+          if (pressKey(event)) event.accepted = true
         }
       }
 

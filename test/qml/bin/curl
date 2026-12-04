@@ -292,7 +292,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     -w) format=$2; shift 2 ;;
     --max-filesize) cap=$2; shift 2 ;;
-    -A|--max-time|--connect-timeout) shift 2 ;;
+    -A|--max-time|--connect-timeout|--proto) shift 2 ;;
     http*) urls+=("$1"); shift ;;
     *) shift ;;
   esac
@@ -333,8 +333,8 @@ for i in "${!urls[@]}"; do
     body="Bad Gateway"
   elif [ -e "$state/$host.refuse" ]; then
     # A round trip, as the real one takes, so a run stopped at a refusal
-    # stops before its next request.
-    sleep 0.3 > /dev/null 2>&1
+    # stops before its next request even under parallel test load.
+    sleep 0.5 > /dev/null 2>&1
     status=429
     body="Too Many Requests"
   else

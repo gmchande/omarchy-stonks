@@ -311,13 +311,13 @@ function readSoundSurvey(text, fixed) {
   return { sums: sums, stamps: stamps, have: have }
 }
 
-// The bell's: quiet under Omarchy's Do Not Disturb, asked as Omarchy's
-// toggle asks it, and otherwise PipeWire's state, cut a byte past 4 MB to
-// show an answer over the cap. omarchy-shell's -q would hide its answer too.
-// Each has its own time; the whole has 8 s, past both, and a stop ends both:
-// --foreground keeps each in the whole's process group.
+// The bell's: quiet unless Omarchy explicitly answers Do Not Disturb is off,
+// asked as Omarchy's toggle asks it, and otherwise PipeWire's state, cut a
+// byte past 4 MB to show an answer over the cap. omarchy-shell's -q would
+// hide its answer too. Each has its own time; the whole has 8 s, past both,
+// and a stop ends both: --foreground keeps each in the whole's process group.
 function bellCheck() {
-  return bounded(8, ["bash", "-c", "[ \"$(timeout --foreground -k 1 2 omarchy-shell notifications isDnd 2> /dev/null)\" = on ] && exit 1\n"
+  return bounded(8, ["bash", "-c", "[ \"$(timeout --foreground -k 1 2 omarchy-shell notifications isDnd 2> /dev/null)\" = off ] || exit 1\n"
     + "set -o pipefail; timeout --foreground -k 1 3 pw-dump | head -c 4000001"])
 }
 

@@ -358,7 +358,7 @@ Item {
 
   // Quiet under Omarchy's Do Not Disturb, asked as Omarchy's toggle asks it,
   // and while an app records from a microphone, as a call does. A shell that
-  // doesn't answer, as with another notifier, leaves the bell to ring.
+  // doesn't answer keeps the bell quiet.
   // `pw-dump` runs to about half a megabyte; one that times out, fails or
   // passes 4 MB counts as recording. Both stop within 7 s, before the next bell.
   // `wanted` says, as they stop, whether the bell is still wanted then.

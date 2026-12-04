@@ -41,26 +41,61 @@ Item {
   // A change not yet in the file for sure: one waiting for the wheel to
   // rest, for a read out, for the file to be made, for an async write to
   // finish, or a save awaiting its read-back.
-  readonly property bool saving: settleWrite.running || writeOwed || making || writing || writeQueued !== "" || staleTexts !== null
+  readonly property bool saving: settleWrite.running || writeOwed || making || writing || staleTexts !== null || inFlightEdits.length > 0
 
-  // Keys changed by `persist(values, ...)` waiting for the debounce timer or an
-  // in-flight read so an external edit merges them instead of being overwritten.
-  // `wholeWriteOwed` is true once a full `save()` waits on a read in flight.
-  property var settledKeys: ({})
-  property bool wholeWriteOwed: false
+  // Pending edit operations applied in memory and not yet written to disk:
+  // each entry is either `{ patch }` (scalar persist) or `{ apply }` (pure
+  // Settings transform). Replayed onto the disk file whenever an external
+  // edit arrives before the write starts. `inFlightEdits` holds the ops of
+  // the active write/make until read-back confirms it landed.
+  property var pendingEdits: []
+  property var inFlightEdits: []
+  property bool inFlightFailed: false
 
-  function persist(values, settles) {
-    var next = Settings.withValues(root.fileSettings, values)
-    root.store(next, settles, values, next !== root.fileSettings)
+  function appendOp(list, op) {
+    if (!op) return list
+    var out = list.slice()
+    if (op.patch && out.length > 0 && out[out.length - 1].patch) {
+      out[out.length - 1] = { patch: Object.assign({}, out[out.length - 1].patch, op.patch) }
+      return out
+    }
+    out.push(op)
+    return out
   }
 
-  function save(next) {
+  function concatOps(first, second) {
+    if (!first || first.length === 0) return second ? second.slice() : []
+    if (!second || second.length === 0) return first.slice()
+    var out = first.slice()
+    for (var i = 0; i < second.length; i++) out = appendOp(out, second[i])
+    return out
+  }
+
+  function replayOps(base, ops) {
+    var cur = base
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i]
+      cur = op.patch ? Settings.withValues(cur, op.patch) : op.apply(cur)
+    }
+    return cur
+  }
+
+  function persist(values, settles) {
+    var patch = Object.assign({}, values)
+    var next = Settings.withValues(root.fileSettings, patch)
+    root.store(next, { patch: patch }, settles, next !== root.fileSettings)
+  }
+
+  // Applies a pure transform `fn(settings)` in memory and queues it to be
+  // replayed onto any external edit that lands before the write.
+  function save(fn) {
+    var next = fn(root.fileSettings)
     if (!Settings.settingsEqual(next, root.fileSettings)) {
-      root.store(next, false, null, true)
+      root.store(next, { apply: fn }, false, true)
     }
   }
 
-  function store(next, settles, values, knownChanged) {
+  function store(next, op, settles, knownChanged) {
     var changed = knownChanged !== undefined ? knownChanged : !Settings.settingsEqual(next, root.fileSettings)
     root.fileSettings = next
     if (!root.ready) return
@@ -68,72 +103,48 @@ Item {
       if (changed) root.editsUnsaved = true
       return
     }
+    if (changed) root.pendingEdits = root.appendOp(root.pendingEdits, op)
     if (settles) {
-      if (changed || settleWrite.running) {
-        if (!root.wholeWriteOwed) {
-          var pending = Object.assign({}, root.settledKeys)
-          if (values) for (var k in values) pending[k] = true
-          root.settledKeys = pending
-        }
-        settleWrite.restart()
-      }
+      if (changed || settleWrite.running) settleWrite.restart()
       return
     }
     settleWrite.stop()
-    if (reader.out && values && !root.wholeWriteOwed) {
-      var owedKeys = Object.assign({}, root.settledKeys)
-      for (var ok in values) owedKeys[ok] = true
-      root.settledKeys = owedKeys
-    } else {
-      root.settledKeys = ({})
-      if (reader.out) root.wholeWriteOwed = true
-    }
-    root.writeFile(next)
+    root.commit()
   }
 
   // The pill's wheel writes the file once it rests. A read of the file
-  // meanwhile keeps every pending key.
+  // meanwhile replays every pending edit onto it.
   Timer {
     id: settleWrite
     interval: 400
-    onTriggered: root.writeSettled()
-  }
-  function writeSettled() {
-    if (!root.ready || root.unreadable) {
-      root.settledKeys = ({})
-      root.wholeWriteOwed = false
-      return
-    }
-    root.writeFile(root.fileSettings)
-    if (!root.writeOwed) {
-      root.settledKeys = ({})
-      root.wholeWriteOwed = false
-    }
+    onTriggered: root.commit()
   }
   // Flush any pending delayed save at once (surface close, update restart).
   function flush() {
     if (!settleWrite.running) return
     settleWrite.stop()
-    root.writeSettled()
+    root.commit()
   }
   // The footer's try again.
   function saveAgain() {
     settleWrite.stop()
-    root.settledKeys = ({})
-    if (reader.out) root.wholeWriteOwed = true
-    root.writeSettled()
+    root.commit()
   }
-  // The shell is going: any pending delayed or in-flight async change is
-  // written synchronously now, unless a read is out. That read can't land
-  // any more, and the file it reads may be one Stonks can't read, or another
-  // copy's newer one, so the change goes.
+  // The shell is going and can't wait for a read, so any pending delayed or
+  // queued change is written synchronously only when Stonks knows of no
+  // change to the file since its last read. If a read is out or a change
+  // notice has arrived without its read finishing, the file on disk may be
+  // one Stonks can't read or another writer's newer save, so Stonks leaves
+  // it as the other writer made it and writes nothing.
   Component.onDestruction: {
-    var pending = settleWrite.running || root.writing || root.writeQueued !== ""
+    var pending = settleWrite.running || root.writing || root.writeOwed
     settleWrite.stop()
-    root.settledKeys = ({})
-    root.wholeWriteOwed = false
-    root.writeQueued = ""
-    if (!pending || !root.ready || root.unreadable || root.missing || reader.out) return
+    root.pendingEdits = []
+    root.inFlightEdits = []
+    root.inFlightFailed = false
+    root.checkingSave = false
+    root.writeOwed = false
+    if (!pending || !root.ready || root.unreadable || root.missing || root.making || reader.out || root.externalSeen) return
     var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
     if (Commands.fileBytes(body) > root.cap) return
     syncFile.path = ""
@@ -141,22 +152,34 @@ Item {
     syncFile.setText(body)
   }
 
-  // Says when the file changes, and reads nothing. Coalesces the single
-  // inotify echo of Stonks' own atomic write when its write or read-back is
-  // already out.
+  // Says when the file changes, and reads nothing. While a write or make is
+  // in flight, records `externalSeen` so destruction never overwrites an
+  // unseen file; once that operation ends it always reads the file back.
+  // While a read is out, flags a re-read so an external edit arriving during
+  // the read is never missed (coalescing Stonks' own single echo only when no
+  // write is waiting).
   property bool skipNextWatch: false
+  property bool externalSeen: false
+  property bool changedDuringRead: false
+  property int readRetries: 0
   FileView {
     path: root.path
     watchChanges: true
     preload: false
     printErrors: false
     onFileChanged: {
-      if (root.making || root.writing || root.writeQueued !== "") {
+      if (root.making || root.writing) {
         root.skipNextWatch = false
+        root.externalSeen = true
         return
       }
-      if (root.skipNextWatch && reader.out) {
+      if (reader.out) {
+        if (root.skipNextWatch && !root.writeOwed && root.pendingEdits.length === 0) {
+          root.skipNextWatch = false
+          return
+        }
         root.skipNextWatch = false
+        root.changedDuringRead = true
         return
       }
       root.readFile()
@@ -164,10 +187,11 @@ Item {
   }
 
   // Writes the file asynchronously off the shell's thread, one write at a
-  // time (`writing` / `writeQueued`) so a quick second change never cancels
-  // an in-flight write (Quickshell 0.3.1's cancelled-write bug).
+  // time (`writing`) so a quick second change never cancels an in-flight
+  // write (Quickshell 0.3.1's cancelled-write bug). Every finished write
+  // reads the file back before any queued edit writes, so an external edit
+  // landing meanwhile is preserved and merged.
   property bool writing: false
-  property string writeQueued: ""
   FileView {
     id: file
     preload: false
@@ -176,26 +200,19 @@ Item {
     printErrors: false
     onSaved: {
       root.files.keep([root.path])
-      if (root.writeQueued !== "") {
-        Qt.callLater(root.writeNext)
-        return
-      }
       root.writing = false
       root.readFile()
     }
     onSaveFailed: function(error) {
       root.skipNextWatch = false
       console.warn("stonks: failed to write " + root.path + ": " + error)
-      if (root.writeQueued !== "") {
-        Qt.callLater(root.writeNext)
-        return
-      }
+      root.inFlightFailed = true
       root.writing = false
       root.readFile()
     }
   }
   // Blocking writer used only on clean exit (`Component.onDestruction`) to
-  // land any in-flight or queued change before the shell terminates.
+  // land any pending change before the shell terminates.
   FileView {
     id: syncFile
     preload: false
@@ -209,26 +226,13 @@ Item {
   // view reads nothing, so it forgets each write before the next: after a
   // lost save, the same text is written again.
   function writeText(text) {
-    if (root.writing) {
-      root.writeQueued = text
-      return
-    }
     root.writing = true
+    root.writeOwed = false
     root.known = text
     root.skipNextWatch = true
     file.path = ""
     file.path = root.path
     file.setText(text)
-  }
-  // Start a queued write after `onSaved`/`onSaveFailed` unwinds so resetting
-  // `file.path` never drops the finishing FileView operation.
-  function writeNext() {
-    if (!root.writing) return
-    root.writing = false
-    if (root.writeQueued === "") return
-    var next = root.writeQueued
-    root.writeQueued = ""
-    root.writeText(next)
   }
 
   FileRead {
@@ -238,12 +242,15 @@ Item {
   Component.onCompleted: root.readFile()
   onPathChanged: root.readFile()
   function readFile() {
-    if (root.path !== "") reader.read(root.path, root.cap)
+    if (root.path === "") return
+    root.changedDuringRead = false
+    root.readRetries = 0
+    reader.read(root.path, root.cap)
   }
 
-  // A save asked while a read is out waits for it (`writeFile`), since the
-  // file may have changed since the last read: one that can't be read now
-  // is never written over. Otherwise the change, the newest, is written.
+  // A save always reads the file first (`commit` -> `readFile` -> `take` ->
+  // `writeNow`), so any external edit not yet seen by the watcher is merged
+  // and a file that can't be read is never written over.
   property bool writeOwed: false
 
   // Only a file not there is missing: one that can't be read is never
@@ -252,14 +259,20 @@ Item {
   // elsewhere.
   function take(read) {
     root.skipNextWatch = false
-    var answer = read.lossy ? { refused: true } : read
-    var owed = root.writeOwed
-    root.writeOwed = false
-    if (root.writing || root.writeQueued !== "") {
-      root.writeOwed = owed
+    if (root.writing || root.making) return
+    if (root.changedDuringRead && root.readRetries < 3) {
+      root.changedDuringRead = false
+      root.readRetries += 1
+      reader.read(root.path, root.cap)
       return
     }
+    root.changedDuringRead = false
+    root.readRetries = 0
+    root.externalSeen = false
+    var answer = read.lossy ? { refused: true } : read
+    var owed = root.writeOwed
     if (answer.text !== undefined) {
+      var wasKnown = root.known
       root.missing = false
       if (root.files && answer.text !== root.written) root.files.forget(root.path)
       root.known = answer.text
@@ -268,35 +281,52 @@ Item {
       // change stays, unsaved.
       if (root.written !== "" && answer.text === root.written && root.tooLarge(root.fileSettings)) {
         root.staleTexts = null
+        root.checkingSave = false
+        root.inFlightEdits = []
+        root.inFlightFailed = false
+        root.writeOwed = false
         root.unreadable = false
         root.saveFailed = true
         return
       }
       var taken = root.takesRead(answer.text)
-      if (!owed) {
-        if (taken) root.takeLoadedSettings(answer.text)
+      if (!taken) {
+        if (root.inFlightEdits.length > 0) {
+          root.pendingEdits = root.concatOps(root.inFlightEdits, root.pendingEdits)
+          root.inFlightEdits = []
+        }
+        root.inFlightFailed = false
+        if (owed) root.writeNow()
+        else root.writeOwed = false
+        return
+      }
+      var failedEdits = root.inFlightFailed ? root.inFlightEdits : []
+      var mustWrite = owed || failedEdits.length > 0
+      if (mustWrite) root.writeOwed = true
+      root.inFlightEdits = []
+      root.inFlightFailed = false
+      if (failedEdits.length > 0) root.pendingEdits = root.concatOps(failedEdits, root.pendingEdits)
+      if (!mustWrite) {
+        root.takeLoadedSettings(answer.text)
         return
       }
       var parsed = Settings.readListsFile(answer.text)
       if (!parsed) {
-        root.settledKeys = ({})
-        root.wholeWriteOwed = false
+        root.pendingEdits = []
         root.takeUnreadableFile()
         root.editsUnsaved = true
         return
       }
       root.unreadable = false
-      var whole = root.wholeWriteOwed
-      root.wholeWriteOwed = false
-      var keys = Object.keys(root.settledKeys)
-      root.settledKeys = ({})
-      if (taken && !whole && keys.length > 0) {
-        var keep = {}
-        for (var i = 0; i < keys.length; i++) keep[keys[i]] = root.fileSettings[keys[i]]
-        var merged = Settings.fileSettings(Settings.copyWith(parsed, keep))
+      if (answer.text !== wasKnown) {
+        var merged = root.pendingEdits.length > 0 ? root.replayOps(parsed, root.pendingEdits) : parsed
         if (!Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
+        if (root.pendingEdits.length === 0) {
+          root.writeOwed = false
+          return
+        }
       }
-      root.writeFile(root.fileSettings)
+      root.writeNow()
       return
     }
     root.missing = !!answer.missing
@@ -304,27 +334,27 @@ Item {
     if (root.files) root.files.forget(root.path)
     if (root.missing) {
       var gone = root.takesRead(null)
+      if (!gone && root.inFlightEdits.length > 0) {
+        root.pendingEdits = root.concatOps(root.inFlightEdits, root.pendingEdits)
+      }
+      root.inFlightEdits = []
+      root.inFlightFailed = false
       if (owed) {
-        root.settledKeys = ({})
-        root.wholeWriteOwed = false
-        root.writeFile(root.fileSettings)
-      } else if (gone) root.takeMissingFile()
-      return
-    }
-    // A read while the file is being made is no answer: a write it held
-    // waits for the next.
-    if (root.making) {
-      root.writeOwed = owed
+        root.writeNow()
+      } else {
+        root.writeOwed = false
+        if (gone) {
+          root.pendingEdits = []
+          root.takeMissingFile()
+        }
+      }
       return
     }
     root.staleTexts = null
+    root.checkingSave = false
     root.saveFailed = false
     root.takeUnreadableFile()
-    if (owed) {
-      root.settledKeys = ({})
-      root.wholeWriteOwed = false
-      root.editsUnsaved = true
-    }
+    if (owed) root.editsUnsaved = true
   }
 
   // While a save awaits its read-back: each text the file may still hold
@@ -333,21 +363,30 @@ Item {
   // FileViewWriter::write), so only a read tells. At most 1024, the first
   // kept: the text the file held before the saves began to fail.
   property var staleTexts: null
+  property bool checkingSave: false
   property string written: ""
   // A read of an earlier text, or none, says the last save was lost, and
   // isn't taken. Any other text ends the wait: a save from elsewhere wins.
   function takesRead(text) {
-    if (root.making || root.writing || root.writeQueued !== "") return false
+    if (root.making || root.writing) return false
     if (root.staleTexts === null) {
+      root.checkingSave = false
       root.saveFailed = false
       return true
     }
     var lost = text === null || (text !== root.written && root.staleTexts["m" + Qt.md5(text)] === true)
-    if (lost && !root.saveFailed)
-      console.warn("stonks: " + root.path + " didn't take the save; keeping the changes until one lands")
-    root.saveFailed = lost
-    if (!lost) root.staleTexts = null
-    root.saveChecked(!lost)
+    var checking = root.checkingSave
+    root.checkingSave = false
+    if (checking) {
+      if (lost && !root.saveFailed)
+        console.warn("stonks: " + root.path + " didn't take the save; keeping the changes until one lands")
+      root.saveFailed = lost
+      if (!lost) root.staleTexts = null
+      root.saveChecked(!lost)
+    } else if (!lost) {
+      root.saveFailed = false
+      root.staleTexts = null
+    }
     return !lost
   }
 
@@ -366,12 +405,10 @@ Item {
       return
     }
     root.unreadable = false
-    if (settleWrite.running) {
-      var keep = {}
-      var keys = Object.keys(root.settledKeys)
-      if (keys.length === 0) keep.featured = root.fileSettings.featured
-      else for (var i = 0; i < keys.length; i++) keep[keys[i]] = root.fileSettings[keys[i]]
-      parsed = Settings.fileSettings(Settings.copyWith(parsed, keep))
+    if (settleWrite.running && root.pendingEdits.length > 0) {
+      parsed = root.replayOps(parsed, root.pendingEdits)
+    } else if (!settleWrite.running) {
+      root.pendingEdits = []
     }
     if (root.ready && Settings.settingsEqual(parsed, root.fileSettings)) return
     root.adopt(parsed)
@@ -382,9 +419,13 @@ Item {
       console.warn("stonks: " + root.path + " can't be read; saving nothing until it can")
     if (settleWrite.running) {
       settleWrite.stop()
-      root.settledKeys = ({})
       root.editsUnsaved = true
     }
+    root.pendingEdits = []
+    root.inFlightEdits = []
+    root.inFlightFailed = false
+    root.checkingSave = false
+    root.writeOwed = false
     root.unreadable = true
     if (!root.ready) root.adopt(root.fileSettings)
   }
@@ -409,7 +450,7 @@ Item {
     var fromBar = Settings.settingsFromBar(shell, root.pluginId)
     if (!fromBar) return root.takeDefaults()
     root.adopt(fromBar)
-    root.writeFile(fromBar)
+    root.commit()
   }
   function takeDefaults() {
     console.warn("stonks: lists file missing; using defaults")
@@ -422,25 +463,51 @@ Item {
   function tooLarge(settings) {
     return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.cap
   }
-  function writeFile(settings) {
-    var body = JSON.stringify(settings, null, 2) + "\n"
+  function commit() {
+    if (!root.ready || root.unreadable) {
+      root.pendingEdits = []
+      root.writeOwed = false
+      return
+    }
+    var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
     if (Commands.fileBytes(body) > root.cap) {
+      root.writeOwed = false
       root.saveFailed = true
       return
     }
-    if (reader.out) {
-      root.writeOwed = true
+    root.writeOwed = true
+    if (!reader.out && !root.writing && !root.making) root.readFile()
+  }
+  function writeNow() {
+    if (!root.ready || root.unreadable) {
+      root.pendingEdits = []
+      root.writeOwed = false
       return
     }
+    var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
+    if (Commands.fileBytes(body) > root.cap) {
+      root.writeOwed = false
+      root.saveFailed = true
+      return
+    }
+    root.writeBody(body)
+  }
+  function writeBody(body) {
     var before = root.known
     if (body === before && root.staleTexts === null) {
       root.saveFailed = false
+      root.pendingEdits = []
+      root.writeOwed = false
       return
     }
     if (root.staleTexts === null) root.staleTexts = {}
     else root.stale(root.written)
     root.stale(before)
+    root.checkingSave = true
     root.written = body
+    root.inFlightEdits = root.pendingEdits
+    root.inFlightFailed = false
+    root.pendingEdits = []
     if (root.missing) return root.makeFile()
     root.writeText(body)
   }
@@ -453,23 +520,21 @@ Item {
 
   // A missing lists file is made, not written: Quickshell writes a new file
   // 0644 under the shell's umask, readable by other accounts until a chmod.
-  // A write asked for meanwhile goes into it once made, or makes it again.
+  // Once made (or failed), the file is always read back before any queued
+  // edit writes, so an external file created meanwhile is preserved.
   property bool missing: false
   property bool making: false
-  property bool makeOwed: false
   function makeFile() {
-    if (root.making) {
-      root.makeOwed = true
-      return
-    }
     root.making = true
+    root.writeOwed = false
     root.files.create(root.path, root.written, function(made) {
       root.making = false
-      if (made) root.missing = false
-      var owed = root.makeOwed
-      root.makeOwed = false
-      if (owed && !made) return root.makeFile()
-      if (owed) return root.writeText(root.written)
+      if (made) {
+        root.missing = false
+        root.known = root.written
+      } else {
+        root.inFlightFailed = true
+      }
       root.readFile()
     })
   }
