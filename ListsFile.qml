@@ -25,8 +25,10 @@ Item {
   signal saveChecked(bool saved)
 
   readonly property string path: pluginId ? Quickshell.env("HOME") + "/" + Settings.listsFile(pluginId) : ""
-  // 128 KiB. A lists file of 150 stocks in 12 lists is 8 KB.
+  // 128 KiB read cap; saves leave 128 bytes for "STONKS_TEXT=" and NUL inside
+  // Linux's 128 KiB env-entry limit. A lists file of 150 stocks in 12 lists is 8 KB.
   readonly property int cap: 131072
+  readonly property int saveCap: cap - 128
   readonly property int maxPending: 256
   property bool ready: false
   property bool unreadable: false
@@ -89,7 +91,7 @@ Item {
   }
 
   function tooLarge(settings) {
-    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.cap
+    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.saveCap
   }
 
   function persist(values, settles) {
@@ -168,12 +170,10 @@ Item {
     if (root.disk.status === "ok" && (!root.disk.writable || !root.disk.rev)) return
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var body = JSON.stringify(root.replayOps(base, queued), null, 2) + "\n"
-    var bytes = Commands.fileBytes(body)
-    // Leave room for "STONKS_TEXT=" and NUL inside Linux's 128 KiB env-entry limit.
-    if (bytes > root.cap - 128 || (root.disk.status === "ok" && body === root.disk.text)) return
+    if (Commands.fileBytes(body) > root.saveCap || (root.disk.status === "ok" && body === root.disk.text)) return
     root.exitJob = {
       mode: root.disk.status === "missing" ? "create" : "replace",
-      bytes: bytes, rev: root.disk.rev, body: body
+      rev: root.disk.rev, body: body
     }
     exitPublish.startDetached()
   }
@@ -208,8 +208,7 @@ Item {
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
-    var bytes = Commands.fileBytes(body)
-    if (bytes > root.cap) { root.failSave(); return }
+    if (Commands.fileBytes(body) > root.saveCap) { root.failSave(); return }
     if (root.disk.status === "ok" && body === root.disk.text) {
       root.pending = []
       root.conflicts = 0
@@ -224,7 +223,7 @@ Item {
       root.failSave()
       return
     }
-    root.startPublish(root.disk.status === "missing" ? "create" : "replace", body, bytes, merged)
+    root.startPublish(root.disk.status === "missing" ? "create" : "replace", body, merged)
   }
 
   function failSave() {
@@ -400,24 +399,21 @@ Item {
 
   property var pubJob: null
   property int pubCode: -1
-  function startPublish(mode, body, bytes, settings) {
+  readonly property var pubEnv: root.pubJob ? ({ STONKS_TEXT: root.pubJob.body, STONKS_REV: root.pubJob.rev || "" }) : ({})
+  function startPublish(mode, body, settings) {
     root.busy = "writing"
     root.inFlight = root.pending
     root.pending = []
     root.pubCode = -1
-    root.pubJob = { mode: mode, body: body, bytes: bytes, settings: settings, rev: root.disk.rev }
-    pubProc.stdinEnabled = true
+    root.pubJob = { mode: mode, body: body, settings: settings, rev: root.disk.rev }
     pubProc.running = true
   }
 
   Process {
     id: pubProc
-    command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode, root.cap, root.pubJob.bytes, root.pubJob.rev, false) : []
+    command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode) : []
+    environment: root.pubEnv
     stdout: StdioCollector { id: pubOut }
-    onStarted: {
-      if (root.pubJob) write(root.pubJob.body)
-      stdinEnabled = false
-    }
     onExited: function(code) { root.pubCode = code }
     onRunningChanged: {
       if (running) return
@@ -452,10 +448,10 @@ Item {
     }
   }
 
-  readonly property var exitEnv: root.exitJob ? ({ STONKS_TEXT: root.exitJob.body }) : ({})
+  readonly property var exitEnv: root.exitJob ? ({ STONKS_TEXT: root.exitJob.body, STONKS_REV: root.exitJob.rev || "" }) : ({})
   Process {
     id: exitPublish
-    command: root.exitJob ? Commands.publishLists(root.path, root.exitJob.mode, root.cap, root.exitJob.bytes, root.exitJob.rev, true) : []
+    command: root.exitJob ? Commands.publishLists(root.path, root.exitJob.mode) : []
     environment: root.exitEnv
   }
 }

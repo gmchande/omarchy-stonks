@@ -695,15 +695,15 @@ Harness {
       harness.check("a file Stonks can't read, put in the file's place after a failed save, is never written over",
         pending && noticed && kept && back, [pending, noticed, kept, back, footer()].join(" | "))
 
-      // A change that would make the file larger than Stonks reads is never
+      // A change that would make the file larger than Stonks saves is never
       // written: the file keeps what it held, the footer says the changes
       // aren't saved, and once they fit again that goes.
-      // Start from a valid ~131,030-byte file (carrying a preserved unknown
-      // key) so a normal list name tips the save over the 128 KiB cap.
+      // Start from a valid ~130,900-byte file (carrying a preserved unknown
+      // key) so a normal list name tips the save over the 130,944-byte save cap.
       var origGood = good
       var paddedObj = JSON.parse(good)
       paddedObj.note = ""
-      var padBytes = 131030 - (JSON.stringify(paddedObj, null, 2) + "\n").length
+      var padBytes = 130900 - (JSON.stringify(paddedObj, null, 2) + "\n").length
       paddedObj.note = new Array(padBytes + 1).join("x")
       var paddedText = JSON.stringify(paddedObj, null, 2) + "\n"
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)
@@ -738,7 +738,7 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', origGood)
       within(3000, function() { return !service.fileSettings.note })
       good = origGood
-      harness.check("a change that would make the lists file larger than Stonks reads leaves the file as it was and stays in memory, and the footer says the changes aren't saved until they fit",
+      harness.check("a change that would make the lists file larger than Stonks saves leaves the file as it was and stays in memory, and the footer says the changes aren't saved until they fit",
         saved && made && unsaved && untouched && refusedNow && repaired && fits, [saved, made, unsaved, untouched, refusedNow, repaired, listed(), fits, footer()].join(" | "))
       harness.check("an edit from elsewhere replaces a change too large to save, and the file Stonks last saved, put back, is read again",
         over && elsewhere && restored, [over, elsewhere, restored, service.range, footer()].join(" | "))
