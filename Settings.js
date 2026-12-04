@@ -272,10 +272,11 @@ function withList(settings, name, change) {
   return fileSettings(copyWith(settings, { lists: lists }))
 }
 
-function withSymbolAdded(settings, symbol) {
+function withSymbolAdded(settings, symbol, name) {
   var s = String(symbol || "").trim().toUpperCase()
   if (!s) return settings
-  return withList(settings, settings.list, function(list) {
+  var target = name !== undefined ? name : settings.list
+  return withList(settings, target, function(list) {
     return copyWith(list, { symbols: list.symbols.concat([s]) })
   })
 }
@@ -326,20 +327,26 @@ function withRemovalUndone(settings, before, symbol, left) {
     featured: back ? symbol : settings.featured }))
 }
 
-function withListOrder(settings, order) {
-  return withList(settings, settings.list, function(list) {
+function withListOrder(settings, order, name) {
+  var target = name !== undefined ? name : settings.list
+  if (target !== "" && listIndex(settings.lists, target) < 0) return settings
+  return withList(settings, target, function(list) {
     return copyWith(list, { order: normalizeOrder(order), reversed: false })
   })
 }
 
-function withListReversed(settings) {
-  return withList(settings, settings.list, function(list) {
+function withListReversed(settings, name) {
+  var target = name !== undefined ? name : settings.list
+  if (target !== "" && listIndex(settings.lists, target) < 0) return settings
+  return withList(settings, target, function(list) {
     return copyWith(list, { reversed: normalizeReversed(list.order, !list.reversed) })
   })
 }
 
-function withManualOrder(settings, symbols) {
-  return withList(settings, settings.list, function(list) {
+function withManualOrder(settings, symbols, name) {
+  var target = name !== undefined ? name : settings.list
+  if (target !== "" && listIndex(settings.lists, target) < 0) return settings
+  return withList(settings, target, function(list) {
     var moved = normalizeSymbols(symbols)
     var same = moved.length === list.symbols.length
       && moved.every(function(s) { return list.symbols.indexOf(s) >= 0 })

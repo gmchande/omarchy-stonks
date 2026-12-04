@@ -41,7 +41,7 @@ Item {
   // A change not yet in the file for sure: one waiting for the wheel to
   // rest, for a read out, for the file to be made, for an async write to
   // finish, or a save awaiting its read-back.
-  readonly property bool saving: settleWrite.running || writeOwed || making || writing || staleTexts !== null
+  readonly property bool saving: settleWrite.running || writeOwed || making || writing || staleTexts !== null || inFlightEdits.length > 0
 
   // Pending edit operations applied in memory and not yet written to disk:
   // each entry is either `{ patch }` (scalar persist) or `{ apply }` (pure
@@ -86,19 +86,12 @@ Item {
     root.store(next, { patch: patch }, settles, next !== root.fileSettings)
   }
 
-  // Accepts a pure transform `fn(settings)` (replayed onto any external edit
-  // that lands before the write) or a complete settings object.
-  function save(nextOrFn) {
-    if (typeof nextOrFn === "function") {
-      var next = nextOrFn(root.fileSettings)
-      if (!Settings.settingsEqual(next, root.fileSettings)) {
-        root.store(next, { apply: nextOrFn }, false, true)
-      }
-      return
-    }
-    if (!Settings.settingsEqual(nextOrFn, root.fileSettings)) {
-      var snapshot = nextOrFn
-      root.store(snapshot, { apply: function() { return snapshot } }, false, true)
+  // Applies a pure transform `fn(settings)` in memory and queues it to be
+  // replayed onto any external edit that lands before the write.
+  function save(fn) {
+    var next = fn(root.fileSettings)
+    if (!Settings.settingsEqual(next, root.fileSettings)) {
+      root.store(next, { apply: fn }, false, true)
     }
   }
 
@@ -232,6 +225,7 @@ Item {
   // lost save, the same text is written again.
   function writeText(text) {
     root.writing = true
+    root.writeOwed = false
     root.known = text
     root.skipNextWatch = true
     file.path = ""
@@ -276,7 +270,6 @@ Item {
     root.externalSeen = false
     var answer = read.lossy ? { refused: true } : read
     var owed = root.writeOwed
-    root.writeOwed = false
     if (answer.text !== undefined) {
       var wasKnown = root.known
       root.missing = false
@@ -289,6 +282,7 @@ Item {
         root.staleTexts = null
         root.inFlightEdits = []
         root.inFlightFailed = false
+        root.writeOwed = false
         root.unreadable = false
         root.saveFailed = true
         return
@@ -301,13 +295,16 @@ Item {
         }
         root.inFlightFailed = false
         if (owed) root.commit()
+        else root.writeOwed = false
         return
       }
       var failedEdits = root.inFlightFailed ? root.inFlightEdits : []
+      var mustWrite = owed || failedEdits.length > 0
+      if (mustWrite) root.writeOwed = true
       root.inFlightEdits = []
       root.inFlightFailed = false
       if (failedEdits.length > 0) root.pendingEdits = root.concatOps(failedEdits, root.pendingEdits)
-      if (!owed && failedEdits.length === 0) {
+      if (!mustWrite) {
         root.takeLoadedSettings(answer.text)
         return
       }
@@ -322,7 +319,10 @@ Item {
       if (answer.text !== wasKnown) {
         var merged = root.pendingEdits.length > 0 ? root.replayOps(parsed, root.pendingEdits) : parsed
         if (!Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
-        if (root.pendingEdits.length === 0) return
+        if (root.pendingEdits.length === 0) {
+          root.writeOwed = false
+          return
+        }
       }
       root.commit()
       return
@@ -339,9 +339,12 @@ Item {
       root.inFlightFailed = false
       if (owed) {
         root.commit()
-      } else if (gone) {
-        root.pendingEdits = []
-        root.takeMissingFile()
+      } else {
+        root.writeOwed = false
+        if (gone) {
+          root.pendingEdits = []
+          root.takeMissingFile()
+        }
       }
       return
     }
@@ -480,7 +483,6 @@ Item {
     root.inFlightEdits = root.pendingEdits
     root.inFlightFailed = false
     root.pendingEdits = []
-    root.writeOwed = false
     if (root.missing) return root.makeFile()
     root.writeText(body)
   }
@@ -499,6 +501,7 @@ Item {
   property bool making: false
   function makeFile() {
     root.making = true
+    root.writeOwed = false
     root.files.create(root.path, root.written, function(made) {
       root.making = false
       if (made) {

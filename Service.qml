@@ -442,8 +442,9 @@ Item {
     var before = taken && taken.symbol === root.view.featured && !feed.quotes[taken.symbol] ? taken.before : root.view.featured
     if (coming) root.featuredTaken = { symbol: s, before: before }
     var featureAdded = coming || (previewed && !!feed.quotes[s])
+    var list = root.listName
     root.save(function(base) {
-      var next = Settings.withSymbolAdded(base, s)
+      var next = Settings.withSymbolAdded(base, s, list)
       return featureAdded ? Settings.withValues(next, { featured: s }) : next
     })
   }
@@ -488,22 +489,27 @@ Item {
   // Members still arriving keep their places, so the saved order holds
   // every member.
   function setManualOrder(rows) {
+    var list = root.listName
     var dragged = rows.slice()
     root.save(function(base) {
-      var members = Settings.listSymbols(base)
+      var i = Settings.listIndex(base.lists, list)
+      if (list !== "" && i < 0) return base
+      var members = i >= 0 ? base.lists[i].symbols : base.symbols
       var next = dragged.filter(function(s) { return members.indexOf(s) >= 0 })
-      for (var i = 0; i < members.length; i++)
-        if (next.indexOf(members[i]) < 0) next.splice(Math.min(i, next.length), 0, members[i])
-      return Settings.withManualOrder(base, next)
+      for (var j = 0; j < members.length; j++)
+        if (next.indexOf(members[j]) < 0) next.splice(Math.min(j, next.length), 0, members[j])
+      return Settings.withManualOrder(base, next, list)
     })
   }
 
   function setOrder(order) {
-    root.save(function(base) { return Settings.withListOrder(base, order) })
+    var list = root.listName
+    root.save(function(base) { return Settings.withListOrder(base, order, list) })
   }
 
   function reverseOrder() {
-    root.save(function(base) { return Settings.withListReversed(base) })
+    var list = root.listName
+    root.save(function(base) { return Settings.withListReversed(base, list) })
   }
 
   function switchList(name) {
@@ -564,7 +570,7 @@ Item {
   readonly property bool saving: listsFile.saving
   signal saveChecked(bool saved)
   function persist(values, settles) { listsFile.persist(values, settles) }
-  function save(next) { listsFile.save(next) }
+  function save(change) { listsFile.save(change) }
   function flushSave() { listsFile.flush() }
   function saveAgain() { listsFile.saveAgain() }
 

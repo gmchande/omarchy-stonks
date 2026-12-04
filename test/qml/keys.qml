@@ -348,7 +348,7 @@ Harness {
         var extra = []
         while ((list.displayedSymbols.length + extra.length) * list.rowPitch <= 2 * list.sightHeight + list.rowPitch) extra.push("LONG" + n++)
         var wanted = list.displayedSymbols.length + extra.length
-        service.save(Object.assign({}, service.fileSettings, { symbols: service.fileSettings.symbols.concat(extra) }))
+        service.persist({ symbols: service.fileSettings.symbols.concat(extra) })
         within(3000, function() { return list.displayedSymbols.length === wanted })
         quiet()
       }
@@ -408,7 +408,7 @@ Harness {
         quiet()
         return within(1000, function() { return JSON.stringify(state(b)) !== before }) || list.displayedSymbols.length !== (name === "Single" ? 1 : 0)
       })
-      service.save(kept)
+      service.persist(kept)
       quiet()
       harness.check("in the " + s.name + ", PgUp, PgDn, Home and End in a list of one row and an empty one change nothing",
         still.length === 0, "changed: " + still.join(" "))

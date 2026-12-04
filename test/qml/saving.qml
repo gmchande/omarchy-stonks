@@ -28,9 +28,17 @@ Harness {
   Item { id: started }
   // Each read-back of a save, as the service says it: landed or lost.
   property var checks: []
+  property bool watchSaving: false
+  property var savingOpens: []
   Connections {
     target: service
     function onSaveChecked(saved) { harness.checks = harness.checks.concat([saved]) }
+    function onSavingChanged() {
+      if (!harness.watchSaving || service.saving) return
+      var held = null
+      try { held = JSON.parse(harness.readFile(harness.file)) } catch (e) {}
+      harness.savingOpens = harness.savingOpens.concat([{ style: held ? held.style : "?", range: held ? held.range : "?" }])
+    }
   }
 
   // One command, run to its end.
@@ -386,6 +394,69 @@ Harness {
         JSON.stringify({ quitAReady: quitAReady, quitAWaited: quitAWaited, quitAGone: quitAGone, quitANote: quitAAfter.note || "",
           quitAGoog: quitAAfter.symbols.indexOf("GOOG") >= 0, quitBReady: quitBReady, quitBRead: quitBRead, quitBGone: quitBGone,
           quitBNote: quitBAfter.note || "", quitBAmd: quitBAfter.symbols.indexOf("AMD") >= 0, quitBRange: quitBAfter.range }))
+
+      // The update's restart gate (`saving`) never drops false before a
+      // queued change lands behind a write or behind a read of an external save.
+      within(3000, function() { return !service.saving })
+      var gateWas = JSON.parse(harness.readFile(harness.file))
+      var gateRange = gateWas.range === "5Y" ? "2Y" : "5Y"
+      var gateStyle = gateWas.style === "retro" ? "smooth" : "retro"
+      restartsBefore = restarts()
+      harness.savingOpens = []
+      harness.watchSaving = true
+      service.persist({ range: gateRange })
+      service.persist({ style: gateStyle })
+      body.requestRestart()
+      var gateASettled = within(5000, function() {
+        try { return !service.saving && JSON.parse(harness.readFile(harness.file)).style === gateStyle } catch (e) { return false }
+      })
+      harness.watchSaving = false
+      var gateAEarly = harness.savingOpens.filter(function(o) { return o.style !== gateStyle })
+      var gateARestarted = within(2000, function() { return restarts() > restartsBefore })
+      gateRange = gateRange === "5Y" ? "2Y" : "5Y"
+      restartsBefore = restarts()
+      harness.savingOpens = []
+      sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold" && jq \'.note = "gate-read"\' "$1" > "$1.new" && mv "$1.new" "$1"')
+      var gateBRead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      harness.watchSaving = true
+      service.persist({ range: gateRange })
+      body.requestRestart()
+      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      var gateBSettled = within(5000, function() {
+        try { return !service.saving && JSON.parse(harness.readFile(harness.file)).range === gateRange } catch (e) { return false }
+      })
+      harness.watchSaving = false
+      var gateBEarly = harness.savingOpens.filter(function(o) { return o.range !== gateRange })
+      var gateBRestarted = within(2000, function() { return restarts() > restartsBefore })
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
+      within(3000, function() { return service.retro === (stood.style === "retro") && !service.saving })
+      harness.check("the update's restart gate stays closed until a queued save behind a write or read is in the file",
+        gateASettled && gateARestarted && gateAEarly.length === 0 && gateBRead && gateBSettled && gateBRestarted && gateBEarly.length === 0,
+        JSON.stringify({ gateASettled: gateASettled, gateARestarted: gateARestarted, gateAEarly: gateAEarly,
+          gateBRead: gateBRead, gateBSettled: gateBSettled, gateBRestarted: gateBRestarted, gateBEarly: gateBEarly }))
+
+      // Adding a stock on a named list keeps it in that list even when an
+      // external edit switches the shown list while the read is out.
+      within(3000, function() { return !service.saving })
+      service.createList("Chips")
+      service.switchList("Chips")
+      service.flushSave()
+      within(5000, function() {
+        try { return !service.saving && JSON.parse(harness.readFile(harness.file)).list === "Chips" } catch (e) { return false }
+      })
+      sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold" && jq \'.list = "" | .note = "ext-list"\' "$1" > "$1.new" && mv "$1.new" "$1"')
+      var listSwitchRead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      service.addSymbol("AMD")
+      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      var listSwitchSettled = within(5000, function() { return !service.saving }) && landed()
+      var listSwitchAfter = JSON.parse(harness.readFile(harness.file))
+      var chipsAfter = listSwitchAfter.lists.filter(function(l) { return l.name === "Chips" })[0] || { symbols: [] }
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
+      within(3000, function() { return service.allSymbols.indexOf("AMD") < 0 && !service.saving })
+      harness.check("a stock added on a named list lands on that list when an external save switches the shown list meanwhile",
+        listSwitchRead && listSwitchSettled && listSwitchAfter.note === "ext-list" && chipsAfter.symbols.indexOf("AMD") >= 0,
+        JSON.stringify({ listSwitchRead: listSwitchRead, listSwitchSettled: listSwitchSettled,
+          note: listSwitchAfter.note || "", list: listSwitchAfter.list, chips: chipsAfter.symbols }))
 
       // Lists a hand edit named oddly: a case twin, All, and none, the last
       // holding a symbol no other list or All holds, beside a key Stonks
