@@ -391,9 +391,11 @@ Harness {
       quitA.destroy()
       var quitAGone = within(2000, function() { return quitADestroyed })
       sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
-      wait(400)
+      var quitAHeld = !within(400, function() {
+        try { return JSON.parse(harness.readFile(quitPath)).note !== "ext-on-exit" } catch (e) { return true }
+      })
       var quitAAfter = JSON.parse(harness.readFile(quitPath))
-      var quitAKept = quitAReady && quitARead && quitAGone && quitAAfter.note === "ext-on-exit"
+      var quitAKept = quitAReady && quitARead && quitAGone && quitAHeld && quitAAfter.note === "ext-on-exit"
         && quitAAfter.symbols.indexOf("GOOG") >= 0 && quitAAfter.range !== nextRange
       // External save right before destroy() (unheard by inotify): detached CAS refuses to overwrite it.
       sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
@@ -410,9 +412,11 @@ Harness {
       quitU.Component.destruction.connect(function() { quitUDestroyed = true })
       quitU.destroy()
       var quitUGone = within(2000, function() { return quitUDestroyed })
-      wait(400)
+      var quitUHeld = !within(400, function() {
+        try { var d = JSON.parse(harness.readFile(quitPath)); return d.note !== "unheard-on-exit" || d.range !== "6M" } catch (e) { return true }
+      })
       var quitUAfter = JSON.parse(harness.readFile(quitPath))
-      var quitUKept = quitUReady && quitUGone && quitUAfter.note === "unheard-on-exit" && quitUAfter.range === "6M"
+      var quitUKept = quitUReady && quitUGone && quitUHeld && quitUAfter.note === "unheard-on-exit" && quitUAfter.range === "6M"
       sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
       var quitB = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
       var quitBReady = within(5000, function() { return quitB.ready && !quitB.saving })
@@ -926,9 +930,11 @@ Harness {
       service.persist({ range: churnRange })
       var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("try again") >= 0 })
       sh('rm -f "$STONKS_FAKE_STATE/dd.churn"')
-      wait(150)
+      var churnPaused = !within(250, function() {
+        try { return JSON.parse(harness.readFile(harness.file)).range === churnRange } catch (e) { return true }
+      })
       var churnDisk = JSON.parse(harness.readFile(harness.file))
-      var churnUnwritten = churnDisk.range !== churnRange && String(churnDisk.note || "").indexOf("churn-") === 0
+      var churnUnwritten = churnPaused && churnDisk.range !== churnRange && String(churnDisk.note || "").indexOf("churn-") === 0
       clickFooter()
       var churnSaved = within(5000, function() { return !service.saving && !service.saveFailed }) && landed()
       var churnAfter = JSON.parse(harness.readFile(harness.file))
@@ -951,8 +957,9 @@ Harness {
       var fChecks = 0
       fSvc.saveChecked.connect(function() { fChecks++ })
       fSvc.persist({ range: "1Y" })
-      wait(1200)
-      var foreignOk = fReady && fSvc.saveFailed && fSvc.saving && fChecks === 1
+      var fFailed = within(3000, function() { return fSvc.saveFailed && fChecks === 1 })
+      var fNoLoop = !within(1200, function() { return fChecks > 1 })
+      var foreignOk = fReady && fFailed && fNoLoop && fSvc.saving && fChecks === 1
       fSvc.destroy()
       sh('rm -f "$3"', foreignPath)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-foreign")
@@ -969,10 +976,15 @@ Harness {
       sh('jq \'.range = "6M" | .note = "later"\' "' + r2Path + '" > "' + r2Path + '.new" && mv "' + r2Path + '.new" "' + r2Path + '"')
       var r2b = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
       within(4000, function() { return r2b.ready && !r2b.saving })
-      wait(250)
+      var r2Held = !within(250, function() {
+        try {
+          var d = JSON.parse(harness.readFile(r2Path))
+          return d.range !== "6M" || d.lists.map(function(l) { return l.name }).join(",") !== "L2,L1,L3"
+        } catch (e) { return true }
+      })
       var r2After = JSON.parse(harness.readFile(r2Path))
       var r2Names = r2After.lists.map(function(l) { return l.name }).join(",")
-      var r2Ok = r2Landed && r2After.range === "6M" && r2After.note === "later" && r2Names === "L2,L1,L3"
+      var r2Ok = r2Landed && r2Held && r2After.range === "6M" && r2After.note === "later" && r2Names === "L2,L1,L3"
       r2b.destroy()
       sh('printf %s \'{"version":1,"symbols":["AAPL",\' > "' + r2Path + '"')
       var r3a = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
@@ -984,8 +996,10 @@ Harness {
       r3a.destroy()
       var r3b = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
       within(4000, function() { return r3b.ready && !r3b.saving })
-      wait(250)
-      var r3Ok = r3Unread && r3Mended && r3Saved && JSON.parse(harness.readFile(r2Path)).range === "6M"
+      var r3Held = !within(250, function() {
+        try { return JSON.parse(harness.readFile(r2Path)).range !== "6M" } catch (e) { return true }
+      })
+      var r3Ok = r3Unread && r3Mended && r3Saved && r3Held && JSON.parse(harness.readFile(r2Path)).range === "6M"
       r3b.destroy()
       sh('printf "\\xef\\xbb\\xbf{\\"version\\":1,\\r\\n\\"symbols\\":[\\"AAPL\\",\\"MSFT\\"],\\r\\n\\"lists\\":[{\\"name\\":\\"Café 日本 📈\\",\\"symbols\\":[\\"AAPL\\"]}],\\"range\\":\\"5Y\\"}\\r\\n" > "' + r2Path + '"')
       var bomSvc = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
