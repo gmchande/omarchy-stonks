@@ -19,6 +19,7 @@ Item {
   // The gate's `pauses` as the run was sent (`Gate.js`).
   property int sentUnder: 0
   property bool told: false
+  property bool stopped: false
   property bool refusedStop: false
   property var chunks: []
   property var got: []
@@ -31,6 +32,7 @@ Item {
     root.count = urls.length
     root.sentUnder = gate ? gate.pauses : 0
     root.told = false
+    root.stopped = false
     root.refusedStop = false
     root.chunks = []
     root.got = []
@@ -40,6 +42,7 @@ Item {
   }
 
   function stop() {
+    root.stopped = true
     proc.running = false
   }
 
@@ -72,7 +75,12 @@ Item {
   function tell() {
     if (told) return
     root.told = true
-    if (gate) gate.report(got.map(function(a) { return a.kind }),
+    if (!gate) return
+    // A run that ended on its own without a single mark answered nothing:
+    // report "none" so the gate paces retries instead of looping immediately.
+    var kinds = got.map(function(a) { return a.kind })
+    if (kinds.length === 0 && !stopped && count > 0) kinds = ["none"]
+    gate.report(kinds,
       Math.max.apply(null, [0].concat(got.map(function(a) { return a.retryAfter }))), sentUnder)
   }
 
