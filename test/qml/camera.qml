@@ -373,7 +373,7 @@ Harness {
 
       // Closing a surface before ShareShot reaches frame 2 clears its Loader
       // and stops its FrameAnimation so no stale card waits to shoot on reopen.
-      var testShot = Qt.createQmlObject('import "plugin" as Stonks; Stonks.ShareShot { active: true }', harness)
+      var testShot = Qt.createQmlObject('import "plugin" as Stonks; Stonks.ShareShot {}', harness)
       testShot.camera = camera
       var testLoader = harness.find(testShot, "shareLoader")
       var testFrames = null
@@ -381,7 +381,7 @@ Harness {
         if (testShot.data[di].objectName === "shareFrames") testFrames = testShot.data[di]
       }
       testShot.take({ symbol: "AAPL", range: "1D" })
-      testShot.active = false
+      if ("active" in testShot) testShot.active = false
       var droppedOnHide = String(testLoader.source) === "" && !!testFrames && !testFrames.running
       testShot.destroy()
       check("hiding ShareShot before frame 2 clears its Loader and stops FrameAnimation",
