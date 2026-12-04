@@ -174,13 +174,23 @@ Panel {
         root.switchPanel(direction)
       }
 
-      // Keys reach the body's map first; any it leaves go on to the catcher.
+      // Keys reach the body's map first; any it leaves go on to the catcher,
+      // except auto-repeated action/close keys which are swallowed here so a
+      // held key never cascades through PanelKeyCatcher.
       Item {
         id: bodyKeys
         objectName: "bodyKeys"
-        Keys.onPressed: function(event) {
-          if (!keyCatcher.blocked && root.body.pressKey(event)) event.accepted = true
+        function pressKey(event) {
+          if (keyCatcher.blocked) return
+          if (root.body.pressKey(event)) { event.accepted = true; return }
+          if (event.isAutoRepeat && (event.key === Qt.Key_Escape
+              || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+              || event.key === Qt.Key_Space
+              || event.key === Qt.Key_X || event.text === "x" || event.text === "X")) {
+            event.accepted = true
+          }
         }
+        Keys.onPressed: function(event) { bodyKeys.pressKey(event) }
       }
 
       Loader {

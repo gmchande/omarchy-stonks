@@ -315,7 +315,7 @@ FocusScope {
     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
       // A TextField says so and lets the key on; here it would be a line.
       event.accepted = true
-      accepted()
+      if (!event.isAutoRepeat) accepted()
     } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))) {
       // A TextField takes no tab: the key moves the focus on, if anything
       // else in the window takes it.

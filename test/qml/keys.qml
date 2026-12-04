@@ -19,6 +19,7 @@ Harness {
   // Tab's requests to the bar for its next panel.
   property int tabs: 0
   property int tabDirection: 0
+  property bool panelRepeatBlocked: false
 
   // The texts an item draws, in order, those with `name` only when given.
   function texts(item, name) {
@@ -924,6 +925,132 @@ Harness {
           placeholderItems.map(function(item) { return "fmt=" + item.textFormat }).join(",")].join(" | "))
     }
 
+    // Held action/confirm/close keys ignore auto-repeat across StonksBody,
+    // overlays, Field, Panel and App while movement keys keep repeating, and
+    // Updates throttles repeated detached restart/update launches.
+    function repeats(s) {
+      var b = s.body
+      var ev = function(key, text, mods, matched) {
+        return {
+          key: key, text: text || "", modifiers: mods || Qt.NoModifier,
+          isAutoRepeat: true, accepted: false,
+          matches: function(std) { return matched !== undefined && std === matched }
+        }
+      }
+      // StonksBody: repeated Delete, o, s, r, ?, w, Return, Ctrl+Down do nothing
+      // while repeated Down still moves the cursor.
+      base(s)
+      var beforeCount = service.allSymbols.length
+      var beforeOrder = service.order
+      var beforeRetro = b.retro
+      var beforeSparks = harness.sparks()
+      var beforeCursor = b.watchlist.cursorRow
+      var delHandled = b.pressKey(ev(Qt.Key_Delete))
+      var orderHandled = b.pressKey(ev(Qt.Key_O, "o"))
+      var styleHandled = b.pressKey(ev(Qt.Key_S, "s"))
+      var refreshHandled = b.pressKey(ev(Qt.Key_R, "r"))
+      var helpHandled = b.pressKey(ev(Qt.Key_Question, "?"))
+      var menuHandled = b.pressKey(ev(Qt.Key_W, "w"))
+      var moveHandled = b.pressKey(ev(Qt.Key_Down))
+      var bodyBlocked = delHandled && orderHandled && styleHandled && refreshHandled && helpHandled && menuHandled && moveHandled
+        && service.allSymbols.length === beforeCount && service.order === beforeOrder
+        && b.retro === beforeRetro && !b.showingHelp && !b.listMenuOpen
+        && b.watchlist.cursorRow !== beforeCursor
+      // SymbolSearch & Field: repeated Return and Paste do not trigger.
+      press("a")
+      var searchField = null
+      var searchUp = within(1500, function() { searchField = harness.find(b, "searchField"); return !!searchField && searchField.visible })
+      var searchEsc = ev(Qt.Key_Escape)
+      if (b.search) b.search.handleKey(searchEsc)
+      var searchStayedOpen = searchUp && b.adding && searchEsc.accepted
+      var pasteBefore = harness.logged("wl-paste.calls").length
+      var pasteEv = ev(Qt.Key_V, "v", Qt.ControlModifier, StandardKey.Paste)
+      if (searchField) searchField.key(pasteEv)
+      var fieldAcc = 0
+      var onAcc = function() { fieldAcc++ }
+      if (searchField) {
+        searchField.accepted.connect(onAcc)
+        searchField.key(ev(Qt.Key_Return))
+        searchField.accepted.disconnect(onAcc)
+      }
+      var fieldBlocked = pasteEv.accepted && fieldAcc === 0 && !within(300, function() { return harness.logged("wl-paste.calls").length > pasteBefore })
+      press("Esc")
+      // Overlays & surfaces: ManageLists, SymbolLists, ListMenu, RowMenu, App, Panel.
+      var appCatcher = harness.find(app.floatingWindow.contentItem, "keyCatcher")
+      var appEsc = ev(Qt.Key_Escape)
+      var appBlocked = appCatcher && typeof appCatcher.pressKey === "function"
+      if (appBlocked) {
+        appCatcher.pressKey(appEsc)
+        appBlocked = appEsc.accepted && b.surfaceOpen
+      }
+      // ManageLists: repeated Return while confirming does not delete the list.
+      service.createList("KeepMe")
+      tryVerify(function() { return service.lists.some(function(l) { return l.name === "KeepMe" }) }, 1500)
+      press("w")
+      var listMenu = harness.find(b, "listMenu")
+      var menuEsc = ev(Qt.Key_Escape)
+      var listMenuBlocked = listMenu && typeof listMenu.pressKey === "function"
+      if (listMenuBlocked) {
+        listMenu.pressKey(menuEsc)
+        listMenuBlocked = menuEsc.accepted && b.listMenuOpen
+      }
+      press("Esc")
+      b.openManageLists()
+      var mgr = harness.find(b, "manageLists")
+      var mgrOpen = within(1500, function() { return !!mgr && mgr.active })
+      var mgrBlocked = mgrOpen && typeof mgr.pressKey === "function"
+      if (mgrBlocked) {
+        mgr.askDelete(mgr.choices.length - 1)
+        var mgrRet = ev(Qt.Key_Return)
+        mgr.pressKey(mgrRet)
+        mgrBlocked = mgrRet.accepted && mgr.confirming && service.lists.some(function(l) { return l.name === "KeepMe" })
+      }
+      b.closeViews()
+      // SymbolLists: repeated Return does not toggle membership or dismiss.
+      b.openSymbolLists(service.allSymbols[0])
+      var symLists = harness.find(b, "symbolLists")
+      var symOpen = within(1500, function() { return !!symLists && symLists.active })
+      var symBlocked = symOpen && typeof symLists.pressKey === "function"
+      if (symBlocked) {
+        var beforeMem = service.lists.filter(function(l) { return l.name === "KeepMe" })[0].symbols.length
+        symLists.cursor = 1
+        var symRet = ev(Qt.Key_Return)
+        symLists.pressKey(symRet)
+        var afterMem = service.lists.filter(function(l) { return l.name === "KeepMe" })[0].symbols.length
+        symBlocked = symRet.accepted && beforeMem === afterMem
+      }
+      b.closeViews()
+      service.deleteList("KeepMe")
+      harness.check("auto-repeated action, delete, confirm and close keys are ignored while cursor movement still repeats",
+        bodyBlocked && searchStayedOpen && fieldBlocked && appBlocked && listMenuBlocked && mgrBlocked && symBlocked && harness.panelRepeatBlocked,
+        ["body=" + bodyBlocked, "search=" + searchStayedOpen, "field=" + fieldBlocked, "app=" + appBlocked,
+          "menu=" + listMenuBlocked, "mgr=" + mgrBlocked, "sym=" + symBlocked, "panel=" + harness.panelRepeatBlocked].join(" | "))
+
+      // Updates throttles repeated detached restart and update launches.
+      var omLog = function() { return harness.logged("omarchy.log") }
+      var restartsBefore = omLog().filter(function(l) { return l === "restart shell" }).length
+      var launchesBefore = omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length
+      updates.restart()
+      updates.restart()
+      updates.restart()
+      updates.update(false)
+      updates.update(false)
+      updates.update(false)
+      var landedOne = within(2000, function() {
+        return omLog().filter(function(l) { return l === "restart shell" }).length >= restartsBefore + 1
+          && omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length >= launchesBefore + 1
+      })
+      var spammed = within(500, function() {
+        return omLog().filter(function(l) { return l === "restart shell" }).length > restartsBefore + 1
+          || omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length > launchesBefore + 1
+      })
+      var rCount = omLog().filter(function(l) { return l === "restart shell" }).length - restartsBefore
+      var lCount = omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length - launchesBefore
+      harness.check("Updates cooldown throttles repeated restart and update detached spawns",
+        landedOne && !spammed && rCount === 1 && lCount === 1,
+        ["landed=" + landedOne, "restarts=" + rCount, "launches=" + lCount].join(" | "))
+    }
+
     function test_keys() {
       // Ten rows to move through.
       for (var n = 1; n <= 7; n++) service.addSymbol("LONG" + n)
@@ -944,6 +1071,21 @@ Harness {
       harness.check("in the panel, the sheet credits Stonks " + version + ", Yahoo, and Robinhood",
         credit.split("\n").indexOf("Stonks " + version) >= 0 && credit.indexOf("Yahoo") >= 0
           && credit.indexOf("Robinhood") >= 0, credit)
+      var panelKeys = harness.find(panel.keyboardPanel.card, "bodyKeys")
+      var panelBlocked = !!panelKeys && typeof panelKeys.pressKey === "function"
+      if (panelBlocked) {
+        var rep = function(key, text) { return { key: key, text: text || "", modifiers: Qt.NoModifier, isAutoRepeat: true, accepted: false } }
+        var px = rep(Qt.Key_X, "x")
+        var pe = rep(Qt.Key_Escape)
+        var ps = rep(Qt.Key_Space, " ")
+        var pt = rep(Qt.Key_Tab)
+        panelKeys.pressKey(px)
+        panelKeys.pressKey(pe)
+        panelKeys.pressKey(ps)
+        panelKeys.pressKey(pt)
+        panelBlocked = px.accepted && pe.accepted && ps.accepted && pt.accepted && panel.body.surfaceOpen
+      }
+      harness.panelRepeatBlocked = panelBlocked
       panel.close()
       tryVerify(function() { return !harness.popup.body.surfaceOpen }, 1000)
 
@@ -959,6 +1101,7 @@ Harness {
         within(1500, function() { return service.order === "symbol" }), service.order)
       flows(harness.window)
       fields(harness.window)
+      repeats(harness.window)
       app.close()
       harness.finish()
     }

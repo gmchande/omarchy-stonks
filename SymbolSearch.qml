@@ -188,11 +188,12 @@ OverRows {
   }
 
   function handleKey(event) {
+    var repeat = !!event.isAutoRepeat
     if (event.key === Qt.Key_Escape) {
-      root.cancel()
+      if (!repeat) root.cancel()
       event.accepted = true
     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      root.accept(root.resultIndex)
+      if (!repeat) root.accept(root.resultIndex)
       event.accepted = true
     } else if (event.key === Qt.Key_Down) {
       root.showResult(Math.min(root.shown.length - (root.retryChoosable ? 0 : 1), root.resultIndex + 1))

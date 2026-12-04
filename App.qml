@@ -100,15 +100,18 @@ Item {
       objectName: "keyCatcher"
       anchors.fill: parent
       focus: true
-      Keys.onPressed: function(event) {
+      function pressKey(event) {
         var body = root.body
         if (body.ownsKeys) return
         if (event.key === Qt.Key_Escape) {
-          if (body.showingHelp) body.showingHelp = false
-          else if (!body.endScrub()) root.close()
+          if (!event.isAutoRepeat) {
+            if (body.showingHelp) body.showingHelp = false
+            else if (!body.endScrub()) root.close()
+          }
           event.accepted = true
         } else if (body.pressKey(event)) event.accepted = true
       }
+      Keys.onPressed: function(event) { keyCatcher.pressKey(event) }
 
       MouseArea {
         anchors.fill: parent

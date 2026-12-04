@@ -157,15 +157,17 @@ OverRows {
     cursor = Rows.cursorKeptInSight(cursor, newIndex + 1, rowSize(), scroll.contentY, scroll.height)
   }
 
-  Keys.onPressed: function(event) {
+  function pressKey(event) {
     event.accepted = true
     // While naming, the field has the keys; what it lets past goes nowhere.
     if (root.naming) return
-    if (event.key === Qt.Key_Escape) root.dismissed()
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.toggle(root.cursor)
+    var repeat = !!event.isAutoRepeat
+    if (event.key === Qt.Key_Escape) { if (!repeat) root.dismissed() }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.toggle(root.cursor) }
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
     else if (event.key === Qt.Key_Up) root.moveCursor(-1)
   }
+  Keys.onPressed: function(event) { root.pressKey(event) }
 
   // Opaque ground while fading out over the rows underneath.
   Rectangle {

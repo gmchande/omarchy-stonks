@@ -45,14 +45,16 @@ OverRows {
     cursor = cursor < 0 ? (delta > 0 ? 0 : lines.length - 1) : Math.max(0, Math.min(lines.length - 1, cursor + delta))
   }
 
-  Keys.onPressed: function(event) {
-    if (event.key === Qt.Key_Escape) root.dismissed()
+  function pressKey(event) {
+    var repeat = !!event.isAutoRepeat
+    if (event.key === Qt.Key_Escape) { if (!repeat) root.dismissed() }
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
     else if (event.key === Qt.Key_Up) root.moveCursor(-1)
-    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.cursor >= 0) root.taken(root.cursor)
+    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.cursor >= 0) { if (!repeat) root.taken(root.cursor) }
     // Every other key stays with the menu, so nothing behind it acts.
     event.accepted = true
   }
+  Keys.onPressed: function(event) { root.pressKey(event) }
 
   // The list menu's border (ListMenu.qml).
   Rectangle {

@@ -51,8 +51,11 @@ Item {
   }
 
   // Detached, so it outlives the shell it stops. While the session is
-  // locked, Omarchy refuses the restart.
+  // locked, Omarchy refuses the restart. Cooldown prevents click/IPC spam
+  // from spawning unbounded detached commands.
   function restart() {
+    if (restartCooldown.running) return
+    restartCooldown.start()
     restartShell.startDetached()
   }
 
@@ -61,8 +64,20 @@ Item {
   // and a rolled-back validation leave HEAD where it was or exit 1, and
   // Omarchy has rescanned the plugins by its exit.
   function update(restart) {
+    if (updateCooldown.running) return
+    updateCooldown.start()
     if (restart) updateAndRestart.startDetached()
     else updatePlugin.startDetached()
+  }
+
+  Timer {
+    id: restartCooldown
+    interval: 3000
+  }
+
+  Timer {
+    id: updateCooldown
+    interval: 3000
   }
 
   Component.onCompleted: takeManifest(manifest.text())

@@ -289,26 +289,30 @@ OverRows {
     cursor = Math.min(cursor, choices.length - 1)
   }
 
-  Keys.onPressed: function(event) {
+  function pressKey(event) {
     // While renaming, the field has the keys; what it lets past goes nowhere.
     event.accepted = true
     if (root.renaming) return
     var moving = (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier
-    if (event.key === Qt.Key_Escape) { if (root.confirming) root.confirming = false; else root.dismissed() }
+    var repeat = !!event.isAutoRepeat
+    if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      if (root.confirming) root.confirmDelete()
-      else root.startRenaming(root.cursor)
+      if (!repeat) {
+        if (root.confirming) root.confirmDelete()
+        else root.startRenaming(root.cursor)
+      }
     }
-    else if (moving && event.key === Qt.Key_Down) root.move(root.cursor, 1)
-    else if (moving && event.key === Qt.Key_Up) root.move(root.cursor, -1)
+    else if (moving && event.key === Qt.Key_Down) { if (!repeat) root.move(root.cursor, 1) }
+    else if (moving && event.key === Qt.Key_Up) { if (!repeat) root.move(root.cursor, -1) }
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
     else if (event.key === Qt.Key_Up) root.moveCursor(-1)
     else if (event.key === Qt.Key_PageDown) root.moveCursor(root.pageRows())
     else if (event.key === Qt.Key_PageUp) root.moveCursor(-root.pageRows())
     else if (event.key === Qt.Key_End) root.moveCursor(root.choices.length)
     else if (event.key === Qt.Key_Home) root.moveCursor(-root.choices.length)
-    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) root.askDelete(root.cursor)
+    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) { if (!repeat) root.askDelete(root.cursor) }
   }
+  Keys.onPressed: function(event) { root.pressKey(event) }
 
   // Opaque ground while fading out over the rows underneath.
   Rectangle {

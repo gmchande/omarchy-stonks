@@ -180,19 +180,21 @@ OverRows {
     newRow.release()
   }
 
-  Keys.onPressed: function(event) {
+  function pressKey(event) {
     // While naming, the field has the keys; what it lets past goes nowhere.
     if (root.naming) { event.accepted = true; return }
     // A letter by its key and Shift: Caps Lock sends "W" for w.
     var t = KeyText.typed(event)
-    if (event.key === Qt.Key_Escape) { root.dismissed(); event.accepted = true }
+    var repeat = !!event.isAutoRepeat
+    if (event.key === Qt.Key_Escape) { if (!repeat) root.dismissed(); event.accepted = true }
     else if (event.key === Qt.Key_Down) { root.moveCursor(1); event.accepted = true }
     else if (event.key === Qt.Key_Up) { root.moveCursor(-1); event.accepted = true }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { root.take(root.cursor); event.accepted = true }
-    else if (t === "w") { root.dismissed(); event.accepted = true }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.take(root.cursor); event.accepted = true }
+    else if (t === "w") { if (!repeat) root.dismissed(); event.accepted = true }
     // Nothing behind the menu acts.
     else event.accepted = true
   }
+  Keys.onPressed: function(event) { root.pressKey(event) }
 
   // The shell's resting control border, as the search field and the
   // footer wear it. Qt draws a border in place of the fill, so it is mixed
