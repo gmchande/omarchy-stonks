@@ -831,21 +831,34 @@ Harness {
       var permStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-permtest" }', started)
       var permReady = within(5000, function() { return permStart.ready })
       var permStartupMode = ""
-      var tightenedOnStart = permReady && within(3000, function() { permStartupMode = sh('stat -c %a "$3"', permFile); return permStartupMode === "600" })
+      var tightenedOnStart = permReady && within(3000, function() {
+        permStartupMode = sh('stat -c %a "$3"', permFile)
+        return permStartupMode === "600" && permStart.files.secured[permFile] === true
+      })
       // External rewrite with identical text at 0644 is tightened back to 0600.
       sh('printf %s "$3" > "' + permFile + '.new" && chmod 644 "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"', permInit)
       var permSameMode = ""
-      var tightenedSameText = within(3000, function() { permSameMode = sh('stat -c %a "$3"', permFile); return permSameMode === "600" })
-      // Debounced edit flushed during Component.onDestruction on a 0644 file
-      // lands the edit and keeps the file 0600.
-      sh('chmod 644 "$3"', permFile)
+      var tightenedSameText = within(3000, function() {
+        permSameMode = sh('stat -c %a "$3"', permFile)
+        return permSameMode === "600" && permStart.files.secured[permFile] === true
+      })
+      // Debounced edit flushed during Component.onDestruction lands the edit
+      // and keeps the file 0600, and secureDetached tightens a 0644 file.
       permStart.persist({ range: "5Y" }, true)
       permStart.destroy()
       var exitMode = ""
+      var exitRange = ""
       var exitTightened = within(3000, function() {
         exitMode = sh('stat -c %a "$3"', permFile)
-        try { return JSON.parse(harness.readFile(permFile)).range === "5Y" && exitMode === "600" } catch (e) { return false }
+        try { exitRange = JSON.parse(harness.readFile(permFile)).range || "" } catch (e) { exitRange = "" }
+        return exitRange === "5Y" && exitMode === "600"
       })
+      var detachedFile = harness.folder + "/grvc.stonks-detached.json"
+      sh('printf %s "$3" > "' + detachedFile + '" && chmod 644 "' + detachedFile + '"', permInit)
+      service.files.secureDetached(detachedFile)
+      var detachedMode = ""
+      var detachedTightened = within(3000, function() { detachedMode = sh('stat -c %a "$3"', detachedFile); return detachedMode === "600" })
+      sh('rm -f "$3"', detachedFile)
       sh('rm -f "$3"', permFile)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
 
@@ -859,7 +872,10 @@ Harness {
       var dotStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-dotlink" }', started)
       var dotReady = within(5000, function() { return dotStart.ready })
       var dotStartMode = ""
-      var dotTightStart = dotReady && within(3000, function() { dotStartMode = sh('stat -c %a "$3"', dotTarget); return dotStartMode === "600" })
+      var dotTightStart = dotReady && within(3000, function() {
+        dotStartMode = sh('stat -c %a "$3"', dotTarget)
+        return dotStartMode === "600" && dotStart.files.secured[dotLink] === true
+      })
       dotStart.setOrder("symbol")
       var dotSaved = within(5000, function() {
         if (dotStart.saving) return false
@@ -873,8 +889,8 @@ Harness {
       sh('rm -rf "$3"', dotDir)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
       harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, on exit saves, and through dotfiles symlinks",
-        tightenedOnStart && tightenedSameText && exitTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
-        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode,
+        tightenedOnStart && tightenedSameText && exitTightened && detachedTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
+        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode + ":" + exitRange, "detached=" + detachedMode,
           "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
 
       // Updates flips manifest off blockLoading after startup and reads
