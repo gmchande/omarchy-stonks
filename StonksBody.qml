@@ -1163,6 +1163,7 @@ Item {
   ShareShot {
     id: shareShot
     camera: root.camera
+    active: root.surfaceOpen
     onShutter: root.sound("shutter")
     onTold: function(words, saved) {
       if (saved) root.cameraLit = true

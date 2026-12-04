@@ -37,35 +37,63 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   const home = join(dir, "home")
   mkdirSync(join(home, ".config"), { recursive: true })
   writeFileSync(join(home, ".config/user-dirs.dirs"), 'XDG_PICTURES_DIR="$HOME/Shots"\n')
-  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "sed", "tail", "head"])
+  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "mktemp", "ln", "rm", "sed", "tail", "head"])
   standIn(base, "date", "echo 2026-11-11_13-00-00\n")
   const named = (env, omasnapFolder = "", pictures = join(home, "Pictures")) => {
     const r = run(C.screenshotName("AAPL", omasnapFolder, pictures), { HOME: home, PATH: base, ...env })
     return C.readScreenshotName(r.out)
   }
+  const published = (env, omasnapFolder = "", pictures = join(home, "Pictures"), payload = "PNGDATA") => {
+    const staged = named(env, omasnapFolder, pictures)
+    if (!staged) return null
+    expect(statSync(staged.file).mode & 0o777).toBe(0o600)
+    writeFileSync(staged.file, payload)
+    const pub = run(C.publishScreenshot(staged.file, "AAPL"), { HOME: home, PATH: base, ...env })
+    const file = C.readPublishedScreenshot(pub.out)
+    expect(existsSync(staged.file)).toBe(false)
+    return file ? { editor: staged.editor, file } : null
+  }
   const name = "stonks-AAPL-2026-11-11_13-00-00.png"
   // Omarchy 4.0: Tensaku, in the pictures folder user-dirs.dirs names, or as
   // OMARCHY_SCREENSHOT_DIR and OMARCHY_SCREENSHOT_EDITOR say.
-  expect(named({})).toEqual({ editor: "tensaku-edit", file: join(home, "Shots", name) })
-  expect(named({ OMARCHY_SCREENSHOT_DIR: join(home, "Legacy"), OMARCHY_SCREENSHOT_EDITOR: "my-editor" }))
+  expect(published({})).toEqual({ editor: "tensaku-edit", file: join(home, "Shots", name) })
+  expect(published({ OMARCHY_SCREENSHOT_DIR: join(home, "Legacy"), OMARCHY_SCREENSHOT_EDITOR: "my-editor" }))
     .toEqual({ editor: "my-editor", file: join(home, "Legacy", name) })
   // Omarchy 4.5: Omasnap, in Screenshots in the pictures folder, or its
   // settings' folder with ~ read as home, or OMASNAP_SCREENSHOT_DIR first.
   const omasnap = join(dir, "omasnap")
   standIn(omasnap, "omasnap", "exit 1\n")
   const with45 = { PATH: omasnap + ":" + base }
-  expect(named(with45)).toEqual({ editor: "omasnap", file: join(home, "Pictures/Screenshots", name) })
-  expect(named(with45, "~/Captures").file).toBe(join(home, "Captures", name))
-  expect(named({ ...with45, OMASNAP_SCREENSHOT_DIR: join(home, "Snaps"), OMARCHY_SCREENSHOT_DIR: join(home, "Legacy") }, "~/Captures").file)
+  expect(published(with45)).toEqual({ editor: "omasnap", file: join(home, "Pictures/Screenshots", name) })
+  expect(published(with45, "~/Captures").file).toBe(join(home, "Captures", name))
+  expect(published({ ...with45, OMASNAP_SCREENSHOT_DIR: join(home, "Snaps"), OMARCHY_SCREENSHOT_DIR: join(home, "Legacy") }, "~/Captures").file)
     .toBe(join(home, "Snaps", name))
-  // A name taken in the same second takes the next number.
-  writeFileSync(join(home, "Shots", name), "")
-  expect(named({}).file).toBe(join(home, "Shots", name.replace(/\.png$/, "-2.png")))
+  // A name taken in the same second (including a pre-existing file or dangling
+  // symlink placed right before publish) is never overwritten: takes the next number.
+  writeFileSync(join(home, "Shots", name), "KEEP-1")
+  symlinkSync(join(dir, "dangling-target"), join(home, "Shots", name.replace(/\.png$/, "-2.png")))
+  const next = published({}, "", join(home, "Pictures"), "NEW-3")
+  expect(next.file).toBe(join(home, "Shots", name.replace(/\.png$/, "-3.png")))
+  expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
+  expect(existsSync(join(dir, "dangling-target"))).toBe(false)
+  expect(readFileSync(next.file, "utf8")).toBe("NEW-3")
+  // Relative, option-like, or multi-line folders are rejected BEFORE mkdir -p.
+  const relDir = join(dir, "cwd")
+  mkdirSync(relDir, { recursive: true })
+  const relRun = Bun.spawnSync(C.screenshotName("AAPL", "created-before-reject", join(home, "Pictures")), {
+    cwd: relDir, env: { HOME: home, ...with45 }, stdout: "pipe", stderr: "pipe"
+  })
+  expect(C.readScreenshotName(relRun.stdout.toString())).toBeNull()
+  expect(existsSync(join(relDir, "created-before-reject"))).toBe(false)
+  expect(named(with45, "-Z")).toBeNull()
+  expect(named(with45, join(home, "Line1") + "\n" + join(home, "Line2"))).toBeNull()
+  expect(existsSync(join(home, "Line1"))).toBe(false)
   // A folder it can't make names nothing.
   writeFileSync(join(dir, "blocked"), "")
   expect(named({ OMARCHY_SCREENSHOT_DIR: join(dir, "blocked/inside") })).toBeNull()
   // An answer that names no whole file names nothing.
   expect([C.readScreenshotName("tensaku-edit\nrelative.png\n"), C.readScreenshotName("/only-a-file.png\n"), C.readScreenshotName("")]).toEqual([null, null, null])
+  expect([C.readPublishedScreenshot("relative.png\n"), C.readPublishedScreenshot("/a\n/b\n"), C.readPublishedScreenshot("")]).toEqual([null, null, null])
 }))
 
 // Omasnap reads omasnap.conf with Qt's QSettings; these read as Qt reads

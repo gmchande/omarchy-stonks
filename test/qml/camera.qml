@@ -352,6 +352,41 @@ Harness {
         problems = landed(shot, "aapl", /^AAPL 1Y at .+$/, step.folder, step.editor)
         check(step.label, problems.length === 0, problems.join("; "))
       }
+
+      // If the surface or its taken() callback throws while grabToImage is in
+      // flight, Camera still finishes and never wedges busy = true, leaving no
+      // stray stage dotfiles in the target folder.
+      camera.testEnvironment = {}
+      var throwDone = -1
+      var grabTarget = Qt.createQmlObject('import QtQuick; Rectangle { width: 40; height: 40 }', app.floatingWindow.contentItem)
+      var shotStarted = camera.shoot(grabTarget, "aapl", function() {
+        throw new Error("destroyed surface")
+      }, function(code) { throwDone = code })
+      var unfrozen = within(5000, function() { return !camera.busy && throwDone >= 0 })
+      grabTarget.destroy()
+      var strayStage = []
+      run("ls -A \"$1\" > \"$2\"", [harness.shotsDir, harness.fakeState + "/stage-check"])
+      strayStage = harness.lines("stage-check").filter(function(name) { return name.indexOf(".stonks-") === 0 })
+      check("a throwing taken() callback during grabToImage still finishes and never wedges Camera.busy",
+        shotStarted && unfrozen && strayStage.length === 0,
+        ["started=" + shotStarted, "busy=" + camera.busy, "code=" + throwDone, "stray=" + strayStage.join(",")].join(" | "))
+
+      // Closing a surface before ShareShot reaches frame 2 clears its Loader
+      // and stops its FrameAnimation so no stale card waits to shoot on reopen.
+      var testShot = Qt.createQmlObject('import "plugin" as Stonks; Stonks.ShareShot { active: true }', harness)
+      testShot.camera = camera
+      var testLoader = harness.find(testShot, "shareLoader")
+      var testFrames = null
+      for (var di = 0; di < testShot.data.length; di++) {
+        if (testShot.data[di].objectName === "shareFrames") testFrames = testShot.data[di]
+      }
+      testShot.take({ symbol: "AAPL", range: "1D" })
+      testShot.active = false
+      var droppedOnHide = String(testLoader.source) === "" && !!testFrames && !testFrames.running
+      testShot.destroy()
+      check("hiding ShareShot before frame 2 clears its Loader and stops FrameAnimation",
+        droppedOnHide, ["source=" + (testLoader ? testLoader.source : "none"), "running=" + (testFrames ? testFrames.running : "none")].join(" | "))
+
       app.close()
       finish()
     }

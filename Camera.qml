@@ -21,6 +21,7 @@ Item {
   property var shotItem: null
   property string shotOmasnapFolder: ""
   property string shotPictures: ""
+  property string shotStage: ""
   property string shotFile: ""
   property string shotEditor: ""
   property var shotTaken: null
@@ -49,6 +50,7 @@ Item {
     shotItem = item
     shotOmasnapFolder = ""
     shotPictures = localPath(StandardPaths.PicturesLocation)
+    shotStage = ""
     shotFile = ""
     shotEditor = ""
     shotTaken = taken
@@ -57,15 +59,29 @@ Item {
     return true
   }
 
+  function dropStage() {
+    var stage = root.shotStage
+    root.shotStage = ""
+    if (!stage) return
+    if (cleaning.running) cleaning.pending = cleaning.pending.concat([stage])
+    else {
+      cleaning.target = stage
+      cleaning.running = true
+    }
+  }
+
   function finish(code) {
     var done = shotDone
     shotDone = null
     shotTaken = null
     shotItem = null
-    if (done) done(code)
+    shotStage = ""
+    if (done) {
+      try { done(code) } catch (e) {}
+    }
   }
 
-  // The editor, then the file (`Commands.screenshotName`).
+  // The editor, then the staged file (`Commands.screenshotName`).
   Process {
     id: naming
     command: Commands.screenshotName(root.shotSymbol, root.shotOmasnapFolder, root.shotPictures)
@@ -73,9 +89,12 @@ Item {
       id: namingOut
       onStreamFinished: {
         var named = namingOut.data.byteLength > 8192 ? null : Commands.readScreenshotName(text)
-        if (!root.shotItem || !named) return root.finish(1)
+        if (!root.shotItem || !named) {
+          if (named) { root.shotStage = named.file; root.dropStage() }
+          return root.finish(1)
+        }
         root.shotEditor = named.editor
-        root.shotFile = named.file
+        root.shotStage = named.file
         var item = root.shotItem
         // No size is passed: Qt sizes the grab from the item's fractional size
         // times the screen's ratio, so at a scale such as 1.75, where 2400
@@ -85,15 +104,63 @@ Item {
           var taken = root.shotTaken
           root.shotTaken = null
           root.shotItem = null
-          if (taken) taken()
-          if (!result.saveToFile(root.shotFile)) return root.finish(1)
-          copying.code = -1
-          copying.running = true
-        })) root.finish(1)
+          if (taken) {
+            try { taken() } catch (e) {}
+          }
+          if (!result || !result.saveToFile(root.shotStage)) {
+            root.dropStage()
+            return root.finish(1)
+          }
+          publishing.running = true
+        })) {
+          root.dropStage()
+          root.finish(1)
+        }
       }
     }
     // A command that fails to start ends with no stream's end.
-    onRunningChanged: if (!running && root.shotDone && root.shotFile === "") root.finish(1)
+    onRunningChanged: if (!running && root.shotDone && root.shotStage === "" && root.shotFile === "") root.finish(1)
+  }
+
+  // Publishes the staged PNG into its final name without replacing an existing
+  // file or following a symlink, and removes the stage link.
+  Process {
+    id: publishing
+    command: Commands.publishScreenshot(root.shotStage, root.shotSymbol)
+    stdout: StdioCollector {
+      id: publishingOut
+      onStreamFinished: {
+        var file = publishingOut.data.byteLength > 4096 ? null : Commands.readPublishedScreenshot(text)
+        if (!file) {
+          root.dropStage()
+          return root.finish(1)
+        }
+        root.shotStage = ""
+        root.shotFile = file
+        copying.code = -1
+        copying.running = true
+      }
+    }
+    onRunningChanged: if (!running && root.shotDone && root.shotFile === "") {
+      root.dropStage()
+      root.finish(1)
+    }
+  }
+
+  Process {
+    id: cleaning
+    property string target: ""
+    property var pending: []
+    command: Commands.removeFile(cleaning.target)
+    onRunningChanged: {
+      if (running) return
+      if (pending.length > 0) {
+        var next = pending[0]
+        pending = pending.slice(1)
+        target = next
+        running = true
+      } else target = ""
+    }
   }
 
   // Read as `running` falls, since a command that fails to start never

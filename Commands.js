@@ -22,10 +22,11 @@ function bounded(seconds, argv) {
     .concat(argv[0] === "sh" && argv[1] === "-c" ? argv.slice(4) : argv)
 }
 
-// The camera's: the editor, then the file, printed once its folder can take
-// it. With Omasnap, as Omarchy 4.5 hands it screenshots, its folder; without,
-// Omarchy 4.0's, from at most 64 KiB of user-dirs.dirs. Cut at 8 KB, twice
-// Linux's PATH_MAX, and a byte past, so an answer over the cap names no file.
+// The camera's: the editor, then an exclusive 0600 stage file in the target
+// folder, printed once the folder is validated and writable. With Omasnap, as
+// Omarchy 4.5 hands it screenshots, its folder; without, Omarchy 4.0's, from
+// at most 64 KiB of user-dirs.dirs. Cut at 8 KB, twice Linux's PATH_MAX, and a
+// byte past, so an answer over the cap names no file.
 function screenshotName(symbol, omasnapFolder, pictures) {
   return bounded(5, ["sh", "-c", "{\n"
     + "if command -v omasnap > /dev/null; then\n"
@@ -38,7 +39,7 @@ function screenshotName(symbol, omasnapFolder, pictures) {
     + "  dir=${OMARCHY_SCREENSHOT_DIR:-}\n"
     + "  dirs=$HOME/.config/user-dirs.dirs\n"
     + "  if [ -z \"$dir\" ] && [ -f \"$dirs\" ]; then\n"
-    + "    dir=$(head -c 65536 \"$dirs\" | sed -n 's/^XDG_PICTURES_DIR=\"\\(.*\\)\"[[:space:]]*$/\\1/p' | tail -n 1)\n"
+    + "    dir=$(head -c 65536 -- \"$dirs\" | sed -n 's/^XDG_PICTURES_DIR=\"\\(.*\\)\"[[:space:]]*$/\\1/p' | tail -n 1)\n"
     + "    case $dir in\n"
     + "      '$HOME'*) dir=$HOME${dir#'$HOME'} ;;\n"
     + "      '${HOME}'*) dir=$HOME${dir#'${HOME}'} ;;\n"
@@ -46,12 +47,12 @@ function screenshotName(symbol, omasnapFolder, pictures) {
     + "  fi\n"
     + "  dir=${dir:-$HOME/Pictures}\n"
     + "fi\n"
-    + "mkdir -p \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
-    + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
-    + "file=$dir/stonks-$1-$stamp.png\n"
-    + "n=1\n"
-    + "while [ -e \"$file\" ]; do n=$((n + 1)); file=$dir/stonks-$1-$stamp-$n.png; done\n"
-    + "printf '%s\\n%s\\n' \"$editor\" \"$file\"\n"
+    + "nl='\n'\n"
+    + "case $dir in /*) ;; *) exit 1 ;; esac\n"
+    + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
+    + "mkdir -p -- \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
+    + "umask 077 && stage=$(mktemp --suffix=.png -- \"$dir/.stonks-$1.XXXXXX\") || exit 1\n"
+    + "printf '%s\\n%s\\n' \"$editor\" \"$stage\"\n"
     + "} | head -c 8193\n", "sh", symbol, omasnapFolder, pictures])
 }
 
@@ -62,6 +63,41 @@ function readScreenshotName(text) {
   var file = printed.slice(cut + 1)
   if (cut < 1 || file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
   return { editor: printed.slice(0, cut), file: file }
+}
+
+// Publishes a staged PNG into its final timestamped name with `ln` so an
+// existing file or symlink at the destination is never overwritten or followed,
+// always removing the stage link afterward.
+function publishScreenshot(stage, symbol) {
+  return bounded(5, ["sh", "-c", "{\n"
+    + "stage=$1\n"
+    + "sym=$2\n"
+    + "nl='\n'\n"
+    + "case $stage in /*) ;; *) exit 1 ;; esac\n"
+    + "case $stage in *\"$nl\"*) exit 1 ;; esac\n"
+    + "dir=${stage%/*}\n"
+    + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
+    + "file=$dir/stonks-$sym-$stamp.png\n"
+    + "n=1\n"
+    + "while ! ln -- \"$stage\" \"$file\" 2> /dev/null; do\n"
+    + "  if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "  n=$((n + 1))\n"
+    + "  if [ \"$n\" -gt 1000 ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "  file=$dir/stonks-$sym-$stamp-$n.png\n"
+    + "done\n"
+    + "rm -f -- \"$stage\"\n"
+    + "printf '%s\\n' \"$file\"\n"
+    + "} | head -c 4097\n", "sh", stage, symbol])
+}
+
+function readPublishedScreenshot(text) {
+  var file = String(text).replace(/\n$/, "")
+  if (file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
+  return file
+}
+
+function removeFile(path) {
+  return bounded(5, ["rm", "-f", "--", path])
 }
 
 // Omasnap's folder for screenshots, as its omasnap.conf (read by `FileRead`)
