@@ -883,6 +883,38 @@ Harness {
       harness.check("a paste whose owner never stops or never answers keeps nothing from the field's keys and lands nothing, and a late one lands unless typed past",
         held.length === 0 && late, held.concat(["late: " + (waiting ? "" : "never read; ") + field.text.slice(0, 40)]).join(" | "))
       press("Esc")
+
+      // A list's name in the search field's placeholder draws as plain text,
+      // never HTML: markup stays literal and Qt makes no resource load.
+      base(s)
+      var markupList = "<b>Tag</b>"
+      service.createList(markupList)
+      service.switchList(markupList)
+      tryVerify(function() { return service.listName === markupList }, 1500)
+      s.focusKeys()
+      wait(0)
+      press("a")
+      var searchInput = null
+      var searchOpen = within(1500, function() {
+        searchInput = harness.find(b, "searchField")
+        return !!searchInput && searchInput.visible && searchInput.placeholderText.indexOf(markupList) >= 0
+      })
+      var placeholderItems = []
+      var findPlaceholder = function(node) {
+        if (!node || node.visible === false) return
+        if (node.text !== undefined && String(node.text).indexOf(markupList) >= 0) placeholderItems.push(node)
+        for (var c = 0; c < node.children.length; c++) findPlaceholder(node.children[c])
+      }
+      if (searchInput) findPlaceholder(searchInput)
+      var plainPlaceholder = searchOpen && placeholderItems.length > 0
+        && placeholderItems.every(function(item) { return item.textFormat === Text.PlainText })
+      press("Esc")
+      service.switchList("")
+      service.deleteList(markupList)
+      harness.check("a list name with markup draws as plain text in the search field's placeholder",
+        plainPlaceholder,
+        [searchOpen, "items=" + placeholderItems.length,
+          placeholderItems.map(function(item) { return "fmt=" + item.textFormat }).join(",")].join(" | "))
     }
 
     function test_keys() {

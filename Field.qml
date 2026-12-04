@@ -53,7 +53,7 @@ FocusScope {
     run = ""
     shadow = snapshot()
   }
-  property alias placeholderText: area.placeholderText
+  property string placeholderText: ""
   property alias font: area.font
   property alias cursorPosition: area.cursorPosition
   readonly property alias selectionStart: area.selectionStart
@@ -63,8 +63,8 @@ FocusScope {
   // Enter.
   signal accepted()
 
-  implicitWidth: area.implicitWidth + leftPadding + rightPadding
-  implicitHeight: area.implicitHeight + topPadding + bottomPadding
+  implicitWidth: Math.max(area.implicitWidth, placeholder.implicitWidth + area.leftPadding + area.rightPadding) + leftPadding + rightPadding
+  implicitHeight: Math.max(area.implicitHeight, placeholder.implicitHeight + area.topPadding + area.bottomPadding) + topPadding + bottomPadding
 
   BorderSurface {
     anchors.fill: parent
@@ -103,10 +103,28 @@ FocusScope {
     color: root.foreground
     selectionColor: root.selectionTint
     selectedTextColor: root.foreground
-    placeholderTextColor: root.dim
     textFormat: TextEdit.PlainText
     wrapMode: TextEdit.NoWrap
     verticalAlignment: TextEdit.AlignVCenter
+
+    // Plain text: Qt's own PlaceholderText uses AutoText, which reads HTML
+    // tags (including <img>) inside a list's name.
+    Text {
+      id: placeholder
+      x: area.leftPadding
+      y: area.topPadding
+      width: area.width - (area.leftPadding + area.rightPadding)
+      height: area.height - (area.topPadding + area.bottomPadding)
+      text: root.placeholderText
+      textFormat: Text.PlainText
+      font: area.font
+      color: root.dim
+      verticalAlignment: Text.AlignVCenter
+      visible: !area.length && !area.preeditText
+      wrapMode: Text.NoWrap
+      elide: Text.ElideRight
+      renderType: area.renderType
+    }
 
     // The right-click menu, Qt's own for a TextArea in Fusion
     // (TextEditingContextMenu), but for its Paste: Qt's calls the text's own
