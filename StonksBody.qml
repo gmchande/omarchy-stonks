@@ -920,8 +920,8 @@ Item {
     // for s.
     var t = KeyText.typed(event)
     if (mods === Qt.ControlModifier && key === Qt.Key_Z) { if (!repeat) undoRemoval() }
-    else if (mods === Qt.ControlModifier && key === Qt.Key_Up) { if (!repeat) moveSelected(-1) }
-    else if (mods === Qt.ControlModifier && key === Qt.Key_Down) { if (!repeat) moveSelected(1) }
+    else if (mods === Qt.ControlModifier && key === Qt.Key_Up) moveSelected(-1)
+    else if (mods === Qt.ControlModifier && key === Qt.Key_Down) moveSelected(1)
     else if (key === Qt.Key_Up) moveCursor(-1)
     else if (key === Qt.Key_Down) moveCursor(1)
     else if (key === Qt.Key_PageUp) moveCursor(-watchlist.pageRows())
@@ -935,8 +935,8 @@ Item {
     else if (t === "?") { if (!repeat) toggleHelp() }
     else if (t === "a" || t === "/") { if (!repeat) startAdding() }
     else if (t === "r") { if (!repeat) refreshRequested() }
-    else if (t === "[") { if (!repeat) stepRange(-1) }
-    else if (t === "]") { if (!repeat) stepRange(1) }
+    else if (t === "[") stepRange(-1)
+    else if (t === "]") stepRange(1)
     else if (t === "s") { if (!repeat) toggleStyle() }
     else if (t === "o") { if (!repeat) cycleOrder() }
     else if (t === "w") { if (!repeat) openListMenu() }

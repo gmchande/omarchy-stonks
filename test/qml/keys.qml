@@ -937,14 +937,14 @@ Harness {
           matches: function(std) { return matched !== undefined && std === matched }
         }
       }
-      // StonksBody: repeated Delete, o, s, r, ?, w, Return, Ctrl+Down do nothing
-      // while repeated Down still moves the cursor.
+      // StonksBody: repeated Delete, o, s, r, ?, w, Return do nothing while
+      // repeated Down, Ctrl+Down and ] still move cursor, row order and range.
       base(s)
       var beforeCount = service.allSymbols.length
       var beforeOrder = service.order
       var beforeRetro = b.retro
-      var beforeSparks = harness.sparks()
       var beforeCursor = b.watchlist.cursorRow
+      var beforeRange = service.range
       var delHandled = b.pressKey(ev(Qt.Key_Delete))
       var orderHandled = b.pressKey(ev(Qt.Key_O, "o"))
       var styleHandled = b.pressKey(ev(Qt.Key_S, "s"))
@@ -952,10 +952,19 @@ Harness {
       var helpHandled = b.pressKey(ev(Qt.Key_Question, "?"))
       var menuHandled = b.pressKey(ev(Qt.Key_W, "w"))
       var moveHandled = b.pressKey(ev(Qt.Key_Down))
-      var bodyBlocked = delHandled && orderHandled && styleHandled && refreshHandled && helpHandled && menuHandled && moveHandled
+      var movedDown = b.watchlist.cursorRow !== beforeCursor
+      var cursorSym = b.watchlist.cursorRow
+      var cursorIdx = service.symbols.indexOf(cursorSym)
+      var reorderHandled = b.pressKey(ev(Qt.Key_Down, "", Qt.ControlModifier))
+      var rangeHandled = b.pressKey(ev(Qt.Key_BracketRight, "]"))
+      var bodyBlocked = delHandled && orderHandled && styleHandled && refreshHandled && helpHandled && menuHandled
+        && moveHandled && reorderHandled && rangeHandled
         && service.allSymbols.length === beforeCount && service.order === beforeOrder
         && b.retro === beforeRetro && !b.showingHelp && !b.listMenuOpen
-        && b.watchlist.cursorRow !== beforeCursor
+        && movedDown && cursorIdx >= 0 && service.symbols[cursorIdx + 1] === cursorSym
+        && service.range !== beforeRange
+      b.pressKey(ev(Qt.Key_Up, "", Qt.ControlModifier))
+      b.pressKey(ev(Qt.Key_BracketLeft, "["))
       // SymbolSearch & Field: repeated Return and Paste do not trigger.
       press("a")
       var searchField = null
@@ -1083,7 +1092,7 @@ Harness {
         panelKeys.pressKey(pe)
         panelKeys.pressKey(ps)
         panelKeys.pressKey(pt)
-        panelBlocked = px.accepted && pe.accepted && ps.accepted && pt.accepted && panel.body.surfaceOpen
+        panelBlocked = px.accepted && pe.accepted && ps.accepted && !pt.accepted && panel.body.surfaceOpen
       }
       harness.panelRepeatBlocked = panelBlocked
       panel.close()

@@ -184,7 +184,6 @@ Panel {
           if (keyCatcher.blocked) return
           if (root.body.pressKey(event)) { event.accepted = true; return }
           if (event.isAutoRepeat && (event.key === Qt.Key_Escape
-              || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
               || event.key === Qt.Key_Space
               || event.key === Qt.Key_X || event.text === "x" || event.text === "X")) {
             event.accepted = true

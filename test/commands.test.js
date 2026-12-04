@@ -37,7 +37,7 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   const home = join(dir, "home")
   mkdirSync(join(home, ".config"), { recursive: true })
   writeFileSync(join(home, ".config/user-dirs.dirs"), 'XDG_PICTURES_DIR="$HOME/Shots"\n')
-  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "mktemp", "ln", "rm", "sed", "tail", "head"])
+  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "mktemp", "ln", "dd", "rm", "sed", "tail", "head"])
   standIn(base, "date", "echo 2026-11-11_13-00-00\n")
   const named = (env, omasnapFolder = "", pictures = join(home, "Pictures")) => {
     const r = run(C.screenshotName("AAPL", omasnapFolder, pictures), { HOME: home, PATH: base, ...env })
@@ -77,6 +77,15 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
   expect(existsSync(join(dir, "dangling-target"))).toBe(false)
   expect(readFileSync(next.file, "utf8")).toBe("NEW-3")
+  // On a mount without hard links (ln fails EPERM), dd conv=excl still publishes
+  // without overwriting an existing file or following a symlink.
+  const noLn = join(dir, "noln")
+  standIn(noLn, "ln", "exit 1\n")
+  const noLnNext = published({ PATH: noLn + ":" + base }, "", join(home, "Pictures"), "FAT-4")
+  expect(noLnNext.file).toBe(join(home, "Shots", name.replace(/\.png$/, "-4.png")))
+  expect(readFileSync(noLnNext.file, "utf8")).toBe("FAT-4")
+  expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
+  expect(existsSync(join(dir, "dangling-target"))).toBe(false)
   // Relative, option-like, or multi-line folders are rejected BEFORE mkdir -p.
   const relDir = join(dir, "cwd")
   mkdirSync(relDir, { recursive: true })

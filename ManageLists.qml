@@ -302,8 +302,8 @@ OverRows {
         else root.startRenaming(root.cursor)
       }
     }
-    else if (moving && event.key === Qt.Key_Down) { if (!repeat) root.move(root.cursor, 1) }
-    else if (moving && event.key === Qt.Key_Up) { if (!repeat) root.move(root.cursor, -1) }
+    else if (moving && event.key === Qt.Key_Down) root.move(root.cursor, 1)
+    else if (moving && event.key === Qt.Key_Up) root.move(root.cursor, -1)
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
     else if (event.key === Qt.Key_Up) root.moveCursor(-1)
     else if (event.key === Qt.Key_PageDown) root.moveCursor(root.pageRows())

@@ -65,9 +65,10 @@ function readScreenshotName(text) {
   return { editor: printed.slice(0, cut), file: file }
 }
 
-// Publishes a staged PNG into its final timestamped name with `ln` so an
-// existing file or symlink at the destination is never overwritten or followed,
-// always removing the stage link afterward.
+// Publishes a staged PNG into its final timestamped name with `ln` (falling
+// back to `dd conv=excl` on mounts without hard links) so an existing file or
+// symlink at the destination is never overwritten or followed, always removing
+// the stage link afterward.
 function publishScreenshot(stage, symbol) {
   return bounded(5, ["sh", "-c", "{\n"
     + "stage=$1\n"
@@ -79,11 +80,24 @@ function publishScreenshot(stage, symbol) {
     + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
     + "file=$dir/stonks-$sym-$stamp.png\n"
     + "n=1\n"
-    + "while ! ln -- \"$stage\" \"$file\" 2> /dev/null; do\n"
-    + "  if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then rm -f -- \"$stage\"; exit 1; fi\n"
-    + "  n=$((n + 1))\n"
-    + "  if [ \"$n\" -gt 1000 ]; then rm -f -- \"$stage\"; exit 1; fi\n"
-    + "  file=$dir/stonks-$sym-$stamp-$n.png\n"
+    + "ok=0\n"
+    + "while [ \"$ok\" = 0 ]; do\n"
+    + "  if ln -- \"$stage\" \"$file\" 2> /dev/null; then\n"
+    + "    ok=1\n"
+    + "  else\n"
+    + "    if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then\n"
+    + "      if ( umask 077 && dd if=\"$stage\" of=\"$file\" bs=65536 conv=excl status=none 2> /dev/null ); then\n"
+    + "        ok=1\n"
+    + "      else\n"
+    + "        if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "      fi\n"
+    + "    fi\n"
+    + "    if [ \"$ok\" = 0 ]; then\n"
+    + "      n=$((n + 1))\n"
+    + "      if [ \"$n\" -gt 1000 ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "      file=$dir/stonks-$sym-$stamp-$n.png\n"
+    + "    fi\n"
+    + "  fi\n"
     + "done\n"
     + "rm -f -- \"$stage\"\n"
     + "printf '%s\\n' \"$file\"\n"

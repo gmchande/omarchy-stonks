@@ -42,7 +42,7 @@ var MOST_OVERNIGHT_URLS = 4
 // Only strict https URLs without whitespace, quotes, backslashes, angle
 // brackets or control characters ride `curl -K -`, so no URL can inject
 // another config directive.
-var SAFE_URL = /^https:\/\/[^\s"\\<>\x00-\x1f\x7f]+$/
+var SAFE_URL = /^https:\/\/[^\s\x22\\<>\x00-\x1f\x7f]+$/
 
 function curlConfig(urls) {
   if (!urls || urls.length === 0 || urls.length > MOST_URLS) return null
