@@ -243,6 +243,33 @@ Harness {
         burstClean && !service.saveFailed && harness.checks.indexOf(false) < 0 && footer().indexOf("aren't saved") < 0,
         [burstLanded, service.saveFailed, JSON.stringify(harness.checks), footer()].join(" | "))
 
+      // A newer save waits for a read of the file once the one before it
+      // has landed (the held read). A save from elsewhere landing meanwhile,
+      // here the file as it stood with a note and a stock added, is kept,
+      // with the change that waited on top of it.
+      within(3000, function() { return !service.saving })
+      var beforeWait = harness.readFile(harness.file)
+      var stood = JSON.parse(beforeWait)
+      var nextRange = stood.range === "5Y" ? "2Y" : "5Y"
+      var nextStyle = stood.style === "retro" ? "smooth" : "retro"
+      sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      service.persist({ range: nextRange })
+      service.persist({ style: nextStyle })
+      var readFirst = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var waiting = JSON.parse(harness.readFile(harness.file))
+      var waited = readFirst && waiting.range === nextRange && waiting.style !== nextStyle
+      sh('printf %s "$3" | jq \'.note = "saved-elsewhere" | .symbols += ["GOOG"]\' > "$1.new" && mv "$1.new" "$1"', beforeWait)
+      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      var bothSettled = within(5000, function() { return !service.saving }) && landed()
+      var both = JSON.parse(harness.readFile(harness.file))
+      harness.check("a save from elsewhere that lands while a newer save waits is kept, with the change that waited",
+        waited && bothSettled && both.note === "saved-elsewhere" && both.symbols.indexOf("GOOG") >= 0 && both.style === nextStyle
+          && service.allSymbols.indexOf("GOOG") >= 0 && !service.saveFailed && footer().indexOf("aren't saved") < 0,
+        JSON.stringify({ readFirst: readFirst, waitingRange: waiting.range, waitingStyle: waiting.style, settled: bothSettled,
+          note: both.note || "", hasGoog: both.symbols.indexOf("GOOG") >= 0, style: both.style, failed: service.saveFailed, footer: footer() }))
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
+      within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.retro === (stood.style === "retro") && !service.saving })
+
       // Lists a hand edit named oddly: a case twin, All, and none, the last
       // holding a symbol no other list or All holds, beside a key Stonks
       // doesn't know.

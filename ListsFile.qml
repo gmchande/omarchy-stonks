@@ -133,6 +133,7 @@ Item {
     root.settledKeys = ({})
     root.wholeWriteOwed = false
     root.writeQueued = ""
+    root.queueReading = false
     if (!pending || !root.ready || root.unreadable || root.missing || reader.out) return
     var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
     if (Commands.fileBytes(body) > root.cap) return
@@ -153,6 +154,7 @@ Item {
     onFileChanged: {
       if (root.making || root.writing || root.writeQueued !== "") {
         root.skipNextWatch = false
+        if (root.queueReading) root.changedInQueue = true
         return
       }
       if (root.skipNextWatch && reader.out) {
@@ -177,7 +179,7 @@ Item {
     onSaved: {
       root.files.keep([root.path])
       if (root.writeQueued !== "") {
-        Qt.callLater(root.writeNext)
+        root.readBeforeNext(root.flightText)
         return
       }
       root.writing = false
@@ -187,7 +189,7 @@ Item {
       root.skipNextWatch = false
       console.warn("stonks: failed to write " + root.path + ": " + error)
       if (root.writeQueued !== "") {
-        Qt.callLater(root.writeNext)
+        root.readBeforeNext(root.flightBefore)
         return
       }
       root.writing = false
@@ -214,6 +216,8 @@ Item {
       return
     }
     root.writing = true
+    root.flightBefore = root.known
+    root.flightText = text
     root.known = text
     root.skipNextWatch = true
     file.path = ""
@@ -229,6 +233,71 @@ Item {
     var next = root.writeQueued
     root.writeQueued = ""
     root.writeText(next)
+  }
+
+  // A save has finished and a newer one waits. The waiting text is a whole
+  // file made before the finished save landed, and another copy of Stonks,
+  // a sync or a hand edit may have saved since, so the file is read first
+  // (`takeBeforeNext`). `queueBasis` is the text the file holds if nothing
+  // else saved: the finished save's when it landed (`flightText`), the text
+  // before it when it failed (`flightBefore`). A change seen while that read
+  // is out, which may be the finished save's own echo, has it read again,
+  // three times at most, so a file saved over and over can't hold a save
+  // back for good.
+  property string flightText: ""
+  property string flightBefore: ""
+  property string queueBasis: ""
+  property bool queueReading: false
+  property bool changedInQueue: false
+  property int queueReads: 0
+  function readBeforeNext(basis) {
+    root.queueBasis = basis
+    root.queueReads = 0
+    root.changedInQueue = false
+    root.queueReading = true
+    queueReader.read(root.path, root.cap)
+  }
+  FileRead {
+    id: queueReader
+    onDone: function(answer) { root.takeBeforeNext(answer) }
+  }
+  // The file as it is, before the waiting save. Holding `queueBasis`, the
+  // waiting text goes. Holding another lists file, that file is kept and
+  // only the keys Stonks changed since `queueBasis` go on top of it, which
+  // memory takes too. One Stonks can't read, or none, is never written
+  // over: the waiting save is let go and `take` says what follows.
+  function takeBeforeNext(read) {
+    if (!root.queueReading) return
+    if (root.changedInQueue && root.queueReads < 3) {
+      root.changedInQueue = false
+      root.queueReads += 1
+      queueReader.read(root.path, root.cap)
+      return
+    }
+    root.queueReading = false
+    var answer = read.lossy ? { refused: true } : read
+    if (answer.text === root.queueBasis) return root.writeNext()
+    var theirs = answer.text === undefined ? null : Settings.readListsFile(answer.text)
+    root.writing = false
+    root.writeQueued = ""
+    if (!theirs) {
+      root.staleTexts = null
+      root.writeOwed = true
+      root.take(answer.text === undefined ? read : { refused: true })
+      return
+    }
+    var basis = Settings.readListsFile(root.queueBasis) || {}
+    var keep = {}
+    var keys = Object.keys(root.fileSettings)
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i]
+      if (JSON.stringify(root.fileSettings[key]) !== JSON.stringify(basis[key])) keep[key] = root.fileSettings[key]
+    }
+    var merged = Settings.fileSettings(Settings.copyWith(theirs, keep))
+    if (!Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
+    root.known = answer.text
+    root.writeFile(root.fileSettings)
+    if (!root.writing) root.readFile()
   }
 
   FileRead {
