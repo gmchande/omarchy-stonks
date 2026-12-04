@@ -646,6 +646,15 @@ Flickable {
   property var slotBySymbol: ({})
   property var seenLines: ({})
   property int poolRev: 0
+  property var foldingSymbols: []
+  function syncFolding() {
+    var out = []
+    for (var i = 0; i < rowRepeater.count; i++) {
+      var r = rowRepeater.itemAt(i) as WatchlistRow
+      if (r && r.symbol !== "" && r.folding) out.push(r.symbol)
+    }
+    if (!sameList(out, foldingSymbols)) foldingSymbols = out
+  }
 
   function wantedSymbols() {
     var out = []
@@ -769,37 +778,12 @@ Flickable {
   Component.onCompleted: {
     lastPitch = rowPitch
     arrangedView = view
-    lineLook = look.retro
     display(view.shown.slice(), false)
     settleRows()
     sightSymbols = sightSymbolsNow
   }
 
-  // A look switch swaps visible rows' day lines at once and off-screen buffer
-  // rows one frame later so look switches stay within frame budget; any row
-  // scrolled into sight before that frame swaps immediately.
-  property bool lineLook: false
-  readonly property int everyRow: 1 << 30
-  property int lineSweep: everyRow
-  Connections {
-    target: root.look
-    function onRetroChanged() {
-      root.lineSweep = 0
-      root.lineLook = root.look.retro
-      if (root.surfaceOpen) lineSweeper.restart()
-    }
-  }
-  onSurfaceOpenChanged: {
-    if (!surfaceOpen) lineSweeper.stop()
-    else if (lineSweep === 0) lineSweeper.restart()
-  }
   readonly property bool hasNightsMap: nights !== null
-  Timer {
-    id: lineSweeper
-    interval: 16
-    repeat: false
-    onTriggered: root.lineSweep = root.everyRow
-  }
 
   // The selected row's fill and outline, drawn here rather than by the row,
   // so it slides from the row it was on to the row clicked, on the switch's
@@ -873,6 +857,7 @@ Flickable {
         sorting: root.sorting
         place: symbol !== "" ? root.reorder.slotOf(symbol) : -1
         visible: symbol !== "" && (place >= 0 || folding)
+        onFoldingChanged: root.syncFolding()
         onFoldEnded: Qt.callLater(root.syncPool)
         onLineDrawn: function(sym) { root.seenLines[sym] = true }
         pitch: root.rowPitch
@@ -885,11 +870,6 @@ Flickable {
         look: root.look
         width: parent.width
         required property int index
-        Binding on lineRetro {
-          value: root.lineLook
-          when: rowDelegate.inSight || root.lineSweep > 0
-          restoreMode: Binding.RestoreNone
-        }
         // Whether the row lies within `above` and `below` of the view at
         // `top`. From its place, not `y`, which a new place may not have
         // reached yet; a folding row's is where it folds.
@@ -898,89 +878,21 @@ Flickable {
           return symbol !== "" && (place >= 0 || folding) && at + height > top - above && at < top + root.sightHeight + below
         }
         inSight: symbol !== "" && (lifted || near(root.contentY, root.rowPitch, root.rowPitch))
-        // Every pooled row stays built once allocated so scrolling and list
-        // switches recycle rows with zero Loader churn.
-        built: true
         inView: inSight && root.surfaceOpen && root.seen
         menuCovers: root.menuCovers > 0 ? root.menuCovers - (y - root.contentY) : 0
-        // A row out of sight keeps the quote, night and day it showed while
-        // assigned to the same symbol, so answers repaint and work out only
-        // rows in sight whose own inputs changed.
-        onRebindingChanged: if (rebinding) {
-          keptQuote = null
-          keptNight = null
-          keptDay = null
-          keptNewestTrade = null
-          sightQuote = null
-          sightNight = null
-          sightDay = null
-          sightNewestTrade = null
-          view = null
-          freshness = null
-          newestOld = false
-          status = "loading"
-        }
-        property var sightQuote: null
-        property var keptQuote: null
-        onSightQuoteChanged: if (sightQuote) keptQuote = sightQuote
-        Binding on sightQuote {
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? (root.quotes[rowDelegate.symbol] || null) : rowDelegate.keptQuote
-          restoreMode: Binding.RestoreNone
-        }
-        quote: sightQuote
-        property var sightNight: null
-        property var keptNight: null
-        onSightNightChanged: if (sightNight) keptNight = sightNight
-        Binding on sightNight {
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? (root.nights ? (root.nights[rowDelegate.symbol] || null) : null) : rowDelegate.keptNight
-          restoreMode: Binding.RestoreNone
-        }
-        property var sightDay: null
-        property var keptDay: null
-        onSightDayChanged: if (sightDay) keptDay = sightDay
-        Binding on sightDay {
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          value: rowDelegate.symbol === "" || !rowDelegate.inSight ? rowDelegate.keptDay
-            : rowDelegate.quote ? Chart.lineDay(rowDelegate.symbol, rowDelegate.quote,
-                root.hasNightsMap ? (rowDelegate.sightNight ? ({ [rowDelegate.symbol]: rowDelegate.sightNight }) : ({})) : null,
-                root.calendars, root.dayClock)
-            : null
-          restoreMode: Binding.RestoreNone
-        }
-        day: sightDay
-        property var sightNewestTrade: null
-        property var keptNewestTrade: null
-        onSightNewestTradeChanged: if (sightNewestTrade) keptNewestTrade = sightNewestTrade
-        Binding on sightNewestTrade {
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? (root.newestTrades[rowDelegate.symbol] || null) : rowDelegate.keptNewestTrade
-          restoreMode: Binding.RestoreNone
-        }
-        readonly property var newestTrade: sightNewestTrade
+        readonly property bool live: symbol !== "" && inSight
+        readonly property var night: live ? (root.nights ? (root.nights[symbol] || null) : null) : null
+        readonly property var newestTrade: live ? (root.newestTrades[symbol] || null) : null
+        quote: live ? (root.quotes[symbol] || null) : null
+        day: live && quote ? Chart.lineDay(symbol, quote,
+          root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
+          root.calendars, root.dayClock) : null
         readonly property int sightScrub: inSight ? root.scrubShown : 0
-        Binding on view {
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight && rowDelegate.quote ? Figures.listRow(rowDelegate.quote, root.changeMode, rowDelegate.newestTrade,
-            rowDelegate.sightScrub ? rowDelegate.day : null, rowDelegate.sightScrub) : null
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          restoreMode: Binding.RestoreNone
-        }
-        Binding on status {
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? (root.entryOf(rowDelegate.symbol) ? root.entryOf(rowDelegate.symbol).status : "loading") : "loading"
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          restoreMode: Binding.RestoreNone
-        }
-        Binding on freshness {
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? root.freshnessOf(rowDelegate.symbol, rowDelegate.quote, rowDelegate.newestTrade) : null
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          restoreMode: Binding.RestoreNone
-        }
-        Binding on newestOld {
-          value: rowDelegate.symbol !== "" && rowDelegate.inSight ? Figures.newestStale(rowDelegate.view ? rowDelegate.view.newest : null, root.now) : false
-          when: rowDelegate.symbol !== "" && rowDelegate.inSight && !rowDelegate.folding
-          restoreMode: Binding.RestoreNone
-        }
+        view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade,
+          sightScrub ? day : null, sightScrub) : null
+        status: live ? (root.entryOf(symbol) ? root.entryOf(symbol).status : "loading") : "loading"
+        freshness: live ? root.freshnessOf(symbol, quote, newestTrade) : null
+        newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
         overnightList: root.overnightList
         minuteNow: rowDelegate.inSight && root.overnightList ? root.minuteNow : 0
         sourceDown: root.sourceDown

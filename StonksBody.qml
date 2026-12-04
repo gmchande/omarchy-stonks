@@ -233,6 +233,9 @@ Item {
   // The service holds answers that would stutter the chart drawing in.
   readonly property bool drawingIn: surfaceOpen && onScreen && motion.drawingIn
   onDrawingInChanged: if (service) service.drawingIn(root, drawingIn)
+  // Leaving stocks keep their last quote, entry and newest trade while a row folds out.
+  readonly property var rowsFolding: surfaceOpen && onScreen ? watchlist.foldingSymbols : []
+  onRowsFoldingChanged: if (service) service.foldingIn(root, rowsFolding)
 
   // A rebuilt bar or a removed screen takes the panel down mid-replay.
   Component.onDestruction: {

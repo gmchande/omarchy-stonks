@@ -429,6 +429,7 @@ Harness {
     function surfaceShown(surface, open) {}
     function rowsSeen(surface, symbols) {}
     function drawingIn(surface, running) {}
+    function foldingIn(surface, symbols) {}
     function feature(symbol) { featuredSymbol = symbol }
     function removeSymbol(symbol) {}
     function setManualOrder(symbols) {}
