@@ -130,17 +130,19 @@ Item {
     settleWrite.stop()
     root.commit()
   }
-  // The shell is going: any pending delayed or in-flight async change is
-  // written synchronously now, unless a read is out or a file-change event
-  // arrived during a write/make. That read can't land any more, and the file
-  // on disk may be one Stonks can't read, or another copy's newer one, so the
-  // change goes.
+  // The shell is going and can't wait for a read, so any pending delayed or
+  // queued change is written synchronously only when Stonks knows of no
+  // change to the file since its last read. If a read is out or a change
+  // notice has arrived without its read finishing, the file on disk may be
+  // one Stonks can't read or another writer's newer save, so Stonks leaves
+  // it as the other writer made it and writes nothing.
   Component.onDestruction: {
     var pending = settleWrite.running || root.writing || root.writeOwed
     settleWrite.stop()
     root.pendingEdits = []
     root.inFlightEdits = []
     root.inFlightFailed = false
+    root.checkingSave = false
     root.writeOwed = false
     if (!pending || !root.ready || root.unreadable || root.missing || root.making || reader.out || root.externalSeen) return
     var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
@@ -246,10 +248,9 @@ Item {
     reader.read(root.path, root.cap)
   }
 
-  // A save asked while a read, write or make is out waits for the read-back,
-  // since the file may have changed meanwhile: one that can't be read now is
-  // never written over, and a valid external save has pending edits replayed
-  // on top of it.
+  // A save always reads the file first (`commit` -> `readFile` -> `take` ->
+  // `writeNow`), so any external edit not yet seen by the watcher is merged
+  // and a file that can't be read is never written over.
   property bool writeOwed: false
 
   // Only a file not there is missing: one that can't be read is never
@@ -280,6 +281,7 @@ Item {
       // change stays, unsaved.
       if (root.written !== "" && answer.text === root.written && root.tooLarge(root.fileSettings)) {
         root.staleTexts = null
+        root.checkingSave = false
         root.inFlightEdits = []
         root.inFlightFailed = false
         root.writeOwed = false
@@ -294,7 +296,7 @@ Item {
           root.inFlightEdits = []
         }
         root.inFlightFailed = false
-        if (owed) root.commit()
+        if (owed) root.writeNow()
         else root.writeOwed = false
         return
       }
@@ -324,7 +326,7 @@ Item {
           return
         }
       }
-      root.commit()
+      root.writeNow()
       return
     }
     root.missing = !!answer.missing
@@ -338,7 +340,7 @@ Item {
       root.inFlightEdits = []
       root.inFlightFailed = false
       if (owed) {
-        root.commit()
+        root.writeNow()
       } else {
         root.writeOwed = false
         if (gone) {
@@ -349,6 +351,7 @@ Item {
       return
     }
     root.staleTexts = null
+    root.checkingSave = false
     root.saveFailed = false
     root.takeUnreadableFile()
     if (owed) root.editsUnsaved = true
@@ -360,21 +363,30 @@ Item {
   // FileViewWriter::write), so only a read tells. At most 1024, the first
   // kept: the text the file held before the saves began to fail.
   property var staleTexts: null
+  property bool checkingSave: false
   property string written: ""
   // A read of an earlier text, or none, says the last save was lost, and
   // isn't taken. Any other text ends the wait: a save from elsewhere wins.
   function takesRead(text) {
     if (root.making || root.writing) return false
     if (root.staleTexts === null) {
+      root.checkingSave = false
       root.saveFailed = false
       return true
     }
     var lost = text === null || (text !== root.written && root.staleTexts["m" + Qt.md5(text)] === true)
-    if (lost && !root.saveFailed)
-      console.warn("stonks: " + root.path + " didn't take the save; keeping the changes until one lands")
-    root.saveFailed = lost
-    if (!lost) root.staleTexts = null
-    root.saveChecked(!lost)
+    var checking = root.checkingSave
+    root.checkingSave = false
+    if (checking) {
+      if (lost && !root.saveFailed)
+        console.warn("stonks: " + root.path + " didn't take the save; keeping the changes until one lands")
+      root.saveFailed = lost
+      if (!lost) root.staleTexts = null
+      root.saveChecked(!lost)
+    } else if (!lost) {
+      root.saveFailed = false
+      root.staleTexts = null
+    }
     return !lost
   }
 
@@ -412,6 +424,7 @@ Item {
     root.pendingEdits = []
     root.inFlightEdits = []
     root.inFlightFailed = false
+    root.checkingSave = false
     root.writeOwed = false
     root.unreadable = true
     if (!root.ready) root.adopt(root.fileSettings)
@@ -462,8 +475,19 @@ Item {
       root.saveFailed = true
       return
     }
-    if (reader.out || root.writing || root.making) {
-      root.writeOwed = true
+    root.writeOwed = true
+    if (!reader.out && !root.writing && !root.making) root.readFile()
+  }
+  function writeNow() {
+    if (!root.ready || root.unreadable) {
+      root.pendingEdits = []
+      root.writeOwed = false
+      return
+    }
+    var body = JSON.stringify(root.fileSettings, null, 2) + "\n"
+    if (Commands.fileBytes(body) > root.cap) {
+      root.writeOwed = false
+      root.saveFailed = true
       return
     }
     root.writeBody(body)
@@ -479,6 +503,7 @@ Item {
     if (root.staleTexts === null) root.staleTexts = {}
     else root.stale(root.written)
     root.stale(before)
+    root.checkingSave = true
     root.written = body
     root.inFlightEdits = root.pendingEdits
     root.inFlightFailed = false
