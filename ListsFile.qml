@@ -171,12 +171,8 @@ Item {
     printErrors: false
     onFileChanged: {
       if (root.making || root.writing) {
-        if (root.skipNextWatch) {
-          root.skipNextWatch = false
-          return
-        }
+        root.skipNextWatch = false
         root.externalSeen = true
-        if (root.files) root.files.forget(root.path)
         return
       }
       if (reader.out) {
@@ -226,8 +222,6 @@ Item {
         root.skipNextWatch = false
         console.warn("stonks: failed to write " + root.path)
         root.inFlightFailed = true
-      } else if (root.externalSeen && root.files) {
-        root.files.forget(root.path)
       }
       root.writing = false
       root.readFile()
@@ -284,6 +278,8 @@ Item {
         } else if (answer.chmodFailed && !root.chmodWarned) {
           root.chmodWarned = true
           console.warn("stonks: can't restrict permissions on " + root.path)
+        } else if (answer.text !== root.written) {
+          root.files.forget(root.path)
         }
       }
       root.known = answer.text

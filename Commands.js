@@ -278,23 +278,33 @@ function createPrivately(path) {
     + "exit $code", "sh", path])
 }
 
-// Writes text from stdin into an exclusive 0600 temp file beside `path` and
-// atomically moves it into place, closing the post-write chmod window and
-// refusing to follow or replace a symlink.
+// Writes text from stdin into an exclusive 0600 temp file beside the target
+// and atomically moves it into place, closing the post-write chmod window.
+// When `path` is a symlink (as a dotfiles setup keeps it), resolves it and
+// replaces only an existing regular file owned by the current user, keeping
+// the symlink intact.
 function replacePrivately(path, cap) {
-  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] || exit 1\n"
-    + "umask 077 && tmp=$(mktemp -- \"$1.XXXXXX\") || exit 1\n"
-    + "head -c \"$2\" > \"$tmp\" && mv -f -- \"$tmp\" \"$1\"\n"
+  return bounded(5, ["sh", "-c", "target=$1\n"
+    + "if [ -L \"$target\" ]; then\n"
+    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
+    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
+    + "fi\n"
+    + "umask 077 && tmp=$(mktemp -- \"$target.XXXXXX\") || exit 1\n"
+    + "head -c \"$2\" > \"$tmp\" && mv -f -- \"$tmp\" \"$target\"\n"
     + "code=$?\n"
     + "rm -f -- \"$tmp\"\n"
     + "exit $code", "sh", path, String(cap)])
 }
 
 function chmodPrivate(path) {
-  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] || exit 1\n"
-    + "case $(stat -c %04a -- \"$1\" 2> /dev/null) in\n"
+  return bounded(5, ["sh", "-c", "target=$1\n"
+    + "if [ -L \"$target\" ]; then\n"
+    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
+    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
+    + "fi\n"
+    + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
     + "  ??00) ;;\n"
-    + "  *) chmod go= -- \"$1\" ;;\n"
+    + "  *) chmod go= -- \"$target\" ;;\n"
     + "esac", "sh", path])
 }
 
@@ -306,13 +316,17 @@ function chmodPrivate(path) {
 function readSaved(path, cap, tighten) {
   return bounded(5, ["sh", "-c", "[ -e \"$1\" ] || exit 3\n"
     + "[ -f \"$1\" ] || exit 4\n"
-    + (tighten ? "if [ -L \"$1\" ]; then\n"
-      + "  dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 6\n"
-      + "  exit $?\n"
+    + (tighten ? "target=$1\n"
+      + "if [ -L \"$target\" ]; then\n"
+      + "  target=$(readlink -f -- \"$target\") || target=\n"
+      + "  if [ -z \"$target\" ] || [ ! -f \"$target\" ] || [ ! -O \"$target\" ]; then\n"
+      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 6\n"
+      + "    exit $?\n"
+      + "  fi\n"
       + "fi\n"
-      + "case $(stat -c %04a -- \"$1\" 2> /dev/null) in\n"
+      + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
       + "  ??00) ;;\n"
-      + "  *) if ! chmod go= -- \"$1\" 2> /dev/null; then\n"
+      + "  *) if ! chmod go= -- \"$target\" 2> /dev/null; then\n"
       + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 5\n"
       + "    exit $?\n"
       + "  fi ;;\n"

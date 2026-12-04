@@ -848,9 +848,34 @@ Harness {
       })
       sh('rm -f "$3"', permFile)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
-      harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, and on exit destruction saves",
-        tightenedOnStart && tightenedSameText && exitTightened,
-        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode].join(" | "))
+
+      // A lists file kept as a symlink to a user-owned regular file (dotfiles)
+      // tightens its target to 0600 on startup, saves through it atomically
+      // while keeping the symlink intact, and finishes with saving=false.
+      var dotDir = Quickshell.env("HOME") + "/dotfiles"
+      var dotTarget = dotDir + "/stonks.json"
+      var dotLink = harness.folder + "/grvc.stonks-dotlink.json"
+      sh('mkdir -p "' + dotDir + '" && printf %s "$3" > "' + dotTarget + '" && chmod 644 "' + dotTarget + '" && ln -s "' + dotTarget + '" "' + dotLink + '"', permInit)
+      var dotStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-dotlink" }', started)
+      var dotReady = within(5000, function() { return dotStart.ready })
+      var dotStartMode = ""
+      var dotTightStart = dotReady && within(3000, function() { dotStartMode = sh('stat -c %a "$3"', dotTarget); return dotStartMode === "600" })
+      dotStart.setOrder("symbol")
+      var dotSaved = within(5000, function() {
+        if (dotStart.saving) return false
+        try { return JSON.parse(harness.readFile(dotTarget)).order === "symbol" } catch (e) { return false }
+      })
+      var dotEndMode = sh('stat -c %a "$3"', dotTarget)
+      var dotStillLink = sh('[ -L "$3" ] && echo yes', dotLink) === "yes"
+      var dotNoFail = !dotStart.saveFailed && !dotStart.saving
+      dotStart.destroy()
+      sh('rm -f "$3"', dotLink)
+      sh('rm -rf "$3"', dotDir)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
+      harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, on exit saves, and through dotfiles symlinks",
+        tightenedOnStart && tightenedSameText && exitTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
+        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode,
+          "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
 
       // Updates flips manifest off blockLoading after startup and reads
       // .git/config via FileRead; OwnerOnly and Sounds keep FileView I/O async.

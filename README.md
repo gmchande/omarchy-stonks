@@ -383,8 +383,8 @@ charts stop.
 
 - `curl` for every request, with a time limit and a size cap, and `stdbuf`
   with `head` to stop what it hands on at that cap.
-- `sh`, `mkdir`, `chmod`, `stat`, `mktemp`, `ln`, `mv` and `rm`, to make and
-  save its files readable only by you.
+- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `ln`, `mv` and `rm`,
+  to make and save its files readable only by you.
 - `sh` with `dd`, to read your lists, the last prices, your theme's colours
   and the settings it reads from Omarchy and Omasnap: only an ordinary
   file, and only up to a size cap far above what a real one holds.
