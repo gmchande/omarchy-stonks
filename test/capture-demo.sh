@@ -20,7 +20,7 @@ dir=$(mktemp -d "$fixtures/moments/.capture-XXXX")
 trap 'rm -rf "$dir"' EXIT
 ua="Mozilla/5.0 (Omarchy Stonks)"
 listed=$(jq -r '.symbols[]' test/demo.json)
-get() { curl -fsS --compressed --max-time 15 -A "$ua" "$1" || return; sleep 2; }
+get() { curl -q --proto =https --proto-redir =https -fsS -g --compressed --max-filesize 2097152 --connect-timeout 5 --max-time 15 -A "$ua" -- "$1" || return; sleep 2; }
 mkdir "$dir/2d"
 for s in $listed; do
   file=$(tr 'A-Z' 'a-z' <<< "${s#^}")

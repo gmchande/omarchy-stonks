@@ -378,6 +378,7 @@ test("a request hands on each answer whole as it comes, and never more than its 
     ]) expect(F.curlConfig(bad)).toBeNull()
     standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
     const piped = run(argv, env, cfg)
+    expect(piped.out.startsWith("ARGS:-q --proto =https --proto-redir =https ")).toBe(true)
     expect(piped.out).toContain("-K -")
     expect(piped.out).toContain(cfg)
     // A multi-URL run caps both the URL count in curlConfig and the aggregate
@@ -387,8 +388,12 @@ test("a request hands on each answer whole as it comes, and never more than its 
     const capped = F.curlCommand(many, F.SPARK_CAP)
     expect(Number(capped[3])).toBeLessThanOrEqual(10 * F.MOST_URLS + 5)
     expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
-    // Real curl: -q comes first so ~/.curlrc is ignored, and --proto =https
-    // refuses non-HTTPS URLs before opening any socket (exit code 1).
+    // Real curl: -q comes first so ~/.curlrc is ignored, --proto =https
+    // refuses non-HTTPS URLs before opening any socket (exit code 1), and
+    // --proto-redir =https refuses redirects to any non-HTTPS protocol.
+    expect(argv.indexOf("-q")).toBeGreaterThan(0)
+    expect(argv.slice(argv.indexOf("--proto-redir"), argv.indexOf("--proto-redir") + 2)).toEqual(["--proto-redir", "=https"])
+    expect(argv.some(a => a === "-L" || a === "--location")).toBe(false)
     writeFileSync(join(dir, ".curlrc"), '-w "FROM_CURLRC\\n"\n')
     const realEnv = { HOME: dir, PATH: process.env.PATH }
     const plainHttp = run(F.curlCommand(["http://127.0.0.1:1/"], 1000), realEnv, 'url = "http://127.0.0.1:1/"\n')
