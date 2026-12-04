@@ -891,8 +891,6 @@ Harness {
       service.createList(markupList)
       service.switchList(markupList)
       tryVerify(function() { return service.listName === markupList }, 1500)
-      s.focusKeys()
-      wait(0)
       press("a")
       var searchInput = null
       var searchOpen = within(1500, function() {

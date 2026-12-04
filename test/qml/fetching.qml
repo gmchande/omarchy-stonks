@@ -1339,18 +1339,20 @@ Harness {
       tick(15, 5)
       touch("YAHOO.cut")
       var cutRunsFrom = harness.runs().length
+      var cutQuoteRuns = function() { return harness.runs().slice(cutRunsFrom).filter(function(r) { return /chart:|spark:/.test(r) }) }
       app.refresh()
-      wait(600)
-      var cutRuns = harness.runs().slice(cutRunsFrom).filter(function(r) { return /chart:|spark:/.test(r) })
-      var cutPaused = gate.pause === "none" && gate.pausedUntil > service.now && idle()
+      var cutSettled = within(3000, function() { return cutQuoteRuns().length > 0 && idle() })
+      var cutLooped = within(600, function() { return cutQuoteRuns().length > 1 })
+      var cutRuns = cutQuoteRuns()
+      var cutPaused = cutSettled && !cutLooped && gate.pause === "none" && gate.pausedUntil > service.now && idle()
       remove("YAHOO.cut")
       var cutWait = Math.max(1, gate.pausedUntil - service.now + 2)
       tick(cutWait, 1)
       var cutReopened = gate.pause === "" && idle()
       harness.check("a fetch ending without its mark pauses Yahoo once instead of looping curl forks, and reopens after the pause",
         cutRuns.length === 1 && cutPaused && cutReopened,
-        ["runs=" + cutRuns.length, "pause=" + gate.pause, "until=" + (gate.pausedUntil - service.now),
-          "idle=" + idle(), "reopened=" + cutReopened].join(" | "))
+        ["settled=" + cutSettled, "looped=" + cutLooped, "runs=" + cutRuns.length, "pause=" + gate.pause,
+          "until=" + (gate.pausedUntil - service.now), "idle=" + idle(), "reopened=" + cutReopened].join(" | "))
 
       tick(15, 5)
       var sawPartRetry = false
