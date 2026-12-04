@@ -87,13 +87,13 @@ function parseSearch(json) {
 }
 
 // Kinds seen in Yahoo's search answers.
-var KIND_NAMES = {
+var KIND_NAMES = Object.assign(Object.create(null), {
   MUTUALFUND: "mutual funds",
   MONEY_MARKET: "money market funds",
   CURRENCY: "currencies",
   FUTURE: "futures",
   OPTION: "options"
-}
+})
 
 function leftOutNote(left) {
   var names = []

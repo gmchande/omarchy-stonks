@@ -1090,6 +1090,35 @@ Harness {
       harness.check("Updates cooldown throttles repeated restart and update detached spawns",
         landedOne && !spammed && rCount === 1 && lCount === 1,
         ["landed=" + landedOne, "restarts=" + rCount, "launches=" + lCount].join(" | "))
+
+      // Prototype-named lists (__proto__, toString) open and delete cleanly
+      // through Service.listKeys, ManageLists, and ReorderDrag.
+      service.createList("__proto__")
+      service.createList("toString")
+      var protoKey = service.listKey("__proto__")
+      var toStrKey = service.listKey("toString")
+      b.openManageLists()
+      var mgrProto = harness.find(b, "manageLists")
+      var protoReady = within(2000, function() { return !!mgrProto && mgrProto.visible })
+      var protoOk = false
+      if (protoReady) {
+        var namesCount = mgrProto.names.indexOf("__proto__") >= 0 && mgrProto.names.indexOf("toString") >= 0
+        var slotsOk = false
+        try {
+          slotsOk = !!mgrProto.reorder && mgrProto.reorder.slotOf("__proto__") >= 0 && mgrProto.reorder.slotOf("toString") >= 0
+        } catch (e) { slotsOk = false }
+        protoOk = namesCount && slotsOk
+      }
+      b.closeViews()
+      service.deleteList("__proto__")
+      service.deleteList("toString")
+      var protoGone = within(2000, function() {
+        return !service.lists.some(function(l) { return l.name === "__proto__" || l.name === "toString" })
+      })
+      harness.check("lists named __proto__ and toString work in Service, ManageLists, and ReorderDrag",
+        typeof protoKey === "string" && typeof toStrKey === "string" && protoKey === "=__proto__" && toStrKey === "=toString"
+          && protoReady && protoOk && protoGone,
+        ["protoKey=" + typeof protoKey + ":" + protoKey, "toStrKey=" + typeof toStrKey, "ready=" + protoReady, "ok=" + protoOk, "gone=" + protoGone].join(" | "))
     }
 
     function test_keys() {

@@ -3352,3 +3352,48 @@ test("row pool assignment keeps wanted and pinned symbols on their slots, reuses
   const shorter = Rows.assignPool(pinned.slots, ["X", "Y"], {})
   expect(shorter).toEqual({ slots: ["X", "Y", "", "", ""], grew: 0, changed: true })
 })
+
+test("prototype keys like __proto__, constructor, and toString do not collide in quote, search, or row maps", () => {
+  const Rows = load("Rows.js")
+  const chart = M.parseChart({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "TEST", exchangeName: "constructor", regularMarketPrice: 10, currency: "USD",
+          currentTradingPeriod: { regular: { start: 1700000000, end: 1700020000 } }
+        },
+        timestamp: [1700000000],
+        indicators: { quote: [{ open: [10], high: [10], low: [10], close: [10], volume: [1] }] }
+      }]
+    }
+  })
+  expect(typeof chart.exchange).toBe("string")
+  expect(chart.exchange).toBe("CONSTRUCTOR")
+
+  const spark = M.sparkResults({
+    spark: { result: [{ symbol: "__proto__", response: [{ meta: { symbol: "__proto__" } }] }] }
+  })
+  expect(Object.getPrototypeOf(spark)).toBe(null)
+  expect("meta" in spark).toBe(false)
+
+  const search = M.parseSearch({
+    quotes: [
+      { symbol: "AAPL", quoteType: "EQUITY", exchange: "toString", shortname: "Apple" },
+      { symbol: "BAD", quoteType: "constructor", exchange: "NMS", shortname: "Bad" }
+    ]
+  })
+  expect(search.results[0].exchange).toBe("TOSTRING")
+  expect(search.note).toBe("Stonks doesn't show constructors")
+
+  const fakeModel = {
+    rows: [],
+    get count() { return this.rows.length },
+    get(i) { return this.rows[i] },
+    append(r) { this.rows.push(r) },
+    remove(i) { this.rows.splice(i, 1) }
+  }
+  Rows.syncModel(fakeModel, "name", ["__proto__", "toString", "constructor"])
+  expect(fakeModel.rows.map(r => r.name)).toEqual(["__proto__", "toString", "constructor"])
+  const pool = Rows.assignPool([], ["__proto__", "toString", "constructor"], Object.create(null))
+  expect(pool.slots).toEqual(["__proto__", "toString", "constructor"])
+})

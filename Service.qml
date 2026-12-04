@@ -62,11 +62,11 @@ Item {
   // Each list's identity for the session, for what is kept by list and not
   // saved: a rename keeps it; a name a rename or delete freed is another
   // list, and so is one renamed in the file.
-  property var listKeys: ({})
+  property var listKeys: Object.create(null)
   property int listKeyCount: 0
   function listKey(name) { return root.listKeys[name] || "=" + name }
   function keyList(name, key) {
-    var next = Object.assign({}, root.listKeys)
+    var next = Object.assign(Object.create(null), root.listKeys)
     next[name] = key
     root.listKeys = next
   }
@@ -75,7 +75,7 @@ Item {
   function forgetListKeys() {
     var names = root.fileSettings.lists.map(function(list) { return list.name })
     var used = names.map(root.listKey)
-    var kept = {}
+    var kept = Object.create(null)
     for (var name in root.listKeys) if (names.indexOf(name) >= 0 || used.indexOf("=" + name) >= 0) kept[name] = root.listKeys[name]
     if (Object.keys(kept).length < Object.keys(root.listKeys).length) root.listKeys = kept
   }
