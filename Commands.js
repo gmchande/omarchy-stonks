@@ -66,9 +66,9 @@ function readScreenshotName(text) {
 }
 
 // Publishes a staged PNG into its final timestamped name with `ln` (falling
-// back to `dd conv=excl` on mounts without hard links) so an existing file or
-// symlink at the destination is never overwritten or followed, always removing
-// the stage link afterward.
+// back to exclusive create + `dd` copy on mounts without hard links) so an
+// existing file or symlink at the destination is never overwritten or followed,
+// always removing the stage link afterward.
 function publishScreenshot(stage, symbol) {
   return bounded(5, ["sh", "-c", "{\n"
     + "stage=$1\n"
@@ -86,8 +86,13 @@ function publishScreenshot(stage, symbol) {
     + "    ok=1\n"
     + "  else\n"
     + "    if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then\n"
-    + "      if ( umask 077 && dd if=\"$stage\" of=\"$file\" bs=65536 conv=excl status=none 2> /dev/null ); then\n"
-    + "        ok=1\n"
+    + "      if ( umask 077 && set -C && true > \"$file\" ) 2> /dev/null; then\n"
+    + "        if dd if=\"$stage\" of=\"$file\" bs=65536 conv=notrunc status=none 2> /dev/null; then\n"
+    + "          ok=1\n"
+    + "        else\n"
+    + "          rm -f -- \"$file\" \"$stage\"\n"
+    + "          exit 1\n"
+    + "        fi\n"
     + "      else\n"
     + "        if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then rm -f -- \"$stage\"; exit 1; fi\n"
     + "      fi\n"

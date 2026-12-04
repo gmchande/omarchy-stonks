@@ -399,9 +399,10 @@ charts stop.
   due, `bash` with `omarchy-shell notifications isDnd` and `pw-dump`, to
   check Do Not Disturb and that no app is recording; and `sh` with
   `md5sum` and `head`, once a run, to check its saved sounds.
-- For a screenshot: `sh` with `sed`, `tail`, `date` and `head` to find
-  your screenshots folder and name the file, `wl-copy` for the clipboard,
-  and `omarchy-notification-send`. A click on the notification opens the
+- For a screenshot: `sh` with `sed`, `tail`, `date`, `head`, `mktemp`,
+  `ln`, `dd` and `rm` to find your screenshots folder and save the file
+  without replacing another, `wl-copy` for the clipboard, and
+  `omarchy-notification-send`. A click on the notification opens the
   picture in `omasnap`, or without it in `tensaku-edit` or the editor
   `OMARCHY_SCREENSHOT_EDITOR` names.
 - Only when you ask for an update: `omarchy plugin update grvc.stonks` in

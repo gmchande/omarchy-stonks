@@ -86,6 +86,14 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   expect(readFileSync(noLnNext.file, "utf8")).toBe("FAT-4")
   expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
   expect(existsSync(join(dir, "dangling-target"))).toBe(false)
+  // If the fallback copy fails mid-write (e.g., ENOSPC on a nearly full mount),
+  // publish exits right away and removes both the partial target and stage file.
+  const fullDisk = join(dir, "fulldisk")
+  standIn(fullDisk, "ln", "exit 1\n")
+  standIn(fullDisk, "dd", "exit 1\n")
+  const beforeFull = Bun.spawnSync(["ls", "-A", join(home, "Shots")]).stdout.toString()
+  expect(published({ PATH: fullDisk + ":" + base }, "", join(home, "Pictures"), "FULL")).toBeNull()
+  expect(Bun.spawnSync(["ls", "-A", join(home, "Shots")]).stdout.toString()).toBe(beforeFull)
   // Relative, option-like, or multi-line folders are rejected BEFORE mkdir -p.
   const relDir = join(dir, "cwd")
   mkdirSync(relDir, { recursive: true })
