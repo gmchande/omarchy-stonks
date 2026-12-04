@@ -1,4 +1,5 @@
 import QtQuick
+import "Fetch.js" as Fetch
 import "Overnight.js" as Overnight
 // Robinhood's quote for every listing asked, its last trade outside the
 // regular session (`Overnight.lastTrades`), in one run of requests. A fetch
@@ -29,7 +30,8 @@ Item {
     if (!symbols.length) return
     var batches = []
     for (var i = 0; i < symbols.length; i += Overnight.LAST_TRADE_BATCH) batches.push(symbols.slice(i, i + Overnight.LAST_TRADE_BATCH))
-    var granted = gate ? gate.take(batches.length) : batches.length
+    var want = Math.min(batches.length, Fetch.MOST_URLS)
+    var granted = gate ? gate.take(want) : want
     if (granted === 0) {
       if (gate && gate.paused && (gate.pause === "refused" || gate.silences >= 2)) {
         root.batches = batches

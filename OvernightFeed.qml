@@ -39,7 +39,8 @@ Item {
   function sendBatches(symbols, at, isRetry) {
     if (!symbols.length) return
     var batches = Overnight.overnightBatches(symbols, entries, at)
-    var granted = gate ? gate.take(batches.length) : batches.length
+    var want = Math.min(batches.length, Fetch.MOST_OVERNIGHT_URLS)
+    var granted = gate ? gate.take(want) : want
     if (granted === 0) {
       if (gate && gate.paused && (gate.pause === "refused" || gate.silences >= 2)) {
         root.batches = batches

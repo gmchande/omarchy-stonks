@@ -126,9 +126,13 @@ Item {
     if (mayAsk && !mayAsk()) { root.waitingForScreen = true; return }
     root.waitingForScreen = false
     root.waitingForBudget = false
-    if (job.ahead && gate) {
-      var granted = 0
-      while (granted < job.charts.length && gate.spare() && gate.take(1) === 1) granted++
+    if (job.ahead) {
+      var limit = Math.min(job.charts.length, Fetch.MOST_URLS)
+      var granted = limit
+      if (gate) {
+        granted = 0
+        while (granted < limit && gate.spare() && gate.take(1) === 1) granted++
+      }
       if (granted === 0) {
         root.wanted = null
         root.endJob()

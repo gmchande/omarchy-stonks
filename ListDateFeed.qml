@@ -20,7 +20,8 @@ Item {
     if (busy || !symbols.length) return
     var batches = []
     for (var i = 0; i < symbols.length; i += Overnight.LIST_DATE_BATCH) batches.push(symbols.slice(i, i + Overnight.LIST_DATE_BATCH))
-    var granted = gate ? gate.take(batches.length) : batches.length
+    var want = Math.min(batches.length, Fetch.MOST_URLS)
+    var granted = gate ? gate.take(want) : want
     if (granted === 0) {
       if (gate && gate.paused) {
         root.batches = batches

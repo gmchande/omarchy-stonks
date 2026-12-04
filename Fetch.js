@@ -32,13 +32,20 @@ function instrumentsCap(count) {
 // Retry-After header far longer than any host sends.
 var MARK_ROOM = 1024
 
+// Most URLs in one curl run, keeping worst-case timeout <= 105 s and aggregate
+// stdout buffering to a few megabytes while letting a 154-stock watchlist load
+// in a single run (1 chart + 8 spark = 9 URLs). Overnight day responses can
+// reach 2 MB each, so OvernightFeed uses a tighter run cap.
+var MOST_URLS = 10
+var MOST_OVERNIGHT_URLS = 4
+
 // Only strict https URLs without whitespace, quotes, backslashes, angle
 // brackets or control characters ride `curl -K -`, so no URL can inject
 // another config directive.
 var SAFE_URL = /^https:\/\/[^\s"\\<>\x00-\x1f\x7f]+$/
 
 function curlConfig(urls) {
-  if (!urls || urls.length === 0) return null
+  if (!urls || urls.length === 0 || urls.length > MOST_URLS) return null
   var lines = []
   for (var i = 0; i < urls.length; i++) {
     if (typeof urls[i] !== "string" || !SAFE_URL.test(urls[i])) return null
@@ -56,8 +63,8 @@ function curlConfig(urls) {
 // URLs ride stdin (`-K -`) rather than argv so symbols and search words stay
 // out of `/proc/<pid>/cmdline`.
 function curlCommand(urls, maxBytes) {
-  return Commands.bounded(10 * urls.length + 5, ["sh", "-c",
-    "curl \"$@\" | exec stdbuf -o0 head -c " + urls.length * (maxBytes + MARK_ROOM), "sh",
+  return Commands.bounded(10 * Math.min(urls.length, MOST_URLS) + 5, ["sh", "-c",
+    "curl \"$@\" | exec stdbuf -o0 head -c " + Math.min(urls.length, MOST_URLS) * (maxBytes + MARK_ROOM), "sh",
     "-sS", "-g", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
     "-w", "\\n" + ANSWER_MARK + " %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n", "-K", "-"])
 }

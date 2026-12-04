@@ -365,7 +365,11 @@ for i in "${!urls[@]}"; do
       44) status=404 ;;
       *) status=502 ;;
     esac
-    if [ "$cap" -gt 0 ] && [ "${#body}" -gt "$cap" ]; then
+    if [ "$i" -eq 0 ] && [ -e "$state/$host.oversize" ] && [ "$cap" -gt 0 ]; then
+      body=$(head -c $((cap + 200)) /dev/zero | tr '\0' 'x')
+      status=200
+      exit_code=0
+    elif [ "$cap" -gt 0 ] && [ "${#body}" -gt "$cap" ]; then
       body=${body:0:$cap}
       exit_code=63
     fi

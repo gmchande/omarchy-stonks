@@ -1370,6 +1370,46 @@ Harness {
         ["settled=" + partSettled, "sawRetry=" + sawPartRetry, "runs=" + partRuns.length, "pause=" + gate.pause].join(" | "))
       closeWindow()
 
+      // A single URL whose body exceeds its cap is dropped without joining,
+      // while later URLs in the same FetchRun still land intact.
+      var overProbe = Qt.createQmlObject('import "plugin" as Stonks; Stonks.FetchRun {}', harness)
+      var overGot = null
+      overProbe.ended.connect(function(got) { overGot = got })
+      touch("YAHOO.oversize")
+      overProbe.send([
+        "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=5m&includePrePost=true",
+        "https://query1.finance.yahoo.com/v8/finance/chart/MSFT?range=1d&interval=5m&includePrePost=true"
+      ], 64000)
+      var overDone = within(4000, function() { return overGot !== null })
+      remove("YAHOO.oversize")
+      overProbe.destroy()
+      harness.check("a URL exceeding its per-URL byte cap fails as bad with an empty body while later URLs in the same run succeed",
+        overDone && overGot.length === 2 && overGot[0].kind === "bad" && overGot[0].body === ""
+          && overGot[1].kind === "ok" && overGot[1].body.length > 0,
+        overDone ? overGot.map(function(a) { return a.index + ":" + a.kind + ":" + a.body.length }).join(" | ") : "timeout")
+
+      // A QuoteFeed with more than Fetch.MOST_URLS (10) chart requests splits
+      // them across runs of at most 10 URLs and answers every symbol.
+      var capFeed = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuoteFeed { bulk: false }', harness)
+      var twelve = []
+      for (var ti = 1; ti <= 12; ti++) twelve.push("TALL" + (ti < 10 ? "0" : "") + ti)
+      var capRunsFrom = harness.runs().length
+      capFeed.symbols = twelve
+      capFeed.featured = twelve[0]
+      capFeed.charted = twelve
+      capFeed.watched = twelve
+      capFeed.ask(twelve, true)
+      var capDone = within(8000, function() {
+        return twelve.every(function(s) { return !!capFeed.quotes[s] })
+          && capFeed.firstRun.length === 0 && capFeed.refreshRun.length === 0
+      })
+      var capRuns = harness.runs().slice(capRunsFrom).filter(function(r) { return /chart:TALL/.test(r) })
+      var maxUrls = capRuns.reduce(function(m, r) { return Math.max(m, r.split(" ").length) }, 0)
+      capFeed.destroy()
+      harness.check("QuoteFeed caps each multi-URL run at 10 URLs and finishes all 12 symbols across consecutive runs",
+        capDone && capRuns.length === 2 && maxUrls === 10,
+        ["done=" + capDone, "runs=" + capRuns.length, "max=" + maxUrls].join(" | "))
+
       harness.finish()
     }
   }

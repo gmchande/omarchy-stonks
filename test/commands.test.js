@@ -286,6 +286,13 @@ test("a request hands on each answer whole as it comes, and never more than its 
     const piped = run(argv, env, cfg)
     expect(piped.out).toContain("-K -")
     expect(piped.out).toContain(cfg)
+    // A multi-URL run caps both the URL count in curlConfig and the aggregate
+    // timeout and head -c budget in curlCommand.
+    const many = Array.from({ length: 70 }, (_, i) => `https://example.com/${i}`)
+    expect(F.curlConfig(many)).toBeNull()
+    const capped = F.curlCommand(many, F.SPARK_CAP)
+    expect(Number(capped[3])).toBeLessThanOrEqual(10 * F.MOST_URLS + 5)
+    expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
