@@ -140,7 +140,7 @@ done <<< "$named"
 while read -r hit; do
   [ -n "$hit" ] && fail "$hit: a command that is not Fetch.curlCommand's"
 done <<< "$(rg -n '\.command\s*=' -- *.qml | rg -v 'Fetch\.curlCommand\(')"
-for flag in -q --proto --proto-redir =https --compressed --max-filesize; do
+for flag in -q --proto =https --compressed --max-filesize; do
   rg -q -F -- "\"$flag\"" Fetch.js || fail "Fetch.js: curlCommand no longer sends $flag"
 done
 # The rule files (every *.js here) are data rules: no host, no I/O, no wall

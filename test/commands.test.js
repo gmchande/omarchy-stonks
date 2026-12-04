@@ -135,13 +135,16 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
     const r = Bun.spawnSync(C.readLists(path, cap), { stdout: "pipe", stderr: "pipe" })
     return C.readListsAnswer(r.exitCode, r.stdout.length, new TextDecoder().decode(r.stdout), r.stderr.toString(), cap)
   }
-  const pubL = (path, mode, body, rev = "", fromEnv = false, cap = 131072, wantBytes = Buffer.byteLength(body)) => {
-    const env = { PATH: process.env.PATH, ...(fromEnv ? { STONKS_TEXT: body } : {}) }
-    return run(C.publishLists(path, mode, cap, wantBytes, rev, fromEnv), env, fromEnv ? undefined : body)
+  const pubL = (path, mode, body, rev = "") => {
+    const env = { PATH: process.env.PATH, STONKS_TEXT: body, STONKS_REV: rev }
+    return run(C.publishLists(path, mode), env)
   }
 
   // Create makes a 0600 file atomically via ln and refuses to overwrite an existing file.
+  // The command line holds only constants and the path (no body, byte count or rev).
   const path = join(dir, "grvc.stonks.json")
+  const argv = C.publishLists(path, "replace")
+  expect(argv.slice(-3)).toEqual(["sh", path, "replace"])
   expect(readL(path)).toEqual({ kind: "missing" })
   const created = pubL(path, "create", '{"symbols":["AAPL"]}\n')
   const createdRev = C.readPublishedLists(created.out)
@@ -171,13 +174,14 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
   const inPlace = pubL(path, "replace", '{"symbols":["NOPE"]}\n', repRev)
   expect([inPlace.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["GOOG"]}\n'])
   const afterInPlace = readL(path)
-  // Truncated/short temp write (wantBytes mismatch) -> exit 1, disk untouched, no temp left.
-  const shortWrite = pubL(path, "replace", '{"symbols":["SHORT"]}\n', afterInPlace.rev, false, 131072, 999)
-  expect([shortWrite.code, readFileSync(path, "utf8")]).toEqual([1, '{"symbols":["GOOG"]}\n'])
-  // Env-mode publish (used on clean shutdown) lands 0600 when rev matches and exits 2 when stale.
-  const envOk = pubL(path, "replace", '{"symbols":["NVDA"]}\n', afterInPlace.rev, true)
-  expect([envOk.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["NVDA"]}\n', 0o600])
-  expect(pubL(path, "replace", '{"symbols":["OLD"]}\n', afterInPlace.rev, true).code).toBe(2)
+  // Empty or missing STONKS_TEXT -> exit 1, disk untouched, no temp left.
+  const emptyText = pubL(path, "replace", "", afterInPlace.rev)
+  expect([emptyText.code, readFileSync(path, "utf8")]).toEqual([1, '{"symbols":["GOOG"]}\n'])
+  // A save at the 130,944-byte save cap lands whole through STONKS_TEXT.
+  const maxBody = '{"note":"' + "x".repeat(131072 - 128 - 12) + '"}\n'
+  expect(Buffer.byteLength(maxBody)).toBe(131072 - 128)
+  const maxOk = pubL(path, "replace", maxBody, afterInPlace.rev)
+  expect([maxOk.code, readFileSync(path, "utf8").length, statSync(path).mode & 0o777]).toEqual([0, maxBody.length, 0o600])
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
 
   // UTF-8 BOM and non-ASCII text read cleanly and publish with matching rev.
@@ -195,6 +199,7 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
   const lr = readL(linkPath)
   expect([lr.kind, lr.writable, statSync(linkTarget).mode & 0o777]).toEqual(["ok", true, 0o600])
   const linkRep = pubL(linkPath, "replace", '{"v":2}\n', lr.rev)
+  const linkRev2 = C.readPublishedLists(linkRep.out)
   expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, '{"v":2}\n', 0o600])
   expect(Bun.spawnSync(["test", "-L", linkPath]).exitCode).toBe(0)
 
@@ -202,13 +207,14 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
   const danglingLink = join(dir, "dangling-link.json")
   symlinkSync(join(dir, "missing-target.json"), danglingLink)
   expect(readL(danglingLink)).toEqual({ kind: "refused" })
-  expect(pubL(danglingLink, "replace", "NOPE", lr.rev).code).toBe(2)
+  expect(pubL(danglingLink, "replace", "NOPE", linkRev2).code).toBe(2)
   if (process.getuid() !== 0 && existsSync("/etc/hostname")) {
     const foreignLink = join(dir, "foreign.json")
     symlinkSync("/etc/hostname", foreignLink)
     const fr = readL(foreignLink)
     expect([fr.kind, fr.writable]).toEqual(["ok", false])
-    expect(pubL(foreignLink, "replace", "NOPE", fr.rev).code).toBe(1)
+    // A link retargeted to someone else's file fails the revision check before staging (exit 2).
+    expect(pubL(foreignLink, "replace", "NOPE", linkRev2).code).toBe(2)
   }
 }))
 
@@ -405,7 +411,7 @@ test("a request hands on each answer whole as it comes, and never more than its 
     ]) expect(F.curlConfig(bad)).toBeNull()
     standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
     const piped = run(argv, env, cfg)
-    expect(piped.out.startsWith("ARGS:-q --proto =https --proto-redir =https ")).toBe(true)
+    expect(piped.out.startsWith("ARGS:-q --proto =https ")).toBe(true)
     expect(piped.out).toContain("-K -")
     expect(piped.out).toContain(cfg)
     // A multi-URL run caps both the URL count in curlConfig and the aggregate
@@ -417,9 +423,8 @@ test("a request hands on each answer whole as it comes, and never more than its 
     expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
     // Real curl: -q comes first so ~/.curlrc is ignored, --proto =https
     // refuses non-HTTPS URLs before opening any socket (exit code 1), and
-    // --proto-redir =https refuses redirects to any non-HTTPS protocol.
+    // curl follows no redirects.
     expect(argv.indexOf("-q")).toBeGreaterThan(0)
-    expect(argv.slice(argv.indexOf("--proto-redir"), argv.indexOf("--proto-redir") + 2)).toEqual(["--proto-redir", "=https"])
     expect(argv.some(a => a === "-L" || a === "--location")).toBe(false)
     writeFileSync(join(dir, ".curlrc"), '-w "FROM_CURLRC\\n"\n')
     const realEnv = { HOME: dir, PATH: process.env.PATH }

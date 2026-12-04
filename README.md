@@ -383,8 +383,8 @@ charts stop.
 
 - `curl` for every request, with a time limit and a size cap, and `stdbuf`
   with `head` to stop what it hands on at that cap.
-- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `head`, `ln`, `mv` and
-  `rm`, to make and save its files readable only by you and confirm your lists
+- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `ln`, `mv` and `rm`,
+  to make and save its files readable only by you and confirm your lists
   file hasn't changed before replacing it.
 - `sh` with `dd` (and `stat`, `readlink` and `chmod` for your lists), to read
   your lists, the last prices, your theme's colours and the settings it reads
@@ -463,8 +463,9 @@ away, it waits about as long as the site asks, or longer each time, up to
 - Each screenshot, as `stonks-<symbol>-<date>_<time>.png` in the folder
   Omarchy's own screenshots use.
 
-Only you can read the cache folder, and Stonks makes your lists file
-readable only by you when it creates or saves it.
+Only you can read the cache folder, and Stonks makes your lists file (or
+the file it links to) readable only by you when it reads, creates or saves
+it.
 [`test/boundaries.sh`](test/boundaries.sh) fails if any code outside a few
 allowed files runs a command, reads or writes a file, or makes a request.
 

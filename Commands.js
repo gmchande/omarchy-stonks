@@ -265,11 +265,10 @@ function iniValue(raw) {
   return out.indexOf("@@") === 0 ? out.slice(1) : out
 }
 
-// The lists file's reader (`ListsFile`): resolves a user-owned symlink
-// (refusing dangling links rather than treating them as missing), tightens a
-// user-owned non-0600 file in the same pass, reads up to `cap + 1` bytes
-// without blocking, and confirms `stat` and symlink target held across the
-// read.
+// The lists file's reader (`ListsFile`): resolves a symlink (refusing dangling
+// links rather than treating them as missing), tightens a user-owned non-0600
+// file in the same pass, reads up to `cap + 1` bytes without blocking, and
+// confirms `stat` and symlink target held across the read.
 // Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <own> <chmodFail>"),
 //        2 = changed mid-read, 3 = missing, 4 = refused.
 function readLists(path, cap) {
@@ -315,37 +314,35 @@ function readListsAnswer(code, bytes, text, stderr, cap) {
 }
 
 // Publishes the lists file into a 0600 temp file beside the target and commits
-// it atomically: `create` links it only if nothing is there; `replace` verifies
-// exact temp size (catching ENOSPC or truncated input), then re-checks the
-// resolved target and stat revision right before `mv -f`. Normal writes ride
-// stdin; shutdown writes ride STONKS_TEXT (0400 in /proc/PID/environ).
+// it atomically: `create` links it only if nothing is there; `replace` checks
+// the resolved target and stat revision before staging and again right before
+// `mv -f`. The text and expected revision ride `STONKS_TEXT` and `STONKS_REV`
+// (0400 in /proc/PID/environ), so the command line holds only the path and
+// constants.
 // Exits: 0 = landed ("<rev>"), 2 = conflict, 1 = error.
-function publishLists(path, mode, cap, wantBytes, expectedRev, fromEnv) {
+function publishLists(path, mode) {
   return bounded(5, ["sh", "-c",
-    "path=$1; mode=$2; cap=$3; want=$4; wantrev=$5; src=$6\n"
+    "path=$1; mode=$2\n"
+    + "[ -n \"$STONKS_TEXT\" ] || exit 1\n"
     + "if [ \"$mode\" = create ]; then\n"
     + "  [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 2\n"
     + "  stage=$path\n"
     + "else\n"
-    + "  [ -n \"$wantrev\" ] || exit 2\n"
+    + "  [ -n \"$STONKS_REV\" ] || exit 2\n"
     + "  if [ -L \"$path\" ]; then\n"
+    + "    link=1\n"
     + "    stage=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
-    + "    [ -f \"$stage\" ] || exit 2\n"
-    + "    [ -O \"$stage\" ] || exit 1\n"
     + "  else\n"
-    + "    [ -e \"$path\" ] || exit 2\n"
-    + "    [ -f \"$path\" ] || exit 2\n"
-    + "    [ -O \"$path\" ] || exit 1\n"
+    + "    link=0\n"
     + "    stage=$path\n"
     + "  fi\n"
+    + "  rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
+    + "  [ \"$link:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
     + "fi\n"
     + "umask 077 && tmp=$(mktemp -- \"$stage.XXXXXX\") || exit 1\n"
     + "trap '[ -n \"$tmp\" ] && rm -f -- \"$tmp\"' EXIT\n"
     + "trap 'exit 143' INT TERM\n"
-    + "if [ \"$src\" = env ]; then printf '%s' \"$STONKS_TEXT\" > \"$tmp\" || exit 1\n"
-    + "else head -c \"$cap\" > \"$tmp\" || exit 1; fi\n"
-    + "got=$(stat -c %s -- \"$tmp\" 2> /dev/null) || exit 1\n"
-    + "[ \"$got\" = \"$want\" ] || exit 1\n"
+    + "printf '%s' \"$STONKS_TEXT\" > \"$tmp\" || exit 1\n"
     + "if [ \"$mode\" = create ]; then\n"
     + "  if ! ln -- \"$tmp\" \"$path\" 2> /dev/null; then\n"
     + "    [ -e \"$path\" ] || [ -L \"$path\" ] && exit 2\n"
@@ -360,23 +357,18 @@ function publishLists(path, mode, cap, wantBytes, expectedRev, fromEnv) {
     + "if [ -L \"$path\" ]; then\n"
     + "  link2=1\n"
     + "  target2=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
-    + "  [ -f \"$target2\" ] || exit 2\n"
-    + "  [ -O \"$target2\" ] || exit 1\n"
     + "else\n"
     + "  link2=0\n"
-    + "  [ -e \"$path\" ] || exit 2\n"
-    + "  [ -f \"$path\" ] || exit 2\n"
-    + "  [ -O \"$path\" ] || exit 1\n"
     + "  target2=$path\n"
     + "fi\n"
     + "[ \"$target2\" = \"$stage\" ] || exit 2\n"
     + "rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 2\n"
-    + "[ \"$link2:$rev\" = \"$wantrev\" ] || exit 2\n"
+    + "[ \"$link2:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
     + "mv -f -- \"$tmp\" \"$target2\" || exit 1\n"
     + "tmp=\n"
     + "newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 0\n"
     + "printf '%s:%s\\n' \"$link2\" \"$newrev\"",
-    "sh", path, mode, String(cap), String(wantBytes), String(expectedRev || ""), fromEnv ? "env" : "stdin"])
+    "sh", path, mode])
 }
 
 function readPublishedLists(text) {

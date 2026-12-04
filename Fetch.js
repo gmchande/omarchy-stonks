@@ -65,7 +65,7 @@ function curlConfig(urls) {
 function curlCommand(urls, maxBytes) {
   return Commands.bounded(10 * Math.min(urls.length, MOST_URLS) + 5, ["sh", "-c",
     "curl \"$@\" | exec stdbuf -o0 head -c " + Math.min(urls.length, MOST_URLS) * (maxBytes + MARK_ROOM), "sh",
-    "-q", "--proto", "=https", "--proto-redir", "=https", "-sS", "-g", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
+    "-q", "--proto", "=https", "-sS", "-g", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
     "-w", "\\n" + ANSWER_MARK + " %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n", "-K", "-"])
 }
 
