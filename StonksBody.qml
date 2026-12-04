@@ -930,7 +930,7 @@ Item {
     else if (key === Qt.Key_Left) nudgeScrub(-1)
     else if (key === Qt.Key_Right) nudgeScrub(1)
     else if (key === Qt.Key_Return || key === Qt.Key_Enter) featureSymbol(watchlist.cursorRow)
-    else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) removeSelected()
+    else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) { if (!event.isAutoRepeat) removeSelected() }
     else if (t === "?") toggleHelp()
     else if (t === "a" || t === "/") startAdding()
     else if (t === "r") refreshRequested()

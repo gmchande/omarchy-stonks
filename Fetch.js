@@ -41,7 +41,7 @@ var MARK_ROOM = 1024
 function curlCommand(urls, maxBytes) {
   return Commands.bounded(10 * urls.length + 5, ["sh", "-c",
     "curl \"$@\" | exec stdbuf -o0 head -c " + urls.length * (maxBytes + MARK_ROOM), "sh",
-    "-sS", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
+    "-q", "--proto", "=https", "-sS", "--compressed", "--max-filesize", String(maxBytes), "--connect-timeout", "5", "--max-time", "10", "-A", USER_AGENT,
     "-w", "\\n" + ANSWER_MARK + " %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n"].concat(urls))
 }
 
