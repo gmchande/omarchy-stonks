@@ -551,12 +551,11 @@ Item {
 
   // ---- The lists file
 
-  // Its reading, its writing and its read-back are `ListsFile`'s. The
-  // service keeps what the file holds and the ways to change it.
+  // Its reading and CAS publishing are `ListsFile`'s. The service keeps what
+  // the file holds and the ways to change it.
   ListsFile {
     id: listsFile
     pluginId: root.pluginId
-    files: ownerOnly
     onStarted: quotesCache.seed()
     onSaveChecked: function(saved) { root.saveChecked(saved) }
   }

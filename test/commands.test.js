@@ -130,42 +130,85 @@ test("Omasnap's folder is read from omasnap.conf as Qt's QSettings reads it", ()
     read("[output]\n; directory = /no\n"), read("[Output]\ndirectory = /no\n"), read("")]).toEqual(["", "", "", "", ""])
 })
 
-test("a file made for Stonks is its owner's alone from the start, holds the text whole, and is never made over a file there", () => scratch(dir => {
+test("the lists file reader and publisher keep it 0600, confirm rev before replacing, and refuse unreadable or foreign targets", () => scratch(dir => {
+  const readL = (path, cap = 131072) => {
+    const r = Bun.spawnSync(C.readLists(path, cap), { stdout: "pipe", stderr: "pipe" })
+    return C.readListsAnswer(r.exitCode, r.stdout.length, new TextDecoder().decode(r.stdout), r.stderr.toString(), cap)
+  }
+  const pubL = (path, mode, body, rev = "", fromEnv = false, cap = 131072, wantBytes = Buffer.byteLength(body)) => {
+    const env = { PATH: process.env.PATH, ...(fromEnv ? { STONKS_TEXT: body } : {}) }
+    return run(C.publishLists(path, mode, cap, wantBytes, rev, fromEnv), env, fromEnv ? undefined : body)
+  }
+
+  // Create makes a 0600 file atomically via ln and refuses to overwrite an existing file.
   const path = join(dir, "grvc.stonks.json")
-  const made = run(C.createPrivately(path), { PATH: process.env.PATH, STONKS_TEXT: '{"symbols":["AAPL"]}\n' })
-  expect([made.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["AAPL"]}\n', 0o600])
-  const again = run(C.createPrivately(path), { PATH: process.env.PATH, STONKS_TEXT: "{}" })
-  expect([again.code !== 0, readFileSync(path, "utf8")]).toEqual([true, '{"symbols":["AAPL"]}\n'])
-  // Nothing is left behind beside it.
+  expect(readL(path)).toEqual({ kind: "missing" })
+  const created = pubL(path, "create", '{"symbols":["AAPL"]}\n')
+  const createdRev = C.readPublishedLists(created.out)
+  expect([created.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, createdRev !== ""])
+    .toEqual([0, '{"symbols":["AAPL"]}\n', 0o600, true])
+  const again = pubL(path, "create", "{}\n")
+  expect([again.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["AAPL"]}\n'])
+  // Create's returned rev is the final inode state (after unlinking the stage temp) and passes replace at once.
+  const afterCreate = pubL(path, "replace", '{"symbols":["AAPL","AMD"]}\n', createdRev)
+  expect([afterCreate.code, readFileSync(path, "utf8")]).toEqual([0, '{"symbols":["AAPL","AMD"]}\n'])
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
-  // Replacing a 0644 file writes into a 0600 temp file and moves it into place
-  // atomically; a symlink to a user-owned regular file (dotfiles) replaces the
-  // target at 0600 while keeping the link intact, while dangling or non-owned
-  // symlinks are refused without touching their target.
+
+  // Replace tightens a 0644 file on read, publishes 0600 when rev matches,
+  // and exits 2 untouched when the file changed on disk (including same-size in-place writes).
   chmodSync(path, 0o644)
-  const replaced = run(C.replacePrivately(path, 131072), { PATH: process.env.PATH }, '{"symbols":["MSFT"]}\n')
-  expect([replaced.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["MSFT"]}\n', 0o600])
+  const r0 = readL(path)
+  expect([r0.kind, r0.writable, statSync(path).mode & 0o777]).toEqual(["ok", true, 0o600])
+  const rep = pubL(path, "replace", '{"symbols":["MSFT"]}\n', r0.rev)
+  const repRev = C.readPublishedLists(rep.out)
+  expect([rep.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, repRev !== ""])
+    .toEqual([0, '{"symbols":["MSFT"]}\n', 0o600, true])
+  // Stale rev -> exit 2, disk untouched.
+  const stale = pubL(path, "replace", '{"symbols":["STALE"]}\n', r0.rev)
+  expect([stale.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["MSFT"]}\n'])
+  // Same-size in-place overwrite moves stat rev -> exit 2, disk untouched.
+  expect(Bun.spawnSync(["sh", "-c", 'printf \'{"symbols":["GOOG"]}\\n\' 1<> "$1"', "sh", path]).exitCode).toBe(0)
+  const inPlace = pubL(path, "replace", '{"symbols":["NOPE"]}\n', repRev)
+  expect([inPlace.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["GOOG"]}\n'])
+  const afterInPlace = readL(path)
+  // Truncated/short temp write (wantBytes mismatch) -> exit 1, disk untouched, no temp left.
+  const shortWrite = pubL(path, "replace", '{"symbols":["SHORT"]}\n', afterInPlace.rev, false, 131072, 999)
+  expect([shortWrite.code, readFileSync(path, "utf8")]).toEqual([1, '{"symbols":["GOOG"]}\n'])
+  // Env-mode publish (used on clean shutdown) lands 0600 when rev matches and exits 2 when stale.
+  const envOk = pubL(path, "replace", '{"symbols":["NVDA"]}\n', afterInPlace.rev, true)
+  expect([envOk.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["NVDA"]}\n', 0o600])
+  expect(pubL(path, "replace", '{"symbols":["OLD"]}\n', afterInPlace.rev, true).code).toBe(2)
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+
+  // UTF-8 BOM and non-ASCII text read cleanly and publish with matching rev.
+  writeFileSync(path, '\ufeff{"name":"Café"}\r\n')
+  const bomRead = readL(path)
+  expect([bomRead.kind, bomRead.text]).toEqual(["ok", '{"name":"Café"}\r\n'])
+  expect(pubL(path, "replace", '{"name":"Café","ok":true}\n', bomRead.rev).code).toBe(0)
+
+  // Dotfiles symlink to user-owned regular file tightens on read and replaces target 0600 keeping link intact.
   const linkTarget = join(dir, "real-target.json")
   const linkPath = join(dir, "link.json")
-  writeFileSync(linkTarget, "KEEP")
+  writeFileSync(linkTarget, '{"v":1}\n')
   chmodSync(linkTarget, 0o644)
   symlinkSync(linkTarget, linkPath)
-  const linkRep = run(C.replacePrivately(linkPath, 131072), { PATH: process.env.PATH }, "SAVED")
-  expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, "SAVED", 0o600])
+  const lr = readL(linkPath)
+  expect([lr.kind, lr.writable, statSync(linkTarget).mode & 0o777]).toEqual(["ok", true, 0o600])
+  const linkRep = pubL(linkPath, "replace", '{"v":2}\n', lr.rev)
+  expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, '{"v":2}\n', 0o600])
   expect(Bun.spawnSync(["test", "-L", linkPath]).exitCode).toBe(0)
-  chmodSync(linkTarget, 0o644)
-  const linkChmod = run(C.chmodPrivate(linkPath), { PATH: process.env.PATH })
-  expect([linkChmod.code, statSync(linkTarget).mode & 0o777]).toEqual([0, 0o600])
+
+  // Dangling symlink is refused (not missing), and non-owned symlink is read-only and refused on replace.
   const danglingLink = join(dir, "dangling-link.json")
   symlinkSync(join(dir, "missing-target.json"), danglingLink)
-  expect(run(C.replacePrivately(danglingLink, 131072), { PATH: process.env.PATH }, "NOPE").code).not.toBe(0)
-  expect(run(C.chmodPrivate(danglingLink), { PATH: process.env.PATH }).code).not.toBe(0)
-  if (process.getuid() !== 0 && existsSync("/etc/passwd")) {
+  expect(readL(danglingLink)).toEqual({ kind: "refused" })
+  expect(pubL(danglingLink, "replace", "NOPE", lr.rev).code).toBe(2)
+  if (process.getuid() !== 0 && existsSync("/etc/hostname")) {
     const foreignLink = join(dir, "foreign.json")
-    symlinkSync("/etc/passwd", foreignLink)
-    expect(run(C.replacePrivately(foreignLink, 131072), { PATH: process.env.PATH }, "NOPE").code).not.toBe(0)
-    expect(run(C.chmodPrivate(foreignLink), { PATH: process.env.PATH }).code).not.toBe(0)
+    symlinkSync("/etc/hostname", foreignLink)
+    const fr = readL(foreignLink)
+    expect([fr.kind, fr.writable]).toEqual(["ok", false])
+    expect(pubL(foreignLink, "replace", "NOPE", fr.rev).code).toBe(1)
   }
 }))
 
@@ -198,22 +241,6 @@ test("a saved file is read only when it is a regular file of at most its cap, at
   writeFileSync(file, "{}")
   symlinkSync(file, join(dir, "linked"))
   expect(read(join(dir, "linked"))).toEqual({ text: "{}" })
-  // With tighten, a 0644 file (or user-owned regular symlink target) becomes 0600 on read,
-  // while a non-owned symlink target stays untouched.
-  chmodSync(file, 0o644)
-  const linkedTight = Bun.spawnSync(C.readSaved(join(dir, "linked"), 16, true), { stdout: "pipe", stderr: "pipe" })
-  expect([C.readSavedFile(linkedTight.exitCode, linkedTight.stdout.length, new TextDecoder().decode(linkedTight.stdout), 16), statSync(file).mode & 0o777])
-    .toEqual([{ text: "{}" }, 0o600])
-  chmodSync(file, 0o644)
-  const realTight = Bun.spawnSync(C.readSaved(file, 16, true), { stdout: "pipe", stderr: "pipe" })
-  expect([C.readSavedFile(realTight.exitCode, realTight.stdout.length, new TextDecoder().decode(realTight.stdout), 16), statSync(file).mode & 0o777])
-    .toEqual([{ text: "{}" }, 0o600])
-  if (process.getuid() !== 0 && existsSync("/etc/hostname")) {
-    const foreign = join(dir, "foreign-read")
-    symlinkSync("/etc/hostname", foreign)
-    const fTight = Bun.spawnSync(C.readSaved(foreign, 1024, true), { stdout: "pipe", stderr: "pipe" })
-    expect(C.readSavedFile(fTight.exitCode, fTight.stdout.length, new TextDecoder().decode(fTight.stdout), 1024).symlink).toBe(true)
-  }
   expect(read(join(dir, "none"))).toEqual({ missing: true })
   symlinkSync(join(dir, "gone"), join(dir, "dangling"))
   expect(read(join(dir, "dangling"))).toEqual({ missing: true })
@@ -378,6 +405,7 @@ test("a request hands on each answer whole as it comes, and never more than its 
     ]) expect(F.curlConfig(bad)).toBeNull()
     standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
     const piped = run(argv, env, cfg)
+    expect(piped.out.startsWith("ARGS:-q --proto =https --proto-redir =https ")).toBe(true)
     expect(piped.out).toContain("-K -")
     expect(piped.out).toContain(cfg)
     // A multi-URL run caps both the URL count in curlConfig and the aggregate
@@ -387,8 +415,12 @@ test("a request hands on each answer whole as it comes, and never more than its 
     const capped = F.curlCommand(many, F.SPARK_CAP)
     expect(Number(capped[3])).toBeLessThanOrEqual(10 * F.MOST_URLS + 5)
     expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
-    // Real curl: -q comes first so ~/.curlrc is ignored, and --proto =https
-    // refuses non-HTTPS URLs before opening any socket (exit code 1).
+    // Real curl: -q comes first so ~/.curlrc is ignored, --proto =https
+    // refuses non-HTTPS URLs before opening any socket (exit code 1), and
+    // --proto-redir =https refuses redirects to any non-HTTPS protocol.
+    expect(argv.indexOf("-q")).toBeGreaterThan(0)
+    expect(argv.slice(argv.indexOf("--proto-redir"), argv.indexOf("--proto-redir") + 2)).toEqual(["--proto-redir", "=https"])
+    expect(argv.some(a => a === "-L" || a === "--location")).toBe(false)
     writeFileSync(join(dir, ".curlrc"), '-w "FROM_CURLRC\\n"\n')
     const realEnv = { HOME: dir, PATH: process.env.PATH }
     const plainHttp = run(F.curlCommand(["http://127.0.0.1:1/"], 1000), realEnv, 'url = "http://127.0.0.1:1/"\n')

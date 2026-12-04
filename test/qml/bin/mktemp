@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# A stand-in for mktemp, first on PATH inside the walks: the real one, but
+# while STONKS_FAKE_STATE/replace.hold exists and the template is a lists-file
+# stage temp (ending in .XXXXXX), touches STONKS_FAKE_STATE/replace.held and
+# waits until replace.hold is removed so a step can land an external save
+# right before publishLists' mv or ln.
+self=$(cd "$(dirname "$0")" && pwd)
+clean=":${PATH}:"
+clean=${clean//":$self:"/:}
+clean=${clean#:}
+clean=${clean%:}
+real=$(PATH=$clean command -v mktemp)
+if [ -n "${STONKS_FAKE_STATE:-}" ] && [ -e "$STONKS_FAKE_STATE/replace.hold" ]; then
+  last=""
+  for arg in "$@"; do last=$arg; done
+  case $last in
+    *grvc.stonks*.XXXXXX)
+      out=$("$real" "$@")
+      code=$?
+      touch "$STONKS_FAKE_STATE/replace.held"
+      while [ -e "$STONKS_FAKE_STATE/replace.hold" ]; do sleep 0.05; done
+      printf '%s\n' "$out"
+      exit "$code"
+      ;;
+  esac
+fi
+exec "$real" "$@"

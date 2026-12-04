@@ -22,8 +22,8 @@ Item {
   readonly property bool out: current !== null
   readonly property Process reading: procLoader.item as Process
 
-  function read(path, cap, tighten) {
-    root.next = { path: path, cap: cap, tighten: !!tighten }
+  function read(path, cap) {
+    root.next = { path: path, cap: cap }
     if (reading && reading.running) reading.running = false
     else root.start()
   }
@@ -40,7 +40,7 @@ Item {
     active: root.current !== null
     sourceComponent: Process {
       id: proc
-      command: root.current ? Commands.readSaved(root.current.path, root.current.cap, root.current.tighten) : []
+      command: root.current ? Commands.readSaved(root.current.path, root.current.cap) : []
       stdout: StdioCollector { id: held }
       onExited: function(code) { root.code = code }
       // A command that fails to start ends with no exit.
@@ -49,7 +49,6 @@ Item {
         var ran = root.current
         if (root.next) return root.start()
         var answer = ran ? Commands.readSavedFile(root.code, held.data.byteLength, held.text, ran.cap) : null
-        if (answer && ran.tighten && answer.text !== undefined && !answer.chmodFailed && !answer.symlink) answer.tightened = true
         root.current = null
         if (answer) root.done(answer)
       }

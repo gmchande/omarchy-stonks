@@ -40,13 +40,13 @@ none() {
 # External commands run only in the feeds' one runner, the version watch's
 # shell restart and update, the sounds' pw-play, its chimes' sh, the bell's
 # omarchy-shell and pw-dump, the silence's pw-cat, the camera's screenshot
-# hand-off, the text field's paste, the file reader's dd, and the sh and
-# chmod that keep Stonks' files its owner's (OwnerOnly). Files are read and
-# written only by the service and its lists file, the version watch (the
-# manifest), the trend colours (the theme's colours), the sounds (their
-# own), OwnerOnly (the cache), and the camera, which writes its screenshot
-# and reads Omasnap's settings.
-only '\bProcess\s*\{' FetchRun.qml Updates.qml Sounds.qml Camera.qml OwnerOnly.qml Field.qml FileRead.qml
+# hand-off, the text field's paste, the file reader's dd, the lists file's
+# CAS reader and publisher, and the sh and chmod that keep Stonks' cache its
+# owner's (OwnerOnly). Files are read and written only by the service and its
+# lists file, the version watch (the manifest), the trend colours (the theme's
+# colours), the sounds (their own), OwnerOnly (the cache), and the camera,
+# which writes its screenshot and reads Omasnap's settings.
+only '\bProcess\s*\{' FetchRun.qml Updates.qml Sounds.qml Camera.qml OwnerOnly.qml Field.qml FileRead.qml ListsFile.qml
 only '\bFileView\s*\{' Service.qml ListsFile.qml Updates.qml TrendColors.qml OwnerOnly.qml Sounds.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Motion.duration`
@@ -78,7 +78,7 @@ none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
 rg -qUP 'function bounded\(seconds, argv\) \{\n  return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not start with timeout -k 1 and setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml OwnerOnly.qml Sounds.qml
-for made in screenshotName publishScreenshot removeFile createPrivately replacePrivately chmodPrivate soundSurvey bellCheck pastedText primaryCopy readSaved silenceStream; do
+for made in screenshotName publishScreenshot removeFile readLists publishLists soundSurvey bellCheck pastedText primaryCopy readSaved silenceStream; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 rg -qUP 'function curlCommand\([^)]*\) \{\n  return Commands\.bounded\(' Fetch.js || fail "Fetch.js: curlCommand does not run under bounded"
@@ -140,7 +140,7 @@ done <<< "$named"
 while read -r hit; do
   [ -n "$hit" ] && fail "$hit: a command that is not Fetch.curlCommand's"
 done <<< "$(rg -n '\.command\s*=' -- *.qml | rg -v 'Fetch\.curlCommand\(')"
-for flag in -q --proto =https --compressed --max-filesize; do
+for flag in -q --proto --proto-redir =https --compressed --max-filesize; do
   rg -q -F -- "\"$flag\"" Fetch.js || fail "Fetch.js: curlCommand no longer sends $flag"
 done
 # The rule files (every *.js here) are data rules: no host, no I/O, no wall
