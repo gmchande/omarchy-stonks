@@ -21,6 +21,10 @@ Item {
   property bool told: false
   property bool stopped: false
   property bool refusedStop: false
+  property string config: ""
+  property int bodyCap: 0
+  property int chunkBytes: 0
+  property bool chunkOverflow: false
   property var chunks: []
   property var got: []
 
@@ -29,20 +33,32 @@ Item {
   signal ended(var answers)
 
   function send(urls, cap) {
+    var cfg = Fetch.curlConfig(urls)
     root.count = urls.length
     root.sentUnder = gate ? gate.pauses : 0
     root.told = false
     root.stopped = false
     root.refusedStop = false
+    root.bodyCap = cap > 0 ? cap : 0
+    root.chunkBytes = 0
+    root.chunkOverflow = false
     root.chunks = []
     root.got = []
     root.out = true
+    if (!cfg) {
+      root.config = ""
+      Qt.callLater(function() { if (root.out && !proc.running) root.end() })
+      return
+    }
+    root.config = cfg
     proc.command = Fetch.curlCommand(urls, cap)
+    proc.stdinEnabled = true
     proc.running = true
   }
 
   function stop() {
     root.stopped = true
+    root.config = ""
     proc.running = false
   }
 
@@ -50,13 +66,27 @@ Item {
     if (!root.out || root.refusedStop) return
     var mark = Fetch.parseMarkLine(line)
     if (!mark) {
+      if (root.chunkOverflow) return
+      var added = line.length + (root.chunks.length > 0 ? 1 : 0)
+      if (root.bodyCap > 0 && root.chunkBytes + added > root.bodyCap) {
+        root.chunkOverflow = true
+        root.chunks = []
+        return
+      }
+      root.chunkBytes += added
       root.chunks.push(line)
       return
     }
-    var body = root.chunks.length > 0
-      ? root.chunks.join("\n") + (mark.leading > 0 ? "\n".repeat(mark.leading) : "")
-      : (mark.leading > 1 ? "\n".repeat(mark.leading - 1) : "")
+    var overflow = root.chunkOverflow
+      || (root.bodyCap > 0 && root.chunkBytes + (root.chunks.length > 0 ? mark.leading : Math.max(0, mark.leading - 1)) > root.bodyCap)
+    var body = overflow ? ""
+      : root.chunks.length > 0
+        ? root.chunks.join("\n") + (mark.leading > 0 ? "\n".repeat(mark.leading) : "")
+        : (mark.leading > 1 ? "\n".repeat(mark.leading - 1) : "")
     root.chunks = []
+    root.chunkBytes = 0
+    root.chunkOverflow = false
+    if (overflow && mark.status === 200 && mark.exit === 0) mark.exit = 63
     var answer = Fetch.makeAnswer(body, mark, gate ? gate.now() : 0)
     root.got.push(answer)
     if (root.got.length >= count) tell()
@@ -88,6 +118,8 @@ Item {
   function end() {
     root.out = false
     root.chunks = []
+    root.chunkBytes = 0
+    root.chunkOverflow = false
     tell()
     var got = root.got
     root.got = []
@@ -100,8 +132,18 @@ Item {
       splitMarker: "\n"
       onRead: function(line) { root.readLine(line) }
     }
+    onStarted: {
+      if (root.config !== "") write(root.config)
+      root.config = ""
+      stdinEnabled = false
+    }
     // SplitParser drains all buffered lines before `running` turns false,
     // and a command that fails to start ends here too with no answers.
-    onRunningChanged: if (!running && root.out) root.end()
+    onRunningChanged: {
+      if (!running) {
+        root.config = ""
+        if (root.out) root.end()
+      }
+    }
   }
 }

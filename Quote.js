@@ -26,13 +26,13 @@ var MOST_SPARKS = 2 * SPARK_BATCH
 
 // Yahoo's exchange codes to the names people use. A listing without one
 // shows Yahoo's full exchange name; a search result, the code.
-var EXCHANGE_NAMES = {
+var EXCHANGE_NAMES = Object.assign(Object.create(null), {
   NMS: "NASDAQ", NGM: "NASDAQ", NCM: "NASDAQ", NAS: "NASDAQ", NYQ: "NYSE", PCX: "NYSE ARCA",
   ASE: "NYSE AMERICAN", BTS: "CBOE", TOR: "TSX", VAN: "TSXV", NEO: "NEO", CNQ: "CSE", LSE: "LSE",
   IOB: "LSE", TYO: "TSE", JPX: "TSE", FRA: "FRA", GER: "XETRA", PAR: "PARIS", AMS: "AMSTERDAM",
   HKG: "HKEX", ASX: "ASX", NZE: "NZX", SES: "SGX", BSE: "BSE", NSI: "NSE", CCC: "CRYPTO", CCY: "FX",
   SNP: "S&P", DJI: "DOW", NIM: "NASDAQ", PNK: "OTC", OQB: "OTC", OQX: "OTC", OEM: "OTC", OID: "OTC", JNB: "JSE"
-}
+})
 
 // The length of the bars Stonks asks for, in seconds.
 var BAR = 5 * 60
@@ -49,7 +49,7 @@ function sparkUrl(symbols, twoDays) {
 
 // Yahoo leaves out a symbol it doesn't know.
 function sparkResults(json) {
-  var out = {}
+  var out = Object.create(null)
   var sent = json && json.spark && json.spark.result
   var results = sent ? Format.fetchedList(sent, MOST_SPARKS) : []
   if (!results) return null
@@ -333,7 +333,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     openSession: firstRegular ? regular.start : null,
     dayHigh: unpriced ? null : knownPrice(meta.regularMarketDayHigh),
     dayLow: unpriced ? null : knownPrice(meta.regularMarketDayLow),
-    volume: meta.regularMarketVolume,
+    volume: Format.isFiniteNumber(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : null,
     fiftyTwoWeekHigh: unpriced ? null : knownPrice(meta.fiftyTwoWeekHigh),
     fiftyTwoWeekLow: unpriced ? null : knownPrice(meta.fiftyTwoWeekLow),
     // A listing that hasn't traded yet: its previous close is its offer

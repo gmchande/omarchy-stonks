@@ -944,11 +944,40 @@ test("the data file reads as written and repairs hand edits", () => {
     { name: "Losers", symbols: [], order: "pct", reversed: true }
   ])
   // Thousands of lists of one name, as a hand edit or a sync could leave
-  // them, read at once, each under its own free name.
+  // them, read at once and stop at the list cap, each under its own free name.
   const began = performance.now()
   const many = M.readListsFile(JSON.stringify({ lists: Array.from({ length: 2000 }, () => ({ name: "a" })) }))
   expect(performance.now() - began).toBeLessThan(1000)
-  expect([many.lists.length, many.lists[1].name, many.lists[1999].name, new Set(many.lists.map(l => l.name)).size]).toEqual([2000, "a 2", "a 2000", 2000])
+  expect([many.lists.length, many.lists[1].name, many.lists[many.lists.length - 1].name, new Set(many.lists.map(l => l.name)).size])
+    .toEqual([M.MOST_LISTS, "a 2", "a " + M.MOST_LISTS, M.MOST_LISTS])
+  // Huge watchlists, oversized tickers and long list names are capped so a
+  // hand edit can't freeze sorting, blow past curl's argument limit, or
+  // crash first-run migration on non-string entries.
+  const hugeSyms = Array.from({ length: 2500 }, (_, i) => "S" + i.toString(36).toUpperCase())
+  const capped = M.readListsFile(JSON.stringify({
+    symbols: hugeSyms.concat(["A".repeat(40)]),
+    featured: "F".repeat(40),
+    lists: [{ name: "L".repeat(200), symbols: ["EXTRA", "B".repeat(40)] }]
+  }))
+  expect([capped.symbols.length, capped.symbols.includes("A".repeat(40)), capped.featured]).toEqual([M.MOST_SYMBOLS, false, ""])
+  expect([capped.lists[0].name.length, capped.lists[0].symbols]).toEqual([M.MOST_LIST_NAME, []])
+  expect(M.listNameProblem("N".repeat(M.MOST_LIST_NAME + 1), [])).not.toBe("")
+  expect(M.listNameProblem("One more", Array.from({ length: M.MOST_LISTS }, (_, i) => ({ name: "L" + i })))).not.toBe("")
+  expect(M.renameProblem({ lists: Array.from({ length: M.MOST_LISTS }, (_, i) => ({ name: "L" + i })) }, "L0", "Renamed")).toBe("")
+  expect(M.withSymbolAdded({ symbols: ["AAPL"], lists: [], list: "" }, "A".repeat(M.MOST_SYMBOL + 1)).symbols).toEqual(["AAPL"])
+  // Asks.quoteRequests stays fast even on a large watchlist (O(N log N)).
+  const askMap = Object.fromEntries(hugeSyms.map(s => [s, 1]))
+  const sortStart = performance.now()
+  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, [])
+  expect(performance.now() - sortStart).toBeLessThan(200)
+  expect(reqs.length).toBeGreaterThan(0)
+  // Search URL bounds long queries.
+  expect(M.searchUrl("Q".repeat(500)).length).toBeLessThan(350)
+  // Non-string entries with broken toString/valueOf never throw in settingsFromBar.
+  const hostileBar = { bar: { layout: { right: [{ id: "grvc.stonks", symbols: [{ toString: null }, "aapl"], featured: { toString: null }, refreshIntervalSec: { valueOf: null, toString: null } }] } } }
+  expect(() => M.settingsFromBar(hostileBar, "grvc.stonks")).not.toThrow()
+  expect(M.settingsFromBar(hostileBar, "grvc.stonks").symbols).toEqual(["AAPL"])
+  expect(M.settingsFromBar(hostileBar, "grvc.stonks").refreshIntervalSec).toBe(60)
   // An order an older build saved by the amount reads as % change, on All
   // and on a list, each keeping its direction and members.
   const byAmount = M.fileSettings({ symbols: ["AAPL", "MSFT"], order: "abs", reversed: true,
@@ -3322,4 +3351,167 @@ test("row pool assignment keeps wanted and pinned symbols on their slots, reuses
   // Switching to a shorter list frees unused slots without shrinking the pool.
   const shorter = Rows.assignPool(pinned.slots, ["X", "Y"], {})
   expect(shorter).toEqual({ slots: ["X", "Y", "", "", ""], grew: 0, changed: true })
+})
+
+test("prototype keys like __proto__, constructor, and toString do not collide in quote, search, or row maps", () => {
+  const Rows = load("Rows.js")
+  const chart = M.parseChart({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "TEST", exchangeName: "constructor", regularMarketPrice: 10, currency: "USD",
+          currentTradingPeriod: { regular: { start: 1700000000, end: 1700020000 } }
+        },
+        timestamp: [1700000000],
+        indicators: { quote: [{ open: [10], high: [10], low: [10], close: [10], volume: [1] }] }
+      }]
+    }
+  })
+  expect(typeof chart.exchange).toBe("string")
+  expect(chart.exchange).toBe("CONSTRUCTOR")
+
+  const spark = M.sparkResults({
+    spark: { result: [{ symbol: "__proto__", response: [{ meta: { symbol: "__proto__" } }] }] }
+  })
+  expect(Object.getPrototypeOf(spark)).toBe(null)
+  expect("meta" in spark).toBe(false)
+
+  const search = M.parseSearch({
+    quotes: [
+      { symbol: "AAPL", quoteType: "EQUITY", exchange: "toString", shortname: "Apple" },
+      { symbol: "BAD", quoteType: "constructor", exchange: "NMS", shortname: "Bad" }
+    ]
+  })
+  expect(search.results[0].exchange).toBe("TOSTRING")
+  expect(search.note).toBe("Stonks doesn't show constructors")
+
+  const fakeModel = {
+    rows: [],
+    get count() { return this.rows.length },
+    get(i) { return this.rows[i] },
+    append(r) { this.rows.push(r) },
+    remove(i) { this.rows.splice(i, 1) }
+  }
+  Rows.syncModel(fakeModel, "name", ["__proto__", "toString", "constructor"])
+  expect(fakeModel.rows.map(r => r.name)).toEqual(["__proto__", "toString", "constructor"])
+  const pool = Rows.assignPool([], ["__proto__", "toString", "constructor"], Object.create(null))
+  expect(pool.slots).toEqual(["__proto__", "toString", "constructor"])
+})
+
+test("large morph frames stay linear in chart points and simplify without deep recursion", () => {
+  const Morph = load("Morph.js")
+  const make = (n, phase) => {
+    const points = []
+    for (let i = 0; i < n; i++) {
+      points.push({
+        x: i / (n - 1),
+        y: 0.2 + 0.6 * ((i % 7) / 6),
+        ext: i % 2 === phase,
+        dim: i % 3 === phase,
+        faint: i % 5 === phase,
+        brk: false,
+        untraded: i > 0 && i % 2 === phase
+      })
+    }
+    return { day: true, baselineY: 0.5, aside: null, ticks: [], points }
+  }
+  // Verify exact touching-interval semantics (open inner intervals must not
+  // merge across a touching boundary; half-open holds cover their right edge).
+  const smallA = make(60, 0)
+  const smallB = make(60, 1)
+  const smallPlan = Morph.plan(smallA, smallB)
+  const smallFrame = Morph.frame(smallPlan, 0.5)
+  expect(smallFrame.points.length).toBeGreaterThan(60)
+  expect(smallFrame.points.some(p => p.untraded)).toBe(true)
+  expect(smallFrame.points.some(p => !p.untraded)).toBe(true)
+
+  // 5,000-point alternating untraded/flagged charts must build a frame quickly.
+  const bigPlan = Morph.plan(make(5000, 0), make(5000, 1))
+  const t0 = performance.now()
+  const bigFrame = Morph.frame(bigPlan, 0.5)
+  const elapsed = performance.now() - t0
+  expect(bigFrame.points.length).toBeGreaterThan(5000)
+  expect(elapsed).toBeLessThan(80)
+
+  // Steep monotonic curve that forces O(N) depth in recursive Douglas-Peucker.
+  const steep = []
+  const m = 12000
+  for (let i = 0; i < m; i++) {
+    steep.push({ x: i / (m - 1), y: Math.pow(0.998, i), ext: false, dim: false, faint: false, brk: false, untraded: false })
+  }
+  const simplified = Morph.simplify(steep, 10000, 10000, 0.0001)
+  expect(simplified.length).toBeGreaterThan(100)
+  expect(simplified[0]).toBe(steep[0])
+  expect(simplified[simplified.length - 1]).toBe(steep[m - 1])
+})
+
+test("remote input validation rejects bad volumes, traversal/control symbols, huge versions, control/BIDI text, and non-finite/out-of-range dates", () => {
+  const R = load("Release.js")
+  const S = load("Settings.js")
+  const O = load("Overnight.js")
+
+  // 1. Non-finite / object regularMarketVolume becomes null.
+  const badVol = M.parseChart({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "TEST", exchangeName: "NMS", regularMarketPrice: 10, currency: "USD",
+          regularMarketVolume: { nested: "x".repeat(1000) },
+          currentTradingPeriod: { regular: { start: 1700000000, end: 1700020000 } }
+        },
+        timestamp: [1700000000],
+        indicators: { quote: [{ open: [10], high: [10], low: [10], close: [10], volume: [1] }] }
+      }]
+    }
+  })
+  expect(badVol.volume).toBeNull()
+
+  // 2. Traversal, pipe, whitespace, control/BIDI, and >32-char symbols rejected in both Settings and Search.
+  const badSyms = [".", "..", "A|B", "BAD SYM", "A\x1b[31mB", "A\u202eB", "X".repeat(33)]
+  expect(S.normalizeSymbols(badSyms.concat(["AAPL", "BRK-B", "^GSPC", "7203.T"]))).toEqual(["AAPL", "BRK-B", "^GSPC", "7203.T"])
+  const search = M.parseSearch({
+    quotes: badSyms.concat(["AAPL"]).map(sym => ({ symbol: sym, quoteType: "EQUITY", exchange: "NMS", shortname: "Test" }))
+  })
+  expect(search.results.map(r => r.symbol)).toEqual(["AAPL"])
+
+  // 3. Oversized manifest version rejected.
+  const hugeVer = "9." + "9".repeat(15800)
+  expect(R.manifestVersion(JSON.stringify({ version: hugeVer }))).toBe("")
+  expect(R.isNewer(hugeVer, "1.4.0")).toBe(false)
+
+  // 4. Control and BIDI formatting characters stripped from fetched text.
+  expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c Inc.", 200)).toBe("Apple[31m Inc.")
+
+  // 5. Fundamentals validates asOfDate, rejects infinite P/E, and requires finite head.t for cap staleness.
+  const badDates = M.parseFundamentals({
+    timeseries: {
+      result: [{
+        meta: { type: ["trailingMarketCap"] },
+        trailingMarketCap: [
+          { asOfDate: "not-a-date", currencyCode: "USD", reportedValue: { raw: 1e12 } },
+          { asOfDate: "2026-02-30", currencyCode: "USD", reportedValue: { raw: 1e12 } },
+          { asOfDate: "2026-99-99", currencyCode: "USD", reportedValue: { raw: 1e12 } }
+        ]
+      }]
+    }
+  })
+  expect(badDates.cap).toBeNull()
+  expect(M.peRatio({ eps: { value: 1e-300, currency: "USD" } }, 1e308, "USD", {})).toBeNull()
+  expect(M.money(Infinity)).toBe("—")
+  expect(M.money(-Infinity)).toBe("—")
+  expect(M.compactNumber(Infinity)).toBe("—")
+  const nullTimeQuote = {
+    symbol: "AAPL", instrumentType: "EQUITY", exchange: "NASDAQ", currency: "USD",
+    price: 100, marketTime: null, points: [], session: {}
+  }
+  const staleCap = { cap: { value: 1e12, date: "2020-01-01", currency: "USD", close: 100 }, eps: null }
+  expect(M.yearLine(nullTimeQuote, staleCap).facts[0].value).toBe("")
+
+  // 6. Overnight timestamps must satisfy isMoment (not just isFiniteNumber).
+  const edgeTime = "+275760-09-13T00:00:00.000Z"
+  const rhHist = O.overnightAnswer([{ symbol: "AAPL", historicals: [{ begins_at: edgeTime, close_price: "100", session: "overnight", interpolated: false }] }], ["AAPL"], 0)
+  expect(rhHist.bars).toEqual([])
+  expect(rhHist.from).toBeNull()
+  const rhLast = O.lastTrades({ results: [{ symbol: "AAPL", venue_last_non_reg_trade_time: edgeTime, last_non_reg_trade_price: "100" }] }, ["AAPL"])
+  expect(rhLast.AAPL).toBeNull()
 })

@@ -50,18 +50,18 @@ OverRows {
   // By name: the other surface can reorder, rename or delete it meanwhile.
   property string pendingName: ""
   // Deleted lists kept in `rowsModel` for 120 ms while their row folds shut.
-  property var lastChoices: ({})
-  property var foldChoices: ({})
+  property var lastChoices: Object.create(null)
+  property var foldChoices: Object.create(null)
   property var foldingNames: []
   signal foldsCleared()
   function recordChoices() {
-    var map = {}
+    var map = Object.create(null)
     for (var i = 0; i < choices.length; i++) map[choices[i].name] = choices[i]
     lastChoices = map
   }
   function finishFold(name) {
     if (foldingNames.indexOf(name) < 0) return
-    var nextFold = Object.assign({}, foldChoices)
+    var nextFold = Object.assign(Object.create(null), foldChoices)
     delete nextFold[name]
     foldChoices = nextFold
     foldingNames = foldingNames.filter(function(n) { return n !== name })
@@ -70,14 +70,14 @@ OverRows {
   function endFolds() {
     if (foldingNames.length === 0) return
     foldingNames = []
-    foldChoices = ({})
+    foldChoices = Object.create(null)
     foldsCleared()
     Rows.syncModel(rowsModel, "name", names)
   }
   onChoicesChanged: {
     var listed = choices.map(function(c) { return c.name })
     var nextFolding = foldingNames.filter(function(n) { return listed.indexOf(n) < 0 })
-    var nextFoldChoices = {}
+    var nextFoldChoices = Object.create(null)
     for (var f = 0; f < nextFolding.length; f++) nextFoldChoices[nextFolding[f]] = foldChoices[nextFolding[f]]
     if (active && seen && !still && Motion.duration(Style, 120) > 0) {
       var prevNames = Object.keys(lastChoices)
@@ -289,15 +289,18 @@ OverRows {
     cursor = Math.min(cursor, choices.length - 1)
   }
 
-  Keys.onPressed: function(event) {
+  function pressKey(event) {
     // While renaming, the field has the keys; what it lets past goes nowhere.
     event.accepted = true
     if (root.renaming) return
     var moving = (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier
-    if (event.key === Qt.Key_Escape) { if (root.confirming) root.confirming = false; else root.dismissed() }
+    var repeat = !!event.isAutoRepeat
+    if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      if (root.confirming) root.confirmDelete()
-      else root.startRenaming(root.cursor)
+      if (!repeat) {
+        if (root.confirming) root.confirmDelete()
+        else root.startRenaming(root.cursor)
+      }
     }
     else if (moving && event.key === Qt.Key_Down) root.move(root.cursor, 1)
     else if (moving && event.key === Qt.Key_Up) root.move(root.cursor, -1)
@@ -307,8 +310,9 @@ OverRows {
     else if (event.key === Qt.Key_PageUp) root.moveCursor(-root.pageRows())
     else if (event.key === Qt.Key_End) root.moveCursor(root.choices.length)
     else if (event.key === Qt.Key_Home) root.moveCursor(-root.choices.length)
-    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) root.askDelete(root.cursor)
+    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) { if (!repeat) root.askDelete(root.cursor) }
   }
+  Keys.onPressed: function(event) { root.pressKey(event) }
 
   // Opaque ground while fading out over the rows underneath.
   Rectangle {

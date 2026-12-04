@@ -383,8 +383,8 @@ charts stop.
 
 - `curl` for every request, with a time limit and a size cap, and `stdbuf`
   with `head` to stop what it hands on at that cap.
-- `sh`, `mkdir`, `chmod`, `mktemp`, `ln` and `rm`, to make its files and
-  keep them readable only by you.
+- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `ln`, `mv` and `rm`,
+  to make and save its files readable only by you.
 - `sh` with `dd`, to read your lists, the last prices, your theme's colours
   and the settings it reads from Omarchy and Omasnap: only an ordinary
   file, and only up to a size cap far above what a real one holds.
@@ -400,9 +400,10 @@ charts stop.
   due, `bash` with `omarchy-shell notifications isDnd` and `pw-dump`, to
   check Do Not Disturb and that no app is recording; and `sh` with
   `md5sum` and `head`, once a run, to check its saved sounds.
-- For a screenshot: `sh` with `sed`, `tail`, `date` and `head` to find
-  your screenshots folder and name the file, `wl-copy` for the clipboard,
-  and `omarchy-notification-send`. A click on the notification opens the
+- For a screenshot: `sh` with `sed`, `tail`, `date`, `head`, `mktemp`,
+  `ln`, `dd` and `rm` to find your screenshots folder and save the file
+  without replacing another, `wl-copy` for the clipboard, and
+  `omarchy-notification-send`. A click on the notification opens the
   picture in `omasnap`, or without it in `tensaku-edit` or the editor
   `OMARCHY_SCREENSHOT_EDITOR` names.
 - Only when you ask for an update: `omarchy plugin update grvc.stonks` in

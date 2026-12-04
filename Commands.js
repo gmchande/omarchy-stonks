@@ -22,10 +22,11 @@ function bounded(seconds, argv) {
     .concat(argv[0] === "sh" && argv[1] === "-c" ? argv.slice(4) : argv)
 }
 
-// The camera's: the editor, then the file, printed once its folder can take
-// it. With Omasnap, as Omarchy 4.5 hands it screenshots, its folder; without,
-// Omarchy 4.0's, from at most 64 KiB of user-dirs.dirs. Cut at 8 KB, twice
-// Linux's PATH_MAX, and a byte past, so an answer over the cap names no file.
+// The camera's: the editor, then an exclusive 0600 stage file in the target
+// folder, printed once the folder is validated and writable. With Omasnap, as
+// Omarchy 4.5 hands it screenshots, its folder; without, Omarchy 4.0's, from
+// at most 64 KiB of user-dirs.dirs. Cut at 8 KB, twice Linux's PATH_MAX, and a
+// byte past, so an answer over the cap names no file.
 function screenshotName(symbol, omasnapFolder, pictures) {
   return bounded(5, ["sh", "-c", "{\n"
     + "if command -v omasnap > /dev/null; then\n"
@@ -38,7 +39,7 @@ function screenshotName(symbol, omasnapFolder, pictures) {
     + "  dir=${OMARCHY_SCREENSHOT_DIR:-}\n"
     + "  dirs=$HOME/.config/user-dirs.dirs\n"
     + "  if [ -z \"$dir\" ] && [ -f \"$dirs\" ]; then\n"
-    + "    dir=$(head -c 65536 \"$dirs\" | sed -n 's/^XDG_PICTURES_DIR=\"\\(.*\\)\"[[:space:]]*$/\\1/p' | tail -n 1)\n"
+    + "    dir=$(head -c 65536 -- \"$dirs\" | sed -n 's/^XDG_PICTURES_DIR=\"\\(.*\\)\"[[:space:]]*$/\\1/p' | tail -n 1)\n"
     + "    case $dir in\n"
     + "      '$HOME'*) dir=$HOME${dir#'$HOME'} ;;\n"
     + "      '${HOME}'*) dir=$HOME${dir#'${HOME}'} ;;\n"
@@ -46,12 +47,12 @@ function screenshotName(symbol, omasnapFolder, pictures) {
     + "  fi\n"
     + "  dir=${dir:-$HOME/Pictures}\n"
     + "fi\n"
-    + "mkdir -p \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
-    + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
-    + "file=$dir/stonks-$1-$stamp.png\n"
-    + "n=1\n"
-    + "while [ -e \"$file\" ]; do n=$((n + 1)); file=$dir/stonks-$1-$stamp-$n.png; done\n"
-    + "printf '%s\\n%s\\n' \"$editor\" \"$file\"\n"
+    + "nl='\n'\n"
+    + "case $dir in /*) ;; *) exit 1 ;; esac\n"
+    + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
+    + "mkdir -p -- \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
+    + "umask 077 && stage=$(mktemp --suffix=.png -- \"$dir/.stonks-$1.XXXXXX\") || exit 1\n"
+    + "printf '%s\\n%s\\n' \"$editor\" \"$stage\"\n"
     + "} | head -c 8193\n", "sh", symbol, omasnapFolder, pictures])
 }
 
@@ -62,6 +63,60 @@ function readScreenshotName(text) {
   var file = printed.slice(cut + 1)
   if (cut < 1 || file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
   return { editor: printed.slice(0, cut), file: file }
+}
+
+// Publishes a staged PNG into its final timestamped name with `ln` (falling
+// back to exclusive create + `dd` copy on mounts without hard links) so an
+// existing file or symlink at the destination is never overwritten or followed,
+// always removing the stage link afterward.
+function publishScreenshot(stage, symbol) {
+  return bounded(5, ["sh", "-c", "{\n"
+    + "stage=$1\n"
+    + "sym=$2\n"
+    + "nl='\n'\n"
+    + "case $stage in /*) ;; *) exit 1 ;; esac\n"
+    + "case $stage in *\"$nl\"*) exit 1 ;; esac\n"
+    + "dir=${stage%/*}\n"
+    + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
+    + "file=$dir/stonks-$sym-$stamp.png\n"
+    + "n=1\n"
+    + "ok=0\n"
+    + "while [ \"$ok\" = 0 ]; do\n"
+    + "  if ln -- \"$stage\" \"$file\" 2> /dev/null; then\n"
+    + "    ok=1\n"
+    + "  else\n"
+    + "    if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then\n"
+    + "      if ( umask 077 && set -C && true > \"$file\" ) 2> /dev/null; then\n"
+    + "        if dd if=\"$stage\" of=\"$file\" bs=65536 conv=notrunc status=none 2> /dev/null; then\n"
+    + "          ok=1\n"
+    + "        else\n"
+    + "          rm -f -- \"$file\" \"$stage\"\n"
+    + "          exit 1\n"
+    + "        fi\n"
+    + "      else\n"
+    + "        if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "      fi\n"
+    + "    fi\n"
+    + "    if [ \"$ok\" = 0 ]; then\n"
+    + "      n=$((n + 1))\n"
+    + "      if [ \"$n\" -gt 1000 ]; then rm -f -- \"$stage\"; exit 1; fi\n"
+    + "      file=$dir/stonks-$sym-$stamp-$n.png\n"
+    + "    fi\n"
+    + "  fi\n"
+    + "done\n"
+    + "rm -f -- \"$stage\"\n"
+    + "printf '%s\\n' \"$file\"\n"
+    + "} | head -c 4097\n", "sh", stage, symbol])
+}
+
+function readPublishedScreenshot(text) {
+  var file = String(text).replace(/\n$/, "")
+  if (file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
+  return file
+}
+
+function removeFile(path) {
+  return bounded(5, ["rm", "-f", "--", path])
 }
 
 // Omasnap's folder for screenshots, as its omasnap.conf (read by `FileRead`)
@@ -223,14 +278,59 @@ function createPrivately(path) {
     + "exit $code", "sh", path])
 }
 
+// Writes text from stdin into an exclusive 0600 temp file beside the target
+// and atomically moves it into place, closing the post-write chmod window.
+// When `path` is a symlink (as a dotfiles setup keeps it), resolves it and
+// replaces only an existing regular file owned by the current user, keeping
+// the symlink intact.
+function replacePrivately(path, cap) {
+  return bounded(5, ["sh", "-c", "target=$1\n"
+    + "if [ -L \"$target\" ]; then\n"
+    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
+    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
+    + "fi\n"
+    + "umask 077 && tmp=$(mktemp -- \"$target.XXXXXX\") || exit 1\n"
+    + "head -c \"$2\" > \"$tmp\" && mv -f -- \"$tmp\" \"$target\"\n"
+    + "code=$?\n"
+    + "rm -f -- \"$tmp\"\n"
+    + "exit $code", "sh", path, String(cap)])
+}
+
+function chmodPrivate(path) {
+  return bounded(5, ["sh", "-c", "target=$1\n"
+    + "if [ -L \"$target\" ]; then\n"
+    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
+    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
+    + "fi\n"
+    + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
+    + "  ??00) ;;\n"
+    + "  *) chmod go= -- \"$target\" ;;\n"
+    + "esac", "sh", path])
+}
+
 // The file reader's (`FileRead`): a file Stonks keeps, or a setting it
 // reads, only if it is a regular file, cut a byte past `cap`, so one over
 // the cap shows itself. dd opens it without waiting, so a FIFO put there
 // since the test can't hold the read, and the read has 5 s. It exits 3
 // where nothing is there, and 4 where what is there is no regular file.
-function readSaved(path, cap) {
+function readSaved(path, cap, tighten) {
   return bounded(5, ["sh", "-c", "[ -e \"$1\" ] || exit 3\n"
     + "[ -f \"$1\" ] || exit 4\n"
+    + (tighten ? "target=$1\n"
+      + "if [ -L \"$target\" ]; then\n"
+      + "  target=$(readlink -f -- \"$target\") || target=\n"
+      + "  if [ -z \"$target\" ] || [ ! -f \"$target\" ] || [ ! -O \"$target\" ]; then\n"
+      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 6\n"
+      + "    exit $?\n"
+      + "  fi\n"
+      + "fi\n"
+      + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
+      + "  ??00) ;;\n"
+      + "  *) if ! chmod go= -- \"$target\" 2> /dev/null; then\n"
+      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 5\n"
+      + "    exit $?\n"
+      + "  fi ;;\n"
+      + "esac\n" : "")
     + "exec dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none", "sh", path, String(cap + 1)])
 }
 
@@ -239,7 +339,12 @@ function readSaved(path, cap) {
 // bytes, one that couldn't be read, or a read that didn't end. A text that
 // isn't the file's whole is `lossy`.
 function readSavedFile(code, bytes, text, cap) {
-  if (code === 0 && bytes <= cap) return wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
+  if ((code === 0 || code === 5 || code === 6) && bytes <= cap) {
+    var out = wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
+    if (code === 5) out.chmodFailed = true
+    else if (code === 6) out.symlink = true
+    return out
+  }
   if (code === 3) return { missing: true }
   return { refused: true }
 }

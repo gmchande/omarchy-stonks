@@ -37,35 +37,80 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   const home = join(dir, "home")
   mkdirSync(join(home, ".config"), { recursive: true })
   writeFileSync(join(home, ".config/user-dirs.dirs"), 'XDG_PICTURES_DIR="$HOME/Shots"\n')
-  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "sed", "tail", "head"])
+  const base = tools(dir, ["sh", "timeout", "setpriv", "mkdir", "mktemp", "ln", "dd", "rm", "sed", "tail", "head"])
   standIn(base, "date", "echo 2026-11-11_13-00-00\n")
   const named = (env, omasnapFolder = "", pictures = join(home, "Pictures")) => {
     const r = run(C.screenshotName("AAPL", omasnapFolder, pictures), { HOME: home, PATH: base, ...env })
     return C.readScreenshotName(r.out)
   }
+  const published = (env, omasnapFolder = "", pictures = join(home, "Pictures"), payload = "PNGDATA") => {
+    const staged = named(env, omasnapFolder, pictures)
+    if (!staged) return null
+    expect(statSync(staged.file).mode & 0o777).toBe(0o600)
+    writeFileSync(staged.file, payload)
+    const pub = run(C.publishScreenshot(staged.file, "AAPL"), { HOME: home, PATH: base, ...env })
+    const file = C.readPublishedScreenshot(pub.out)
+    expect(existsSync(staged.file)).toBe(false)
+    return file ? { editor: staged.editor, file } : null
+  }
   const name = "stonks-AAPL-2026-11-11_13-00-00.png"
   // Omarchy 4.0: Tensaku, in the pictures folder user-dirs.dirs names, or as
   // OMARCHY_SCREENSHOT_DIR and OMARCHY_SCREENSHOT_EDITOR say.
-  expect(named({})).toEqual({ editor: "tensaku-edit", file: join(home, "Shots", name) })
-  expect(named({ OMARCHY_SCREENSHOT_DIR: join(home, "Legacy"), OMARCHY_SCREENSHOT_EDITOR: "my-editor" }))
+  expect(published({})).toEqual({ editor: "tensaku-edit", file: join(home, "Shots", name) })
+  expect(published({ OMARCHY_SCREENSHOT_DIR: join(home, "Legacy"), OMARCHY_SCREENSHOT_EDITOR: "my-editor" }))
     .toEqual({ editor: "my-editor", file: join(home, "Legacy", name) })
   // Omarchy 4.5: Omasnap, in Screenshots in the pictures folder, or its
   // settings' folder with ~ read as home, or OMASNAP_SCREENSHOT_DIR first.
   const omasnap = join(dir, "omasnap")
   standIn(omasnap, "omasnap", "exit 1\n")
   const with45 = { PATH: omasnap + ":" + base }
-  expect(named(with45)).toEqual({ editor: "omasnap", file: join(home, "Pictures/Screenshots", name) })
-  expect(named(with45, "~/Captures").file).toBe(join(home, "Captures", name))
-  expect(named({ ...with45, OMASNAP_SCREENSHOT_DIR: join(home, "Snaps"), OMARCHY_SCREENSHOT_DIR: join(home, "Legacy") }, "~/Captures").file)
+  expect(published(with45)).toEqual({ editor: "omasnap", file: join(home, "Pictures/Screenshots", name) })
+  expect(published(with45, "~/Captures").file).toBe(join(home, "Captures", name))
+  expect(published({ ...with45, OMASNAP_SCREENSHOT_DIR: join(home, "Snaps"), OMARCHY_SCREENSHOT_DIR: join(home, "Legacy") }, "~/Captures").file)
     .toBe(join(home, "Snaps", name))
-  // A name taken in the same second takes the next number.
-  writeFileSync(join(home, "Shots", name), "")
-  expect(named({}).file).toBe(join(home, "Shots", name.replace(/\.png$/, "-2.png")))
+  // A name taken in the same second (including a pre-existing file or dangling
+  // symlink placed right before publish) is never overwritten: takes the next number.
+  writeFileSync(join(home, "Shots", name), "KEEP-1")
+  symlinkSync(join(dir, "dangling-target"), join(home, "Shots", name.replace(/\.png$/, "-2.png")))
+  const next = published({}, "", join(home, "Pictures"), "NEW-3")
+  expect(next.file).toBe(join(home, "Shots", name.replace(/\.png$/, "-3.png")))
+  expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
+  expect(existsSync(join(dir, "dangling-target"))).toBe(false)
+  expect(readFileSync(next.file, "utf8")).toBe("NEW-3")
+  // On a mount without hard links (ln fails EPERM), dd conv=excl still publishes
+  // without overwriting an existing file or following a symlink.
+  const noLn = join(dir, "noln")
+  standIn(noLn, "ln", "exit 1\n")
+  const noLnNext = published({ PATH: noLn + ":" + base }, "", join(home, "Pictures"), "FAT-4")
+  expect(noLnNext.file).toBe(join(home, "Shots", name.replace(/\.png$/, "-4.png")))
+  expect(readFileSync(noLnNext.file, "utf8")).toBe("FAT-4")
+  expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
+  expect(existsSync(join(dir, "dangling-target"))).toBe(false)
+  // If the fallback copy fails mid-write (e.g., ENOSPC on a nearly full mount),
+  // publish exits right away and removes both the partial target and stage file.
+  const fullDisk = join(dir, "fulldisk")
+  standIn(fullDisk, "ln", "exit 1\n")
+  standIn(fullDisk, "dd", "exit 1\n")
+  const beforeFull = Bun.spawnSync(["ls", "-A", join(home, "Shots")]).stdout.toString()
+  expect(published({ PATH: fullDisk + ":" + base }, "", join(home, "Pictures"), "FULL")).toBeNull()
+  expect(Bun.spawnSync(["ls", "-A", join(home, "Shots")]).stdout.toString()).toBe(beforeFull)
+  // Relative, option-like, or multi-line folders are rejected BEFORE mkdir -p.
+  const relDir = join(dir, "cwd")
+  mkdirSync(relDir, { recursive: true })
+  const relRun = Bun.spawnSync(C.screenshotName("AAPL", "created-before-reject", join(home, "Pictures")), {
+    cwd: relDir, env: { HOME: home, ...with45 }, stdout: "pipe", stderr: "pipe"
+  })
+  expect(C.readScreenshotName(relRun.stdout.toString())).toBeNull()
+  expect(existsSync(join(relDir, "created-before-reject"))).toBe(false)
+  expect(named(with45, "-Z")).toBeNull()
+  expect(named(with45, join(home, "Line1") + "\n" + join(home, "Line2"))).toBeNull()
+  expect(existsSync(join(home, "Line1"))).toBe(false)
   // A folder it can't make names nothing.
   writeFileSync(join(dir, "blocked"), "")
   expect(named({ OMARCHY_SCREENSHOT_DIR: join(dir, "blocked/inside") })).toBeNull()
   // An answer that names no whole file names nothing.
   expect([C.readScreenshotName("tensaku-edit\nrelative.png\n"), C.readScreenshotName("/only-a-file.png\n"), C.readScreenshotName("")]).toEqual([null, null, null])
+  expect([C.readPublishedScreenshot("relative.png\n"), C.readPublishedScreenshot("/a\n/b\n"), C.readPublishedScreenshot("")]).toEqual([null, null, null])
 }))
 
 // Omasnap reads omasnap.conf with Qt's QSettings; these read as Qt reads
@@ -93,6 +138,35 @@ test("a file made for Stonks is its owner's alone from the start, holds the text
   expect([again.code !== 0, readFileSync(path, "utf8")]).toEqual([true, '{"symbols":["AAPL"]}\n'])
   // Nothing is left behind beside it.
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+  // Replacing a 0644 file writes into a 0600 temp file and moves it into place
+  // atomically; a symlink to a user-owned regular file (dotfiles) replaces the
+  // target at 0600 while keeping the link intact, while dangling or non-owned
+  // symlinks are refused without touching their target.
+  chmodSync(path, 0o644)
+  const replaced = run(C.replacePrivately(path, 131072), { PATH: process.env.PATH }, '{"symbols":["MSFT"]}\n')
+  expect([replaced.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["MSFT"]}\n', 0o600])
+  expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+  const linkTarget = join(dir, "real-target.json")
+  const linkPath = join(dir, "link.json")
+  writeFileSync(linkTarget, "KEEP")
+  chmodSync(linkTarget, 0o644)
+  symlinkSync(linkTarget, linkPath)
+  const linkRep = run(C.replacePrivately(linkPath, 131072), { PATH: process.env.PATH }, "SAVED")
+  expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, "SAVED", 0o600])
+  expect(Bun.spawnSync(["test", "-L", linkPath]).exitCode).toBe(0)
+  chmodSync(linkTarget, 0o644)
+  const linkChmod = run(C.chmodPrivate(linkPath), { PATH: process.env.PATH })
+  expect([linkChmod.code, statSync(linkTarget).mode & 0o777]).toEqual([0, 0o600])
+  const danglingLink = join(dir, "dangling-link.json")
+  symlinkSync(join(dir, "missing-target.json"), danglingLink)
+  expect(run(C.replacePrivately(danglingLink, 131072), { PATH: process.env.PATH }, "NOPE").code).not.toBe(0)
+  expect(run(C.chmodPrivate(danglingLink), { PATH: process.env.PATH }).code).not.toBe(0)
+  if (process.getuid() !== 0 && existsSync("/etc/passwd")) {
+    const foreignLink = join(dir, "foreign.json")
+    symlinkSync("/etc/passwd", foreignLink)
+    expect(run(C.replacePrivately(foreignLink, 131072), { PATH: process.env.PATH }, "NOPE").code).not.toBe(0)
+    expect(run(C.chmodPrivate(foreignLink), { PATH: process.env.PATH }).code).not.toBe(0)
+  }
 }))
 
 test("a saved file is read only when it is a regular file of at most its cap, at once, and a missing one is told apart from one that can't be read", () => scratch(dir => {
@@ -124,6 +198,22 @@ test("a saved file is read only when it is a regular file of at most its cap, at
   writeFileSync(file, "{}")
   symlinkSync(file, join(dir, "linked"))
   expect(read(join(dir, "linked"))).toEqual({ text: "{}" })
+  // With tighten, a 0644 file (or user-owned regular symlink target) becomes 0600 on read,
+  // while a non-owned symlink target stays untouched.
+  chmodSync(file, 0o644)
+  const linkedTight = Bun.spawnSync(C.readSaved(join(dir, "linked"), 16, true), { stdout: "pipe", stderr: "pipe" })
+  expect([C.readSavedFile(linkedTight.exitCode, linkedTight.stdout.length, new TextDecoder().decode(linkedTight.stdout), 16), statSync(file).mode & 0o777])
+    .toEqual([{ text: "{}" }, 0o600])
+  chmodSync(file, 0o644)
+  const realTight = Bun.spawnSync(C.readSaved(file, 16, true), { stdout: "pipe", stderr: "pipe" })
+  expect([C.readSavedFile(realTight.exitCode, realTight.stdout.length, new TextDecoder().decode(realTight.stdout), 16), statSync(file).mode & 0o777])
+    .toEqual([{ text: "{}" }, 0o600])
+  if (process.getuid() !== 0 && existsSync("/etc/hostname")) {
+    const foreign = join(dir, "foreign-read")
+    symlinkSync("/etc/hostname", foreign)
+    const fTight = Bun.spawnSync(C.readSaved(foreign, 1024, true), { stdout: "pipe", stderr: "pipe" })
+    expect(C.readSavedFile(fTight.exitCode, fTight.stdout.length, new TextDecoder().decode(fTight.stdout), 1024).symlink).toBe(true)
+  }
   expect(read(join(dir, "none"))).toEqual({ missing: true })
   symlinkSync(join(dir, "gone"), join(dir, "dangling"))
   expect(read(join(dir, "dangling"))).toEqual({ missing: true })
@@ -269,11 +359,39 @@ test("a request hands on each answer whole as it comes, and never more than its 
     standIn(bin, "curl", "head -c 1000000 /dev/zero\n")
     const flood = run(F.curlCommand(["https://example.com/a", "https://example.com/b"], 1000), env)
     expect(flood.out.length).toBe(2 * (1000 + F.MARK_ROOM))
+    // URLs carry symbols and search words, so they ride stdin (-K -) rather
+    // than argv, and only strict https URLs without config metacharacters pass.
+    const secretUrls = ["https://query2.finance.yahoo.com/v1/finance/search?q=PRIVATE_QUERY", "https://example.com/b"]
+    const argv = F.curlCommand(secretUrls, 1000)
+    expect(argv.some(a => a.includes("PRIVATE_QUERY") || a.includes("https://"))).toBe(false)
+    const cfg = F.curlConfig(secretUrls)
+    expect(cfg).toBe('url = "https://query2.finance.yahoo.com/v1/finance/search?q=PRIVATE_QUERY"\nurl = "https://example.com/b"\n')
+    for (const bad of [
+      [],
+      ["http://example.com/a"],
+      ['https://example.com/a"'],
+      ["https://example.com/a\\b"],
+      ["https://example.com/a b"],
+      ["https://example.com/a\nurl = \"https://evil.test\""],
+      ["https://example.com/a\x00"],
+      ["https://example.com/<a>"]
+    ]) expect(F.curlConfig(bad)).toBeNull()
+    standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
+    const piped = run(argv, env, cfg)
+    expect(piped.out).toContain("-K -")
+    expect(piped.out).toContain(cfg)
+    // A multi-URL run caps both the URL count in curlConfig and the aggregate
+    // timeout and head -c budget in curlCommand.
+    const many = Array.from({ length: 70 }, (_, i) => `https://example.com/${i}`)
+    expect(F.curlConfig(many)).toBeNull()
+    const capped = F.curlCommand(many, F.SPARK_CAP)
+    expect(Number(capped[3])).toBeLessThanOrEqual(10 * F.MOST_URLS + 5)
+    expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
     // Real curl: -q comes first so ~/.curlrc is ignored, and --proto =https
     // refuses non-HTTPS URLs before opening any socket (exit code 1).
     writeFileSync(join(dir, ".curlrc"), '-w "FROM_CURLRC\\n"\n')
     const realEnv = { HOME: dir, PATH: process.env.PATH }
-    const plainHttp = run(F.curlCommand(["http://127.0.0.1:1/"], 1000), realEnv)
+    const plainHttp = run(F.curlCommand(["http://127.0.0.1:1/"], 1000), realEnv, 'url = "http://127.0.0.1:1/"\n')
     expect(plainHttp.out).not.toContain("FROM_CURLRC")
     expect(plainHttp.out).toMatch(new RegExp(F.ANSWER_MARK + " 0 000 1\\b"))
   } finally {

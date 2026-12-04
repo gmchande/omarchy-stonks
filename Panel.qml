@@ -61,8 +61,21 @@ Panel {
   // as a window no screen shows; the screens watch for that one to wake.
   readonly property bool screenOn: !root.service || !root.service.screens || root.service.screens.screenOn(panel.screen)
   readonly property bool dark: root.opened && !root.screenOn
-  onDarkChanged: if (root.service && root.service.screens) root.service.screens.panelDark(root, root.dark)
-  Component.onDestruction: if (root.dark) root.service.screens.panelDark(root, false)
+  property var heldScreens: null
+  property bool heldDark: false
+  function holdScreens() {
+    var screens = root.service ? root.service.screens : null
+    var want = !!screens && root.dark
+    if (heldScreens === screens && heldDark === want) return
+    if (heldScreens && heldDark) heldScreens.panelDark(root, false)
+    heldScreens = screens
+    heldDark = want
+    if (screens && want) screens.panelDark(root, true)
+  }
+  onServiceChanged: holdScreens()
+  onDarkChanged: holdScreens()
+  Component.onCompleted: holdScreens()
+  Component.onDestruction: if (heldScreens && heldDark) heldScreens.panelDark(root, false)
 
   function offerHint() {
     if (!root.opened || !root.body || !service || !service.ready || service.hinted || root.body.footerSays.text !== "") return
@@ -174,20 +187,24 @@ Panel {
         root.switchPanel(direction)
       }
 
-      // Keys reach the body's map first; any it leaves go on to the catcher.
-      // Auto-repeated x/X are swallowed here so holding Omarchy's delete key
-      // removes one row per press instead of cascading through PanelKeyCatcher.
+      // Keys reach the body's map first; any it leaves go on to the catcher,
+      // except auto-repeated action/close keys (x/X, Space, Esc) which are
+      // swallowed here so a held key never cascades through PanelKeyCatcher.
       Item {
         id: bodyKeys
         objectName: "bodyKeys"
         function pressKey(event) {
           if (keyCatcher.blocked) return false
-          if (event.isAutoRepeat && (event.text === "x" || event.text === "X")) return true
-          return root.body.pressKey(event)
+          if (root.body.pressKey(event)) { event.accepted = true; return true }
+          if (event.isAutoRepeat && (event.key === Qt.Key_Escape
+              || event.key === Qt.Key_Space
+              || event.key === Qt.Key_X || event.text === "x" || event.text === "X")) {
+            event.accepted = true
+            return true
+          }
+          return false
         }
-        Keys.onPressed: function(event) {
-          if (pressKey(event)) event.accepted = true
-        }
+        Keys.onPressed: function(event) { bodyKeys.pressKey(event) }
       }
 
       Loader {

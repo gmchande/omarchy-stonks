@@ -187,10 +187,12 @@ Item {
   }
 
   function kept(map) {
+    var allow = Object.create(null)
+    for (var i = 0; i < symbols.length; i++) allow[symbols[i]] = true
     var out = {}
     var same = true
     for (var key in map) {
-      if (symbols.indexOf(key) >= 0) out[key] = map[key]
+      if (allow[key] === true) out[key] = map[key]
       else same = false
     }
     return same ? map : out
@@ -232,7 +234,8 @@ Item {
     if ((waiting.length === 0 && judging.length === 0) || (mayAsk && !mayAsk())) return
     var coins = waiting.filter(function(s) { return !!quotes[s] && !!quotes[s].crypto })
     var requests = Asks.quoteRequests(waiting, asked, reading ? reading() : symbols, featured, charted, bulk, coins)
-    var granted = requests.length > 0 && gate ? gate.take(requests.length, bulk) : requests.length
+    var want = Math.min(requests.length, Fetch.MOST_URLS)
+    var granted = want > 0 && gate ? gate.take(want, bulk) : want
     var run = requests.slice(0, granted)
     for (var j = 0; requests.length === 0 && j < Math.min(judging.length, judgeRun); j++) {
       if (gate && !(gate.spare() && gate.take(1, bulk) === 1)) break
@@ -378,37 +381,43 @@ Item {
   property bool applying: false
   function apply(job, got) {
     root.applying = true
-    var next = Asks.quotesLanded({ quotes: quotes, entries: entries, asked: asked, tries: tries, toJudge: toJudge },
-      job.requests, got, symbols, calendars, root.stamp())
-    next.warnings.forEach(function(warning) { console.warn("stonks: " + warning) })
-    job.retry = job.retry.concat(next.retry)
-    if (!job.first) {
-      job.back = job.back.concat(next.back)
-      root.userAsked = without(userAsked, next.back)
+    try {
+      var next = Asks.quotesLanded({ quotes: quotes, entries: entries, asked: asked, tries: tries, toJudge: toJudge },
+        job.requests, got, symbols, calendars, root.stamp())
+      next.warnings.forEach(function(warning) { console.warn("stonks: " + warning) })
+      job.retry = job.retry.concat(next.retry)
+      if (!job.first) {
+        job.back = job.back.concat(next.back)
+        root.userAsked = without(userAsked, next.back)
+      }
+      if (next.quotes !== quotes) root.quotes = next.quotes
+      root.entries = next.entries
+      root.toJudge = next.toJudge
+      root.asked = next.asked
+      root.tries = next.tries
+    } finally {
+      root.applying = false
     }
-    if (next.quotes !== quotes) root.quotes = next.quotes
-    root.entries = next.entries
-    root.toJudge = next.toJudge
-    root.asked = next.asked
-    root.tries = next.tries
-    root.applying = false
   }
 
   // The gate heard every answer before the last was read (`FetchRun`).
   function finish(job) {
     root.applying = true
-    if (job.first) {
-      root.firstRun = []
-    } else {
-      root.userAsked = without(userAsked, refreshRun.filter(function(s) { return job.back.indexOf(s) < 0 }))
-      root.refreshRun = []
+    try {
+      if (job.first) {
+        root.firstRun = []
+      } else {
+        root.userAsked = without(userAsked, refreshRun.filter(function(s) { return job.back.indexOf(s) < 0 }))
+        root.refreshRun = []
+      }
+      dropUnwatched()
+      if (job.retry.length) {
+        root.retrying = retrying.concat(job.retry)
+        retryTimer.restart()
+      }
+    } finally {
+      root.applying = false
     }
-    dropUnwatched()
-    if (job.retry.length) {
-      root.retrying = retrying.concat(job.retry)
-      retryTimer.restart()
-    }
-    root.applying = false
     askCharts(true)
   }
 

@@ -51,8 +51,11 @@ Item {
   }
 
   // Detached, so it outlives the shell it stops. While the session is
-  // locked, Omarchy refuses the restart.
+  // locked, Omarchy refuses the restart. Cooldown prevents click/IPC spam
+  // from spawning unbounded detached commands.
   function restart() {
+    if (restartCooldown.running) return
+    restartCooldown.start()
     restartShell.startDetached()
   }
 
@@ -61,11 +64,37 @@ Item {
   // and a rolled-back validation leave HEAD where it was or exit 1, and
   // Omarchy has rescanned the plugins by its exit.
   function update(restart) {
+    if (updateCooldown.running) return
+    updateCooldown.start()
     if (restart) updateAndRestart.startDetached()
     else updatePlugin.startDetached()
   }
 
-  Component.onCompleted: takeManifest(manifest.text())
+  readonly property bool restartCooling: restartCooldown.running
+
+  Timer {
+    id: restartCooldown
+    interval: 2000
+  }
+
+  Timer {
+    id: updateCooldown
+    interval: 2000
+  }
+
+  Component.onCompleted: {
+    takeManifest(manifest.text())
+    manifest.blockLoading = false
+    readGitConfig()
+  }
+  onPluginIdChanged: readGitConfig()
+  function readGitConfig() {
+    if (root.pluginId === "") {
+      root.updatable = false
+      return
+    }
+    gitConfig.read(Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId + "/.git/config", 16384)
+  }
 
   // First load blocks so `runningVersion` is known at startup; later checks on
   // panel/window open reload asynchronously off the GUI thread.
@@ -80,11 +109,11 @@ Item {
     onFileChanged: root.check()
   }
 
-  FileView {
+  FileRead {
     id: gitConfig
-    path: root.pluginId ? Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId + "/.git/config" : ""
-    printErrors: false
-    onLoaded: root.updatable = Release.updatesFromMain(gitConfig.text())
+    onDone: function(answer) {
+      root.updatable = answer.text !== undefined && !answer.lossy && Release.updatesFromMain(answer.text)
+    }
   }
 
   Timer {

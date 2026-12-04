@@ -80,9 +80,9 @@ function slotOf(symbols, symbol, dragged, slot) {
 // and go. A row that stays is never moved or rebuilt: it finds its place by
 // its key, so it can slide there.
 function syncModel(model, role, keys) {
-  var wanted = {}
+  var wanted = Object.create(null)
   for (var j = 0; j < keys.length; j++) wanted[keys[j]] = true
-  var have = {}
+  var have = Object.create(null)
   for (var i = model.count - 1; i >= 0; i--) {
     var key = model.get(i)[role]
     if (wanted[key] === true) have[key] = true
@@ -101,10 +101,10 @@ function syncModel(model, role, keys) {
 // Symbols already in a slot that remain wanted or `pinned` (lifted/folding)
 // keep their exact slot; newly wanted symbols take freed slots before growing.
 function assignPool(current, wanted, pinned) {
-  var wantSet = {}
+  var wantSet = Object.create(null)
   for (var w = 0; w < wanted.length; w++) wantSet[wanted[w]] = true
   var next = new Array(current.length)
-  var placed = {}
+  var placed = Object.create(null)
   var free = []
   for (var i = 0; i < current.length; i++) {
     var s = current[i]

@@ -150,6 +150,7 @@ Item {
     syncFile.path = ""
     syncFile.path = root.path
     syncFile.setText(body)
+    if (root.files) root.files.secureDetached(root.path)
   }
 
   // Says when the file changes, and reads nothing. While a write or make is
@@ -159,6 +160,7 @@ Item {
   // the read is never missed (coalescing Stonks' own single echo only when no
   // write is waiting).
   property bool skipNextWatch: false
+  property bool chmodWarned: false
   property bool externalSeen: false
   property bool changedDuringRead: false
   property int readRetries: 0
@@ -180,37 +182,20 @@ Item {
         }
         root.skipNextWatch = false
         root.changedDuringRead = true
+        if (root.files) root.files.forget(root.path)
         return
       }
+      if (root.files) root.files.forget(root.path)
       root.readFile()
     }
   }
 
-  // Writes the file asynchronously off the shell's thread, one write at a
-  // time (`writing`) so a quick second change never cancels an in-flight
-  // write (Quickshell 0.3.1's cancelled-write bug). Every finished write
+  // Writes the file asynchronously off the shell's thread into a 0600 temp
+  // file and moves it into place (`OwnerOnly.replace`), one write at a time
+  // (`writing`), so there is no post-write chmod window. Every finished write
   // reads the file back before any queued edit writes, so an external edit
   // landing meanwhile is preserved and merged.
   property bool writing: false
-  FileView {
-    id: file
-    preload: false
-    atomicWrites: true
-    blockWrites: false
-    printErrors: false
-    onSaved: {
-      root.files.keep([root.path])
-      root.writing = false
-      root.readFile()
-    }
-    onSaveFailed: function(error) {
-      root.skipNextWatch = false
-      console.warn("stonks: failed to write " + root.path + ": " + error)
-      root.inFlightFailed = true
-      root.writing = false
-      root.readFile()
-    }
-  }
   // Blocking writer used only on clean exit (`Component.onDestruction`) to
   // land any pending change before the shell terminates.
   FileView {
@@ -222,17 +207,25 @@ Item {
   }
   // The text the file held at the last read or write.
   property string known: ""
-  // Quickshell skips a write of the text it last wrote or read, and this
-  // view reads nothing, so it forgets each write before the next: after a
-  // lost save, the same text is written again.
   function writeText(text) {
+    if (!root.files) {
+      root.inFlightFailed = true
+      root.readFile()
+      return
+    }
     root.writing = true
     root.writeOwed = false
     root.known = text
     root.skipNextWatch = true
-    file.path = ""
-    file.path = root.path
-    file.setText(text)
+    root.files.replace(root.path, text, root.cap, function(ok) {
+      if (!ok) {
+        root.skipNextWatch = false
+        console.warn("stonks: failed to write " + root.path)
+        root.inFlightFailed = true
+      }
+      root.writing = false
+      root.readFile()
+    })
   }
 
   FileRead {
@@ -241,11 +234,15 @@ Item {
   }
   Component.onCompleted: root.readFile()
   onPathChanged: root.readFile()
+  function startRead() {
+    var tighten = !!root.files && !root.files.secured[root.path]
+    reader.read(root.path, root.cap, tighten)
+  }
   function readFile() {
     if (root.path === "") return
     root.changedDuringRead = false
     root.readRetries = 0
-    reader.read(root.path, root.cap)
+    root.startRead()
   }
 
   // A save always reads the file first (`commit` -> `readFile` -> `take` ->
@@ -263,7 +260,7 @@ Item {
     if (root.changedDuringRead && root.readRetries < 3) {
       root.changedDuringRead = false
       root.readRetries += 1
-      reader.read(root.path, root.cap)
+      root.startRead()
       return
     }
     root.changedDuringRead = false
@@ -274,7 +271,17 @@ Item {
     if (answer.text !== undefined) {
       var wasKnown = root.known
       root.missing = false
-      if (root.files && answer.text !== root.written) root.files.forget(root.path)
+      if (root.files) {
+        if (answer.tightened) {
+          root.files.secured[root.path] = true
+          root.chmodWarned = false
+        } else if (answer.chmodFailed && !root.chmodWarned) {
+          root.chmodWarned = true
+          console.warn("stonks: can't restrict permissions on " + root.path)
+        } else if (answer.text !== root.written) {
+          root.files.forget(root.path)
+        }
+      }
       root.known = answer.text
       // Stonks' own last save, read back while memory holds a change too
       // large to save: the file is readable and the save landed, and the
@@ -527,12 +534,15 @@ Item {
   function makeFile() {
     root.making = true
     root.writeOwed = false
+    root.skipNextWatch = true
     root.files.create(root.path, root.written, function(made) {
       root.making = false
       if (made) {
         root.missing = false
         root.known = root.written
+        if (root.files) root.files.secured[root.path] = true
       } else {
+        root.skipNextWatch = false
         root.inFlightFailed = true
       }
       root.readFile()

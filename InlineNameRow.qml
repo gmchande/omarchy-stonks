@@ -105,7 +105,7 @@ Item {
       // The field takes Enter itself, so it goes no further.
       onAccepted: row.submitted(field.text)
       Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape) { row.cancelled(); event.accepted = true }
+        if (event.key === Qt.Key_Escape) { if (!event.isAutoRepeat) row.cancelled(); event.accepted = true }
       }
     }
   }

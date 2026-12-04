@@ -1377,6 +1377,103 @@ Harness {
         ["settled=" + partSettled, "sawRetry=" + sawPartRetry, "runs=" + partRuns.length, "pause=" + gate.pause].join(" | "))
       closeWindow()
 
+      // A single URL whose body exceeds its cap is dropped without joining,
+      // while later URLs in the same FetchRun still land intact.
+      var overProbe = Qt.createQmlObject('import "plugin" as Stonks; Stonks.FetchRun {}', harness)
+      var overGot = null
+      overProbe.ended.connect(function(got) { overGot = got })
+      touch("YAHOO.oversize")
+      overProbe.send([
+        "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=5m&includePrePost=true",
+        "https://query1.finance.yahoo.com/v8/finance/chart/MSFT?range=1d&interval=5m&includePrePost=true"
+      ], 64000)
+      var overDone = within(4000, function() { return overGot !== null })
+      remove("YAHOO.oversize")
+      overProbe.destroy()
+      harness.check("a URL exceeding its per-URL byte cap fails as bad with an empty body while later URLs in the same run succeed",
+        overDone && overGot.length === 2 && overGot[0].kind === "bad" && overGot[0].body === ""
+          && overGot[1].kind === "ok" && overGot[1].body.length > 0,
+        overDone ? overGot.map(function(a) { return a.index + ":" + a.kind + ":" + a.body.length }).join(" | ") : "timeout")
+
+      // A QuoteFeed with more than Fetch.MOST_URLS (10) chart requests splits
+      // them across runs of at most 10 URLs and answers every symbol.
+      var capFeed = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuoteFeed { bulk: false }', harness)
+      var twelve = []
+      for (var ti = 1; ti <= 12; ti++) twelve.push("TALL" + (ti < 10 ? "0" : "") + ti)
+      var capRunsFrom = harness.runs().length
+      capFeed.symbols = twelve
+      capFeed.featured = twelve[0]
+      capFeed.charted = twelve
+      capFeed.watched = twelve
+      capFeed.ask(twelve, true)
+      var capDone = within(8000, function() {
+        return twelve.every(function(s) { return !!capFeed.quotes[s] })
+          && capFeed.firstRun.length === 0 && capFeed.refreshRun.length === 0
+      })
+      var capRuns = harness.runs().slice(capRunsFrom).filter(function(r) { return /chart:TALL/.test(r) })
+      var maxUrls = capRuns.reduce(function(m, r) { return Math.max(m, r.split(" ").length) }, 0)
+      capFeed.destroy()
+      harness.check("QuoteFeed caps each multi-URL run at 10 URLs and finishes all 12 symbols across consecutive runs",
+        capDone && capRuns.length === 2 && maxUrls === 10,
+        ["done=" + capDone, "runs=" + capRuns.length, "max=" + maxUrls].join(" | "))
+
+      // App.open rejects non-string or oversized IPC payloads without throwing,
+      // Screens ignores noisy windowtitle events and coalesces rawEvent monitor
+      // refreshes, and Panel cleans up darkPanels even if bar nulls before destroy.
+      var badIpcOk = false
+      var overIpcOk = false
+      try {
+        app.open('{"symbol":{"toString":1,"valueOf":1}}')
+        badIpcOk = app.opened
+      } catch (e) { badIpcOk = false }
+      closeWindow()
+      var rangeBefore = service.range
+      var bigRange = rangeBefore === "5Y" ? "2Y" : "5Y"
+      try {
+        app.open('{"symbol":"KILN","range":"' + bigRange + '","pad":"' + Array(5001).join("x") + '"}')
+        overIpcOk = app.opened && service.range === rangeBefore
+      } catch (e) { overIpcOk = false }
+      closeWindow()
+
+      var fakeHypr = Qt.createQmlObject('import QtQuick\nQtObject {\n  property int refreshes: 0\n  property var monitors: ({ values: [Qt.createQmlObject("import QtQuick; QtObject { property var lastIpcObject: ({ dpmsStatus: false }) }", this)] })\n  function monitorFor() { return monitors.values[0] }\n  function refreshMonitors() { refreshes++ }\n  signal rawEvent(var event)\n}', harness)
+      var fakeInput = Qt.createQmlObject('import QtQuick; QtObject { property bool isIdle: true }', harness)
+      var screensComp = Qt.createComponent("plugin/Screens.qml")
+      var probeScreens = screensComp.createObject(pillWindow.contentItem, { hyprland: fakeHypr, input: fakeInput, watching: true })
+      for (var ni = 0; ni < 10; ni++) fakeHypr.rawEvent({ name: "windowtitlev2" })
+      var noiseIgnored = !within(350, function() { return fakeHypr.refreshes > 0 })
+      for (var wi = 0; wi < 10; wi++) fakeHypr.rawEvent({ name: "workspacev2" })
+      var coalescedOne = within(1000, function() { return fakeHypr.refreshes >= 1 })
+        && !within(350, function() { return fakeHypr.refreshes > 1 })
+      var refreshCount = fakeHypr.refreshes
+      probeScreens.destroy()
+      fakeHypr.destroy()
+      fakeInput.destroy()
+
+      var darkMon = Qt.createQmlObject('import QtQuick; QtObject { property var lastIpcObject: ({ dpmsStatus: false }) }', harness)
+      var prevPanelScreen = hyprlandStandIn.panelScreen
+      hyprlandStandIn.panelScreen = darkMon
+      var panelComp = Qt.createComponent("plugin/Panel.qml")
+      var tempPanel = panelComp.createObject(pillWindow.contentItem, { bar: barApi, settings: ({}) })
+      tempPanel.controller.show()
+      var registeredDark = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel) >= 0 })
+      tempPanel.bar = null
+      var cleanedDark = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel) < 0 })
+      tempPanel.destroy()
+      var tempPanel2 = panelComp.createObject(pillWindow.contentItem, { bar: barApi, settings: ({}) })
+      tempPanel2.controller.show()
+      var registeredDark2 = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel2) >= 0 })
+      tempPanel2.destroy()
+      var cleanedDark2 = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel2) < 0 })
+      hyprlandStandIn.panelScreen = prevPanelScreen
+      darkMon.destroy()
+
+      harness.check("App.open bounds IPC JSON, Screens throttles noisy rawEvents, and Panel clears darkPanels when bar nulls",
+        badIpcOk && overIpcOk && noiseIgnored && coalescedOne && refreshCount === 1
+          && registeredDark && cleanedDark && registeredDark2 && cleanedDark2,
+        ["badIpc=" + badIpcOk, "overIpc=" + overIpcOk, "noise=" + noiseIgnored, "coalesced=" + coalescedOne,
+          "refreshes=" + refreshCount, "regDark=" + registeredDark, "cleanDark=" + cleanedDark,
+          "regDark2=" + registeredDark2, "cleanDark2=" + cleanedDark2].join(" | "))
+
       harness.finish()
     }
   }

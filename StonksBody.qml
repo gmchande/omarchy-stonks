@@ -915,10 +915,11 @@ Item {
   function pressKey(event) {
     var key = event.key
     var mods = event.modifiers & ~Qt.KeypadModifier
+    var repeat = !!event.isAutoRepeat
     // A letter's command is its key, never its text: Caps Lock sends "S"
     // for s.
     var t = KeyText.typed(event)
-    if (mods === Qt.ControlModifier && key === Qt.Key_Z) undoRemoval()
+    if (mods === Qt.ControlModifier && key === Qt.Key_Z) { if (!repeat) undoRemoval() }
     else if (mods === Qt.ControlModifier && key === Qt.Key_Up) moveSelected(-1)
     else if (mods === Qt.ControlModifier && key === Qt.Key_Down) moveSelected(1)
     else if (key === Qt.Key_Up) moveCursor(-1)
@@ -929,16 +930,16 @@ Item {
     else if (key === Qt.Key_End) moveCursorTo(watchlist.displayedSymbols.length - 1)
     else if (key === Qt.Key_Left) nudgeScrub(-1)
     else if (key === Qt.Key_Right) nudgeScrub(1)
-    else if (key === Qt.Key_Return || key === Qt.Key_Enter) featureSymbol(watchlist.cursorRow)
-    else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) { if (!event.isAutoRepeat) removeSelected() }
-    else if (t === "?") toggleHelp()
-    else if (t === "a" || t === "/") startAdding()
-    else if (t === "r") refreshRequested()
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) { if (!repeat) featureSymbol(watchlist.cursorRow) }
+    else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) { if (!repeat) removeSelected() }
+    else if (t === "?") { if (!repeat) toggleHelp() }
+    else if (t === "a" || t === "/") { if (!repeat) startAdding() }
+    else if (t === "r") { if (!repeat) refreshRequested() }
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
-    else if (t === "s") toggleStyle()
-    else if (t === "o") cycleOrder()
-    else if (t === "w") openListMenu()
+    else if (t === "s") { if (!repeat) toggleStyle() }
+    else if (t === "o") { if (!repeat) cycleOrder() }
+    else if (t === "w") { if (!repeat) openListMenu() }
     else return false
     return true
   }
@@ -1163,6 +1164,7 @@ Item {
   ShareShot {
     id: shareShot
     camera: root.camera
+    active: root.surfaceOpen
     onShutter: root.sound("shutter")
     onTold: function(words, saved) {
       if (saved) root.cameraLit = true

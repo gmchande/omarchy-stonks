@@ -156,25 +156,29 @@ function joined(list) {
   return out
 }
 
-function inside(list, u) {
-  for (var i = 0; i < list.length; i++) if (u > list[i][0] && u < list[i][1]) return true
-  return false
+function joinedHolds(list) {
+  var live = []
+  for (var i = 0; i < list.length; i++) if (list[i][1] > list[i][0]) live.push(list[i])
+  return joined(live)
 }
 
-// A hold covers the trade it ends at, where the line steps.
-function held(list, u) {
-  for (var i = 0; i < list.length; i++) if (u > list[i][0] && u <= list[i][1]) return true
-  return false
+function joinedOpen(list) {
+  var live = []
+  for (var i = 0; i < list.length; i++) if (list[i][1] > list[i][0]) live.push(list[i])
+  live.sort(function(p, q) { return p[0] - q[0] })
+  var out = []
+  for (var j = 0; j < live.length; j++) {
+    var last = out[out.length - 1]
+    if (last && live[j][0] < last[1]) last[1] = Math.max(last[1], live[j][1])
+    else out.push(live[j].slice())
+  }
+  return out
 }
 
 // A flag's stretches `t` of the way: the old chart's leading and trailing
 // ones move to the new one's, and those between shrink and grow.
 function stretchesAt(fa, fb, t) {
   return { lead: lerp(fa.lead, fb.lead, t), trail: lerp(fa.trail, fb.trail, t), inner: shrunk(fa.inner, 1 - t).concat(shrunk(fb.inner, t)) }
-}
-
-function flagged(f, u) {
-  return u < f.lead || u > f.trail || inside(f.inner, u)
 }
 
 function evenness(g) {
@@ -185,37 +189,42 @@ function evenness(g) {
 // Keeps every vertex needed so no omitted point lies more than `eps` logical
 // pixels from the kept segments, preserving every endpoint, break, untraded
 // step, and flag transition.
-function simplifySpan(points, a, b, scaleX, scaleY, eps2, keep) {
-  var maxD2 = 0
-  var idx = -1
-  var ax = points[a].x * scaleX
-  var ay = points[a].y * scaleY
-  var dx = points[b].x * scaleX - ax
-  var dy = points[b].y * scaleY - ay
-  var len2 = dx * dx + dy * dy
-  for (var i = a + 1; i < b; i++) {
-    var px = points[i].x * scaleX - ax
-    var py = points[i].y * scaleY - ay
-    var d2
-    if (len2 === 0) {
-      d2 = px * px + py * py
-    } else {
-      var f = (px * dx + py * dy) / len2
-      if (f < 0) f = 0
-      else if (f > 1) f = 1
-      var ex = px - f * dx
-      var ey = py - f * dy
-      d2 = ex * ex + ey * ey
+function simplifySpan(points, startA, startB, scaleX, scaleY, eps2, keep) {
+  var stack = [startA, startB]
+  while (stack.length > 0) {
+    var b = stack.pop()
+    var a = stack.pop()
+    var maxD2 = 0
+    var idx = -1
+    var ax = points[a].x * scaleX
+    var ay = points[a].y * scaleY
+    var dx = points[b].x * scaleX - ax
+    var dy = points[b].y * scaleY - ay
+    var len2 = dx * dx + dy * dy
+    for (var i = a + 1; i < b; i++) {
+      var px = points[i].x * scaleX - ax
+      var py = points[i].y * scaleY - ay
+      var d2
+      if (len2 === 0) {
+        d2 = px * px + py * py
+      } else {
+        var f = (px * dx + py * dy) / len2
+        if (f < 0) f = 0
+        else if (f > 1) f = 1
+        var ex = px - f * dx
+        var ey = py - f * dy
+        d2 = ex * ex + ey * ey
+      }
+      if (d2 > maxD2) {
+        maxD2 = d2
+        idx = i
+      }
     }
-    if (d2 > maxD2) {
-      maxD2 = d2
-      idx = i
+    if (maxD2 > eps2 && idx >= 0) {
+      keep[idx] = true
+      if (b - idx > 1) { stack.push(idx); stack.push(b) }
+      if (idx - a > 1) { stack.push(a); stack.push(idx) }
     }
-  }
-  if (maxD2 > eps2 && idx >= 0) {
-    keep[idx] = true
-    simplifySpan(points, a, idx, scaleX, scaleY, eps2, keep)
-    simplifySpan(points, idx, b, scaleX, scaleY, eps2, keep)
   }
 }
 
@@ -291,22 +300,30 @@ function frame(p, t, plotW, plotH) {
   }
   // Places inside a break are left out, and the one at its far edge starts
   // the line again.
+  var mergedHolds = joinedHolds(holds)
+  var faintInner = joinedOpen(faint.inner)
+  var dimInner = joinedOpen(dim.inner)
+  var extInner = joinedOpen(ext.inner)
   var points = []
-  var g = 0
+  var g = 0, h = 0, fi = 0, di = 0, ei = 0
   for (var i = 0; i < us.length; i++) {
     var u = us[i]
     while (g < gaps.length && gaps[g][1] < u) g++
     var gap = gaps[g]
     if (gap && u > gap[0] && u < gap[1]) continue
     var brk = !!gap && u === gap[1]
+    while (h < mergedHolds.length && mergedHolds[h][1] < u) h++
+    while (fi < faintInner.length && faintInner[fi][1] <= u) fi++
+    while (di < dimInner.length && dimInner[di][1] <= u) di++
+    while (ei < extInner.length && extInner[ei][1] <= u) ei++
     points.push({
       x: xAt(u),
       y: ys[i],
       brk: brk,
-      untraded: !brk && held(holds, u),
-      faint: flagged(faint, u),
-      dim: flagged(dim, u),
-      ext: flagged(ext, u)
+      untraded: !brk && h < mergedHolds.length && u > mergedHolds[h][0] && u <= mergedHolds[h][1],
+      faint: u < faint.lead || u > faint.trail || (fi < faintInner.length && u > faintInner[fi][0] && u < faintInner[fi][1]),
+      dim: u < dim.lead || u > dim.trail || (di < dimInner.length && u > dimInner[di][0] && u < dimInner[di][1]),
+      ext: u < ext.lead || u > ext.trail || (ei < extInner.length && u > extInner[ei][0] && u < extInner[ei][1])
     })
   }
   if (plotW > 0 && plotH > 0) {

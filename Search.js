@@ -9,10 +9,12 @@ var SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
 // Yahoo's answers asked for, and the most of the list's own shown above them.
 var SHOWN_RESULTS = 8
 
+var MOST_QUERY = 200
+
 // Half a UTF-16 pair, as a cut between an emoji's halves leaves one, can't
 // go in a URL, so it is left out of the words asked, and a whole pair stays.
 function searchUrl(query) {
-  var carried = query.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function(c) { return c.length === 2 ? c : "" })
+  var carried = String(query || "").slice(0, MOST_QUERY).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function(c) { return c.length === 2 ? c : "" })
   return SEARCH_URL + "?q=" + encodeURIComponent(carried) + "&quotesCount=" + SHOWN_RESULTS + "&newsCount=0"
 }
 
@@ -64,15 +66,16 @@ function parseSearch(json) {
   var left = []
   var topLeftOut = false
   for (var i = 0; i < quotes.length; i++) {
+    var rawSymbol = quotes[i] ? quotes[i].symbol : null
+    if (!Format.validSymbol(rawSymbol)) continue
     var q = {
-      symbol: Format.fetchedText(quotes[i].symbol, Format.MOST_CODE),
+      symbol: rawSymbol,
       quoteType: Format.fetchedText(quotes[i].quoteType, Format.MOST_CODE),
       typeDisp: Format.fetchedText(quotes[i].typeDisp, Format.MOST_NAME),
       exchange: Format.fetchedText(quotes[i].exchange, Format.MOST_CODE),
       longname: Format.fetchedText(quotes[i].longname, Format.MOST_NAME),
       shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
     }
-    if (!q.symbol || /[\ud800-\udfff]/.test(q.symbol)) continue
     if (q.quoteType && FOLLOWED.indexOf(q.quoteType) < 0) {
       if (results.length === 0 && left.length === 0) topLeftOut = true
       left.push(q)
@@ -85,13 +88,13 @@ function parseSearch(json) {
 }
 
 // Kinds seen in Yahoo's search answers.
-var KIND_NAMES = {
+var KIND_NAMES = Object.assign(Object.create(null), {
   MUTUALFUND: "mutual funds",
   MONEY_MARKET: "money market funds",
   CURRENCY: "currencies",
   FUTURE: "futures",
   OPTION: "options"
-}
+})
 
 function leftOutNote(left) {
   var names = []

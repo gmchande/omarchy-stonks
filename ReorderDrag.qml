@@ -69,7 +69,7 @@ Item {
   }
 
   readonly property var keyIndex: {
-    var map = {}
+    var map = Object.create(null)
     for (var i = 0; i < keys.length; i++) map[keys[i]] = i
     return map
   }

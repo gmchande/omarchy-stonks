@@ -78,7 +78,7 @@ none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
 rg -qUP 'function bounded\(seconds, argv\) \{\n  return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not start with timeout -k 1 and setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml OwnerOnly.qml Sounds.qml
-for made in screenshotName createPrivately soundSurvey bellCheck pastedText primaryCopy readSaved silenceStream; do
+for made in screenshotName publishScreenshot removeFile createPrivately replacePrivately chmodPrivate soundSurvey bellCheck pastedText primaryCopy readSaved silenceStream; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 rg -qUP 'function curlCommand\([^)]*\) \{\n  return Commands\.bounded\(' Fetch.js || fail "Fetch.js: curlCommand does not run under bounded"
@@ -106,7 +106,7 @@ done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
 # after its `timeout`, or at a command's place in a shell script it hands
 # `sh -c`, `bash -c` or Omarchy's terminal. Each here must be in the code
 # and the README, and each the README names must be here.
-programs="curl timeout setpriv stdbuf sh bash mkdir chmod mktemp ln rm dd head md5sum sed tail date pw-play pw-cat pw-dump
+programs="curl timeout setpriv stdbuf sh bash mkdir chmod stat readlink mktemp ln mv rm dd head md5sum sed tail date pw-play pw-cat pw-dump
   omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)

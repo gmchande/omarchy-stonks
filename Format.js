@@ -12,14 +12,32 @@ function fetchedList(value, most) {
   return Array.isArray(value) && value.length <= most ? value : null
 }
 
+// Strips ASCII control characters and Unicode BIDI formatting overrides.
+var CONTROL_OR_BIDI = /[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+var BAD_SYMBOL = /[\s|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/
+
 // Every name and code a parser keeps comes through here.
 function fetchedText(value, most) {
-  return typeof value === "string" && value.length <= most ? value : ""
+  return typeof value === "string" && value.length <= most ? value.replace(CONTROL_OR_BIDI, "") : ""
 }
 
 // Well over the saved answers' longest: a name of 74 characters, a code of 27.
 var MOST_NAME = 200
 var MOST_CODE = 64
+
+// Rejects URL path traversal segments (`.`/`..`), key delimiters (`|`),
+// whitespace, control/BIDI characters, lone surrogates, and oversized symbols.
+function validSymbol(value, most) {
+  var cap = most !== undefined ? most : 32
+  if (typeof value !== "string" || value.length === 0 || value.length > cap) return false
+  if (value === "." || value === ".." || BAD_SYMBOL.test(value)) return false
+  try {
+    encodeURIComponent(value)
+    return true
+  } catch (e) {
+    return false
+  }
+}
 
 // A Date holds ±8.64e12 s; a day less leaves room for any clock offset.
 function isMoment(t) {
@@ -153,7 +171,7 @@ function signText(sign) {
 }
 
 function money(value, digits) {
-  if (value === null || value === undefined || isNaN(value)) return "—"
+  if (!isFiniteNumber(value)) return "—"
   var abs = Math.abs(value)
   var shown = isFiniteNumber(digits) ? digits : moneyDigits(abs)
   return (shownSign(value, shown) < 0 ? MINUS : "") + grouped(fixed(abs, shown))
@@ -274,7 +292,7 @@ function changeTone(chg, mode, digits) {
 }
 
 function compactNumber(n) {
-  if (n === null || n === undefined || isNaN(n)) return "—"
+  if (!isFiniteNumber(n)) return "—"
   if (n >= 999.95e9) {
     var t = n / 1e12
     return String(Number(t.toFixed(t >= 999.95 ? 0 : t >= 99.995 ? 1 : 2))) + "T"

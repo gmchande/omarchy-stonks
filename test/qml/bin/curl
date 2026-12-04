@@ -288,15 +288,24 @@ serve() {
 urls=()
 format=""
 cap=0
+read_config=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -w) format=$2; shift 2 ;;
     --max-filesize) cap=$2; shift 2 ;;
+    -K) [ "${2:-}" = "-" ] && read_config=1; shift 2 ;;
     -A|--max-time|--connect-timeout|--proto) shift 2 ;;
     http*) urls+=("$1"); shift ;;
     *) shift ;;
   esac
 done
+if [ "$read_config" = 1 ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" =~ ^url[[:space:]]*=[[:space:]]*\"([^\"]+)\"$ ]]; then
+      urls+=("${BASH_REMATCH[1]}")
+    fi
+  done
+fi
 # Reject before serving anything, and leave a record finish() cannot mistake
 # for a simulated outage. One bun call checks the whole batch, not one per URL.
 if ! validated=$(bun "$(dirname "${BASH_SOURCE[0]}")/../../request-url.js" "${urls[@]}"); then
@@ -356,7 +365,11 @@ for i in "${!urls[@]}"; do
       44) status=404 ;;
       *) status=502 ;;
     esac
-    if [ "$cap" -gt 0 ] && [ "${#body}" -gt "$cap" ]; then
+    if [ "$i" -eq 0 ] && [ -e "$state/$host.oversize" ] && [ "$cap" -gt 0 ]; then
+      body=$(head -c $((cap + 200)) /dev/zero | tr '\0' 'x')
+      status=200
+      exit_code=0
+    elif [ "$cap" -gt 0 ] && [ "${#body}" -gt "$cap" ]; then
       body=${body:0:$cap}
       exit_code=63
     fi

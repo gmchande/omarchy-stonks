@@ -442,6 +442,7 @@ Harness {
       harness.watchSaving = false
       var gateAEarly = harness.savingOpens.filter(function(o) { return o.style !== gateStyle })
       var gateARestarted = within(2000, function() { return restarts() > restartsBefore })
+      within(3000, function() { return !updates.restartCooling })
       gateRange = gateRange === "5Y" ? "2Y" : "5Y"
       restartsBefore = restarts()
       harness.savingOpens = []
@@ -650,15 +651,25 @@ Harness {
       // written: the file keeps what it held, the footer says the changes
       // aren't saved, and once they fit again that goes. The last save's
       // read-back, held until then, takes nothing from memory.
+      // Start from a valid ~131,030-byte file (carrying a preserved unknown
+      // key) so a normal list name tips the save over the 128 KiB cap.
+      var origGood = good
+      var paddedObj = JSON.parse(good)
+      paddedObj.note = ""
+      var padBytes = 131030 - (JSON.stringify(paddedObj, null, 2) + "\n").length
+      paddedObj.note = new Array(padBytes + 1).join("x")
+      var paddedText = JSON.stringify(paddedObj, null, 2) + "\n"
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)
+      within(3000, function() { return service.fileSettings.note && service.fileSettings.note.length === padBytes })
       var before = harness.readFile(harness.file)
       sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
       service.setRange(service.range === "6M" ? "3M" : "6M")
       var saved = within(3000, function() { return harness.readFile(harness.file) !== before })
         && within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
       good = harness.readFile(harness.file)
-      var huge = new Array(131073).join("x")
-      var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === huge }) }
-      var made = service.createList(huge) === ""
+      var tipName = "TipOverTheCapListName"
+      var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === tipName }) }
+      var made = service.createList(tipName) === ""
       var unsaved = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
       sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
       var untouched = !within(1000, function() { return harness.readFile(harness.file) !== good || !listed() || footer().indexOf("aren't saved") < 0 })
@@ -668,18 +679,21 @@ Harness {
       var refusedNow = within(3000, function() { return service.listsUnreadable })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
       var repaired = within(3000, function() { return !service.listsUnreadable && listed() && footer().indexOf("aren't saved") >= 0 })
-      service.deleteList(huge)
+      service.deleteList(tipName)
       var fits = within(3000, function() { return footer().indexOf("aren't saved") < 0 }) && harness.readFile(harness.file) === good
       // An edit from elsewhere replaces the change, and Stonks' last save,
       // put back after it, is read as the file again.
       var other = JSON.parse(good)
       other.range = other.range === "5Y" ? "2Y" : "5Y"
-      service.createList(huge)
+      service.createList(tipName)
       var over = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', JSON.stringify(other, null, 2) + "\n")
       var elsewhere = within(3000, function() { return !listed() && service.range === other.range && footer().indexOf("aren't saved") < 0 })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
       var restored = within(3000, function() { return service.range === JSON.parse(good).range })
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', origGood)
+      within(3000, function() { return !service.fileSettings.note })
+      good = origGood
       harness.check("a change that would make the lists file larger than Stonks reads leaves the file as it was and stays in memory, and the footer says the changes aren't saved until they fit",
         saved && made && unsaved && untouched && refusedNow && repaired && fits, [saved, made, unsaved, untouched, refusedNow, repaired, listed(), fits, footer()].join(" | "))
       harness.check("an edit from elsewhere replaces a change too large to save, and the file Stonks last saved, put back, is read again",
@@ -737,6 +751,192 @@ Harness {
       sounds.turnedOn = false
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
         surveyed && chimeFailed && chimed, [surveyed, chimeFailed, chimed].join(" | "))
+
+      // OwnerOnly refuses a symlinked cache folder without chmodding its target,
+      // and QuotesCache waits for OwnerOnly.ready and reads nothing when refused.
+      var cacheBase = Quickshell.env("XDG_CACHE_HOME")
+      var symTarget = cacheBase + "/symlink-target"
+      var symCacheDir = cacheBase + "/symlink-test"
+      var realSym = Object.keys(service.quotes)[0]
+      var seedObj = { version: 1, quotes: {} }
+      if (realSym) seedObj.quotes[realSym] = { quote: service.quotes[realSym], receivedAt: 1000 }
+      var seedJson = JSON.stringify(seedObj)
+      sh('mkdir -p "$3" && chmod 755 "$3"', symTarget)
+      sh('printf %s "$3" > "' + symTarget + '/quotes.json"', seedJson)
+      sh('rm -rf "$3" && ln -s "' + symTarget + '" "$3"', symCacheDir)
+      var symFiles = Qt.createQmlObject('import "plugin" as Stonks; Stonks.OwnerOnly { pluginId: "symlink-test" }', started)
+      var fakeFeed = Qt.createQmlObject('import QtQuick; QtObject { property var quotes: ({}); property var entries: ({}); property var symbols: []; property var seeded: null; function seed(data) { seeded = data } }', started)
+      var symCache = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuotesCache { listsReady: true }', started)
+      symCache.files = symFiles
+      symCache.quoteFeed = fakeFeed
+      var symSettled = within(3000, function() { return symFiles.ready === true && symCache.seeded })
+      var symTargetMode = sh('stat -c %a "$3"', symTarget)
+      var symMade = symFiles.made
+      var symSeedKeys = fakeFeed.seeded ? Object.keys(fakeFeed.seeded) : ["not-seeded"]
+      symCache.destroy()
+      fakeFeed.destroy()
+      symFiles.destroy()
+      sh('rm -rf "$3"', symCacheDir)
+      sh('rm -rf "$3"', symTarget)
+      harness.check("OwnerOnly refuses a symlinked cache folder without chmodding its target, and QuotesCache waits and reads nothing from it",
+        symSettled && !symMade && symTargetMode === "755" && symSeedKeys.length === 0,
+        ["settled=" + symSettled, "made=" + symMade, "mode=" + symTargetMode, "keys=" + symSeedKeys.join(",")].join(" | "))
+
+      // OwnerOnly skips symlinks in chmod, clears creatingText after create,
+      // and serializes overlapping writeAsync writes without clobbering.
+      var chmodTarget = service.files.folder + "/chmod-target"
+      var chmodLink = service.files.folder + "/chmod-link"
+      var chmodClean = service.files.folder + "/chmod-clean"
+      sh('printf x > "$3" && chmod 644 "$3"', chmodTarget)
+      sh('rm -f "$3" && ln -s "' + chmodTarget + '" "$3"', chmodLink)
+      sh('printf y > "$3" && chmod 644 "$3"', chmodClean)
+      service.files.keep([chmodLink])
+      service.files.keep([chmodClean])
+      var cleanDone = within(3000, function() { return !!service.files.secured[chmodClean] })
+      var linkTargetMode = sh('stat -c %a "$3"', chmodTarget)
+      var linkNotSecured = !service.files.secured[chmodLink]
+      sh('rm -f "$3"', chmodLink)
+      sh('rm -f "$3"', chmodTarget)
+      sh('rm -f "$3"', chmodClean)
+
+      var createdPath = service.files.folder + "/created-once.json"
+      var createdOk = null
+      service.files.create(createdPath, '{"keep":false}\n', function(ok) { createdOk = ok })
+      var createSettled = within(3000, function() { return createdOk !== null })
+      var textCleared = service.files.creatingText === ""
+      sh('rm -f "$3"', createdPath)
+
+      var asyncA = service.files.folder + "/async-a.txt"
+      var asyncB = service.files.folder + "/async-b.txt"
+      service.files.writeAsync(asyncA, "FIRST-ASYNC\n")
+      service.files.writeAsync(asyncB, "SECOND-ASYNC\n")
+      var bothAsync = within(4000, function() {
+        return harness.readFile(asyncA) === "FIRST-ASYNC\n" && harness.readFile(asyncB) === "SECOND-ASYNC\n"
+          && sh('stat -c %a "$3"', asyncA) === "600" && sh('stat -c %a "$3"', asyncB) === "600"
+      })
+      sh('rm -f "$3"', asyncA)
+      sh('rm -f "$3"', asyncB)
+      harness.check("OwnerOnly skips symlinks in chmod, clears creatingText after create, and serializes overlapping writeAsync writes",
+        cleanDone && linkTargetMode === "644" && linkNotSecured && createSettled && createdOk === true && textCleared && bothAsync,
+        ["clean=" + cleanDone, "targetMode=" + linkTargetMode, "linkUnsecured=" + linkNotSecured,
+          "created=" + createdOk, "cleared=" + textCleared, "bothAsync=" + bothAsync].join(" | "))
+
+      // An existing 0644 lists file is tightened on startup with no edit, an
+      // external same-text 0644 rewrite is tightened back to 0600, and a save
+      // flushed during Component.onDestruction leaves the file 0600. Uses its
+      // own plugin id so the main service's watcher doesn't interfere.
+      var permFile = harness.folder + "/grvc.stonks-permtest.json"
+      var permInit = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT"], range: "1D" }, null, 2) + "\n"
+      sh('printf %s "$3" > "' + permFile + '" && chmod 644 "' + permFile + '"', permInit)
+      var permStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-permtest" }', started)
+      var permReady = within(5000, function() { return permStart.ready })
+      var permStartupMode = ""
+      var tightenedOnStart = permReady && within(3000, function() {
+        permStartupMode = sh('stat -c %a "$3"', permFile)
+        return permStartupMode === "600" && permStart.files.secured[permFile] === true
+      })
+      // External rewrite with identical text at 0644 is tightened back to 0600.
+      sh('printf %s "$3" > "' + permFile + '.new" && chmod 644 "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"', permInit)
+      var permSameMode = ""
+      var tightenedSameText = within(3000, function() {
+        permSameMode = sh('stat -c %a "$3"', permFile)
+        return permSameMode === "600" && permStart.files.secured[permFile] === true
+      })
+      // Debounced edit flushed during Component.onDestruction lands the edit
+      // and keeps the file 0600, and secureDetached tightens a 0644 file.
+      permStart.persist({ range: "5Y" }, true)
+      permStart.destroy()
+      var exitMode = ""
+      var exitRange = ""
+      var exitTightened = within(3000, function() {
+        exitMode = sh('stat -c %a "$3"', permFile)
+        try { exitRange = JSON.parse(harness.readFile(permFile)).range || "" } catch (e) { exitRange = "" }
+        return exitRange === "5Y" && exitMode === "600"
+      })
+      var detachedFile = harness.folder + "/grvc.stonks-detached.json"
+      sh('printf %s "$3" > "' + detachedFile + '" && chmod 644 "' + detachedFile + '"', permInit)
+      service.files.secureDetached(detachedFile)
+      var detachedMode = ""
+      var detachedTightened = within(3000, function() { detachedMode = sh('stat -c %a "$3"', detachedFile); return detachedMode === "600" })
+      sh('rm -f "$3"', detachedFile)
+      sh('rm -f "$3"', permFile)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
+
+      // A lists file kept as a symlink to a user-owned regular file (dotfiles)
+      // tightens its target to 0600 on startup, saves through it atomically
+      // while keeping the symlink intact, and finishes with saving=false.
+      var dotDir = Quickshell.env("HOME") + "/dotfiles"
+      var dotTarget = dotDir + "/stonks.json"
+      var dotLink = harness.folder + "/grvc.stonks-dotlink.json"
+      sh('mkdir -p "' + dotDir + '" && printf %s "$3" > "' + dotTarget + '" && chmod 644 "' + dotTarget + '" && ln -s "' + dotTarget + '" "' + dotLink + '"', permInit)
+      var dotStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-dotlink" }', started)
+      var dotReady = within(5000, function() { return dotStart.ready })
+      var dotStartMode = ""
+      var dotTightStart = dotReady && within(3000, function() {
+        dotStartMode = sh('stat -c %a "$3"', dotTarget)
+        return dotStartMode === "600" && dotStart.files.secured[dotLink] === true
+      })
+      dotStart.setOrder("symbol")
+      var dotSaved = within(5000, function() {
+        if (dotStart.saving) return false
+        try { return JSON.parse(harness.readFile(dotTarget)).order === "symbol" } catch (e) { return false }
+      })
+      var dotEndMode = sh('stat -c %a "$3"', dotTarget)
+      var dotStillLink = sh('[ -L "$3" ] && echo yes', dotLink) === "yes"
+      var dotNoFail = !dotStart.saveFailed && !dotStart.saving
+      dotStart.destroy()
+      sh('rm -f "$3"', dotLink)
+      sh('rm -rf "$3"', dotDir)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
+      harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, on exit saves, and through dotfiles symlinks",
+        tightenedOnStart && tightenedSameText && exitTightened && detachedTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
+        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode + ":" + exitRange, "detached=" + detachedMode,
+          "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
+
+      // Updates flips manifest off blockLoading after startup and reads
+      // .git/config via FileRead; OwnerOnly and Sounds keep FileView I/O async.
+      var updBlocking = 0
+      var updFileViews = 0
+      for (var ui = 0; ui < updates.data.length; ui++) {
+        var uc = updates.data[ui]
+        if (uc && "blockLoading" in uc) {
+          updFileViews++
+          if (uc.blockLoading) updBlocking++
+        }
+      }
+      var gitGoodDir = harness.folder + "/plugins/grvc.stonks-gitok/.git"
+      var gitFifoDir = harness.folder + "/plugins/grvc.stonks-gitfifo/.git"
+      sh('mkdir -p "' + gitGoodDir + '" "' + gitFifoDir + '" && printf "[remote \\"origin\\"]\\n\\turl = https://github.com/gmchande/omarchy-stonks.git\\n" > "' + gitGoodDir + '/config" && mkfifo "' + gitFifoDir + '/config"')
+      var updGood = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitok" }', started)
+      var updFifo = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitfifo" }', started)
+      var gitOk = within(3000, function() { return updGood.updatable })
+      var gitFifoSafe = !updFifo.updatable
+      updGood.destroy()
+      updFifo.destroy()
+      sh('rm -rf "' + harness.folder + '/plugins/grvc.stonks-gitok" "' + harness.folder + '/plugins/grvc.stonks-gitfifo"')
+
+      var ownerBlocking = 0
+      for (var oi = 0; oi < service.files.data.length; oi++) {
+        var oc = service.files.data[oi]
+        if (oc && "blockWrites" in oc && oc.blockWrites) ownerBlocking++
+      }
+      var soundsBlocking = 0
+      for (var si = 0; si < sounds.data.length; si++) {
+        var sc = sounds.data[si]
+        if (sc && "blockLoading" in sc && sc.blockLoading) soundsBlocking++
+      }
+      var leadAdd = service.files.folder + "/lead-smooth-add.wav"
+      delete sounds.madeThisRun["lead-smooth-add.wav"]
+      sh('rm -f "$3"', leadAdd)
+      sounds.asleepAfter = 0
+      sounds.turnedOn = true
+      sounds.play("add")
+      var leadMade = within(3000, function() { return sh('[ -f "$3" ] && stat -c %a "$3"', leadAdd) === "600" })
+      sounds.turnedOn = false
+      harness.check("Updates, OwnerOnly, and Sounds keep FileView I/O off the shell thread",
+        updFileViews === 1 && updBlocking === 0 && gitOk && gitFifoSafe && ownerBlocking === 0 && soundsBlocking === 0 && leadMade,
+        ["updFV=" + updFileViews, "updBlk=" + updBlocking, "gitOk=" + gitOk, "fifoSafe=" + gitFifoSafe,
+          "ownerBlk=" + ownerBlocking, "soundsBlk=" + soundsBlocking, "leadMade=" + leadMade].join(" | "))
 
       // Last, a link to a device: Quickshell's watch follows a link to what
       // it names, so it says no more of the file's place, mended or not.

@@ -37,8 +37,24 @@ Item {
       root.seed()
     }
   }
-  Component.onCompleted: if (root.path !== "") reader.read(root.path, root.cap)
-  onPathChanged: if (root.path !== "" && !root.seeded) reader.read(root.path, root.cap)
+  property bool readStarted: false
+  function startRead() {
+    if (root.readStarted || root.seeded || !root.files || !root.files.ready || root.path === "") return
+    root.readStarted = true
+    if (!root.files.made) {
+      root.savedAnswer = { refused: true }
+      root.seed()
+      return
+    }
+    reader.read(root.path, root.cap)
+  }
+  Connections {
+    target: root.files
+    function onReadyChanged() { root.startRead() }
+  }
+  Component.onCompleted: root.startRead()
+  onFilesChanged: root.startRead()
+  onPathChanged: root.startRead()
 
   // Once both the file and the lists are in.
   function seed() {
