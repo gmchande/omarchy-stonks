@@ -1331,6 +1331,45 @@ Harness {
         ["rangeSkippedDue=" + rangeSkippedDue, "rhFast=" + rhStartedFast, "elapsed=" + rhSwitchElapsed + "ms", "landedWhileDrawing=" + rhLandedDuringDraw].join(" | "))
       closeWindow()
 
+      // A curl that ends without printing its mark pauses Yahoo as offline
+      // instead of forking again immediately; and a batch cut mid-run retries
+      // only the missing URLs through retryTimer without pausing Yahoo.
+      startAt(at(mon7, 11, 35))()
+      openWindow()
+      tick(15, 5)
+      touch("YAHOO.cut")
+      var cutRunsFrom = harness.runs().length
+      var cutQuoteRuns = function() { return harness.runs().slice(cutRunsFrom).filter(function(r) { return /chart:|spark:/.test(r) }) }
+      app.refresh()
+      var cutSettled = within(3000, function() { return cutQuoteRuns().length > 0 && idle() })
+      var cutLooped = within(600, function() { return cutQuoteRuns().length > 1 })
+      var cutRuns = cutQuoteRuns()
+      var cutPaused = cutSettled && !cutLooped && gate.pause === "none" && gate.pausedUntil > service.now && idle()
+      remove("YAHOO.cut")
+      var cutWait = Math.max(1, gate.pausedUntil - service.now + 2)
+      tick(cutWait, 1)
+      var cutReopened = gate.pause === "" && idle()
+      harness.check("a fetch ending without its mark pauses Yahoo once instead of looping curl forks, and reopens after the pause",
+        cutRuns.length === 1 && cutPaused && cutReopened,
+        ["settled=" + cutSettled, "looped=" + cutLooped, "runs=" + cutRuns.length, "pause=" + gate.pause,
+          "until=" + (gate.pausedUntil - service.now), "idle=" + idle(), "reopened=" + cutReopened].join(" | "))
+
+      tick(15, 5)
+      var sawPartRetry = false
+      var onRetrying = function() { if (service.feeds.quotes.retrying.length > 0) sawPartRetry = true }
+      service.feeds.quotes.retryingChanged.connect(onRetrying)
+      touch("YAHOO.cut.after")
+      var partRunsFrom = harness.runs().length
+      app.refresh()
+      var partSettled = within(4000, function() { return harness.runs().length >= partRunsFrom + 2 && idle() && service.feeds.quotes.retrying.length === 0 })
+      remove("YAHOO.cut.after")
+      service.feeds.quotes.retryingChanged.disconnect(onRetrying)
+      var partRuns = harness.runs().slice(partRunsFrom).filter(function(r) { return /chart:|spark:/.test(r) })
+      harness.check("a multi-URL fetch cut after its first mark retries the missing URL through retryTimer without pausing Yahoo",
+        partSettled && sawPartRetry && partRuns.length === 2 && gate.pause === "",
+        ["settled=" + partSettled, "sawRetry=" + sawPartRetry, "runs=" + partRuns.length, "pause=" + gate.pause].join(" | "))
+      closeWindow()
+
       harness.finish()
     }
   }

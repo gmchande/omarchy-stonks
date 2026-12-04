@@ -293,9 +293,20 @@ Item {
     job.answers = job.answers.concat(got)
     landTimer.start()
   }
+  // Any URL that never emitted a mark on an unpaused run counts as a bad
+  // answer, so it waits out `retryTimer` and settles instead of re-spawning at
+  // once. When the gate paused on an empty run or a refusal, missing URLs stay
+  // asked for the gate to pace.
   function ended(first) {
     var job = runOf(first)
     if (!job) return
+    if (!gate || !gate.paused) {
+      var seen = Object.create(null)
+      for (var i = 0; i < job.answers.length; i++) seen[job.answers[i].index] = true
+      for (var j = 0; j < job.requests.length; j++) {
+        if (!seen[j]) job.answers.push({ index: j, status: 0, kind: "bad", body: "", retryAfter: 0 })
+      }
+    }
     job.ended = true
     landTimer.start()
   }
