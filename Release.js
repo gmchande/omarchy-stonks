@@ -54,15 +54,20 @@ function otherCopy(id) {
 }
 
 var VERSION = /^\d+(\.\d+)*$/
+var MAX_VERSION = 32
+
+function validVersion(version) {
+  return typeof version === "string" && version.length <= MAX_VERSION && VERSION.test(version)
+}
 
 function manifestVersion(text) {
   var version
   try { version = JSON.parse(text).version } catch (e) { return "" }
-  return typeof version === "string" && VERSION.test(version) ? version : ""
+  return validVersion(version) ? version : ""
 }
 
 function isNewer(version, than) {
-  if (!VERSION.test(version) || !VERSION.test(than)) return false
+  if (!validVersion(version) || !validVersion(than)) return false
   var a = version.split(".").map(Number)
   var b = than.split(".").map(Number)
   for (var i = 0; i < Math.max(a.length, b.length); i++) {

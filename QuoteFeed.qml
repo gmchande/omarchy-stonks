@@ -381,37 +381,43 @@ Item {
   property bool applying: false
   function apply(job, got) {
     root.applying = true
-    var next = Asks.quotesLanded({ quotes: quotes, entries: entries, asked: asked, tries: tries, toJudge: toJudge },
-      job.requests, got, symbols, calendars, root.stamp())
-    next.warnings.forEach(function(warning) { console.warn("stonks: " + warning) })
-    job.retry = job.retry.concat(next.retry)
-    if (!job.first) {
-      job.back = job.back.concat(next.back)
-      root.userAsked = without(userAsked, next.back)
+    try {
+      var next = Asks.quotesLanded({ quotes: quotes, entries: entries, asked: asked, tries: tries, toJudge: toJudge },
+        job.requests, got, symbols, calendars, root.stamp())
+      next.warnings.forEach(function(warning) { console.warn("stonks: " + warning) })
+      job.retry = job.retry.concat(next.retry)
+      if (!job.first) {
+        job.back = job.back.concat(next.back)
+        root.userAsked = without(userAsked, next.back)
+      }
+      if (next.quotes !== quotes) root.quotes = next.quotes
+      root.entries = next.entries
+      root.toJudge = next.toJudge
+      root.asked = next.asked
+      root.tries = next.tries
+    } finally {
+      root.applying = false
     }
-    if (next.quotes !== quotes) root.quotes = next.quotes
-    root.entries = next.entries
-    root.toJudge = next.toJudge
-    root.asked = next.asked
-    root.tries = next.tries
-    root.applying = false
   }
 
   // The gate heard every answer before the last was read (`FetchRun`).
   function finish(job) {
     root.applying = true
-    if (job.first) {
-      root.firstRun = []
-    } else {
-      root.userAsked = without(userAsked, refreshRun.filter(function(s) { return job.back.indexOf(s) < 0 }))
-      root.refreshRun = []
+    try {
+      if (job.first) {
+        root.firstRun = []
+      } else {
+        root.userAsked = without(userAsked, refreshRun.filter(function(s) { return job.back.indexOf(s) < 0 }))
+        root.refreshRun = []
+      }
+      dropUnwatched()
+      if (job.retry.length) {
+        root.retrying = retrying.concat(job.retry)
+        retryTimer.restart()
+      }
+    } finally {
+      root.applying = false
     }
-    dropUnwatched()
-    if (job.retry.length) {
-      root.retrying = retrying.concat(job.retry)
-      retryTimer.restart()
-    }
-    root.applying = false
     askCharts(true)
   }
 

@@ -29,6 +29,12 @@ function fundamentalsUrl(symbol, now) {
     + "&period1=" + (now - FUNDAMENTALS_DAYS * 24 * 60 * 60) + "&period2=" + now
 }
 
+function validIsoDate(date) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(date)) return false
+  var epoch = dateEpoch(date)
+  return Format.isMoment(epoch) && new Date(epoch * 1000).toISOString().slice(0, 10) === date
+}
+
 function latestSnapshot(results, type) {
   var latest = null
   var all = Format.fetchedList(results, MOST_SERIES) || []
@@ -40,7 +46,7 @@ function latestSnapshot(results, type) {
       var point = series[j]
       var value = point && point.reportedValue ? point.reportedValue.raw : null
       var date = point ? Format.fetchedText(point.asOfDate, Format.MOST_CODE) : ""
-      if (!Format.isFiniteNumber(value) || !date) continue
+      if (!Format.isFiniteNumber(value) || !validIsoDate(date)) continue
       if (!latest || date > latest.date)
         latest = { value: value, date: date, currency: Format.fetchedText(point.currencyCode, Format.MOST_CODE) }
     }
@@ -148,7 +154,8 @@ function peRatio(fundamentals, price, currency, rates) {
   var units = wholeUnits(currency)
   var held = rates ? rates[ratePair(fundamentals, currency)] : null
   var rate = eps.currency && eps.currency === units.currency ? 1 : held ? held.value : null
-  return rate ? price / units.per / (eps.value * rate) : null
+  var ratio = rate ? price / units.per / (eps.value * rate) : null
+  return Format.isFiniteNumber(ratio) ? ratio : null
 }
 
 // One decimal under 100, as far as that decimal doesn't round up to it.
@@ -207,7 +214,8 @@ function yearLine(quote, fundamentals, yearEnds, rates, trades, newest) {
     var code = named ? named + " " : ""
     facts.push({
       label: "MKT CAP",
-      value: head && cap && Math.floor((head.t - dateEpoch(cap.date)) / (24 * 60 * 60)) <= CAP_MAX_AGE_DAYS
+      value: head && Format.isMoment(head.t) && cap && Format.isFiniteNumber(cap.close) && cap.close > 0
+        && Math.floor((head.t - dateEpoch(cap.date)) / (24 * 60 * 60)) <= CAP_MAX_AGE_DAYS
         ? code + Format.compactNumber(cap.value * head.price / cap.close) : "",
       widest: code + Format.widest("999.9B")
     })

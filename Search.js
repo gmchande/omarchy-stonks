@@ -66,15 +66,16 @@ function parseSearch(json) {
   var left = []
   var topLeftOut = false
   for (var i = 0; i < quotes.length; i++) {
+    var rawSymbol = quotes[i] ? quotes[i].symbol : null
+    if (!Format.validSymbol(rawSymbol)) continue
     var q = {
-      symbol: Format.fetchedText(quotes[i].symbol, Format.MOST_CODE),
+      symbol: rawSymbol,
       quoteType: Format.fetchedText(quotes[i].quoteType, Format.MOST_CODE),
       typeDisp: Format.fetchedText(quotes[i].typeDisp, Format.MOST_NAME),
       exchange: Format.fetchedText(quotes[i].exchange, Format.MOST_CODE),
       longname: Format.fetchedText(quotes[i].longname, Format.MOST_NAME),
       shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
     }
-    if (!q.symbol || /[\ud800-\udfff]/.test(q.symbol)) continue
     if (q.quoteType && FOLLOWED.indexOf(q.quoteType) < 0) {
       if (results.length === 0 && left.length === 0) topLeftOut = true
       left.push(q)

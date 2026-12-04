@@ -3444,3 +3444,74 @@ test("large morph frames stay linear in chart points and simplify without deep r
   expect(simplified[0]).toBe(steep[0])
   expect(simplified[simplified.length - 1]).toBe(steep[m - 1])
 })
+
+test("remote input validation rejects bad volumes, traversal/control symbols, huge versions, control/BIDI text, and non-finite/out-of-range dates", () => {
+  const R = load("Release.js")
+  const S = load("Settings.js")
+  const O = load("Overnight.js")
+
+  // 1. Non-finite / object regularMarketVolume becomes null.
+  const badVol = M.parseChart({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "TEST", exchangeName: "NMS", regularMarketPrice: 10, currency: "USD",
+          regularMarketVolume: { nested: "x".repeat(1000) },
+          currentTradingPeriod: { regular: { start: 1700000000, end: 1700020000 } }
+        },
+        timestamp: [1700000000],
+        indicators: { quote: [{ open: [10], high: [10], low: [10], close: [10], volume: [1] }] }
+      }]
+    }
+  })
+  expect(badVol.volume).toBeNull()
+
+  // 2. Traversal, pipe, whitespace, control/BIDI, and >32-char symbols rejected in both Settings and Search.
+  const badSyms = [".", "..", "A|B", "BAD SYM", "A\x1b[31mB", "A\u202eB", "X".repeat(33)]
+  expect(S.normalizeSymbols(badSyms.concat(["AAPL", "BRK-B", "^GSPC", "7203.T"]))).toEqual(["AAPL", "BRK-B", "^GSPC", "7203.T"])
+  const search = M.parseSearch({
+    quotes: badSyms.concat(["AAPL"]).map(sym => ({ symbol: sym, quoteType: "EQUITY", exchange: "NMS", shortname: "Test" }))
+  })
+  expect(search.results.map(r => r.symbol)).toEqual(["AAPL"])
+
+  // 3. Oversized manifest version rejected.
+  const hugeVer = "9." + "9".repeat(15800)
+  expect(R.manifestVersion(JSON.stringify({ version: hugeVer }))).toBe("")
+  expect(R.isNewer(hugeVer, "1.4.0")).toBe(false)
+
+  // 4. Control and BIDI formatting characters stripped from fetched text.
+  expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c Inc.", 200)).toBe("Apple[31m Inc.")
+
+  // 5. Fundamentals validates asOfDate, rejects infinite P/E, and requires finite head.t for cap staleness.
+  const badDates = M.parseFundamentals({
+    timeseries: {
+      result: [{
+        meta: { type: ["trailingMarketCap"] },
+        trailingMarketCap: [
+          { asOfDate: "not-a-date", currencyCode: "USD", reportedValue: { raw: 1e12 } },
+          { asOfDate: "2026-02-30", currencyCode: "USD", reportedValue: { raw: 1e12 } },
+          { asOfDate: "2026-99-99", currencyCode: "USD", reportedValue: { raw: 1e12 } }
+        ]
+      }]
+    }
+  })
+  expect(badDates.cap).toBeNull()
+  expect(M.peRatio({ eps: { value: 1e-300, currency: "USD" } }, 1e308, "USD", {})).toBeNull()
+  expect(M.money(Infinity)).toBe("—")
+  expect(M.money(-Infinity)).toBe("—")
+  expect(M.compactNumber(Infinity)).toBe("—")
+  const nullTimeQuote = {
+    symbol: "AAPL", instrumentType: "EQUITY", exchange: "NASDAQ", currency: "USD",
+    price: 100, marketTime: null, points: [], session: {}
+  }
+  const staleCap = { cap: { value: 1e12, date: "2020-01-01", currency: "USD", close: 100 }, eps: null }
+  expect(M.yearLine(nullTimeQuote, staleCap).facts[0].value).toBe("")
+
+  // 6. Overnight timestamps must satisfy isMoment (not just isFiniteNumber).
+  const edgeTime = "+275760-09-13T00:00:00.000Z"
+  const rhHist = O.overnightAnswer([{ symbol: "AAPL", historicals: [{ begins_at: edgeTime, close_price: "100", session: "overnight", interpolated: false }] }], ["AAPL"], 0)
+  expect(rhHist.bars).toEqual([])
+  expect(rhHist.from).toBeNull()
+  const rhLast = O.lastTrades({ results: [{ symbol: "AAPL", venue_last_non_reg_trade_time: edgeTime, last_non_reg_trade_price: "100" }] }, ["AAPL"])
+  expect(rhLast.AAPL).toBeNull()
+})

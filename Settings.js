@@ -1,4 +1,5 @@
 .pragma library
+.import "Format.js" as Format
 .import "History.js" as History
 
 // Settings in, settings out. Each rule takes settings as `fileSettings`
@@ -30,21 +31,12 @@ function normalizeSymbols(value) {
   for (var i = 0; i < list.length && out.length < MOST_SYMBOLS; i++) {
     if (typeof list[i] !== "string") continue
     var s = list[i].trim().toUpperCase()
-    if (s && s.length <= MOST_SYMBOL && seen[s] !== true && carried(s)) {
+    if (Format.validSymbol(s, MOST_SYMBOL) && seen[s] !== true) {
       seen[s] = true
       out.push(s)
     }
   }
   return out
-}
-
-function carried(symbol) {
-  try {
-    encodeURIComponent(symbol)
-    return true
-  } catch (e) {
-    return false
-  }
 }
 
 function canRemove(symbols) {
@@ -130,7 +122,7 @@ function fileSettings(src) {
   return copyWith(from, {
     version: 1,
     symbols: symbols,
-    featured: typeof from.featured === "string" && from.featured.length <= MOST_SYMBOL ? from.featured : "",
+    featured: Format.validSymbol(from.featured, MOST_SYMBOL) ? from.featured : "",
     order: normalizeOrder(from.order || "manual"),
     reversed: normalizeReversed(from.order, from.reversed),
     changeMode: from.changeMode === "abs" || from.changeMode === "open" ? from.changeMode : "pct",
@@ -167,7 +159,7 @@ function withValues(settings, values) {
     var k = keys[j]
     var raw = values[k]
     var v
-    if (k === "featured") v = typeof raw === "string" && raw.length <= MOST_SYMBOL ? raw : ""
+    if (k === "featured") v = Format.validSymbol(raw, MOST_SYMBOL) ? raw : ""
     else if (k === "list") {
       var idx = listIndex(settings.lists, raw)
       v = idx >= 0 ? settings.lists[idx].name : ""
@@ -298,7 +290,7 @@ function withList(settings, name, change) {
 
 function withSymbolAdded(settings, symbol, name) {
   var s = typeof symbol === "string" ? symbol.trim().toUpperCase() : ""
-  if (!s || s.length > MOST_SYMBOL) return settings
+  if (!Format.validSymbol(s, MOST_SYMBOL)) return settings
   if (settings.symbols.indexOf(s) < 0 && settings.symbols.length >= MOST_SYMBOLS) return settings
   var target = name !== undefined ? name : settings.list
   return withList(settings, target, function(list) {

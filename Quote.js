@@ -333,7 +333,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     openSession: firstRegular ? regular.start : null,
     dayHigh: unpriced ? null : knownPrice(meta.regularMarketDayHigh),
     dayLow: unpriced ? null : knownPrice(meta.regularMarketDayLow),
-    volume: meta.regularMarketVolume,
+    volume: Format.isFiniteNumber(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : null,
     fiftyTwoWeekHigh: unpriced ? null : knownPrice(meta.fiftyTwoWeekHigh),
     fiftyTwoWeekLow: unpriced ? null : knownPrice(meta.fiftyTwoWeekLow),
     // A listing that hasn't traded yet: its previous close is its offer
