@@ -16,7 +16,6 @@ Item {
   readonly property string folder: pluginId ? (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/" + pluginId : ""
   property bool made: false
   property bool ready: false
-  property var held: ({})
   property var owed: []
   property var changing: []
   // Paths already secured with `chmod go=` in this session: subsequent atomic
@@ -34,45 +33,42 @@ Item {
   property int replacedCode: -1
   property string exitPath: ""
 
-  // With blockWrites, a failed save is heard before setText returns. Bytes
-  // the same as the last write's are skipped: neither saved nor failed.
-  // Quickshell skips them even when that write failed, so the write after a
-  // failed one starts from no path.
+  // Async write for cache and sound files so no write blocks the shell's
+  // thread. Overlapping writes serialize through `asyncQueued` so
+  // `asyncFile.path` is never replaced mid-write; optional `done(ok)` hears
+  // whether the write landed.
   property bool failed: false
-  function write(path, data) {
-    if (!root.made) {
-      root.held[path] = data
-      root.makeFolder()
-      return false
-    }
-    if (root.failed) file.path = ""
-    file.path = path
-    root.failed = false
-    if (typeof data === "string") file.setText(data)
-    else file.setData(data)
-    return !root.failed
-  }
-
-  // Async write for large cache files (such as quotes.json) where the caller
-  // does not need a synchronous pass/fail return on the shell's thread.
-  // Overlapping writes serialize through `asyncQueued` so `asyncFile.path` is
-  // never replaced mid-write.
-  property var heldAsync: ({})
+  property var heldAsync: Object.create(null)
   property bool asyncWriting: false
-  property var asyncQueued: ({})
+  property var asyncQueued: Object.create(null)
+  property var asyncCallbacks: []
   property int asyncGen: 0
-  function writeAsync(path, data) {
+  function queueAsync(map, path, data, callbacks) {
+    var entry = map[path]
+    if (entry) {
+      entry.data = data
+      entry.callbacks = entry.callbacks.concat(callbacks)
+    } else {
+      map[path] = { data: data, callbacks: callbacks.slice() }
+    }
+  }
+  function writeAsync(path, data, done) {
+    root.startOrQueueAsync(path, data, done ? [done] : [])
+  }
+  function startOrQueueAsync(path, data, callbacks) {
     if (!root.made) {
-      root.heldAsync[path] = data
+      root.queueAsync(root.heldAsync, path, data, callbacks)
       root.makeFolder()
       return
     }
     if (root.asyncWriting) {
-      root.asyncQueued[path] = data
+      root.queueAsync(root.asyncQueued, path, data, callbacks)
       return
     }
     root.asyncWriting = true
     root.asyncGen++
+    root.failed = false
+    root.asyncCallbacks = callbacks.slice()
     asyncFile.path = ""
     asyncFile.path = path
     if (typeof data === "string") asyncFile.setText(data)
@@ -87,9 +83,9 @@ Item {
       return
     }
     var nextPath = queued[0]
-    var nextData = root.asyncQueued[nextPath]
+    var nextEntry = root.asyncQueued[nextPath]
     delete root.asyncQueued[nextPath]
-    root.writeAsync(nextPath, nextData)
+    root.startOrQueueAsync(nextPath, nextEntry.data, nextEntry.callbacks)
   }
 
   function forget(path) {
@@ -148,33 +144,27 @@ Item {
   }
 
   FileView {
-    id: file
-    preload: false
-    blockWrites: true
-    atomicWrites: true
-    onSaved: root.keep([file.path])
-    onSaveFailed: {
-      root.forget(file.path)
-      root.failed = true
-    }
-  }
-
-  FileView {
     id: asyncFile
     preload: false
     blockWrites: false
     atomicWrites: true
-    printErrors: false
     onSaved: {
       var savedPath = asyncFile.path
       var gen = root.asyncGen
+      var cbs = root.asyncCallbacks
+      root.asyncCallbacks = []
       if (savedPath) root.keep([savedPath])
+      for (var i = 0; i < cbs.length; i++) cbs[i](true)
       Qt.callLater(function() { root.finishAsync(gen) })
     }
     onSaveFailed: {
       var failedPath = asyncFile.path
       var gen = root.asyncGen
+      var cbs = root.asyncCallbacks
+      root.asyncCallbacks = []
       root.forget(failedPath)
+      root.failed = true
+      for (var i = 0; i < cbs.length; i++) cbs[i](false)
       Qt.callLater(function() { root.finishAsync(gen) })
     }
   }
@@ -201,16 +191,17 @@ Item {
       if (running) return
       root.made = make.code === 0
       root.ready = true
-      var waiting = root.held
       var waitingAsync = root.heldAsync
-      root.held = ({})
-      root.heldAsync = ({})
+      root.heldAsync = Object.create(null)
       if (!root.made) {
         console.warn("stonks: can't make " + root.folder + " yours alone; writing nothing there")
+        for (var fpath in waitingAsync) {
+          var fcbs = waitingAsync[fpath].callbacks
+          for (var i = 0; i < fcbs.length; i++) fcbs[i](false)
+        }
         return
       }
-      for (var path in waiting) root.write(path, waiting[path])
-      for (var apath in waitingAsync) root.writeAsync(apath, waitingAsync[apath])
+      for (var apath in waitingAsync) root.startOrQueueAsync(apath, waitingAsync[apath].data, waitingAsync[apath].callbacks)
     }
   }
 

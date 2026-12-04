@@ -97,11 +97,28 @@ Item {
 
   // With the whole lead-in when it needs one, from the cache's folder once
   // that is private (`OwnerOnly.made`).
+  property int playGen: 0
   function play(name) {
     if (!turnedOn) return
     replayOwner = null
     var lead = starting() > 0
-    start(lead && files.made ? written(voice, name, leadIn) : bundled(voice, name))
+    if (lead && files.made) {
+      var file = fileOf(voice, name, leadIn)
+      if (madeThisRun[file]) {
+        playGen++
+        start(folder + "/" + file)
+        return
+      }
+      var look = voice
+      var gen = ++playGen
+      ensureWritten(look, name, leadIn, function(ok, path) {
+        if (!root.turnedOn || root.playGen !== gen) return
+        root.start(ok ? path : root.bundled(look, name))
+      })
+      return
+    }
+    playGen++
+    start(bundled(voice, name))
   }
 
   // A replay's sound keeps step with its sweep, so instead of a lead-in it
@@ -138,15 +155,22 @@ Item {
     starting()
     var made = { retro: retro, chart: retro ? chart.grid : chart.geometry, from: chart.from, to: chart.to, seconds: chart.seconds }
     var last = replayMade
-    if (!last || last.retro !== made.retro || last.chart !== made.chart || last.from !== made.from
-        || last.to !== made.to || last.seconds !== made.seconds) {
-      var sound = retro ? ChartSound.retro(chart.grid, chart.from, chart.to, chart.seconds)
-        : ChartSound.smooth(chart.geometry, chart.from, chart.to, chart.seconds)
-      if (!files.write(replayPath, ChartSound.wav(sound))) return
-      replayMade = made
+    if (last && last.retro === made.retro && last.chart === made.chart && last.from === made.from
+        && last.to === made.to && last.seconds === made.seconds) {
+      playGen++
+      replayOwner = owner
+      start(replayPath)
+      return
     }
+    var sound = retro ? ChartSound.retro(chart.grid, chart.from, chart.to, chart.seconds)
+      : ChartSound.smooth(chart.geometry, chart.from, chart.to, chart.seconds)
+    var gen = ++playGen
     replayOwner = owner
-    start(replayPath)
+    files.writeAsync(replayPath, ChartSound.wav(sound), function(ok) {
+      if (!ok || !root.turnedOn || root.playGen !== gen || root.replayOwner !== owner) return
+      root.replayMade = made
+      root.start(root.replayPath)
+    })
   }
 
   // One still waiting for the output never starts.
@@ -154,6 +178,7 @@ Item {
     if (!owner) return
     replaysWaiting = replaysWaiting.filter(function(w) { return w.owner !== owner })
     if (owner !== replayOwner) return
+    playGen++
     replayOwner = null
     player.running = false
   }
@@ -183,8 +208,15 @@ Item {
       root.chimerUsed = true
       chimeIdle.restart()
     }
-    var path = written(voice, bar, starting())
-    chimer.write(path.slice(folder.length + 1) + "\n")
+    var lead = starting()
+    var file = fileOf(voice, bar, lead)
+    if (madeThisRun[file]) {
+      chimer.write(file + "\n")
+      return
+    }
+    ensureWritten(voice, bar, lead, function(ok) {
+      if (ok && root.turnedOn && chimer.running) chimer.write(file + "\n")
+    })
   }
 
   function fileOf(look, what, lead) {
@@ -192,28 +224,71 @@ Item {
     return "chime-" + (lead ? "lead" + lead + "-" : "") + look + "-" + what + ".wav"
   }
 
-  // Until the folder is private (`OwnerOnly.write`), the file an earlier run
-  // left plays, if any. A write that didn't land is tried again the next
-  // time its sound is wanted.
-  function written(look, what, lead) {
+  // Writes a generated or lead-in sound off the shell's thread. A write that
+  // didn't land is tried again the next time its sound is wanted.
+  function ensureWritten(look, what, lead, done) {
     var file = fileOf(look, what, lead)
-    if (!madeThisRun[file]) {
-      var bytes = typeof what === "number" ? ChartSound.wav(ChartSound.chime(look === "retro", what)) : bundledBytes(look, what)
-      var landed = files.write(folder + "/" + file, lead ? Waking.withLeadIn(bytes, lead) : bytes)
-      if (landed) madeThisRun[file] = true
-      if (rewrote[look] !== "failed") rewrote[look] = landed ? "landed" : "failed"
+    var path = folder + "/" + file
+    if (madeThisRun[file]) {
+      if (done) done(true, path)
+      return
     }
-    return folder + "/" + file
+    var saveBytes = function(bytes) {
+      if (!bytes) {
+        if (rewrote[look] !== "failed") rewrote[look] = "failed"
+        if (done) done(false, path)
+        return
+      }
+      files.writeAsync(path, lead ? Waking.withLeadIn(bytes, lead) : bytes, function(landed) {
+        if (landed) madeThisRun[file] = true
+        if (rewrote[look] !== "failed") rewrote[look] = landed ? "landed" : "failed"
+        if (done) done(landed, path)
+      })
+    }
+    if (typeof what === "number") {
+      saveBytes(ChartSound.wav(ChartSound.chime(look === "retro", what)))
+    } else {
+      loadBundled(look, what, saveBytes)
+    }
   }
 
-  // A new path loads in the background even with blockLoading, so the read
-  // waits for it, or it would hand back the last file's.
-  function bundledBytes(look, name) {
-    bundledFile.path = bundled(look, name)
-    bundledFile.waitForJob()
-    return bundledFile.data()
+  // Loads bundled WAV files asynchronously off the shell's thread, one at a
+  // time so `bundledFile.path` is never switched mid-load.
+  property var bundledQueue: []
+  property var bundledActive: null
+  function loadBundled(look, name, done) {
+    root.bundledQueue.push({ path: bundled(look, name), done: done })
+    if (!root.bundledActive) root.nextBundled()
   }
-  FileView { id: bundledFile; blockLoading: true }
+  function nextBundled() {
+    if (root.bundledActive) return
+    if (root.bundledQueue.length === 0) {
+      bundledFile.path = ""
+      return
+    }
+    root.bundledActive = root.bundledQueue.shift()
+    bundledFile.path = ""
+    bundledFile.path = root.bundledActive.path
+  }
+  FileView {
+    id: bundledFile
+    preload: true
+    blockLoading: false
+    printErrors: false
+    onLoaded: {
+      var job = root.bundledActive
+      var bytes = bundledFile.data()
+      root.bundledActive = null
+      if (job && job.done) job.done(bytes)
+      Qt.callLater(root.nextBundled)
+    }
+    onLoadFailed: {
+      var job = root.bundledActive
+      root.bundledActive = null
+      if (job && job.done) job.done(null)
+      Qt.callLater(root.nextBundled)
+    }
+  }
 
   function aheadOf(look) {
     var list = []
@@ -228,8 +303,10 @@ Item {
   // A look's files are written ahead one every 100 ms, so a scrub after the
   // first few seconds writes none: back to back, smooth's eleven chimes hold
   // the shell's thread 80 ms.
+  property bool aheadWriting: false
   onTurnedOnChanged: {
     if (!turnedOn) {
+      playGen++
       replayOwner = null
       player.running = false
       chimeWait.stop()
@@ -254,17 +331,21 @@ Item {
       // The files ahead wait for the folder to be private (`OwnerOnly.made`),
       // which starts them again.
       if (!root.files.made) return stop()
+      if (root.aheadWriting) return
       var look = root.voice
       var due = root.aheadOf(look).filter(function(f) { return !root.madeThisRun[root.fileOf(look, f[0], f[1])] })
       // A write that didn't land ends the run: it's tried again when its sound is wanted.
       if (due.length > 0) {
-        root.written(look, due[0][0], due[0][1])
-        if (!root.madeThisRun[root.fileOf(look, due[0][0], due[0][1])]) stop()
+        root.aheadWriting = true
+        root.ensureWritten(look, due[0][0], due[0][1], function(ok) {
+          root.aheadWriting = false
+          if (!ok) ahead.stop()
+        })
         return
       }
       stop()
       // Last, so no file is newer than the stamp that vouches for it.
-      if (root.rewrote[look] === "landed" && root.sources[look]) root.files.write(root.folder + "/stamp-" + look, root.sources[look] + "\n")
+      if (root.rewrote[look] === "landed" && root.sources[look]) root.files.writeAsync(root.folder + "/stamp-" + look, root.sources[look] + "\n")
       delete root.rewrote[look]
     }
   }

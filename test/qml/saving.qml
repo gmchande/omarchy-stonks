@@ -852,6 +852,51 @@ Harness {
         tightenedOnStart && tightenedSameText && exitTightened,
         ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode].join(" | "))
 
+      // Updates flips manifest off blockLoading after startup and reads
+      // .git/config via FileRead; OwnerOnly and Sounds keep FileView I/O async.
+      var updBlocking = 0
+      var updFileViews = 0
+      for (var ui = 0; ui < updates.data.length; ui++) {
+        var uc = updates.data[ui]
+        if (uc && "blockLoading" in uc) {
+          updFileViews++
+          if (uc.blockLoading) updBlocking++
+        }
+      }
+      var gitGoodDir = harness.folder + "/plugins/grvc.stonks-gitok/.git"
+      var gitFifoDir = harness.folder + "/plugins/grvc.stonks-gitfifo/.git"
+      sh('mkdir -p "' + gitGoodDir + '" "' + gitFifoDir + '" && printf "[remote \\"origin\\"]\\n\\turl = https://github.com/gmchande/omarchy-stonks.git\\n" > "' + gitGoodDir + '/config" && mkfifo "' + gitFifoDir + '/config"')
+      var updGood = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitok" }', started)
+      var updFifo = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitfifo" }', started)
+      var gitOk = within(3000, function() { return updGood.updatable })
+      var gitFifoSafe = !updFifo.updatable
+      updGood.destroy()
+      updFifo.destroy()
+      sh('rm -rf "' + harness.folder + '/plugins/grvc.stonks-gitok" "' + harness.folder + '/plugins/grvc.stonks-gitfifo"')
+
+      var ownerBlocking = 0
+      for (var oi = 0; oi < service.files.data.length; oi++) {
+        var oc = service.files.data[oi]
+        if (oc && "blockWrites" in oc && oc.blockWrites) ownerBlocking++
+      }
+      var soundsBlocking = 0
+      for (var si = 0; si < sounds.data.length; si++) {
+        var sc = sounds.data[si]
+        if (sc && "blockLoading" in sc && sc.blockLoading) soundsBlocking++
+      }
+      var leadAdd = service.files.folder + "/lead-smooth-add.wav"
+      delete sounds.madeThisRun["lead-smooth-add.wav"]
+      sh('rm -f "$3"', leadAdd)
+      sounds.asleepAfter = 0
+      sounds.turnedOn = true
+      sounds.play("add")
+      var leadMade = within(3000, function() { return sh('[ -f "$3" ] && stat -c %a "$3"', leadAdd) === "600" })
+      sounds.turnedOn = false
+      harness.check("Updates, OwnerOnly, and Sounds keep FileView I/O off the shell thread",
+        updFileViews === 1 && updBlocking === 0 && gitOk && gitFifoSafe && ownerBlocking === 0 && soundsBlocking === 0 && leadMade,
+        ["updFV=" + updFileViews, "updBlk=" + updBlocking, "gitOk=" + gitOk, "fifoSafe=" + gitFifoSafe,
+          "ownerBlk=" + ownerBlocking, "soundsBlk=" + soundsBlocking, "leadMade=" + leadMade].join(" | "))
+
       // Last, a link to a device: Quickshell's watch follows a link to what
       // it names, so it says no more of the file's place, mended or not.
       var link = refused(["a link to a device", 'rm -f "$1" && ln -s /dev/zero "$1"', 'readlink "$1"', true])

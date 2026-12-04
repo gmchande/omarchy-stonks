@@ -82,7 +82,19 @@ Item {
     interval: 2000
   }
 
-  Component.onCompleted: takeManifest(manifest.text())
+  Component.onCompleted: {
+    takeManifest(manifest.text())
+    manifest.blockLoading = false
+    readGitConfig()
+  }
+  onPluginIdChanged: readGitConfig()
+  function readGitConfig() {
+    if (root.pluginId === "") {
+      root.updatable = false
+      return
+    }
+    gitConfig.read(Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId + "/.git/config", 16384)
+  }
 
   // First load blocks so `runningVersion` is known at startup; later checks on
   // panel/window open reload asynchronously off the GUI thread.
@@ -97,11 +109,11 @@ Item {
     onFileChanged: root.check()
   }
 
-  FileView {
+  FileRead {
     id: gitConfig
-    path: root.pluginId ? Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId + "/.git/config" : ""
-    printErrors: false
-    onLoaded: root.updatable = Release.updatesFromMain(gitConfig.text())
+    onDone: function(answer) {
+      root.updatable = answer.text !== undefined && !answer.lossy && Release.updatesFromMain(answer.text)
+    }
   }
 
   Timer {
