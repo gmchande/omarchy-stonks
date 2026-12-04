@@ -27,6 +27,12 @@ Item {
   readonly property var creatingEnvironment: ({ STONKS_TEXT: root.creatingText })
   property var creatingDone: null
   property int createdCode: -1
+  property string replacingPath: ""
+  property string replacingText: ""
+  property int replacingCap: 0
+  property var replacingDone: null
+  property int replacedCode: -1
+  property string exitPath: ""
 
   // With blockWrites, a failed save is heard before setText returns. Bytes
   // the same as the last write's are skipped: neither saved nor failed.
@@ -119,6 +125,28 @@ Item {
     creating.running = true
   }
 
+  // Atomically replaces an existing non-symlink file with a 0600 temp file
+  // written from stdin so there is never a post-write chmod window.
+  function replace(path, text, cap, done) {
+    if (replacing.running || root.replacingDone) return done(false)
+    root.forget(path)
+    root.replacingPath = path
+    root.replacingText = text
+    root.replacingCap = cap
+    root.replacingDone = done
+    root.replacedCode = -1
+    replacing.stdinEnabled = true
+    replacing.running = true
+  }
+
+  // Best-effort owner-only tightening that survives shell teardown after a
+  // synchronous exit save.
+  function secureDetached(path) {
+    if (!path) return
+    root.exitPath = path
+    exitChmod.startDetached()
+  }
+
   FileView {
     id: file
     preload: false
@@ -190,7 +218,7 @@ Item {
     id: chmod
     property int code: -1
     command: Commands.bounded(5, ["sh", "-c",
-      "rc=0; for p in \"$@\"; do if [ -L \"$p\" ]; then rc=1; else chmod go= -- \"$p\" || rc=1; fi; done; exit $rc",
+      "rc=0; for p in \"$@\"; do if [ -L \"$p\" ]; then rc=1; else case $(stat -c %04a -- \"$p\" 2> /dev/null) in ??00) ;; *) chmod go= -- \"$p\" || rc=1 ;; esac; fi; done; exit $rc",
       "sh"].concat(root.changing))
     onExited: function(code) { chmod.code = code }
     onRunningChanged: {
@@ -218,5 +246,32 @@ Item {
       root.creatingText = ""
       done(root.createdCode === 0)
     }
+  }
+
+  Process {
+    id: replacing
+    command: Commands.replacePrivately(root.replacingPath, root.replacingCap)
+    onStarted: {
+      if (root.replacingText !== "") write(root.replacingText)
+      root.replacingText = ""
+      stdinEnabled = false
+    }
+    onExited: function(code) { root.replacedCode = code }
+    onRunningChanged: {
+      if (replacing.running || !root.replacingDone) return
+      var path = root.replacingPath
+      var ok = root.replacedCode === 0
+      var done = root.replacingDone
+      root.replacingDone = null
+      root.replacingPath = ""
+      root.replacingText = ""
+      if (ok && path) root.secured[path] = true
+      done(ok)
+    }
+  }
+
+  Process {
+    id: exitChmod
+    command: Commands.chmodPrivate(root.exitPath)
   }
 }

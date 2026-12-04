@@ -138,6 +138,23 @@ test("a file made for Stonks is its owner's alone from the start, holds the text
   expect([again.code !== 0, readFileSync(path, "utf8")]).toEqual([true, '{"symbols":["AAPL"]}\n'])
   // Nothing is left behind beside it.
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+  // Replacing a 0644 file writes into a 0600 temp file and moves it into place
+  // atomically, refusing symlinks without touching their target.
+  chmodSync(path, 0o644)
+  const replaced = run(C.replacePrivately(path, 131072), { PATH: process.env.PATH }, '{"symbols":["MSFT"]}\n')
+  expect([replaced.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["MSFT"]}\n', 0o600])
+  expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+  const linkTarget = join(dir, "real-target.json")
+  const linkPath = join(dir, "link.json")
+  writeFileSync(linkTarget, "KEEP")
+  chmodSync(linkTarget, 0o644)
+  symlinkSync(linkTarget, linkPath)
+  const linkRep = run(C.replacePrivately(linkPath, 131072), { PATH: process.env.PATH }, "OVERWRITE")
+  expect([linkRep.code !== 0, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([true, "KEEP", 0o644])
+  const linkChmod = run(C.chmodPrivate(linkPath), { PATH: process.env.PATH })
+  expect([linkChmod.code !== 0, statSync(linkTarget).mode & 0o777]).toEqual([true, 0o644])
+  const realChmod = run(C.chmodPrivate(linkTarget), { PATH: process.env.PATH })
+  expect([realChmod.code, statSync(linkTarget).mode & 0o777]).toEqual([0, 0o600])
 }))
 
 test("a saved file is read only when it is a regular file of at most its cap, at once, and a missing one is told apart from one that can't be read", () => scratch(dir => {
@@ -169,6 +186,14 @@ test("a saved file is read only when it is a regular file of at most its cap, at
   writeFileSync(file, "{}")
   symlinkSync(file, join(dir, "linked"))
   expect(read(join(dir, "linked"))).toEqual({ text: "{}" })
+  // With tighten, a 0644 file becomes 0600 on read, while a symlink's target stays untouched.
+  chmodSync(file, 0o644)
+  const linkedTight = Bun.spawnSync(C.readSaved(join(dir, "linked"), 16, true), { stdout: "pipe", stderr: "pipe" })
+  expect([C.readSavedFile(linkedTight.exitCode, linkedTight.stdout.length, new TextDecoder().decode(linkedTight.stdout), 16), statSync(file).mode & 0o777])
+    .toEqual([{ text: "{}", symlink: true }, 0o644])
+  const realTight = Bun.spawnSync(C.readSaved(file, 16, true), { stdout: "pipe", stderr: "pipe" })
+  expect([C.readSavedFile(realTight.exitCode, realTight.stdout.length, new TextDecoder().decode(realTight.stdout), 16), statSync(file).mode & 0o777])
+    .toEqual([{ text: "{}" }, 0o600])
   expect(read(join(dir, "none"))).toEqual({ missing: true })
   symlinkSync(join(dir, "gone"), join(dir, "dangling"))
   expect(read(join(dir, "dangling"))).toEqual({ missing: true })

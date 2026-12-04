@@ -821,6 +821,37 @@ Harness {
         ["clean=" + cleanDone, "targetMode=" + linkTargetMode, "linkUnsecured=" + linkNotSecured,
           "created=" + createdOk, "cleared=" + textCleared, "bothAsync=" + bothAsync].join(" | "))
 
+      // An existing 0644 lists file is tightened on startup with no edit, an
+      // external same-text 0644 rewrite is tightened back to 0600, and a save
+      // flushed during Component.onDestruction leaves the file 0600. Uses its
+      // own plugin id so the main service's watcher doesn't interfere.
+      var permFile = harness.folder + "/grvc.stonks-permtest.json"
+      var permInit = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT"], range: "1D" }, null, 2) + "\n"
+      sh('printf %s "$3" > "' + permFile + '" && chmod 644 "' + permFile + '"', permInit)
+      var permStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-permtest" }', started)
+      var permReady = within(5000, function() { return permStart.ready })
+      var permStartupMode = ""
+      var tightenedOnStart = permReady && within(3000, function() { permStartupMode = sh('stat -c %a "$3"', permFile); return permStartupMode === "600" })
+      // External rewrite with identical text at 0644 is tightened back to 0600.
+      sh('printf %s "$3" > "' + permFile + '.new" && chmod 644 "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"', permInit)
+      var permSameMode = ""
+      var tightenedSameText = within(3000, function() { permSameMode = sh('stat -c %a "$3"', permFile); return permSameMode === "600" })
+      // Debounced edit flushed during Component.onDestruction on a 0644 file
+      // lands the edit and keeps the file 0600.
+      sh('chmod 644 "$3"', permFile)
+      permStart.persist({ range: "5Y" }, true)
+      permStart.destroy()
+      var exitMode = ""
+      var exitTightened = within(3000, function() {
+        exitMode = sh('stat -c %a "$3"', permFile)
+        try { return JSON.parse(harness.readFile(permFile)).range === "5Y" && exitMode === "600" } catch (e) { return false }
+      })
+      sh('rm -f "$3"', permFile)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
+      harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, and on exit destruction saves",
+        tightenedOnStart && tightenedSameText && exitTightened,
+        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode].join(" | "))
+
       // Last, a link to a device: Quickshell's watch follows a link to what
       // it names, so it says no more of the file's place, mended or not.
       var link = refused(["a link to a device", 'rm -f "$1" && ln -s /dev/zero "$1"', 'readlink "$1"', true])

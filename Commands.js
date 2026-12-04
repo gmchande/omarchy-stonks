@@ -278,14 +278,45 @@ function createPrivately(path) {
     + "exit $code", "sh", path])
 }
 
+// Writes text from stdin into an exclusive 0600 temp file beside `path` and
+// atomically moves it into place, closing the post-write chmod window and
+// refusing to follow or replace a symlink.
+function replacePrivately(path, cap) {
+  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] || exit 1\n"
+    + "umask 077 && tmp=$(mktemp -- \"$1.XXXXXX\") || exit 1\n"
+    + "head -c \"$2\" > \"$tmp\" && mv -f -- \"$tmp\" \"$1\"\n"
+    + "code=$?\n"
+    + "rm -f -- \"$tmp\"\n"
+    + "exit $code", "sh", path, String(cap)])
+}
+
+function chmodPrivate(path) {
+  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] || exit 1\n"
+    + "case $(stat -c %04a -- \"$1\" 2> /dev/null) in\n"
+    + "  ??00) ;;\n"
+    + "  *) chmod go= -- \"$1\" ;;\n"
+    + "esac", "sh", path])
+}
+
 // The file reader's (`FileRead`): a file Stonks keeps, or a setting it
 // reads, only if it is a regular file, cut a byte past `cap`, so one over
 // the cap shows itself. dd opens it without waiting, so a FIFO put there
 // since the test can't hold the read, and the read has 5 s. It exits 3
 // where nothing is there, and 4 where what is there is no regular file.
-function readSaved(path, cap) {
+function readSaved(path, cap, tighten) {
   return bounded(5, ["sh", "-c", "[ -e \"$1\" ] || exit 3\n"
     + "[ -f \"$1\" ] || exit 4\n"
+    + (tighten ? "if [ -L \"$1\" ]; then\n"
+      + "  dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 6\n"
+      + "  exit $?\n"
+      + "fi\n"
+      + "case $(stat -c %04a -- \"$1\" 2> /dev/null) in\n"
+      + "  ??00) ;;\n"
+      + "  *) if ! chmod go= -- \"$1\" 2> /dev/null; then\n"
+      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 5\n"
+      + "    exit $?\n"
+      + "  fi ;;\n"
+      + "esac\n" : "")
     + "exec dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none", "sh", path, String(cap + 1)])
 }
 
@@ -294,7 +325,12 @@ function readSaved(path, cap) {
 // bytes, one that couldn't be read, or a read that didn't end. A text that
 // isn't the file's whole is `lossy`.
 function readSavedFile(code, bytes, text, cap) {
-  if (code === 0 && bytes <= cap) return wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
+  if ((code === 0 || code === 5 || code === 6) && bytes <= cap) {
+    var out = wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
+    if (code === 5) out.chmodFailed = true
+    else if (code === 6) out.symlink = true
+    return out
+  }
   if (code === 3) return { missing: true }
   return { refused: true }
 }
