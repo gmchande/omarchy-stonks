@@ -53,7 +53,10 @@ Item {
     var held = Settings.listsHeld(root.fileSettings)
     if (held === root.listsHeld) return
     root.listsHeld = held
-    if (JSON.stringify(root.fileSettings.symbols) !== JSON.stringify(root.allSymbols)) root.allSymbols = root.fileSettings.symbols
+    if (JSON.stringify(root.fileSettings.symbols) !== JSON.stringify(root.allSymbols)) {
+      root.holdLeaving(root.allSymbols, root.fileSettings.symbols)
+      root.allSymbols = root.fileSettings.symbols
+    }
     root.lists = Settings.listChoices(root.fileSettings)
     root.lastRemoval = null
     root.forgetListKeys()
@@ -214,6 +217,13 @@ Item {
       count++
       same = same && root.newestTrades[symbol] === out[symbol]
     })
+    for (var leavingSym in root.leaving) {
+      var leftNewest = root.leaving[leavingSym].newest
+      if (!leftNewest || leavingSym in out) continue
+      out[leavingSym] = leftNewest
+      count++
+      same = same && root.newestTrades[leavingSym] === out[leavingSym]
+    }
     root.newestFrom = from
     if (!same || count !== Object.keys(root.newestTrades).length) root.newestTrades = out
   }
@@ -313,6 +323,7 @@ Item {
       root.sights = root.sights.filter(function(s) { return s.surface !== surface })
       if (root.sights.length === 0) root.sightsList = ""
       root.drawingIn(surface, false)
+      root.foldingIn(surface, [])
       if (root.openSurfaces.length === 0) listsFile.flush()
     }
     if (open && Settings.normalizeOrder(root.order) === "pct") root.heldOrder = root.view.shown
@@ -349,6 +360,72 @@ Item {
     var next = running && root.openSurfaces.indexOf(surface) >= 0 ? others.concat([surface]) : others
     if (next.length !== root.drawing.length) root.drawing = next
   }
+  // Stocks leaving All keep their last quote, entry and newest trade while any
+  // open surface's row folds away, so single or overlapping removals never
+  // blank a row mid-fold while QuoteFeed stays strictly on `allSymbols`.
+  property var foldings: []
+  property var leaving: Object.create(null)
+  function holdLeaving(before, after) {
+    if (root.openSurfaces.length === 0) return
+    var keep = Object.create(null)
+    for (var i = 0; i < after.length; i++) keep[after[i]] = true
+    var next = Object.assign(Object.create(null), root.leaving)
+    var changed = false
+    for (var k in next) if (keep[k]) { delete next[k]; changed = true }
+    for (var j = 0; j < before.length; j++) {
+      var sym = before[j]
+      if (keep[sym]) continue
+      var q = feed.quotes[sym] || null
+      var e = feed.entries[sym] || null
+      var n = root.newestTrades[sym] || null
+      if (q || e || n) {
+        next[sym] = { quote: q, entry: e, newest: n }
+        changed = true
+      }
+    }
+    if (!changed) return
+    root.leaving = next
+    Qt.callLater(root.pruneLeaving)
+  }
+  function foldingIn(surface, symbols) {
+    var others = root.foldings.filter(function(f) { return f.surface !== surface })
+    var next = symbols.length && root.openSurfaces.indexOf(surface) >= 0 ? others.concat([{ surface: surface, symbols: symbols }]) : others
+    if (next.length === 0 && root.foldings.length === 0) return
+    root.foldings = next
+    root.pruneLeaving()
+  }
+  function pruneLeaving() {
+    if (Object.keys(root.leaving).length === 0) return
+    var wanted = Object.create(null)
+    for (var i = 0; i < root.foldings.length; i++) {
+      var list = root.foldings[i].symbols
+      for (var j = 0; j < list.length; j++) wanted[list[j]] = true
+    }
+    var next = Object.create(null)
+    var changed = false
+    var droppedNewest = false
+    for (var k in root.leaving) {
+      if (wanted[k]) next[k] = root.leaving[k]
+      else {
+        changed = true
+        if (root.leaving[k].newest) droppedNewest = true
+      }
+    }
+    if (!changed) return
+    root.leaving = next
+    if (droppedNewest) root.workOutNewest()
+  }
+  function withLeaving(base, field) {
+    var out = null
+    for (var k in root.leaving) {
+      var v = root.leaving[k][field]
+      if (!v || k in base) continue
+      if (!out) out = Object.assign({}, base)
+      out[k] = v
+    }
+    return out || base
+  }
+
   // The search result a surface's hero shows unadded. Never saved.
   property string previewSymbol: ""
   // One search previews at a time: another that starts choosing takes it.
@@ -647,8 +724,8 @@ Item {
     listDates: listDateFeed.entries
     needOpen: root.changeMode === "open"
   }
-  readonly property var quotes: feed.quotes
-  readonly property var entries: feed.entries
+  readonly property var quotes: withLeaving(feed.quotes, "quote")
+  readonly property var entries: withLeaving(feed.entries, "entry")
   readonly property var asked: feed.asked
   function mergedMaps(base, extra) {
     return Object.keys(extra).length === 0 ? base : Object.assign({}, base, extra)
@@ -1045,7 +1122,7 @@ Item {
   function forgetLeft() {
     var now = root.wallSecond()
     var removed = root.lastRemoval ? root.lastRemoval.symbol : ""
-    var keep = function(s) { return root.allSymbols.indexOf(s) >= 0 || s === root.previewSymbol || s === removed }
+    var keep = function(s) { return root.allSymbols.indexOf(s) >= 0 || s === root.previewSymbol || s === removed || (s in root.leaving) }
     var keepDay = function(s) { return s === root.view.featured || s === root.previewSymbol || s === removed || root.rowsInSight().indexOf(s) >= 0 }
     for (var symbol in root.builtDays) if (!keepDay(symbol)) delete root.builtDays[symbol]
     for (var gone in root.fills) if (!keep(gone)) delete root.fills[gone]

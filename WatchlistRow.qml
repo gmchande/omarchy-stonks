@@ -12,6 +12,7 @@ import "Motion.js" as Motion
 // change, the day line between.
 Rectangle {
   id: row
+  objectName: "watchlistRow"
 
   property string symbol: ""
   property bool rebinding: false
@@ -25,17 +26,11 @@ Rectangle {
   property bool removable: false
   property Look look
   property bool lifted: false
-  // The list builds the words and the pointer only for rows near sight, so a
-  // long list costs about what a screenful does.
-  property bool built: true
   // How far down this row the open list menu reaches; 0 while it's shut.
   property real menuCovers: 0
   property real scrubX: -1
   property real reveal: 1
   property var calendars: null
-  // The look the day line wears, which the list may hold back a moment
-  // after a switch (`Watchlist.lineSweep`).
-  property bool lineRetro: look.retro
 
   // Where the list puts the row: its place among the rows shown, -1 while
   // it isn't one; the rows' pitch; where a lifted row is held; and how many
@@ -67,7 +62,7 @@ Rectangle {
     if (folding && place < 0) return
     endFold()
     if (sorting) return
-    if (lifted || !visible || !built || from < 0 || place < 0) {
+    if (lifted || !visible || from < 0 || place < 0) {
       settle()
       return
     }
@@ -97,6 +92,8 @@ Rectangle {
     if (!visible || lifted || place < 0) return
     foldY = y
     slide.stop()
+    shift = 0
+    travel = 0
     fadeIn.stop()
     sortFade.stop()
     folding = true
@@ -332,16 +329,12 @@ Rectangle {
     color: row.look.ground
   }
 
-  // Built only for rows near sight (`built`), matching `rowContent`: far
-  // off-screen rows allocate no sparkline Canvas, while nearby rows are
-  // already painted before a scroll brings them in.
   Loader {
     x: row.width - row.gap - row.priceWidth - row.gap - row.sparkWidth
     width: row.sparkWidth
     height: Style.space(22)
     anchors.verticalCenter: parent.verticalCenter
-    active: row.built
-    sourceComponent: row.lineRetro ? cellsLine : smoothLine
+    sourceComponent: row.look.retro ? cellsLine : smoothLine
   }
 
   Component {
@@ -377,225 +370,216 @@ Rectangle {
     }
   }
 
-  Loader {
-    anchors.fill: parent
-    active: row.built
-    sourceComponent: Component {
-      Item {
-        objectName: "rowContent"
-        Text {
-          id: symbolText
-          visible: y >= row.menuCovers
-          x: row.gap
-          y: row.inset
-          textFormat: Text.PlainText
-          text: row.symbol
-          color: row.look.foreground
-          font.family: row.look.fontFamily
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
+  Text {
+    id: symbolText
+    visible: y >= row.menuCovers
+    x: row.gap
+    y: row.inset
+    textFormat: Text.PlainText
+    text: row.symbol
+    color: row.look.foreground
+    font.family: row.look.fontFamily
+    font.pixelSize: Style.font.body
+    font.bold: true
+  }
 
-        TextMetrics {
-          id: tagMetrics
-          font: detailText.font
-          text: row.detailTag
-        }
+  TextMetrics {
+    id: tagMetrics
+    font: detailText.font
+    text: row.detailTag
+  }
 
-        TextMetrics {
-          id: nameMetrics
-          font: detailText.font
-          text: row.detailTag !== "" ? row.detail : ""
-          elide: Text.ElideRight
-          elideWidth: Math.max(0, detailText.width - Math.ceil(tagMetrics.advanceWidth))
-        }
+  TextMetrics {
+    id: nameMetrics
+    font: detailText.font
+    text: row.detailTag !== "" ? row.detail : ""
+    elide: Text.ElideRight
+    elideWidth: Math.max(0, detailText.width - Math.ceil(tagMetrics.advanceWidth))
+  }
 
-        Text {
-          id: detailText
-          visible: y >= row.menuCovers
-          x: row.gap
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: row.inset
-          width: row.width - x - row.priceWidth - row.gap * 2 - row.sparkWidth - row.gap
-          textFormat: Text.PlainText
-          // The name gives way to the row's day tag, so the tag stays whole.
-          text: row.detailTag === "" ? row.detail
-            : (row.detail === "" ? "" : nameMetrics.elidedText.replace(/ (\u2026|\.\.\.)$/, "$1")) + row.detailTag
-          color: row.warns ? row.look.foreground : row.look.dim
-          font.family: row.look.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          font.bold: row.warns
-          elide: Text.ElideRight
-        }
+  Text {
+    id: detailText
+    visible: y >= row.menuCovers
+    x: row.gap
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: row.inset
+    width: row.width - x - row.priceWidth - row.gap * 2 - row.sparkWidth - row.gap
+    textFormat: Text.PlainText
+    // The name gives way to the row's day tag, so the tag stays whole.
+    text: row.detailTag === "" ? row.detail
+      : (row.detail === "" ? "" : nameMetrics.elidedText.replace(/ (\u2026|\.\.\.)$/, "$1")) + row.detailTag
+    color: row.warns ? row.look.foreground : row.look.dim
+    font.family: row.look.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    font.bold: row.warns
+    elide: Text.ElideRight
+  }
 
-        // The shell's row action (PanelActionButton): dim, the foreground
-        // under the pointer, never the urgent colour, which here means a
-        // falling price. Beside the symbol, so nothing on the row moves for
-        // it; no tip, which would cover the next row.
-        Item {
-          id: removeButton
-          objectName: "rowRemove"
-          visible: (row.removable || row.removeShown > 0) && symbolText.visible
-          opacity: row.removeShown
-          width: Style.space(22)
-          height: width
-          x: symbolText.x + symbolText.width + Style.space(4)
-          y: symbolText.y + (symbolText.height - height) / 2
-          readonly property bool hovered: mouse.containsMouse && mouse.onRemove(mouse.mouseX, mouse.mouseY)
-          property color ink: hovered ? row.look.foreground : row.look.dim
-          Behavior on ink { ColorAnimation { duration: Motion.duration(Style, 60) } }
+  // The shell's row action (PanelActionButton): dim, the foreground
+  // under the pointer, never the urgent colour, which here means a
+  // falling price. Beside the symbol, so nothing on the row moves for
+  // it; no tip, which would cover the next row.
+  Item {
+    id: removeButton
+    objectName: "rowRemove"
+    visible: (row.removable || row.removeShown > 0) && symbolText.visible
+    opacity: row.removeShown
+    width: Style.space(22)
+    height: width
+    x: symbolText.x + symbolText.width + Style.space(4)
+    y: symbolText.y + (symbolText.height - height) / 2
+    readonly property bool hovered: mouse.containsMouse && mouse.onRemove(mouse.mouseX, mouse.mouseY)
+    property color ink: hovered ? row.look.foreground : row.look.dim
+    Behavior on ink { ColorAnimation { duration: Motion.duration(Style, 60) } }
 
-          // The shell's 22 px target, its fill inset to clear the row's top.
-          Rectangle {
-            anchors.fill: parent
-            anchors.margins: Style.space(2)
-            radius: row.look.retro ? 0 : Style.cornerRadius
-            color: removeButton.hovered && mouse.pressed && mouse.pressedOnRemove && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
-              : removeButton.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
-            Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
-          }
+    // The shell's 22 px target, its fill inset to clear the row's top.
+    Rectangle {
+      anchors.fill: parent
+      anchors.margins: Style.space(2)
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      color: removeButton.hovered && mouse.pressed && mouse.pressedOnRemove && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
+        : removeButton.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
+      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+    }
 
-          // Smooth: ×.
-          Text {
-            visible: !row.look.retro
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: "󰅖"
-            color: removeButton.ink
-            font.family: row.look.fontFamily
-            font.pixelSize: Style.font.body
-          }
+    // Smooth: ×.
+    Text {
+      visible: !row.look.retro
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: "󰅖"
+      color: removeButton.ink
+      font.family: row.look.fontFamily
+      font.pixelSize: Style.font.body
+    }
 
-          Loader {
-            anchors.centerIn: parent
-            active: row.look.retro
-            sourceComponent: Component {
-              PixelSprite {
-                width: Cells.REMOVE_SPRITE[0].length * 2
-                height: Cells.REMOVE_SPRITE.length * 2
-                columns: Cells.REMOVE_SPRITE[0].length
-                rows: Cells.REMOVE_SPRITE.length
-                pixels: Cells.spritePixels(Cells.REMOVE_SPRITE)
-                color: removeButton.ink
-              }
-            }
-          }
-        }
-
-        Text {
-          x: row.width - row.gap - row.priceWidth
-          y: row.inset
-          width: row.priceWidth
-          horizontalAlignment: Text.AlignRight
-          textFormat: Text.PlainText
-          text: row.view ? row.view.priceText : ""
-          // An old night's price dims, as on the hero (`Hero.newestOld`).
-          color: row.newestOld ? row.look.dim : row.look.foreground
-          font.family: row.look.fontFamily
-          font.pixelSize: Style.font.body
-          fontSizeMode: Text.HorizontalFit
-          minimumPixelSize: Math.max(8, Style.font.caption - 2)
-          elide: Text.ElideRight
-        }
-
-        Text {
-          x: row.width - row.gap - row.priceWidth
-          width: row.priceWidth
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: row.inset
-          horizontalAlignment: Text.AlignRight
-          textFormat: Text.PlainText
-          text: row.view ? Format.lookSigns(row.view.changeLine, row.look.retro) : ""
-          color: row.newestOld ? row.look.dim : row.trend
-          font.family: row.look.fontFamily
-          font.pixelSize: Style.font.body
-          font.bold: true
-          fontSizeMode: Text.HorizontalFit
-          minimumPixelSize: Math.max(8, Style.font.caption - 2)
-          elide: Text.ElideRight
-        }
-
-        // Keeps the press from the list: a drag lifts the row, and only the
-        // wheel scrolls.
-        MouseArea {
-          id: mouse
-          anchors.fill: parent
-          hoverEnabled: true
-          preventStealing: true
-          acceptedButtons: Qt.LeftButton | Qt.RightButton
-          cursorShape: row.lifted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-
-          property real pressY: -1
-          property bool dragged: false
-          property string pressedSymbol: ""
-          // Only a release on the button with no drag between removes: Qt
-          // acts on a double-click's second press at mouse-down.
-          property bool pressedOnRemove: false
-          Connections {
-            target: row
-            function onRebindingChanged() {
-              if (!row.rebinding) return
-              mouse.pressY = -1
-              mouse.dragged = false
-              mouse.pressedSymbol = ""
-              mouse.pressedOnRemove = false
-            }
-          }
-
-          function onRemove(x, y) {
-            return row.removable && symbolText.visible && x >= removeButton.x && x < removeButton.x + removeButton.width
-              && y >= removeButton.y && y < removeButton.y + removeButton.height
-          }
-
-          onPressed: function(event) {
-            pressedSymbol = row.symbol
-            pressY = event.button === Qt.LeftButton ? event.y : -1
-            dragged = false
-            pressedOnRemove = event.button === Qt.LeftButton && !(event.modifiers & Qt.ControlModifier) && onRemove(event.x, event.y)
-            if (pressedOnRemove) {
-              var at = mapToItem(null, event.x, event.y)
-              row.removePressed(at.x, at.y, false)
-            }
-          }
-          onPositionChanged: function(event) {
-            if (!pressed || pressY < 0 || pressedSymbol !== row.symbol) return
-            if (!dragged) {
-              if (Math.abs(event.y - pressY) < 6) return
-              dragged = true
-              row.dragStarted(row.mapToItem(row.parent, event.x, pressY).y)
-            }
-            row.dragMoved(row.mapToItem(row.parent, event.x, event.y).y)
-          }
-          onReleased: function(event) {
-            if (dragged) row.dragEnded()
-            else if (pressedOnRemove && pressedSymbol === row.symbol && onRemove(event.x, event.y)) {
-              var at = mapToItem(null, event.x, event.y)
-              row.removeReleased(at.x, at.y)
-            }
-          }
-          onCanceled: {
-            if (dragged) row.dragCanceled()
-            pressedSymbol = ""
-          }
-          function act(event, second) {
-            if (dragged || pressedSymbol === "" || pressedSymbol !== row.symbol) return
-            var at = mapToItem(null, event.x, event.y)
-            if (event.button === Qt.RightButton) row.menuRequested(at.x, at.y, second)
-            else if (event.modifiers & Qt.ControlModifier) row.listsRequested(at.x, at.y, second)
-            else if (pressedOnRemove) return
-            else if (event.button === Qt.LeftButton) row.featureRequested(at.x, at.y, second)
-          }
-          onClicked: function(event) { act(event, false) }
-          onDoubleClicked: function(event) {
-            if (pressedSymbol === "" || pressedSymbol !== row.symbol) return
-            if (pressedOnRemove) {
-              var at = mapToItem(null, event.x, event.y)
-              row.removePressed(at.x, at.y, true)
-            }
-            else act(event, true)
-          }
+    Loader {
+      anchors.centerIn: parent
+      active: row.look.retro
+      sourceComponent: Component {
+        PixelSprite {
+          width: Cells.REMOVE_SPRITE[0].length * 2
+          height: Cells.REMOVE_SPRITE.length * 2
+          columns: Cells.REMOVE_SPRITE[0].length
+          rows: Cells.REMOVE_SPRITE.length
+          pixels: Cells.spritePixels(Cells.REMOVE_SPRITE)
+          color: removeButton.ink
         }
       }
+    }
+  }
+
+  Text {
+    x: row.width - row.gap - row.priceWidth
+    y: row.inset
+    width: row.priceWidth
+    horizontalAlignment: Text.AlignRight
+    textFormat: Text.PlainText
+    text: row.view ? row.view.priceText : ""
+    // An old night's price dims, as on the hero (`Hero.newestOld`).
+    color: row.newestOld ? row.look.dim : row.look.foreground
+    font.family: row.look.fontFamily
+    font.pixelSize: Style.font.body
+    fontSizeMode: Text.HorizontalFit
+    minimumPixelSize: Math.max(8, Style.font.caption - 2)
+    elide: Text.ElideRight
+  }
+
+  Text {
+    x: row.width - row.gap - row.priceWidth
+    width: row.priceWidth
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: row.inset
+    horizontalAlignment: Text.AlignRight
+    textFormat: Text.PlainText
+    text: row.view ? Format.lookSigns(row.view.changeLine, row.look.retro) : ""
+    color: row.newestOld ? row.look.dim : row.trend
+    font.family: row.look.fontFamily
+    font.pixelSize: Style.font.body
+    font.bold: true
+    fontSizeMode: Text.HorizontalFit
+    minimumPixelSize: Math.max(8, Style.font.caption - 2)
+    elide: Text.ElideRight
+  }
+
+  // Keeps the press from the list: a drag lifts the row, and only the
+  // wheel scrolls.
+  MouseArea {
+    id: mouse
+    anchors.fill: parent
+    hoverEnabled: true
+    preventStealing: true
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    cursorShape: row.lifted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+    property real pressY: -1
+    property bool dragged: false
+    property string pressedSymbol: ""
+    // Only a release on the button with no drag between removes: Qt
+    // acts on a double-click's second press at mouse-down.
+    property bool pressedOnRemove: false
+    Connections {
+      target: row
+      function onRebindingChanged() {
+        if (!row.rebinding) return
+        mouse.pressY = -1
+        mouse.dragged = false
+        mouse.pressedSymbol = ""
+        mouse.pressedOnRemove = false
+      }
+    }
+
+    function onRemove(x, y) {
+      return row.removable && symbolText.visible && x >= removeButton.x && x < removeButton.x + removeButton.width
+        && y >= removeButton.y && y < removeButton.y + removeButton.height
+    }
+
+    onPressed: function(event) {
+      pressedSymbol = row.symbol
+      pressY = event.button === Qt.LeftButton ? event.y : -1
+      dragged = false
+      pressedOnRemove = event.button === Qt.LeftButton && !(event.modifiers & Qt.ControlModifier) && onRemove(event.x, event.y)
+      if (pressedOnRemove) {
+        var at = mapToItem(null, event.x, event.y)
+        row.removePressed(at.x, at.y, false)
+      }
+    }
+    onPositionChanged: function(event) {
+      if (!pressed || pressY < 0 || pressedSymbol !== row.symbol) return
+      if (!dragged) {
+        if (Math.abs(event.y - pressY) < 6) return
+        dragged = true
+        row.dragStarted(row.mapToItem(row.parent, event.x, pressY).y)
+      }
+      row.dragMoved(row.mapToItem(row.parent, event.x, event.y).y)
+    }
+    onReleased: function(event) {
+      if (dragged) row.dragEnded()
+      else if (pressedOnRemove && pressedSymbol === row.symbol && onRemove(event.x, event.y)) {
+        var at = mapToItem(null, event.x, event.y)
+        row.removeReleased(at.x, at.y)
+      }
+    }
+    onCanceled: {
+      if (dragged) row.dragCanceled()
+      pressedSymbol = ""
+    }
+    function act(event, second) {
+      if (dragged || pressedSymbol === "" || pressedSymbol !== row.symbol) return
+      var at = mapToItem(null, event.x, event.y)
+      if (event.button === Qt.RightButton) row.menuRequested(at.x, at.y, second)
+      else if (event.modifiers & Qt.ControlModifier) row.listsRequested(at.x, at.y, second)
+      else if (pressedOnRemove) return
+      else if (event.button === Qt.LeftButton) row.featureRequested(at.x, at.y, second)
+    }
+    onClicked: function(event) { act(event, false) }
+    onDoubleClicked: function(event) {
+      if (pressedSymbol === "" || pressedSymbol !== row.symbol) return
+      if (pressedOnRemove) {
+        var at = mapToItem(null, event.x, event.y)
+        row.removePressed(at.x, at.y, true)
+      }
+      else act(event, true)
     }
   }
 }

@@ -962,6 +962,65 @@ Harness {
       rest()
       fillFollows("a removal and its undo")
 
+      // Two rows deleted from All within 120 ms overlap their folds: neither
+      // blanks its price, detail or sparkline while folding, and both leave
+      // cleanly without ghosts.
+      var visibleQuoted = list.displayedSymbols.filter(function(symbol, i) {
+        var r = row(symbol)
+        return list.wholeInSight(i, list.contentY) && !!r && !!r.quote && !!r.view && !!r.geometry
+      })
+      var firstDel = visibleQuoted[2]
+      var secondDel = visibleQuoted[3]
+      var firstRow = row(firstDel)
+      var secondRow = row(secondDel)
+      var firstPrice = firstRow ? firstRow.view.priceText : ""
+      var firstDetail = firstRow ? firstRow.detail : ""
+      var secondPrice = secondRow ? secondRow.view.priceText : ""
+      var secondDetail = secondRow ? secondRow.detail : ""
+      var firstBlanked = ""
+      var secondBlanked = ""
+      var overlapped = false
+      var checkFolds = function() {
+        if (firstRow && firstRow.folding) {
+          var p1 = firstRow.view ? firstRow.view.priceText : "NULL"
+          if (p1 !== firstPrice || !firstRow.geometry || firstRow.detail !== firstDetail)
+            firstBlanked = firstBlanked || (p1 + "/" + !!firstRow.geometry + "/" + firstRow.detail + " vs " + firstPrice + "/" + firstDetail)
+        }
+        if (secondRow && secondRow.folding) {
+          var p2 = secondRow.view ? secondRow.view.priceText : "NULL"
+          if (p2 !== secondPrice || !secondRow.geometry || secondRow.detail !== secondDetail)
+            secondBlanked = secondBlanked || (p2 + "/" + !!secondRow.geometry + "/" + secondRow.detail + " vs " + secondPrice + "/" + secondDetail)
+        }
+        if (firstRow && secondRow && firstRow.folding && secondRow.folding) overlapped = true
+      }
+      mouseMove(firstRow, firstRow.width / 2, firstRow.height / 2 - 1)
+      mouseMove(firstRow, firstRow.width / 2, firstRow.height / 2)
+      within(1500, function() { var x = harness.find(firstRow, "rowRemove"); return !!x && x.visible })
+      click(harness.find(firstRow, "rowRemove"))
+      checkFolds()
+      within(120, function() {
+        checkFolds()
+        return firstRow.folding && firstRow.folded < 1 && secondRow.moving
+      })
+      service.removeSymbol(secondDel)
+      checkFolds()
+      var foldsDone = within(1500, function() {
+        checkFolds()
+        return (!firstRow || !firstRow.folding) && (!secondRow || !secondRow.folding)
+      })
+      var noGhosts = within(1500, function() {
+        var active = list.rowItems()
+        return !active[firstDel] && !active[secondDel]
+      })
+      harness.check("two rows deleted within 120 ms keep their price, detail and sparkline through overlapping folds and leave no ghosts",
+        !!firstRow && !!secondRow && overlapped && firstBlanked === "" && secondBlanked === "" && foldsDone && noGhosts,
+        ["overlapped=" + overlapped, "blank1=" + firstBlanked, "blank2=" + secondBlanked, "done=" + foldsDone, "noGhosts=" + noGhosts].join(" "))
+      service.undoRemoval(secondDel)
+      service.addSymbol(firstDel)
+      quiet()
+      rest()
+      fillFollows("two quick removals")
+
       var chart = at("heroChart")
       mouseMove(chart, chart.width / 3, chart.height / 2)
       mouseMove(chart, chart.width / 2, chart.height / 2)

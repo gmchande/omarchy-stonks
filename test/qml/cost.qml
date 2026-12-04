@@ -210,23 +210,23 @@ Harness {
       // at the top, at the end of the list, and after the wheel has carried
       // it part of the way back.
       var list = app.body.watchlist
-      // Counted as what was made, not what the list says should be: a row's
-      // words and line are one `rowContent` each, built by its Loader.
-      var built = function() { return harness.findAll(list, "rowContent").length }
+      // Counted as what was made, not what the list says should be: the pooled
+      // row items allocated inside the watchlist.
+      var built = function() { return harness.findAll(list, "watchlistRow").length }
       var nearSight = Math.ceil((3 * list.sightHeight + list.rowHeight) / list.rowPitch) + 1
       var rested = function() { return within(5000, function() { return !list.settling }) }
       list.contentY = 0
       rested()
       var atTop = built()
-      // A glide to the end, frame by frame: the rows it shows, and those it
-      // builds without showing.
+      // A glide to the end, frame by frame: the rows it shows, and any row
+      // assigned a slot without ever entering sight.
       var shown = {}
       var passed = {}
       harness.onFrame = function() {
         var rows = list.rowItems()
         for (var s in rows) {
           if (rows[s].inSight) shown[s] = true
-          else if (rows[s].built) passed[s] = true
+          else passed[s] = true
         }
       }
       list.scrollToRow(list.displayedSymbols.length - 1)
@@ -234,7 +234,7 @@ Harness {
       harness.onFrame = null
       var atEnd = built()
       var endRows = list.rowItems()
-      var passedOver = Object.keys(passed).filter(function(s) { return !shown[s] && !endRows[s].built })
+      var passedOver = Object.keys(passed).filter(function(s) { return !shown[s] && !endRows[s] })
       for (var notch = 0; notch < 10; notch++) mouseWheel(list, 30, 30, 0, 120)
       rested()
       var back = built()
@@ -242,15 +242,25 @@ Harness {
         moved && [atTop, atEnd, back].every(function(n) { return n > 0 && n <= nearSight }) && nearSight < 154 && passedOver.length === 0,
         [atTop, atEnd, back].join(", ") + " built of " + nearSight + " near sight; " + passedOver.length + " built only to be passed over")
 
-      // A look switch swaps at once only the lines of the rows near sight,
-      // the rest soon after, and a jump through the list straight after
-      // shows no row in the old look.
+      // A look switch swaps the day lines of only the pooled rows near sight,
+      // and a jump through the list straight after shows no row in the old look.
       list.contentY = 0
       rested()
       var body = app.body
+      var sparkKind = function(row) {
+        for (var i = 0; i < row.children.length; i++) {
+          var child = row.children[i]
+          var item = child && child.item ? child.item : null
+          if (!item || item.geometry === undefined) continue
+          if (item.pixel !== undefined) return "retro"
+          if (item.lineColor !== undefined) return "smooth"
+        }
+        return ""
+      }
       var wearing = function() {
         var rows = list.rowItems()
-        return Object.keys(rows).filter(function(s) { return rows[s].lineRetro === body.look.retro })
+        var want = body.look.retro ? "retro" : "smooth"
+        return Object.keys(rows).filter(function(s) { return sparkKind(rows[s]) === want })
       }
       body.toggleStyle()
       var swapped = wearing().length
@@ -259,7 +269,8 @@ Harness {
       harness.onFrame = function() {
         framesSeen++
         var rows = list.rowItems()
-        for (var s in rows) if (rows[s].inSight && rows[s].visible && rows[s].lineRetro !== body.look.retro) oldSeen[s] = true
+        var want = body.look.retro ? "retro" : "smooth"
+        for (var s in rows) if (rows[s].inSight && rows[s].visible && sparkKind(rows[s]) !== want) oldSeen[s] = true
       }
       list.takeOver()
       list.contentY = list.clampY(list.contentHeight)
@@ -276,7 +287,7 @@ Harness {
         var active = Object.keys(list.rowItems()).length
         return active > 0 && wearing().length === active
       })
-      harness.check("a look switch swaps at once only the lines of rows near sight, the rest soon after, and a jump straight after shows no row in the old look",
+      harness.check("a look switch swaps only the pooled rows near sight, and a jump straight after shows no row in the old look",
         swapped > 0 && swapped <= nearSight && swept && Object.keys(oldSeen).length === 0,
         swapped + " swapped at once of " + nearSight + " near sight; all swapped " + swept + "; old look seen on " + Object.keys(oldSeen).slice(0, 5).join(","))
 
