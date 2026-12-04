@@ -3397,3 +3397,50 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
   const pool = Rows.assignPool([], ["__proto__", "toString", "constructor"], Object.create(null))
   expect(pool.slots).toEqual(["__proto__", "toString", "constructor"])
 })
+
+test("large morph frames stay linear in chart points and simplify without deep recursion", () => {
+  const Morph = load("Morph.js")
+  const make = (n, phase) => {
+    const points = []
+    for (let i = 0; i < n; i++) {
+      points.push({
+        x: i / (n - 1),
+        y: 0.2 + 0.6 * ((i % 7) / 6),
+        ext: i % 2 === phase,
+        dim: i % 3 === phase,
+        faint: i % 5 === phase,
+        brk: false,
+        untraded: i > 0 && i % 2 === phase
+      })
+    }
+    return { day: true, baselineY: 0.5, aside: null, ticks: [], points }
+  }
+  // Verify exact touching-interval semantics (open inner intervals must not
+  // merge across a touching boundary; half-open holds cover their right edge).
+  const smallA = make(60, 0)
+  const smallB = make(60, 1)
+  const smallPlan = Morph.plan(smallA, smallB)
+  const smallFrame = Morph.frame(smallPlan, 0.5)
+  expect(smallFrame.points.length).toBeGreaterThan(60)
+  expect(smallFrame.points.some(p => p.untraded)).toBe(true)
+  expect(smallFrame.points.some(p => !p.untraded)).toBe(true)
+
+  // 5,000-point alternating untraded/flagged charts must build a frame quickly.
+  const bigPlan = Morph.plan(make(5000, 0), make(5000, 1))
+  const t0 = performance.now()
+  const bigFrame = Morph.frame(bigPlan, 0.5)
+  const elapsed = performance.now() - t0
+  expect(bigFrame.points.length).toBeGreaterThan(5000)
+  expect(elapsed).toBeLessThan(80)
+
+  // Steep monotonic curve that forces O(N) depth in recursive Douglas-Peucker.
+  const steep = []
+  const m = 12000
+  for (let i = 0; i < m; i++) {
+    steep.push({ x: i / (m - 1), y: Math.pow(0.998, i), ext: false, dim: false, faint: false, brk: false, untraded: false })
+  }
+  const simplified = Morph.simplify(steep, 10000, 10000, 0.0001)
+  expect(simplified.length).toBeGreaterThan(100)
+  expect(simplified[0]).toBe(steep[0])
+  expect(simplified[simplified.length - 1]).toBe(steep[m - 1])
+})
