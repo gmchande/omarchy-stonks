@@ -2,11 +2,11 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
-// Keeps Stonks' files its owner's alone. The cache folder is named for the
-// plugin's id, and nothing is written in it until the id is known and it is
-// 0700; writes asked sooner wait, the latest per path.
-// Quickshell writes a new file 0644, the shell's umask, and an atomic write
-// keeps an old file's mode, so each written file gets `chmod go=`.
+// Keeps Stonks' cache files its owner's alone. The cache folder is named for
+// the plugin's id, and nothing is written in it until the id is known and it
+// is 0700; writes asked sooner wait, the latest per path. Quickshell writes a
+// new file 0644 under the shell's umask, and an atomic write keeps an old
+// file's mode, so each written cache file gets `chmod go=`.
 Item {
   id: root
 
@@ -21,17 +21,6 @@ Item {
   // Paths already secured with `chmod go=` in this session: subsequent atomic
   // overwrites keep the mode, so chmod need not fork on every save.
   readonly property var secured: ({})
-  property string creatingPath: ""
-  property string creatingText: ""
-  readonly property var creatingEnvironment: ({ STONKS_TEXT: root.creatingText })
-  property var creatingDone: null
-  property int createdCode: -1
-  property string replacingPath: ""
-  property string replacingText: ""
-  property int replacingCap: 0
-  property var replacingDone: null
-  property int replacedCode: -1
-  property string exitPath: ""
 
   // Async write for cache and sound files so no write blocks the shell's
   // thread. Overlapping writes serialize through `asyncQueued` so
@@ -105,42 +94,6 @@ Item {
     root.owed = []
     chmod.code = -1
     chmod.running = true
-  }
-
-  // Calls done(false) while another create is running, and where the file
-  // couldn't be made, even if one is there by then.
-  // No other account reads it, and no reader sees it half written
-  // (`Commands.createPrivately`).
-  function create(path, text, done) {
-    if (creating.running || root.creatingDone) return done(false)
-    root.forget(path)
-    root.creatingPath = path
-    root.creatingText = text
-    root.creatingDone = done
-    root.createdCode = -1
-    creating.running = true
-  }
-
-  // Atomically replaces an existing non-symlink file with a 0600 temp file
-  // written from stdin so there is never a post-write chmod window.
-  function replace(path, text, cap, done) {
-    if (replacing.running || root.replacingDone) return done(false)
-    root.forget(path)
-    root.replacingPath = path
-    root.replacingText = text
-    root.replacingCap = cap
-    root.replacingDone = done
-    root.replacedCode = -1
-    replacing.stdinEnabled = true
-    replacing.running = true
-  }
-
-  // Best-effort owner-only tightening that survives shell teardown after a
-  // synchronous exit save.
-  function secureDetached(path) {
-    if (!path) return
-    root.exitPath = path
-    exitChmod.startDetached()
   }
 
   FileView {
@@ -221,48 +174,5 @@ Item {
       }
       root.next()
     }
-  }
-
-  Process {
-    id: creating
-    command: Commands.createPrivately(root.creatingPath)
-    environment: root.creatingEnvironment
-    onExited: function(code) { root.createdCode = code }
-    // A process that fails to start ends with no exit.
-    onRunningChanged: {
-      if (creating.running || !root.creatingDone) return
-      var done = root.creatingDone
-      root.creatingDone = null
-      root.creatingPath = ""
-      root.creatingText = ""
-      done(root.createdCode === 0)
-    }
-  }
-
-  Process {
-    id: replacing
-    command: Commands.replacePrivately(root.replacingPath, root.replacingCap)
-    onStarted: {
-      if (root.replacingText !== "") write(root.replacingText)
-      root.replacingText = ""
-      stdinEnabled = false
-    }
-    onExited: function(code) { root.replacedCode = code }
-    onRunningChanged: {
-      if (replacing.running || !root.replacingDone) return
-      var path = root.replacingPath
-      var ok = root.replacedCode === 0
-      var done = root.replacingDone
-      root.replacingDone = null
-      root.replacingPath = ""
-      root.replacingText = ""
-      if (ok && path) root.secured[path] = true
-      done(ok)
-    }
-  }
-
-  Process {
-    id: exitChmod
-    command: Commands.chmodPrivate(root.exitPath)
   }
 }

@@ -4,23 +4,23 @@
 # what was saved; a file that can't be read is never written over, the
 # footer says what to do, and once fixed it is read again; a save that
 # can't land is said and lands when tried again, and an update's restart
-# waits for it; a save is read back, and a save asked while a read is out
-# waits for it, writing nothing over a file that can't be read; a file too
-# large, not UTF-8, or no regular file, is never read or written over; a
-# file that appears, or is edited by hand, is read; every older release's
-# file reads whole; and a sound whose file couldn't be written is written
-# once it can be. HOME and curl are scratch.
+# waits for it; concurrent external saves, mid-publish conflicts, shutdown
+# races, and churn past retries keep the external save without losing local
+# edits; a file too large, not UTF-8, a dangling link, or no regular file is
+# never written over; a file that appears, or is edited by hand, is read;
+# every older release's file reads whole; and a sound whose file couldn't be
+# written is written once it can be. HOME and curl are scratch.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 plugin_tree saving.qml
 scratch_home v1-data.json grvc.stonks.json
 export STONKS_DATA_FILES="$(ls "$plugin"/test/data-files/*.json | tr '\n' ' ')"
 export QT_QPA_PLATFORM=offscreen
 run_qs 120
-# The four saves the walk refuses warn once each.
+# The five saves the walk refuses warn once each.
 lost='stonks: failed to write .*grvc\.stonks\.json'
 count=$(rg -c "$lost" "$work/log" || true)
-if [ "${count:-0}" != 4 ]; then
-  echo "FAIL expected four warnings of a lost save, got ${count:-0}"
+if [ "${count:-0}" != 5 ]; then
+  echo "FAIL expected five warnings of a lost save, got ${count:-0}"
   code=1
 fi
 # The sound the walk can't write warns once: one that didn't land isn't

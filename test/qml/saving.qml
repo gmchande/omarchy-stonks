@@ -28,7 +28,7 @@ Harness {
   Item { id: started }
   // An outside writer that can land a save synchronously right before Stonks acts.
   FileView { id: otherWriter; preload: false; atomicWrites: true; blockWrites: true; printErrors: false }
-  // Each read-back of a save, as the service says it: landed or lost.
+  // Each save check, as the service says it: landed or lost.
   property var checks: []
   property bool watchSaving: false
   property var savingOpens: []
@@ -241,9 +241,8 @@ Harness {
           quitReady, quitPending, flushedOnQuit, listSaved].join(" | "))
 
       // A rapid burst of overlapping changes lands cleanly without a false
-      // save-failed warning from an in-flight write's watch echo or chmod.
+      // save-failed warning.
       harness.checks = []
-      service.files.forget(harness.file)
       ;["1W", "1M", "3M", "6M", "1Y"].forEach(function(r) { service.setRange(r) })
       within(3000, function() { return harness.checks.length > 0 })
       ;["2Y", "5Y", "1W", "1M", "3M"].forEach(function(r) { service.setRange(r) })
@@ -253,8 +252,8 @@ Harness {
         burstClean && !service.saveFailed && harness.checks.indexOf(false) < 0 && footer().indexOf("aren't saved") < 0,
         [burstLanded, service.saveFailed, JSON.stringify(harness.checks), footer()].join(" | "))
 
-      // An idle save reads the file first, so a save from elsewhere that landed
-      // before the shell heard its change notice is kept alongside it.
+      // An idle save keeps an external save that landed before the shell heard
+      // its change notice.
       within(3000, function() { return !service.saving })
       var beforeWait = harness.readFile(harness.file)
       var stood = JSON.parse(beforeWait)
@@ -274,48 +273,43 @@ Harness {
       var idleAfter = JSON.parse(harness.readFile(harness.file))
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.range === stood.range && !service.saving })
-      harness.check("an idle save reads the file first and keeps an external save not yet heard by the watcher",
+      harness.check("an idle save keeps an external save not yet heard by the watcher",
         idleSettled && idleAfter.note === "idle-elsewhere" && idleAfter.symbols.indexOf("GOOG") >= 0
           && idleAfter.range === nextRange && !service.saveFailed,
         JSON.stringify({ idleSettled: idleSettled, note: idleAfter.note || "", hasGoog: idleAfter.symbols.indexOf("GOOG") >= 0,
           range: idleAfter.range, failed: service.saveFailed }))
 
-      // A newer save waits for a read of the file once the one before it
-      // has landed (the held read-back after skipping the first save's own
-      // pre-write read). A save from elsewhere landing meanwhile, here the
-      // file as it stood with a note and a stock added, is kept, with the
-      // change that waited on top of it.
+      // An external save landing between read and publish (held at mktemp before
+      // mv) while a second save queues is kept by CAS, with both local changes
+      // merged on top of it.
       within(3000, function() { return !service.saving })
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
       service.persist({ range: nextRange })
-      var readFirst = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var pubHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       service.persist({ style: nextStyle })
-      var waiting = JSON.parse(harness.readFile(harness.file))
-      var waited = readFirst && waiting.range === nextRange && waiting.style !== nextStyle
       sh('printf %s "$3" | jq \'.note = "saved-elsewhere" | .symbols += ["GOOG"]\' > "$1.new" && mv "$1.new" "$1"', beforeWait)
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
       var bothSettled = within(5000, function() { return !service.saving }) && landed()
       var both = JSON.parse(harness.readFile(harness.file))
-      harness.check("a save from elsewhere that lands while a newer save waits is kept, with the change that waited",
-        waited && bothSettled && both.note === "saved-elsewhere" && both.symbols.indexOf("GOOG") >= 0 && both.style === nextStyle
-          && service.allSymbols.indexOf("GOOG") >= 0 && !service.saveFailed && footer().indexOf("aren't saved") < 0,
-        JSON.stringify({ readFirst: readFirst, waitingRange: waiting.range, waitingStyle: waiting.style, settled: bothSettled,
-          note: both.note || "", hasGoog: both.symbols.indexOf("GOOG") >= 0, style: both.style, failed: service.saveFailed, footer: footer() }))
+      harness.check("an external save landing before publish while a second save waits is kept by CAS, with both local changes",
+        pubHeld && bothSettled && both.note === "saved-elsewhere" && both.symbols.indexOf("GOOG") >= 0
+          && both.range === nextRange && both.style === nextStyle && service.allSymbols.indexOf("GOOG") >= 0
+          && !service.saveFailed && footer().indexOf("aren't saved") < 0,
+        JSON.stringify({ pubHeld: pubHeld, settled: bothSettled, note: both.note || "",
+          hasGoog: both.symbols.indexOf("GOOG") >= 0, range: both.range, style: both.style, failed: service.saveFailed, footer: footer() }))
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.retro === (stood.style === "retro") && !service.saving })
 
       // A queued structural edit merges on the same symbols key with an
-      // external 0644 save and restores 0600; an unreadable file landing
-      // while a save waits is never written over.
+      // external 0644 save arriving mid-publish and restores 0600; an
+      // unreadable file landing mid-publish is never written over.
       within(3000, function() { return !service.saving })
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
       service.persist({ range: nextRange })
-      var symRead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var symHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       service.addSymbol("AMD")
-      var symWaiting = JSON.parse(harness.readFile(harness.file))
-      var symWaited = symRead && symWaiting.range === nextRange && symWaiting.symbols.indexOf("AMD") < 0
       sh('printf %s "$3" | jq \'.note = "queued-sym" | .symbols += ["GOOG"]\' > "$1.new" && chmod 644 "$1.new" && mv "$1.new" "$1"', beforeWait)
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
       var symSettled = within(5000, function() { return !service.saving }) && landed()
       var symAfter = JSON.parse(harness.readFile(harness.file))
       var symMode = ""
@@ -323,22 +317,22 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.allSymbols.indexOf("AMD") < 0 && !service.saving })
       var brokenWait = "{\n  \"symbols\": [\"AAPL\",\n"
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
       service.persist({ range: nextRange })
-      var badRead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var badHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       service.persist({ style: nextStyle })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', brokenWait)
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
       var badNoticed = within(3000, function() { return service.listsUnreadable && footer().indexOf("aren't saved") >= 0 })
       var badKept = harness.readFile(harness.file) === brokenWait
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
       harness.check("a queued structural save keeps an external edit on the same key with 0600, and an unreadable file landing meanwhile is never written over",
-        symWaited && symSettled && symAfter.note === "queued-sym" && symAfter.symbols.indexOf("GOOG") >= 0
-          && symAfter.symbols.indexOf("AMD") >= 0 && symMode === "600" && badRead && badNoticed && badKept,
-        JSON.stringify({ symWaited: symWaited, symSettled: symSettled, note: symAfter.note || "",
+        symHeld && symSettled && symAfter.note === "queued-sym" && symAfter.symbols.indexOf("GOOG") >= 0
+          && symAfter.symbols.indexOf("AMD") >= 0 && symMode === "600" && badHeld && badNoticed && badKept,
+        JSON.stringify({ symHeld: symHeld, symSettled: symSettled, note: symAfter.note || "",
           hasGoog: symAfter.symbols.indexOf("GOOG") >= 0, hasAmd: symAfter.symbols.indexOf("AMD") >= 0,
-          symMode: symMode, badRead: badRead, badNoticed: badNoticed, badKept: badKept }))
+          symMode: symMode, badHeld: badHeld, badNoticed: badNoticed, badKept: badKept }))
 
       // A structural save (adding a stock and a list) asked while a read of an
       // external edit is out merges both instead of replacing the external edit.
@@ -360,33 +354,30 @@ Harness {
           hasGoog: wholeAfter.symbols.indexOf("GOOG") >= 0, hasAmd: wholeAfter.symbols.indexOf("AMD") >= 0,
           hasChips: wholeHasChips, failed: service.saveFailed }))
 
-      // Making a missing file while a second save waits reads the file back
-      // before writing the second save, keeping an external save that lands.
-      // The pre-write check sees the file missing before invoking dd, so
-      // dd.hold catches the post-make read-back directly.
+      // Creating a missing file while an external file appears right before ln
+      // (and a second edit waits) conflicts cleanly and merges both.
       sh('rm -f "$1"')
       var makeGone = within(3000, function() { return !service.listsUnreadable && service.lists.length === 1 && !service.saving })
-      sh('rm -f "$STONKS_FAKE_STATE/dd.read" "$STONKS_FAKE_STATE/dd.skip" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
       service.persist({ range: "2Y" })
-      var makeRead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var makeHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       service.addSymbol("AMD")
-      var makeWaiting = JSON.parse(harness.readFile(harness.file))
-      var makeWaited = makeRead && makeWaiting.range === "2Y" && makeWaiting.symbols.indexOf("AMD") < 0
       sh('printf %s "$3" | jq \'.note = "made-elsewhere" | .symbols += ["GOOG"]\' > "$1.new" && mv "$1.new" "$1"', beforeWait)
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
       var makeSettled = within(5000, function() { return !service.saving }) && landed()
       var makeAfter = JSON.parse(harness.readFile(harness.file))
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.allSymbols.indexOf("AMD") < 0 && service.lists.length > 1 && !service.saving })
-      harness.check("a save waiting while a missing file is made reads first and keeps an external save alongside it",
-        makeGone && makeWaited && makeSettled && makeAfter.note === "made-elsewhere" && makeAfter.symbols.indexOf("GOOG") >= 0
-          && makeAfter.symbols.indexOf("AMD") >= 0 && !service.saveFailed,
-        JSON.stringify({ makeGone: makeGone, makeWaited: makeWaited, makeSettled: makeSettled, note: makeAfter.note || "",
-          hasGoog: makeAfter.symbols.indexOf("GOOG") >= 0, hasAmd: makeAfter.symbols.indexOf("AMD") >= 0, failed: service.saveFailed }))
+      harness.check("a missing-file create that races an appearing external file keeps the external file with both queued changes",
+        makeGone && makeHeld && makeSettled && makeAfter.note === "made-elsewhere" && makeAfter.symbols.indexOf("GOOG") >= 0
+          && makeAfter.symbols.indexOf("AMD") >= 0 && makeAfter.range === "2Y" && !service.saveFailed,
+        JSON.stringify({ makeGone: makeGone, makeHeld: makeHeld, makeSettled: makeSettled, note: makeAfter.note || "",
+          hasGoog: makeAfter.symbols.indexOf("GOOG") >= 0, hasAmd: makeAfter.symbols.indexOf("AMD") >= 0,
+          range: makeAfter.range, failed: service.saveFailed }))
 
-      // Clean exit while a change notice's read hasn't finished leaves the
-      // file as the other writer made it, and a debounced save whose external
-      // edit already landed flushes both on exit.
+      // Clean exit leaves an external edit untouched whether a read is out or
+      // the external save landed right before exit (unheard by inotify), and
+      // flushes a debounced edit when disk matches.
       var quitPath = harness.folder + "/grvc.stonks.quit.json"
       sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
       var quitA = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
@@ -403,6 +394,25 @@ Harness {
       var quitAAfter = JSON.parse(harness.readFile(quitPath))
       var quitAKept = quitAReady && quitARead && quitAGone && quitAAfter.note === "ext-on-exit"
         && quitAAfter.symbols.indexOf("GOOG") >= 0 && quitAAfter.range !== nextRange
+      // External save right before destroy() (unheard by inotify): detached CAS refuses to overwrite it.
+      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
+      var quitU = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
+      var quitUReady = within(5000, function() { return quitU.ready && !quitU.saving })
+      quitU.persist({ range: nextRange }, true)
+      var extUnheard = JSON.parse(beforeWait)
+      extUnheard.note = "unheard-on-exit"
+      extUnheard.range = "6M"
+      otherWriter.path = ""
+      otherWriter.path = quitPath
+      otherWriter.setText(JSON.stringify(extUnheard, null, 2) + "\n")
+      var quitUDestroyed = false
+      quitU.Component.destruction.connect(function() { quitUDestroyed = true })
+      quitU.destroy()
+      var quitUGone = within(2000, function() { return quitUDestroyed })
+      wait(400)
+      var quitUAfter = JSON.parse(harness.readFile(quitPath))
+      var quitUKept = quitUReady && quitUGone && quitUAfter.note === "unheard-on-exit" && quitUAfter.range === "6M"
+      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
       var quitB = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
       var quitBReady = within(5000, function() { return quitB.ready && !quitB.saving })
       quitB.persist({ range: "6M" }, true)
@@ -412,14 +422,16 @@ Harness {
       quitB.Component.destruction.connect(function() { quitBDestroyed = true })
       quitB.destroy()
       var quitBGone = within(2000, function() { return quitBDestroyed })
+      var quitBSettled = within(3000, function() {
+        try { return JSON.parse(harness.readFile(quitPath)).range === "6M" } catch (e) { return false }
+      })
       var quitBAfter = JSON.parse(harness.readFile(quitPath))
-      var quitBKept = quitBReady && quitBRead && quitBGone && quitBAfter.note === "ext-before-quit" && quitBAfter.symbols.indexOf("AMD") >= 0 && quitBAfter.range === "6M"
+      var quitBKept = quitBReady && quitBRead && quitBGone && quitBSettled && quitBAfter.note === "ext-before-quit" && quitBAfter.symbols.indexOf("AMD") >= 0 && quitBAfter.range === "6M"
       sh('rm -f "$2/grvc.stonks.quit.json"')
-      harness.check("clean exit leaves an external edit untouched when its read hasn't landed, and flushes a debounced edit once read",
-        quitAKept && quitBKept,
-        JSON.stringify({ quitAReady: quitAReady, quitARead: quitARead, quitAGone: quitAGone, quitANote: quitAAfter.note || "",
-          quitAGoog: quitAAfter.symbols.indexOf("GOOG") >= 0, quitARange: quitAAfter.range, quitBReady: quitBReady, quitBRead: quitBRead, quitBGone: quitBGone,
-          quitBNote: quitBAfter.note || "", quitBAmd: quitBAfter.symbols.indexOf("AMD") >= 0, quitBRange: quitBAfter.range }))
+      harness.check("clean exit leaves an external edit untouched whether reading or unheard, and flushes a debounced edit once read",
+        quitAKept && quitUKept && quitBKept,
+        JSON.stringify({ quitAKept: quitAKept, quitUKept: quitUKept, quitUNote: quitUAfter.note || "",
+          quitURange: quitUAfter.range, quitBKept: quitBKept, quitBNote: quitBAfter.note || "", quitBRange: quitBAfter.range }))
 
       // The update's restart gate (`saving`) never drops false before a
       // queued change lands behind a write or behind a read of an external save.
@@ -429,13 +441,13 @@ Harness {
       var gateStyle = gateWas.style === "retro" ? "smooth" : "retro"
       restartsBefore = restarts()
       harness.savingOpens = []
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
       service.persist({ range: gateRange })
-      var gateARead = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var gateAHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       harness.watchSaving = true
       service.persist({ style: gateStyle })
       body.requestRestart()
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
       var gateASettled = within(5000, function() {
         try { return !service.saving && JSON.parse(harness.readFile(harness.file)).style === gateStyle } catch (e) { return false }
       })
@@ -461,8 +473,8 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeWait)
       within(3000, function() { return service.retro === (stood.style === "retro") && !service.saving })
       harness.check("the update's restart gate stays closed until a queued save behind a write or read is in the file",
-        gateARead && gateASettled && gateARestarted && gateAEarly.length === 0 && gateBRead && gateBSettled && gateBRestarted && gateBEarly.length === 0,
-        JSON.stringify({ gateARead: gateARead, gateASettled: gateASettled, gateARestarted: gateARestarted, gateAEarly: gateAEarly,
+        gateAHeld && gateASettled && gateARestarted && gateAEarly.length === 0 && gateBRead && gateBSettled && gateBRestarted && gateBEarly.length === 0,
+        JSON.stringify({ gateAHeld: gateAHeld, gateASettled: gateASettled, gateARestarted: gateARestarted, gateAEarly: gateAEarly,
           gateBRead: gateBRead, gateBSettled: gateBSettled, gateBRestarted: gateBRestarted, gateBEarly: gateBEarly }))
 
       // Adding a stock on a named list keeps it in that list even when an
@@ -508,17 +520,15 @@ Harness {
           && file.symbols.indexOf("JNJ") >= 0,
         [readOdd, savedOdd, held, JSON.stringify(file.lists[1]), file.symbols.join(",")].join(" | "))
 
-      // A save is read back, and found as it was written.
+      // A save lands and reports saved.
       good = harness.readFile(harness.file)
       harness.checks = []
       service.setRange("6M")
       var backed = landed() && within(3000, function() { return harness.checks.indexOf(true) >= 0 })
-      harness.check("a save is read back and found as it was written",
+      harness.check("a save lands and reports saved",
         backed && harness.checks.indexOf(false) < 0 && !service.saveFailed, [backed, JSON.stringify(harness.checks), service.saveFailed].join(" | "))
 
-      // A save asked while a read is out waits for it: the read holds the
-      // text from before the save, which leaves the change in memory, and
-      // the save is read back as it landed.
+      // A save asked while a read is out waits for it and lands cleanly.
       good = harness.readFile(harness.file)
       // The stand-in dd says when it has read the file (bin/dd).
       sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold" && cp "$1" "$1.new" && mv "$1.new" "$1"')
@@ -528,7 +538,7 @@ Harness {
       sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
       var through = held && landed() && within(3000, function() { return harness.checks.indexOf(true) >= 0 })
       through = through && !within(500, function() { return harness.checks.indexOf(false) >= 0 })
-      harness.check("a save asked while a read is out waits for it, and is read back as it landed",
+      harness.check("a save asked while a read is out waits for it and lands cleanly",
         through && harness.checks.indexOf(false) < 0 && !service.saveFailed && footer().indexOf("aren't saved") < 0 && service.range === "1M"
           && JSON.parse(harness.readFile(harness.file)).range === "1M",
         [through, service.saveFailed, footer(), service.range, JSON.stringify(harness.checks)].join(" | "))
@@ -560,26 +570,27 @@ Harness {
         mergedOk, JSON.stringify({ readingExt: readingExt, mergedLanded: mergedLanded, picked: picked,
           featured: mergedFile.featured, range: mergedFile.range, note: mergedFile.note || "", hasGoog: mergedFile.symbols.indexOf("GOOG") >= 0 }))
 
-      // A stock click during the held read-back of a failed save keeps the
-      // earlier refused range instead of merging onto the stale file on disk.
+      // A stock click after a failed save keeps the refused range alongside it,
+      // and clicking try again while still unwritable says Still not saved.
       var beforeRetry = harness.readFile(harness.file)
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold" && chmod 500 "$2"')
+      sh('chmod 500 "$2"')
       service.setRange("1Y")
-      var readingFailed = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var failedFirst = within(3000, function() { return service.saveFailed })
+      body.saveAgain()
+      var saidStill = within(3000, function() { return body.note === body.stillUnsaved })
       sh('chmod 700 "$2"')
       service.feature(picked)
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
       var retriedOk = within(3000, function() {
         if (service.saving) return false
         try { return JSON.parse(harness.readFile(harness.file)).featured === picked } catch (e) { return false }
       })
       var retriedFile = JSON.parse(harness.readFile(harness.file))
-      var retryKept = readingFailed && retriedOk && retriedFile.range === "1Y" && !service.saveFailed
+      var retryKept = failedFirst && saidStill && retriedOk && retriedFile.range === "1Y" && !service.saveFailed
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeRetry)
       within(3000, function() { return service.range === "1M" && service.featuredSymbol === prevFeatured })
-      harness.check("a stock click during a failed save's read-back keeps the refused range instead of adopting stale disk text",
-        retryKept, JSON.stringify({ readingFailed: readingFailed, retriedOk: retriedOk, featured: retriedFile.featured,
-          range: retriedFile.range, saveFailed: service.saveFailed }))
+      harness.check("trying again while unwritable says Still not saved, and a later stock click once writable keeps the refused range",
+        retryKept, JSON.stringify({ failedFirst: failedFirst, saidStill: saidStill, retriedOk: retriedOk,
+          featured: retriedFile.featured, range: retriedFile.range, saveFailed: service.saveFailed }))
 
       // A file that can't be read, put in place while a read is out, as a
       // sync tool replaces one: a change made before that read lands writes
@@ -625,13 +636,12 @@ Harness {
         // U+FFFD, and a save would write that over it.
         ["not UTF-8", 'printf \'{"symbols": ["CAF\\311"]}\\n\' > "$1.new" && mv "$1.new" "$1"', 'md5sum < "$1"'],
         ["a folder", 'rm -f "$1" && mkdir "$1"', 'stat -c %F "$1" && ls -A "$1" | wc -l'],
-        ["a FIFO", 'rm -f "$1" && mkfifo "$1"', 'stat -c %F "$1"']
+        ["a FIFO", 'rm -f "$1" && mkfifo "$1"', 'stat -c %F "$1"'],
+        ["a dangling link", 'rm -f "$1" && ln -s "$2/does-not-exist.json" "$1"', 'readlink "$1"']
       ].map(refused).filter(function(s) { return s !== "" })
 
-      // A save that didn't land still awaits its read-back when a file
-      // Stonks can't read takes the file's place: the footer says it can't
-      // load the lists, and neither its words nor the next change write
-      // over the file.
+      // After a save fails, a file Stonks can't read put in the file's place
+      // is never written over, and the footer says it can't load the lists.
       var big = 'sed "\\$d" "$1" > "$1.new" && { printf \',"note": "\'; head -c 131072 /dev/zero | tr "\\0" x; printf \'"\\n}\\n\'; } >> "$1.new" && mv "$1.new" "$1"'
       sh('chmod 500 "$2"')
       service.setRange(service.range === "6M" ? "3M" : "6M")
@@ -644,13 +654,12 @@ Harness {
       var kept = !within(700, function() { return sh('md5sum < "$1"') !== made })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
       var back = within(3000, function() { return !service.listsUnreadable && !service.saveFailed })
-      harness.check("a file Stonks can't read, put in the file's place while a lost save awaits its read-back, is never written over",
+      harness.check("a file Stonks can't read, put in the file's place after a failed save, is never written over",
         pending && noticed && kept && back, [pending, noticed, kept, back, footer()].join(" | "))
 
       // A change that would make the file larger than Stonks reads is never
       // written: the file keeps what it held, the footer says the changes
-      // aren't saved, and once they fit again that goes. The last save's
-      // read-back, held until then, takes nothing from memory.
+      // aren't saved, and once they fit again that goes.
       // Start from a valid ~131,030-byte file (carrying a preserved unknown
       // key) so a normal list name tips the save over the 128 KiB cap.
       var origGood = good
@@ -662,16 +671,13 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)
       within(3000, function() { return service.fileSettings.note && service.fileSettings.note.length === padBytes })
       var before = harness.readFile(harness.file)
-      sh('echo 1 > "$STONKS_FAKE_STATE/dd.skip" && rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
       service.setRange(service.range === "6M" ? "3M" : "6M")
-      var saved = within(3000, function() { return harness.readFile(harness.file) !== before })
-        && within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      var saved = within(3000, function() { return !service.saving && harness.readFile(harness.file) !== before })
       good = harness.readFile(harness.file)
       var tipName = "TipOverTheCapListName"
       var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === tipName }) }
       var made = service.createList(tipName) === ""
       var unsaved = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold" "$STONKS_FAKE_STATE/dd.skip"')
       var untouched = !within(1000, function() { return harness.readFile(harness.file) !== good || !listed() || footer().indexOf("aren't saved") < 0 })
       // The file made unreadable, then put back as Stonks last saved it: it
       // reads again, and the change stays, unsaved.
@@ -782,8 +788,7 @@ Harness {
         symSettled && !symMade && symTargetMode === "755" && symSeedKeys.length === 0,
         ["settled=" + symSettled, "made=" + symMade, "mode=" + symTargetMode, "keys=" + symSeedKeys.join(",")].join(" | "))
 
-      // OwnerOnly skips symlinks in chmod, clears creatingText after create,
-      // and serializes overlapping writeAsync writes without clobbering.
+      // OwnerOnly skips symlinks in chmod and serializes overlapping writeAsync writes.
       var chmodTarget = service.files.folder + "/chmod-target"
       var chmodLink = service.files.folder + "/chmod-link"
       var chmodClean = service.files.folder + "/chmod-clean"
@@ -799,13 +804,6 @@ Harness {
       sh('rm -f "$3"', chmodTarget)
       sh('rm -f "$3"', chmodClean)
 
-      var createdPath = service.files.folder + "/created-once.json"
-      var createdOk = null
-      service.files.create(createdPath, '{"keep":false}\n', function(ok) { createdOk = ok })
-      var createSettled = within(3000, function() { return createdOk !== null })
-      var textCleared = service.files.creatingText === ""
-      sh('rm -f "$3"', createdPath)
-
       var asyncA = service.files.folder + "/async-a.txt"
       var asyncB = service.files.folder + "/async-b.txt"
       service.files.writeAsync(asyncA, "FIRST-ASYNC\n")
@@ -816,15 +814,14 @@ Harness {
       })
       sh('rm -f "$3"', asyncA)
       sh('rm -f "$3"', asyncB)
-      harness.check("OwnerOnly skips symlinks in chmod, clears creatingText after create, and serializes overlapping writeAsync writes",
-        cleanDone && linkTargetMode === "644" && linkNotSecured && createSettled && createdOk === true && textCleared && bothAsync,
+      harness.check("OwnerOnly skips symlinks in chmod and serializes overlapping writeAsync writes",
+        cleanDone && linkTargetMode === "644" && linkNotSecured && bothAsync,
         ["clean=" + cleanDone, "targetMode=" + linkTargetMode, "linkUnsecured=" + linkNotSecured,
-          "created=" + createdOk, "cleared=" + textCleared, "bothAsync=" + bothAsync].join(" | "))
+          "bothAsync=" + bothAsync].join(" | "))
 
       // An existing 0644 lists file is tightened on startup with no edit, an
       // external same-text 0644 rewrite is tightened back to 0600, and a save
-      // flushed during Component.onDestruction leaves the file 0600. Uses its
-      // own plugin id so the main service's watcher doesn't interfere.
+      // flushed during Component.onDestruction leaves the file 0600.
       var permFile = harness.folder + "/grvc.stonks-permtest.json"
       var permInit = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT"], range: "1D" }, null, 2) + "\n"
       sh('printf %s "$3" > "' + permFile + '" && chmod 644 "' + permFile + '"', permInit)
@@ -833,17 +830,17 @@ Harness {
       var permStartupMode = ""
       var tightenedOnStart = permReady && within(3000, function() {
         permStartupMode = sh('stat -c %a "$3"', permFile)
-        return permStartupMode === "600" && permStart.files.secured[permFile] === true
+        return permStartupMode === "600"
       })
       // External rewrite with identical text at 0644 is tightened back to 0600.
       sh('printf %s "$3" > "' + permFile + '.new" && chmod 644 "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"', permInit)
       var permSameMode = ""
       var tightenedSameText = within(3000, function() {
         permSameMode = sh('stat -c %a "$3"', permFile)
-        return permSameMode === "600" && permStart.files.secured[permFile] === true
+        return permSameMode === "600"
       })
       // Debounced edit flushed during Component.onDestruction lands the edit
-      // and keeps the file 0600, and secureDetached tightens a 0644 file.
+      // and keeps the file 0600.
       permStart.persist({ range: "5Y" }, true)
       permStart.destroy()
       var exitMode = ""
@@ -853,12 +850,6 @@ Harness {
         try { exitRange = JSON.parse(harness.readFile(permFile)).range || "" } catch (e) { exitRange = "" }
         return exitRange === "5Y" && exitMode === "600"
       })
-      var detachedFile = harness.folder + "/grvc.stonks-detached.json"
-      sh('printf %s "$3" > "' + detachedFile + '" && chmod 644 "' + detachedFile + '"', permInit)
-      service.files.secureDetached(detachedFile)
-      var detachedMode = ""
-      var detachedTightened = within(3000, function() { detachedMode = sh('stat -c %a "$3"', detachedFile); return detachedMode === "600" })
-      sh('rm -f "$3"', detachedFile)
       sh('rm -f "$3"', permFile)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
 
@@ -874,7 +865,7 @@ Harness {
       var dotStartMode = ""
       var dotTightStart = dotReady && within(3000, function() {
         dotStartMode = sh('stat -c %a "$3"', dotTarget)
-        return dotStartMode === "600" && dotStart.files.secured[dotLink] === true
+        return dotStartMode === "600"
       })
       dotStart.setOrder("symbol")
       var dotSaved = within(5000, function() {
@@ -889,9 +880,105 @@ Harness {
       sh('rm -rf "$3"', dotDir)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
       harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, on exit saves, and through dotfiles symlinks",
-        tightenedOnStart && tightenedSameText && exitTightened && detachedTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
-        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode + ":" + exitRange, "detached=" + detachedMode,
+        tightenedOnStart && tightenedSameText && exitTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
+        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode + ":" + exitRange,
           "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
+
+      // Churn past retries never writes unconfirmed, keeps the edit pending,
+      // says aren't saved, and saves once churn stops.
+      var beforeChurn = harness.readFile(harness.file)
+      var churnRange = JSON.parse(beforeChurn).range === "2Y" ? "5Y" : "2Y"
+      sh('rm -f "$STONKS_FAKE_STATE/dd.churn.n" && printf %s "$1" > "$STONKS_FAKE_STATE/dd.churn"')
+      service.persist({ range: churnRange })
+      var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("try again") >= 0 })
+      sh('rm -f "$STONKS_FAKE_STATE/dd.churn"')
+      wait(150)
+      var churnDisk = JSON.parse(harness.readFile(harness.file))
+      var churnUnwritten = churnDisk.range !== churnRange && String(churnDisk.note || "").indexOf("churn-") === 0
+      clickFooter()
+      var churnSaved = within(5000, function() { return !service.saving && !service.saveFailed }) && landed()
+      var churnAfter = JSON.parse(harness.readFile(harness.file))
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeChurn)
+      within(3000, function() { return !service.saving && service.range === JSON.parse(beforeChurn).range })
+      harness.check("churn past retries never writes unconfirmed, warns in the footer, and lands merged once churn stops",
+        churnFailed && churnUnwritten && churnSaved && churnAfter.range === churnRange && churnAfter.note === churnDisk.note,
+        JSON.stringify({ churnFailed: churnFailed, churnUnwritten: churnUnwritten, churnSaved: churnSaved,
+          diskNote: churnDisk.note || "", afterRange: churnAfter.range, afterNote: churnAfter.note || "" }))
+
+      // A symlink to another user's regular file fails once without looping;
+      // a landed moveList + shutdown + external edit never replays twice or
+      // overwrites the newer save; an unreadable start -> mend -> save -> restart
+      // stays on the newer save; BOM + non-ASCII + CRLF saves cleanly.
+      var foreignPath = harness.folder + "/grvc.stonks-foreign.json"
+      var foreignSrc = "/usr/share/omarchy/shell/plugins/bar/manifest.json"
+      sh('ln -sf "' + foreignSrc + '" "' + foreignPath + '"')
+      var fSvc = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-foreign" }', started)
+      var fReady = within(4000, function() { return fSvc.ready })
+      var fChecks = 0
+      fSvc.saveChecked.connect(function() { fChecks++ })
+      fSvc.persist({ range: "1Y" })
+      wait(1200)
+      var foreignOk = fReady && fSvc.saveFailed && fSvc.saving && fChecks === 1
+      fSvc.destroy()
+      sh('rm -f "$3"', foreignPath)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-foreign")
+
+      var r2Path = harness.folder + "/grvc.stonks-r2.json"
+      var r2Init = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT", "NVDA"],
+        lists: [{ name: "L1", symbols: ["AAPL"] }, { name: "L2", symbols: ["MSFT"] }, { name: "L3", symbols: ["NVDA"] }], range: "5Y" }, null, 2) + "\n"
+      sh('printf %s "$3" > "' + r2Path + '"', r2Init)
+      var r2a = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      within(4000, function() { return r2a.ready && !r2a.saving })
+      r2a.moveList("L1", 1)
+      var r2Landed = within(4000, function() { return !r2a.saving })
+      r2a.destroy()
+      sh('jq \'.range = "6M" | .note = "later"\' "' + r2Path + '" > "' + r2Path + '.new" && mv "' + r2Path + '.new" "' + r2Path + '"')
+      var r2b = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      within(4000, function() { return r2b.ready && !r2b.saving })
+      wait(250)
+      var r2After = JSON.parse(harness.readFile(r2Path))
+      var r2Names = r2After.lists.map(function(l) { return l.name }).join(",")
+      var r2Ok = r2Landed && r2After.range === "6M" && r2After.note === "later" && r2Names === "L2,L1,L3"
+      r2b.destroy()
+      sh('printf %s \'{"version":1,"symbols":["AAPL",\' > "' + r2Path + '"')
+      var r3a = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      var r3Unread = within(4000, function() { return r3a.ready && r3a.listsUnreadable })
+      sh('printf %s "$3" > "' + r2Path + '.new" && mv "' + r2Path + '.new" "' + r2Path + '"', r2Init)
+      var r3Mended = within(4000, function() { return !r3a.listsUnreadable })
+      r3a.persist({ range: "6M" })
+      var r3Saved = within(4000, function() { return !r3a.saving && JSON.parse(harness.readFile(r2Path)).range === "6M" })
+      r3a.destroy()
+      var r3b = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      within(4000, function() { return r3b.ready && !r3b.saving })
+      wait(250)
+      var r3Ok = r3Unread && r3Mended && r3Saved && JSON.parse(harness.readFile(r2Path)).range === "6M"
+      r3b.destroy()
+      sh('printf "\\xef\\xbb\\xbf{\\"version\\":1,\\r\\n\\"symbols\\":[\\"AAPL\\",\\"MSFT\\"],\\r\\n\\"lists\\":[{\\"name\\":\\"Café 日本 📈\\",\\"symbols\\":[\\"AAPL\\"]}],\\"range\\":\\"5Y\\"}\\r\\n" > "' + r2Path + '"')
+      var bomSvc = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      within(4000, function() { return bomSvc.ready && !bomSvc.saving })
+      bomSvc.persist({ range: "2Y" })
+      var bomDone = within(4000, function() { return !bomSvc.saving && !bomSvc.saveFailed })
+      var bomAfter = JSON.parse(harness.readFile(r2Path))
+      var bomOk = bomDone && bomAfter.range === "2Y" && bomAfter.lists[0].name === "Café 日本 📈"
+      bomSvc.destroy()
+      // Pending edits are bounded when saves keep failing: past 256 queued
+      // structural edits, Stonks refuses the next edit without mutating memory.
+      sh('printf %s "$3" > "' + r2Path + '"', r2Init)
+      var capSvc = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
+      within(4000, function() { return capSvc.ready && !capSvc.saving })
+      sh('chmod 500 "$2"')
+      for (var q = 0; q < 260; q++) capSvc.moveList("L1", q % 2 === 0 ? 1 : -1)
+      var capWas = capSvc.fileSettings.lists.map(function(l) { return l.name }).join(",")
+      capSvc.createList("OverCapQueue")
+      var capRefused = capSvc.saveFailed && !capSvc.fileSettings.lists.some(function(l) { return l.name === "OverCapQueue" })
+        && capSvc.fileSettings.lists.map(function(l) { return l.name }).join(",") === capWas
+      sh('chmod 700 "$2"')
+      capSvc.destroy()
+      sh('rm -f "$3"', r2Path)
+      sh('rm -rf "$3"', cacheBase + "/grvc.stonks-r2")
+      harness.check("foreign symlink fails once without looping, restarts never replay landed or stale edits, BOM+UTF-8+CRLF saves cleanly, and pending edits are bounded",
+        foreignOk && r2Ok && r3Ok && bomOk && capRefused,
+        JSON.stringify({ foreignOk: foreignOk, fChecks: fChecks, r2Ok: r2Ok, r2Names: r2Names, r3Ok: r3Ok, bomOk: bomOk, capRefused: capRefused }))
 
       // Updates flips manifest off blockLoading after startup and reads
       // .git/config via FileRead; OwnerOnly and Sounds keep FileView I/O async.
@@ -942,7 +1029,7 @@ Harness {
       // it names, so it says no more of the file's place, mended or not.
       var link = refused(["a link to a device", 'rm -f "$1" && ln -s /dev/zero "$1"', 'readlink "$1"', true])
       if (link !== "") refusals.push(link)
-      harness.check("a file over 128 KiB, not UTF-8, a folder, a FIFO or a link to a device in the file's place can't be read, the footer says so, and none is written over",
+      harness.check("a file over 128 KiB, not UTF-8, a folder, a FIFO, a dangling link or a link to a device in the file's place can't be read, the footer says so, and none is written over",
         refusals.length === 0, refusals.join(" | "))
 
       app.close()

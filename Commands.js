@@ -265,47 +265,130 @@ function iniValue(raw) {
   return out.indexOf("@@") === 0 ? out.slice(1) : out
 }
 
-// The file keeper's: mktemp makes the file 0600 and `ln` names it, never over
-// a file there, so no other account reads it and no reader sees it half
-// written. The text rides in the environment as STONKS_TEXT, whole as the
-// command starts: a command line is world-readable, /proc/PID/environ is
-// 0400.
-function createPrivately(path) {
-  return bounded(5, ["sh", "-c", "umask 077 && tmp=$(mktemp -- \"$1.XXXXXX\") || exit 1\n"
-    + "printf '%s' \"$STONKS_TEXT\" > \"$tmp\" && ln -- \"$tmp\" \"$1\"\n"
-    + "code=$?\n"
-    + "rm -f -- \"$tmp\"\n"
-    + "exit $code", "sh", path])
+// The lists file's reader (`ListsFile`): resolves a user-owned symlink
+// (refusing dangling links rather than treating them as missing), tightens a
+// user-owned non-0600 file in the same pass, reads up to `cap + 1` bytes
+// without blocking, hashes raw bytes with `md5sum`, and confirms `stat` and
+// symlink target held across the read.
+// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <md5> <own> <chmodFail>"),
+//        2 = changed mid-read, 3 = missing, 4 = refused.
+function readLists(path, cap) {
+  return bounded(5, ["sh", "-c",
+    "path=$1; cap=$2\n"
+    + "if [ -L \"$path\" ]; then\n"
+    + "  link=1\n"
+    + "  target=$(readlink -f -- \"$path\" 2> /dev/null) || exit 4\n"
+    + "  [ -f \"$target\" ] || exit 4\n"
+    + "else\n"
+    + "  link=0\n"
+    + "  [ -e \"$path\" ] || exit 3\n"
+    + "  [ -f \"$path\" ] || exit 4\n"
+    + "  target=$path\n"
+    + "fi\n"
+    + "[ -O \"$target\" ] && own=1 || own=0\n"
+    + "chmod_fail=0\n"
+    + "if [ \"$own\" = 1 ]; then\n"
+    + "  mode=$(stat -c %04a -- \"$target\" 2> /dev/null) || exit 4\n"
+    + "  case $mode in ??00) ;; *) chmod go= -- \"$target\" 2> /dev/null || chmod_fail=1 ;; esac\n"
+    + "fi\n"
+    + "rev1=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
+    + "dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none || exit 4\n"
+    + "sum=$(dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none 2> /dev/null | md5sum) || exit 4\n"
+    + "sum=${sum%% *}\n"
+    + "rev2=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
+    + "[ \"$rev1\" = \"$rev2\" ] || exit 2\n"
+    + "if [ \"$link\" = 1 ]; then\n"
+    + "  t2=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
+    + "  [ \"$t2\" = \"$target\" ] || exit 2\n"
+    + "else\n"
+    + "  [ ! -L \"$path\" ] || exit 2\n"
+    + "fi\n"
+    + "printf 'meta %s:%s %s %s %s\\n' \"$link\" \"$rev2\" \"$sum\" \"$own\" \"$chmod_fail\" >&2",
+    "sh", path, String(cap)])
 }
 
-// Writes text from stdin into an exclusive 0600 temp file beside the target
-// and atomically moves it into place, closing the post-write chmod window.
-// When `path` is a symlink (as a dotfiles setup keeps it), resolves it and
-// replaces only an existing regular file owned by the current user, keeping
-// the symlink intact.
-function replacePrivately(path, cap) {
-  return bounded(5, ["sh", "-c", "target=$1\n"
-    + "if [ -L \"$target\" ]; then\n"
-    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
-    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
-    + "fi\n"
-    + "umask 077 && tmp=$(mktemp -- \"$target.XXXXXX\") || exit 1\n"
-    + "head -c \"$2\" > \"$tmp\" && mv -f -- \"$tmp\" \"$target\"\n"
-    + "code=$?\n"
-    + "rm -f -- \"$tmp\"\n"
-    + "exit $code", "sh", path, String(cap)])
+function readListsAnswer(code, bytes, text, stderr, cap) {
+  if (code === 3) return { kind: "missing" }
+  if (code === 2) return { kind: "changed" }
+  if (code !== 0 || bytes > cap || !wholeText(String(text), bytes)) return { kind: "refused" }
+  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([0-9a-f]{32}) ([01]) ([01])(?:\n|$)/)
+  if (!m) return { kind: "changed" }
+  return { kind: "ok", text: String(text), rev: m[1], hash: m[2], writable: m[3] === "1", chmodFailed: m[4] === "1" }
 }
 
-function chmodPrivate(path) {
-  return bounded(5, ["sh", "-c", "target=$1\n"
-    + "if [ -L \"$target\" ]; then\n"
-    + "  target=$(readlink -f -- \"$target\") || exit 1\n"
-    + "  [ -f \"$target\" ] && [ -O \"$target\" ] || exit 1\n"
+// Publishes the lists file into a 0600 temp file beside the target and commits
+// it atomically: `create` links it only if nothing is there; `replace` verifies
+// exact temp size (catching ENOSPC or truncated input), then re-checks the
+// resolved target, raw content md5, and stat revision right before `mv -f`.
+// Normal writes ride stdin; shutdown writes ride STONKS_TEXT (0400 in
+// /proc/PID/environ). Exits: 0 = landed ("<rev> <md5>"), 2 = conflict, 1 = error.
+function publishLists(path, mode, cap, wantBytes, expectedRev, expectedHash, fromEnv) {
+  return bounded(5, ["sh", "-c",
+    "path=$1; mode=$2; cap=$3; want=$4; wantrev=$5; wanthash=$6; src=$7\n"
+    + "if [ \"$mode\" = create ]; then\n"
+    + "  [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 2\n"
+    + "  stage=$path\n"
+    + "else\n"
+    + "  [ -n \"$wantrev\" ] && [ -n \"$wanthash\" ] || exit 2\n"
+    + "  if [ -L \"$path\" ]; then\n"
+    + "    stage=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
+    + "    [ -f \"$stage\" ] || exit 2\n"
+    + "    [ -O \"$stage\" ] || exit 1\n"
+    + "  else\n"
+    + "    [ -e \"$path\" ] || exit 2\n"
+    + "    [ -f \"$path\" ] || exit 2\n"
+    + "    [ -O \"$path\" ] || exit 1\n"
+    + "    stage=$path\n"
+    + "  fi\n"
     + "fi\n"
-    + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
-    + "  ??00) ;;\n"
-    + "  *) chmod go= -- \"$target\" ;;\n"
-    + "esac", "sh", path])
+    + "umask 077 && tmp=$(mktemp -- \"$stage.XXXXXX\") || exit 1\n"
+    + "trap '[ -n \"$tmp\" ] && rm -f -- \"$tmp\"' EXIT\n"
+    + "trap 'exit 143' INT TERM\n"
+    + "if [ \"$src\" = env ]; then printf '%s' \"$STONKS_TEXT\" > \"$tmp\" || exit 1\n"
+    + "else head -c \"$cap\" > \"$tmp\" || exit 1; fi\n"
+    + "got=$(stat -c %s -- \"$tmp\" 2> /dev/null) || exit 1\n"
+    + "[ \"$got\" = \"$want\" ] || exit 1\n"
+    + "newhash=$(md5sum < \"$tmp\" 2> /dev/null) || exit 1\n"
+    + "newhash=${newhash%% *}\n"
+    + "if [ \"$mode\" = create ]; then\n"
+    + "  if ! ln -- \"$tmp\" \"$path\" 2> /dev/null; then\n"
+    + "    [ -e \"$path\" ] || [ -L \"$path\" ] && exit 2\n"
+    + "    exit 1\n"
+    + "  fi\n"
+    + "  rm -f -- \"$tmp\"\n"
+    + "  tmp=\n"
+    + "  newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$path\" 2> /dev/null) || exit 0\n"
+    + "  printf '0:%s %s\\n' \"$newrev\" \"$newhash\"\n"
+    + "  exit 0\n"
+    + "fi\n"
+    + "if [ -L \"$path\" ]; then\n"
+    + "  link2=1\n"
+    + "  target2=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
+    + "  [ -f \"$target2\" ] || exit 2\n"
+    + "  [ -O \"$target2\" ] || exit 1\n"
+    + "else\n"
+    + "  link2=0\n"
+    + "  [ -e \"$path\" ] || exit 2\n"
+    + "  [ -f \"$path\" ] || exit 2\n"
+    + "  [ -O \"$path\" ] || exit 1\n"
+    + "  target2=$path\n"
+    + "fi\n"
+    + "[ \"$target2\" = \"$stage\" ] || exit 2\n"
+    + "sum=$(dd if=\"$target2\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none 2> /dev/null | md5sum) || exit 2\n"
+    + "sum=${sum%% *}\n"
+    + "[ \"$sum\" = \"$wanthash\" ] || exit 2\n"
+    + "rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 2\n"
+    + "[ \"$link2:$rev\" = \"$wantrev\" ] || exit 2\n"
+    + "mv -f -- \"$tmp\" \"$target2\" || exit 1\n"
+    + "tmp=\n"
+    + "newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 0\n"
+    + "printf '%s:%s %s\\n' \"$link2\" \"$newrev\" \"$newhash\"",
+    "sh", path, mode, String(cap), String(wantBytes), String(expectedRev || ""), String(expectedHash || ""), fromEnv ? "env" : "stdin"])
+}
+
+function readPublishedLists(text) {
+  var m = String(text || "").trim().match(/^(\S+) ([0-9a-f]{32})$/)
+  return m ? { rev: m[1], hash: m[2] } : { rev: "", hash: "" }
 }
 
 // The file reader's (`FileRead`): a file Stonks keeps, or a setting it
@@ -313,24 +396,9 @@ function chmodPrivate(path) {
 // the cap shows itself. dd opens it without waiting, so a FIFO put there
 // since the test can't hold the read, and the read has 5 s. It exits 3
 // where nothing is there, and 4 where what is there is no regular file.
-function readSaved(path, cap, tighten) {
+function readSaved(path, cap) {
   return bounded(5, ["sh", "-c", "[ -e \"$1\" ] || exit 3\n"
     + "[ -f \"$1\" ] || exit 4\n"
-    + (tighten ? "target=$1\n"
-      + "if [ -L \"$target\" ]; then\n"
-      + "  target=$(readlink -f -- \"$target\") || target=\n"
-      + "  if [ -z \"$target\" ] || [ ! -f \"$target\" ] || [ ! -O \"$target\" ]; then\n"
-      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 6\n"
-      + "    exit $?\n"
-      + "  fi\n"
-      + "fi\n"
-      + "case $(stat -c %04a -- \"$target\" 2> /dev/null) in\n"
-      + "  ??00) ;;\n"
-      + "  *) if ! chmod go= -- \"$target\" 2> /dev/null; then\n"
-      + "    dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none && exit 5\n"
-      + "    exit $?\n"
-      + "  fi ;;\n"
-      + "esac\n" : "")
     + "exec dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none", "sh", path, String(cap + 1)])
 }
 
@@ -339,11 +407,8 @@ function readSaved(path, cap, tighten) {
 // bytes, one that couldn't be read, or a read that didn't end. A text that
 // isn't the file's whole is `lossy`.
 function readSavedFile(code, bytes, text, cap) {
-  if ((code === 0 || code === 5 || code === 6) && bytes <= cap) {
-    var out = wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
-    if (code === 5) out.chmodFailed = true
-    else if (code === 6) out.symlink = true
-    return out
+  if (code === 0 && bytes <= cap) {
+    return wholeText(String(text), bytes) ? { text: String(text) } : { text: String(text), lossy: true }
   }
   if (code === 3) return { missing: true }
   return { refused: true }

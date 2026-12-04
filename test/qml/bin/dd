@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
 # A stand-in for dd, first on PATH inside the walks: the real one, but while
 # STONKS_FAKE_STATE/dd.hold exists, what it read waits until that file goes,
-# as a read held up by a busy disk, so a step can land a save while a read
-# is out. If STONKS_FAKE_STATE/dd.skip holds a positive count, that many
-# reads pass straight through before dd.hold takes effect. It touches
-# STONKS_FAKE_STATE/dd.read once it has read.
-real=$(PATH=${PATH#*:} command -v dd)
-[ -e "$STONKS_FAKE_STATE/dd.hold" ] || exec "$real" "$@"
-if [ -e "$STONKS_FAKE_STATE/dd.skip" ]; then
-  skip=$(cat "$STONKS_FAKE_STATE/dd.skip" 2>/dev/null || echo 0)
-  if [ "${skip:-0}" -gt 0 ]; then
-    echo $((skip - 1)) > "$STONKS_FAKE_STATE/dd.skip"
-    exec "$real" "$@"
+# as a read held up by a busy disk, so a step can land a save while a read is
+# out. It touches STONKS_FAKE_STATE/dd.read once it has read. While
+# STONKS_FAKE_STATE/dd.churn names a file, each read of that file atomically
+# replaces it with a newer note right after reading so the file keeps changing.
+self=$(cd "$(dirname "$0")" && pwd)
+clean=":${PATH}:"
+clean=${clean//":$self:"/:}
+clean=${clean#:}
+clean=${clean%:}
+real=$(PATH=$clean command -v dd)
+if [ -n "${STONKS_FAKE_STATE:-}" ] && [ -e "$STONKS_FAKE_STATE/dd.churn" ]; then
+  target=$(cat "$STONKS_FAKE_STATE/dd.churn" 2>/dev/null || true)
+  match=0
+  for arg in "$@"; do [ "$arg" = "if=$target" ] && match=1; done
+  if [ "$match" = 1 ] && [ -f "$target" ]; then
+    read=$(mktemp)
+    trap 'rm -f "$read"' EXIT
+    trap 'exit 143' TERM
+    "$real" "$@" > "$read"
+    code=$?
+    n=$(cat "$STONKS_FAKE_STATE/dd.churn.n" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$STONKS_FAKE_STATE/dd.churn.n"
+    jq --arg note "churn-$n" '.note = $note' "$target" > "$target.churn.tmp" && mv -f "$target.churn.tmp" "$target"
+    cat "$read"
+    exit "$code"
   fi
 fi
+[ -n "${STONKS_FAKE_STATE:-}" ] && [ -e "$STONKS_FAKE_STATE/dd.hold" ] || exec "$real" "$@"
 read=$(mktemp)
 trap 'rm -f "$read"' EXIT
 trap 'exit 143' TERM
