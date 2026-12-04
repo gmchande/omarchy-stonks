@@ -268,9 +268,9 @@ function iniValue(raw) {
 // The lists file's reader (`ListsFile`): resolves a user-owned symlink
 // (refusing dangling links rather than treating them as missing), tightens a
 // user-owned non-0600 file in the same pass, reads up to `cap + 1` bytes
-// without blocking, hashes raw bytes with `md5sum`, and confirms `stat` and
-// symlink target held across the read.
-// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <md5> <own> <chmodFail>"),
+// without blocking, and confirms `stat` and symlink target held across the
+// read.
+// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <own> <chmodFail>"),
 //        2 = changed mid-read, 3 = missing, 4 = refused.
 function readLists(path, cap) {
   return bounded(5, ["sh", "-c",
@@ -293,8 +293,6 @@ function readLists(path, cap) {
     + "fi\n"
     + "rev1=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
     + "dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none || exit 4\n"
-    + "sum=$(dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none 2> /dev/null | md5sum) || exit 4\n"
-    + "sum=${sum%% *}\n"
     + "rev2=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
     + "[ \"$rev1\" = \"$rev2\" ] || exit 2\n"
     + "if [ \"$link\" = 1 ]; then\n"
@@ -303,7 +301,7 @@ function readLists(path, cap) {
     + "else\n"
     + "  [ ! -L \"$path\" ] || exit 2\n"
     + "fi\n"
-    + "printf 'meta %s:%s %s %s %s\\n' \"$link\" \"$rev2\" \"$sum\" \"$own\" \"$chmod_fail\" >&2",
+    + "printf 'meta %s:%s %s %s\\n' \"$link\" \"$rev2\" \"$own\" \"$chmod_fail\" >&2",
     "sh", path, String(cap)])
 }
 
@@ -311,25 +309,25 @@ function readListsAnswer(code, bytes, text, stderr, cap) {
   if (code === 3) return { kind: "missing" }
   if (code === 2) return { kind: "changed" }
   if (code !== 0 || bytes > cap || !wholeText(String(text), bytes)) return { kind: "refused" }
-  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([0-9a-f]{32}) ([01]) ([01])(?:\n|$)/)
+  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([01]) ([01])(?:\n|$)/)
   if (!m) return { kind: "changed" }
-  return { kind: "ok", text: String(text), rev: m[1], hash: m[2], writable: m[3] === "1", chmodFailed: m[4] === "1" }
+  return { kind: "ok", text: String(text), rev: m[1], writable: m[2] === "1", chmodFailed: m[3] === "1" }
 }
 
 // Publishes the lists file into a 0600 temp file beside the target and commits
 // it atomically: `create` links it only if nothing is there; `replace` verifies
 // exact temp size (catching ENOSPC or truncated input), then re-checks the
-// resolved target, raw content md5, and stat revision right before `mv -f`.
-// Normal writes ride stdin; shutdown writes ride STONKS_TEXT (0400 in
-// /proc/PID/environ). Exits: 0 = landed ("<rev> <md5>"), 2 = conflict, 1 = error.
-function publishLists(path, mode, cap, wantBytes, expectedRev, expectedHash, fromEnv) {
+// resolved target and stat revision right before `mv -f`. Normal writes ride
+// stdin; shutdown writes ride STONKS_TEXT (0400 in /proc/PID/environ).
+// Exits: 0 = landed ("<rev>"), 2 = conflict, 1 = error.
+function publishLists(path, mode, cap, wantBytes, expectedRev, fromEnv) {
   return bounded(5, ["sh", "-c",
-    "path=$1; mode=$2; cap=$3; want=$4; wantrev=$5; wanthash=$6; src=$7\n"
+    "path=$1; mode=$2; cap=$3; want=$4; wantrev=$5; src=$6\n"
     + "if [ \"$mode\" = create ]; then\n"
     + "  [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 2\n"
     + "  stage=$path\n"
     + "else\n"
-    + "  [ -n \"$wantrev\" ] && [ -n \"$wanthash\" ] || exit 2\n"
+    + "  [ -n \"$wantrev\" ] || exit 2\n"
     + "  if [ -L \"$path\" ]; then\n"
     + "    stage=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
     + "    [ -f \"$stage\" ] || exit 2\n"
@@ -348,8 +346,6 @@ function publishLists(path, mode, cap, wantBytes, expectedRev, expectedHash, fro
     + "else head -c \"$cap\" > \"$tmp\" || exit 1; fi\n"
     + "got=$(stat -c %s -- \"$tmp\" 2> /dev/null) || exit 1\n"
     + "[ \"$got\" = \"$want\" ] || exit 1\n"
-    + "newhash=$(md5sum < \"$tmp\" 2> /dev/null) || exit 1\n"
-    + "newhash=${newhash%% *}\n"
     + "if [ \"$mode\" = create ]; then\n"
     + "  if ! ln -- \"$tmp\" \"$path\" 2> /dev/null; then\n"
     + "    [ -e \"$path\" ] || [ -L \"$path\" ] && exit 2\n"
@@ -358,7 +354,7 @@ function publishLists(path, mode, cap, wantBytes, expectedRev, expectedHash, fro
     + "  rm -f -- \"$tmp\"\n"
     + "  tmp=\n"
     + "  newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$path\" 2> /dev/null) || exit 0\n"
-    + "  printf '0:%s %s\\n' \"$newrev\" \"$newhash\"\n"
+    + "  printf '0:%s\\n' \"$newrev\"\n"
     + "  exit 0\n"
     + "fi\n"
     + "if [ -L \"$path\" ]; then\n"
@@ -374,21 +370,18 @@ function publishLists(path, mode, cap, wantBytes, expectedRev, expectedHash, fro
     + "  target2=$path\n"
     + "fi\n"
     + "[ \"$target2\" = \"$stage\" ] || exit 2\n"
-    + "sum=$(dd if=\"$target2\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none 2> /dev/null | md5sum) || exit 2\n"
-    + "sum=${sum%% *}\n"
-    + "[ \"$sum\" = \"$wanthash\" ] || exit 2\n"
     + "rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 2\n"
     + "[ \"$link2:$rev\" = \"$wantrev\" ] || exit 2\n"
     + "mv -f -- \"$tmp\" \"$target2\" || exit 1\n"
     + "tmp=\n"
     + "newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 0\n"
-    + "printf '%s:%s %s\\n' \"$link2\" \"$newrev\" \"$newhash\"",
-    "sh", path, mode, String(cap), String(wantBytes), String(expectedRev || ""), String(expectedHash || ""), fromEnv ? "env" : "stdin"])
+    + "printf '%s:%s\\n' \"$link2\" \"$newrev\"",
+    "sh", path, mode, String(cap), String(wantBytes), String(expectedRev || ""), fromEnv ? "env" : "stdin"])
 }
 
 function readPublishedLists(text) {
-  var m = String(text || "").trim().match(/^(\S+) ([0-9a-f]{32})$/)
-  return m ? { rev: m[1], hash: m[2] } : { rev: "", hash: "" }
+  var rev = String(text || "").trim()
+  return /^[01]:\S+$/.test(rev) ? rev : ""
 }
 
 // The file reader's (`FileRead`): a file Stonks keeps, or a setting it

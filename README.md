@@ -383,13 +383,13 @@ charts stop.
 
 - `curl` for every request, with a time limit and a size cap, and `stdbuf`
   with `head` to stop what it hands on at that cap.
-- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `head`, `dd`, `md5sum`,
-  `ln`, `mv` and `rm`, to make and save its files readable only by you and
-  confirm your lists file hasn't changed before replacing it.
-- `sh` with `dd` (and `stat`, `readlink`, `chmod` and `md5sum` for your
-  lists), to read your lists, the last prices, your theme's colours and the
-  settings it reads from Omarchy and Omasnap: only an ordinary file, and only
-  up to a size cap far above what a real one holds.
+- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `head`, `ln`, `mv` and
+  `rm`, to make and save its files readable only by you and confirm your lists
+  file hasn't changed before replacing it.
+- `sh` with `dd` (and `stat`, `readlink` and `chmod` for your lists), to read
+  your lists, the last prices, your theme's colours and the settings it reads
+  from Omarchy and Omasnap: only an ordinary file, and only up to a size cap
+  far above what a real one holds.
 - `timeout`, to stop every command that should end if it hangs, and
   `setpriv`, so that if the shell stops a command outright, what the
   command started stops with it.

@@ -130,59 +130,61 @@ test("Omasnap's folder is read from omasnap.conf as Qt's QSettings reads it", ()
     read("[output]\n; directory = /no\n"), read("[Output]\ndirectory = /no\n"), read("")]).toEqual(["", "", "", "", ""])
 })
 
-test("the lists file reader and publisher keep it 0600, confirm rev and md5 before replacing, and refuse unreadable or foreign targets", () => scratch(dir => {
+test("the lists file reader and publisher keep it 0600, confirm rev before replacing, and refuse unreadable or foreign targets", () => scratch(dir => {
   const readL = (path, cap = 131072) => {
     const r = Bun.spawnSync(C.readLists(path, cap), { stdout: "pipe", stderr: "pipe" })
     return C.readListsAnswer(r.exitCode, r.stdout.length, new TextDecoder().decode(r.stdout), r.stderr.toString(), cap)
   }
-  const pubL = (path, mode, body, rev = "", hash = "", fromEnv = false, cap = 131072, wantBytes = Buffer.byteLength(body)) => {
+  const pubL = (path, mode, body, rev = "", fromEnv = false, cap = 131072, wantBytes = Buffer.byteLength(body)) => {
     const env = { PATH: process.env.PATH, ...(fromEnv ? { STONKS_TEXT: body } : {}) }
-    return run(C.publishLists(path, mode, cap, wantBytes, rev, hash, fromEnv), env, fromEnv ? undefined : body)
+    return run(C.publishLists(path, mode, cap, wantBytes, rev, fromEnv), env, fromEnv ? undefined : body)
   }
 
   // Create makes a 0600 file atomically via ln and refuses to overwrite an existing file.
   const path = join(dir, "grvc.stonks.json")
   expect(readL(path)).toEqual({ kind: "missing" })
   const created = pubL(path, "create", '{"symbols":["AAPL"]}\n')
-  const createdMeta = C.readPublishedLists(created.out)
-  expect([created.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, createdMeta.rev !== "", createdMeta.hash.length])
-    .toEqual([0, '{"symbols":["AAPL"]}\n', 0o600, true, 32])
+  const createdRev = C.readPublishedLists(created.out)
+  expect([created.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, createdRev !== ""])
+    .toEqual([0, '{"symbols":["AAPL"]}\n', 0o600, true])
   const again = pubL(path, "create", "{}\n")
   expect([again.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["AAPL"]}\n'])
-  // Create's returned rev/hash is the final inode state (after unlinking the stage temp) and passes replace at once.
-  const afterCreate = pubL(path, "replace", '{"symbols":["AAPL","AMD"]}\n', createdMeta.rev, createdMeta.hash)
+  // Create's returned rev is the final inode state (after unlinking the stage temp) and passes replace at once.
+  const afterCreate = pubL(path, "replace", '{"symbols":["AAPL","AMD"]}\n', createdRev)
   expect([afterCreate.code, readFileSync(path, "utf8")]).toEqual([0, '{"symbols":["AAPL","AMD"]}\n'])
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
 
-  // Replace tightens a 0644 file on read, publishes 0600 when rev and md5 match,
-  // and exits 2 untouched when either rev or content changed on disk.
+  // Replace tightens a 0644 file on read, publishes 0600 when rev matches,
+  // and exits 2 untouched when the file changed on disk (including same-size in-place writes).
   chmodSync(path, 0o644)
   const r0 = readL(path)
   expect([r0.kind, r0.writable, statSync(path).mode & 0o777]).toEqual(["ok", true, 0o600])
-  const rep = pubL(path, "replace", '{"symbols":["MSFT"]}\n', r0.rev, r0.hash)
-  const repMeta = C.readPublishedLists(rep.out)
-  expect([rep.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, repMeta.rev !== ""])
+  const rep = pubL(path, "replace", '{"symbols":["MSFT"]}\n', r0.rev)
+  const repRev = C.readPublishedLists(rep.out)
+  expect([rep.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, repRev !== ""])
     .toEqual([0, '{"symbols":["MSFT"]}\n', 0o600, true])
-  // Stale rev/hash -> exit 2, disk untouched.
-  const stale = pubL(path, "replace", '{"symbols":["STALE"]}\n', r0.rev, r0.hash)
+  // Stale rev -> exit 2, disk untouched.
+  const stale = pubL(path, "replace", '{"symbols":["STALE"]}\n', r0.rev)
   expect([stale.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["MSFT"]}\n'])
-  // Same-size content mismatch (even if rev were stale/identical) -> exit 2, disk untouched.
-  const wrongHash = pubL(path, "replace", '{"symbols":["NOPE"]}\n', repMeta.rev, "0".repeat(32))
-  expect([wrongHash.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["MSFT"]}\n'])
+  // Same-size in-place overwrite moves stat rev -> exit 2, disk untouched.
+  expect(Bun.spawnSync(["sh", "-c", 'printf \'{"symbols":["GOOG"]}\\n\' 1<> "$1"', "sh", path]).exitCode).toBe(0)
+  const inPlace = pubL(path, "replace", '{"symbols":["NOPE"]}\n', repRev)
+  expect([inPlace.code, readFileSync(path, "utf8")]).toEqual([2, '{"symbols":["GOOG"]}\n'])
+  const afterInPlace = readL(path)
   // Truncated/short temp write (wantBytes mismatch) -> exit 1, disk untouched, no temp left.
-  const shortWrite = pubL(path, "replace", '{"symbols":["SHORT"]}\n', repMeta.rev, repMeta.hash, false, 131072, 999)
-  expect([shortWrite.code, readFileSync(path, "utf8")]).toEqual([1, '{"symbols":["MSFT"]}\n'])
-  // Env-mode publish (used on clean shutdown) lands 0600 when rev/hash match and exits 2 when stale.
-  const envOk = pubL(path, "replace", '{"symbols":["NVDA"]}\n', repMeta.rev, repMeta.hash, true)
+  const shortWrite = pubL(path, "replace", '{"symbols":["SHORT"]}\n', afterInPlace.rev, false, 131072, 999)
+  expect([shortWrite.code, readFileSync(path, "utf8")]).toEqual([1, '{"symbols":["GOOG"]}\n'])
+  // Env-mode publish (used on clean shutdown) lands 0600 when rev matches and exits 2 when stale.
+  const envOk = pubL(path, "replace", '{"symbols":["NVDA"]}\n', afterInPlace.rev, true)
   expect([envOk.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual([0, '{"symbols":["NVDA"]}\n', 0o600])
-  expect(pubL(path, "replace", '{"symbols":["OLD"]}\n', repMeta.rev, repMeta.hash, true).code).toBe(2)
+  expect(pubL(path, "replace", '{"symbols":["OLD"]}\n', afterInPlace.rev, true).code).toBe(2)
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
 
-  // UTF-8 BOM and non-ASCII text hash raw bytes consistently across readLists and publishLists.
+  // UTF-8 BOM and non-ASCII text read cleanly and publish with matching rev.
   writeFileSync(path, '\ufeff{"name":"Café"}\r\n')
   const bomRead = readL(path)
   expect([bomRead.kind, bomRead.text]).toEqual(["ok", '{"name":"Café"}\r\n'])
-  expect(pubL(path, "replace", '{"name":"Café","ok":true}\n', bomRead.rev, bomRead.hash).code).toBe(0)
+  expect(pubL(path, "replace", '{"name":"Café","ok":true}\n', bomRead.rev).code).toBe(0)
 
   // Dotfiles symlink to user-owned regular file tightens on read and replaces target 0600 keeping link intact.
   const linkTarget = join(dir, "real-target.json")
@@ -192,7 +194,7 @@ test("the lists file reader and publisher keep it 0600, confirm rev and md5 befo
   symlinkSync(linkTarget, linkPath)
   const lr = readL(linkPath)
   expect([lr.kind, lr.writable, statSync(linkTarget).mode & 0o777]).toEqual(["ok", true, 0o600])
-  const linkRep = pubL(linkPath, "replace", '{"v":2}\n', lr.rev, lr.hash)
+  const linkRep = pubL(linkPath, "replace", '{"v":2}\n', lr.rev)
   expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, '{"v":2}\n', 0o600])
   expect(Bun.spawnSync(["test", "-L", linkPath]).exitCode).toBe(0)
 
@@ -200,13 +202,13 @@ test("the lists file reader and publisher keep it 0600, confirm rev and md5 befo
   const danglingLink = join(dir, "dangling-link.json")
   symlinkSync(join(dir, "missing-target.json"), danglingLink)
   expect(readL(danglingLink)).toEqual({ kind: "refused" })
-  expect(pubL(danglingLink, "replace", "NOPE", lr.rev, lr.hash).code).toBe(2)
+  expect(pubL(danglingLink, "replace", "NOPE", lr.rev).code).toBe(2)
   if (process.getuid() !== 0 && existsSync("/etc/hostname")) {
     const foreignLink = join(dir, "foreign.json")
     symlinkSync("/etc/hostname", foreignLink)
     const fr = readL(foreignLink)
     expect([fr.kind, fr.writable]).toEqual(["ok", false])
-    expect(pubL(foreignLink, "replace", "NOPE", fr.rev, fr.hash).code).toBe(1)
+    expect(pubL(foreignLink, "replace", "NOPE", fr.rev).code).toBe(1)
   }
 }))
 

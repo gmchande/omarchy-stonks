@@ -9,9 +9,9 @@ import "Settings.js" as Settings
 // (`idle` / `reading` / `writing`) over one confirmed disk snapshot and one
 // bounded queue of pending edit operations. Reads and publishes run off the
 // shell's thread (`Commands.readLists`, `Commands.publishLists`), tightening
-// owner-only permissions on read and verifying target, raw md5 and stat
-// revision right before moving a 0600 temp file into place. A file that can't
-// be read or whose revision moved is never written over.
+// owner-only permissions on read and verifying target and stat revision right
+// before moving a 0600 temp file into place. A file that can't be read or
+// whose revision moved is never written over.
 Item {
   id: root
 
@@ -40,7 +40,7 @@ Item {
 
   // Confirmed disk snapshot, plus the last valid text (so an over-cap change
   // survives an unreadable -> original-file cycle and yields to any other edit).
-  property var disk: ({ status: "unknown", text: "", settings: null, rev: "", hash: "", writable: true })
+  property var disk: ({ status: "unknown", text: "", settings: null, rev: "", writable: true })
   property string lastGoodText: ""
   property var pending: []
   property var inFlight: []
@@ -154,26 +154,26 @@ Item {
     root.step()
   }
 
-  // On clean exit, never write over an unconfirmed file: run the same CAS
-  // publish detached only when idle and clean, so any external edit or
-  // unreadable file landing meanwhile causes CAS to exit 2 untouched.
+  // On clean exit, publish whatever is queued (`inFlight`, then `pending`)
+  // detached onto the last confirmed snapshot via the same CAS check: if
+  // another program saved or replaced the file since that read, CAS exits 2
+  // untouched.
   property var exitJob: null
   Component.onDestruction: {
-    var waitingRetry = retryTimer.running
     settleWrite.stop()
     retryTimer.stop()
-    if (!root.ready || root.unreadable || root.busy !== "idle" || root.watchDirty
-        || root.needRead || root.savePaused || waitingRetry || root.pending.length === 0) return
+    var queued = root.concatOps(root.inFlight, root.pending).ops
+    if (!root.ready || root.unreadable || queued.length === 0) return
     if (root.disk.status !== "ok" && root.disk.status !== "missing") return
-    if (root.disk.status === "ok" && !root.disk.writable) return
+    if (root.disk.status === "ok" && (!root.disk.writable || !root.disk.rev)) return
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
-    var body = JSON.stringify(root.replayOps(base, root.pending), null, 2) + "\n"
+    var body = JSON.stringify(root.replayOps(base, queued), null, 2) + "\n"
     var bytes = Commands.fileBytes(body)
     // Leave room for "STONKS_TEXT=" and NUL inside Linux's 128 KiB env-entry limit.
     if (bytes > root.cap - 128 || (root.disk.status === "ok" && body === root.disk.text)) return
     root.exitJob = {
       mode: root.disk.status === "missing" ? "create" : "replace",
-      bytes: bytes, rev: root.disk.rev, hash: root.disk.hash, body: body
+      bytes: bytes, rev: root.disk.rev, body: body
     }
     exitPublish.startDetached()
   }
@@ -298,12 +298,12 @@ Item {
       return
     }
     if (answer.kind === "refused") {
-      root.disk = { status: "unreadable", text: "", settings: null, rev: "", hash: "", writable: false }
+      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
       root.takeUnreadable()
       return
     }
     if (answer.kind === "missing") {
-      root.disk = { status: "missing", text: "", settings: null, rev: "", hash: "", writable: true }
+      root.disk = { status: "missing", text: "", settings: null, rev: "", writable: true }
       root.unreadable = false
       if (!root.ready) {
         shellReader.read(Quickshell.env("HOME") + "/.config/omarchy/shell.json", 1048576)
@@ -334,7 +334,7 @@ Item {
       root.chmodWarned = true
       console.warn("stonks: can't restrict permissions on " + root.path)
     }
-    if (root.ready && root.disk.status === "ok" && answer.rev === root.disk.rev && answer.hash === root.disk.hash
+    if (root.ready && root.disk.status === "ok" && answer.rev === root.disk.rev
         && answer.writable === root.disk.writable && root.pending.length === 0) {
       root.conflicts = 0
       root.deferred = 0
@@ -343,12 +343,12 @@ Item {
     }
     var parsed = Settings.readListsFile(answer.text)
     if (!parsed) {
-      root.disk = { status: "unreadable", text: "", settings: null, rev: "", hash: "", writable: false }
+      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
       root.takeUnreadable()
       return
     }
     var sameAsGood = answer.text === root.lastGoodText
-    root.disk = { status: "ok", text: answer.text, settings: parsed, rev: answer.rev, hash: answer.hash, writable: answer.writable }
+    root.disk = { status: "ok", text: answer.text, settings: parsed, rev: answer.rev, writable: answer.writable }
     root.lastGoodText = answer.text
     root.unreadable = false
     if (root.pending.some(function(op) { return !!op.init })) {
@@ -405,17 +405,14 @@ Item {
     root.inFlight = root.pending
     root.pending = []
     root.pubCode = -1
-    root.pubJob = {
-      mode: mode, body: body, bytes: bytes, settings: settings,
-      rev: root.disk.rev, hash: root.disk.hash
-    }
+    root.pubJob = { mode: mode, body: body, bytes: bytes, settings: settings, rev: root.disk.rev }
     pubProc.stdinEnabled = true
     pubProc.running = true
   }
 
   Process {
     id: pubProc
-    command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode, root.cap, root.pubJob.bytes, root.pubJob.rev, root.pubJob.hash, false) : []
+    command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode, root.cap, root.pubJob.bytes, root.pubJob.rev, false) : []
     stdout: StdioCollector { id: pubOut }
     onStarted: {
       if (root.pubJob) write(root.pubJob.body)
@@ -430,10 +427,10 @@ Item {
       root.inFlight = []
       root.pubJob = null
       if (root.pubCode === 0 && job) {
-        var meta = Commands.readPublishedLists(pubOut.text)
-        root.disk = { status: "ok", text: job.body, settings: job.settings, rev: meta.rev, hash: meta.hash, writable: true }
+        var rev = Commands.readPublishedLists(pubOut.text)
+        root.disk = { status: "ok", text: job.body, settings: job.settings, rev: rev, writable: true }
         root.lastGoodText = job.body
-        if (meta.rev === "") root.needRead = true
+        if (rev === "") root.needRead = true
         root.conflicts = 0
         root.deferred = 0
         root.saveFailed = false
@@ -458,7 +455,7 @@ Item {
   readonly property var exitEnv: root.exitJob ? ({ STONKS_TEXT: root.exitJob.body }) : ({})
   Process {
     id: exitPublish
-    command: root.exitJob ? Commands.publishLists(root.path, root.exitJob.mode, root.cap, root.exitJob.bytes, root.exitJob.rev, root.exitJob.hash, true) : []
+    command: root.exitJob ? Commands.publishLists(root.path, root.exitJob.mode, root.cap, root.exitJob.bytes, root.exitJob.rev, true) : []
     environment: root.exitEnv
   }
 }

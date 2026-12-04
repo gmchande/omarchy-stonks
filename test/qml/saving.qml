@@ -391,6 +391,7 @@ Harness {
       quitA.destroy()
       var quitAGone = within(2000, function() { return quitADestroyed })
       sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      wait(400)
       var quitAAfter = JSON.parse(harness.readFile(quitPath))
       var quitAKept = quitAReady && quitARead && quitAGone && quitAAfter.note === "ext-on-exit"
         && quitAAfter.symbols.indexOf("GOOG") >= 0 && quitAAfter.range !== nextRange
@@ -427,11 +428,44 @@ Harness {
       })
       var quitBAfter = JSON.parse(harness.readFile(quitPath))
       var quitBKept = quitBReady && quitBRead && quitBGone && quitBSettled && quitBAfter.note === "ext-before-quit" && quitBAfter.symbols.indexOf("AMD") >= 0 && quitBAfter.range === "6M"
-      sh('rm -f "$2/grvc.stonks.quit.json"')
-      harness.check("clean exit leaves an external edit untouched whether reading or unheard, and flushes a debounced edit once read",
-        quitAKept && quitUKept && quitBKept,
+      // Shutdown mid-publish with no other writer keeps the queued change.
+      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
+      var quitW = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
+      var quitWReady = within(5000, function() { return quitW.ready && !quitW.saving })
+      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
+      quitW.createList("MidWrite")
+      var quitWHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
+      var quitWDestroyed = false
+      quitW.Component.destruction.connect(function() { quitWDestroyed = true })
+      quitW.destroy()
+      var quitWGone = within(2000, function() { return quitWDestroyed })
+      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
+      var quitWLanded = within(3000, function() {
+        try { return JSON.parse(harness.readFile(quitPath)).lists.some(function(l) { return l.name === "MidWrite" }) } catch (e) { return false }
+      })
+      // Shutdown while reading our own save back with a debounced change waiting keeps both.
+      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
+      var quitR = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
+      var quitRReady = within(5000, function() { return quitR.ready && !quitR.saving })
+      var quitRStyle = quitR.style === "retro" ? "smooth" : "retro"
+      sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
+      quitR.setRange("6M")
+      quitR.flushSave()
+      var quitRHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
+      quitR.persist({ style: quitRStyle }, true)
+      var quitRDestroyed = false
+      quitR.Component.destruction.connect(function() { quitRDestroyed = true })
+      quitR.destroy()
+      var quitRGone = within(2000, function() { return quitRDestroyed })
+      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
+      var quitRLanded = within(3000, function() {
+        try { var d = JSON.parse(harness.readFile(quitPath)); return d.range === "6M" && d.style === quitRStyle } catch (e) { return false }
+      })
+      sh('rm -f "$2/grvc.stonks.quit.json" "$2/grvc.stonks.quit.json".*')
+      harness.check("clean exit leaves an external edit untouched whether reading or unheard, and saves queued edits even mid-write or mid-read when nothing else wrote",
+        quitAKept && quitUKept && quitBKept && quitWReady && quitWHeld && quitWGone && quitWLanded && quitRReady && quitRHeld && quitRGone && quitRLanded,
         JSON.stringify({ quitAKept: quitAKept, quitUKept: quitUKept, quitUNote: quitUAfter.note || "",
-          quitURange: quitUAfter.range, quitBKept: quitBKept, quitBNote: quitBAfter.note || "", quitBRange: quitBAfter.range }))
+          quitURange: quitUAfter.range, quitBKept: quitBKept, quitWLanded: quitWLanded, quitRLanded: quitRLanded }))
 
       // The update's restart gate (`saving`) never drops false before a
       // queued change lands behind a write or behind a read of an external save.
@@ -888,7 +922,7 @@ Harness {
       // says aren't saved, and saves once churn stops.
       var beforeChurn = harness.readFile(harness.file)
       var churnRange = JSON.parse(beforeChurn).range === "2Y" ? "5Y" : "2Y"
-      sh('rm -f "$STONKS_FAKE_STATE/dd.churn.n" && printf %s "$1" > "$STONKS_FAKE_STATE/dd.churn"')
+      sh('rm -f "$STONKS_FAKE_STATE/dd.churn.n" && printf %s "$1" > "$STONKS_FAKE_STATE/dd.churn" && jq \'.note = "churn-0"\' "$1" > "$1.new" && mv "$1.new" "$1"')
       service.persist({ range: churnRange })
       var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("try again") >= 0 })
       sh('rm -f "$STONKS_FAKE_STATE/dd.churn"')
