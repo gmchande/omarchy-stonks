@@ -15,6 +15,7 @@ Item {
   property string pluginId: ""
   readonly property string folder: pluginId ? (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/" + pluginId : ""
   property bool made: false
+  property bool ready: false
   property var held: ({})
   property var owed: []
   property var changing: []
@@ -48,7 +49,11 @@ Item {
 
   // Async write for large cache files (such as quotes.json) where the caller
   // does not need a synchronous pass/fail return on the shell's thread.
+  // Overlapping writes serialize through `asyncQueued` so `asyncFile.path` is
+  // never replaced mid-write.
   property var heldAsync: ({})
+  property bool asyncWriting: false
+  property var asyncQueued: ({})
   property int asyncGen: 0
   function writeAsync(path, data) {
     if (!root.made) {
@@ -56,11 +61,29 @@ Item {
       root.makeFolder()
       return
     }
+    if (root.asyncWriting) {
+      root.asyncQueued[path] = data
+      return
+    }
+    root.asyncWriting = true
     root.asyncGen++
     asyncFile.path = ""
     asyncFile.path = path
     if (typeof data === "string") asyncFile.setText(data)
     else asyncFile.setData(data)
+  }
+  function finishAsync(gen) {
+    if (root.asyncGen !== gen) return
+    root.asyncWriting = false
+    var queued = Object.keys(root.asyncQueued)
+    if (queued.length === 0) {
+      asyncFile.path = ""
+      return
+    }
+    var nextPath = queued[0]
+    var nextData = root.asyncQueued[nextPath]
+    delete root.asyncQueued[nextPath]
+    root.writeAsync(nextPath, nextData)
   }
 
   function forget(path) {
@@ -118,13 +141,13 @@ Item {
       var savedPath = asyncFile.path
       var gen = root.asyncGen
       if (savedPath) root.keep([savedPath])
-      Qt.callLater(function() { if (root.asyncGen === gen) asyncFile.path = "" })
+      Qt.callLater(function() { root.finishAsync(gen) })
     }
     onSaveFailed: {
       var failedPath = asyncFile.path
       var gen = root.asyncGen
       root.forget(failedPath)
-      Qt.callLater(function() { if (root.asyncGen === gen) asyncFile.path = "" })
+      Qt.callLater(function() { root.finishAsync(gen) })
     }
   }
 
@@ -132,7 +155,7 @@ Item {
   // The make starts a turn later, once its command names the folder. A make
   // that fails drops what waits, and the next write asks again.
   Component.onCompleted: if (root.folder !== "") Qt.callLater(root.makeFolder)
-  onFolderChanged: if (root.folder !== "") Qt.callLater(root.makeFolder)
+  onFolderChanged: if (root.folder !== "") { root.ready = false; Qt.callLater(root.makeFolder) }
   function makeFolder() {
     if (root.folder === "" || make.running || root.made) return
     make.code = -1
@@ -144,11 +167,12 @@ Item {
   Process {
     id: make
     property int code: -1
-    command: Commands.bounded(5, ["sh", "-c", "umask 077 && mkdir -p -- \"$1\" && chmod go= -- \"$1\"", "sh", root.folder])
+    command: Commands.bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && umask 077 && mkdir -p -- \"$1\" && [ ! -L \"$1\" ] && [ -d \"$1\" ] && chmod go= -- \"$1\"", "sh", root.folder])
     onExited: function(code) { make.code = code }
     onRunningChanged: {
       if (running) return
       root.made = make.code === 0
+      root.ready = true
       var waiting = root.held
       var waitingAsync = root.heldAsync
       root.held = ({})
@@ -165,12 +189,16 @@ Item {
   Process {
     id: chmod
     property int code: -1
-    command: Commands.bounded(5, ["chmod", "go=", "--"].concat(root.changing))
+    command: Commands.bounded(5, ["sh", "-c",
+      "rc=0; for p in \"$@\"; do if [ -L \"$p\" ]; then rc=1; else chmod go= -- \"$p\" || rc=1; fi; done; exit $rc",
+      "sh"].concat(root.changing))
     onExited: function(code) { chmod.code = code }
     onRunningChanged: {
       if (running) return
       if (chmod.code === 0) {
         for (var i = 0; i < root.changing.length; i++) root.secured[root.changing[i]] = true
+      } else {
+        console.warn("stonks: can't restrict permissions on " + root.changing.join(", "))
       }
       root.next()
     }
@@ -186,6 +214,8 @@ Item {
       if (creating.running || !root.creatingDone) return
       var done = root.creatingDone
       root.creatingDone = null
+      root.creatingPath = ""
+      root.creatingText = ""
       done(root.createdCode === 0)
     }
   }

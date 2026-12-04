@@ -406,15 +406,25 @@ Harness {
       // written: the file keeps what it held, the footer says the changes
       // aren't saved, and once they fit again that goes. The last save's
       // read-back, held until then, takes nothing from memory.
+      // Start from a valid ~131,030-byte file (carrying a preserved unknown
+      // key) so a normal list name tips the save over the 128 KiB cap.
+      var origGood = good
+      var paddedObj = JSON.parse(good)
+      paddedObj.note = ""
+      var padBytes = 131030 - (JSON.stringify(paddedObj, null, 2) + "\n").length
+      paddedObj.note = new Array(padBytes + 1).join("x")
+      var paddedText = JSON.stringify(paddedObj, null, 2) + "\n"
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)
+      within(3000, function() { return service.fileSettings.note && service.fileSettings.note.length === padBytes })
       var before = harness.readFile(harness.file)
       sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
       service.setRange(service.range === "6M" ? "3M" : "6M")
       var saved = within(3000, function() { return harness.readFile(harness.file) !== before })
         && within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
       good = harness.readFile(harness.file)
-      var huge = new Array(131073).join("x")
-      var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === huge }) }
-      var made = service.createList(huge) === ""
+      var tipName = "TipOverTheCapListName"
+      var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === tipName }) }
+      var made = service.createList(tipName) === ""
       var unsaved = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
       sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
       var untouched = !within(1000, function() { return harness.readFile(harness.file) !== good || !listed() || footer().indexOf("aren't saved") < 0 })
@@ -424,18 +434,21 @@ Harness {
       var refusedNow = within(3000, function() { return service.listsUnreadable })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
       var repaired = within(3000, function() { return !service.listsUnreadable && listed() && footer().indexOf("aren't saved") >= 0 })
-      service.deleteList(huge)
+      service.deleteList(tipName)
       var fits = within(3000, function() { return footer().indexOf("aren't saved") < 0 }) && harness.readFile(harness.file) === good
       // An edit from elsewhere replaces the change, and Stonks' last save,
       // put back after it, is read as the file again.
       var other = JSON.parse(good)
       other.range = other.range === "5Y" ? "2Y" : "5Y"
-      service.createList(huge)
+      service.createList(tipName)
       var over = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', JSON.stringify(other, null, 2) + "\n")
       var elsewhere = within(3000, function() { return !listed() && service.range === other.range && footer().indexOf("aren't saved") < 0 })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
       var restored = within(3000, function() { return service.range === JSON.parse(good).range })
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', origGood)
+      within(3000, function() { return !service.fileSettings.note })
+      good = origGood
       harness.check("a change that would make the lists file larger than Stonks reads leaves the file as it was and stays in memory, and the footer says the changes aren't saved until they fit",
         saved && made && unsaved && untouched && refusedNow && repaired && fits, [saved, made, unsaved, untouched, refusedNow, repaired, listed(), fits, footer()].join(" | "))
       harness.check("an edit from elsewhere replaces a change too large to save, and the file Stonks last saved, put back, is read again",
@@ -493,6 +506,75 @@ Harness {
       sounds.turnedOn = false
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
         surveyed && chimeFailed && chimed, [surveyed, chimeFailed, chimed].join(" | "))
+
+      // OwnerOnly refuses a symlinked cache folder without chmodding its target,
+      // and QuotesCache waits for OwnerOnly.ready and reads nothing when refused.
+      var cacheBase = Quickshell.env("XDG_CACHE_HOME")
+      var symTarget = cacheBase + "/symlink-target"
+      var symCacheDir = cacheBase + "/symlink-test"
+      var realSym = Object.keys(service.quotes)[0]
+      var seedObj = { version: 1, quotes: {} }
+      if (realSym) seedObj.quotes[realSym] = { quote: service.quotes[realSym], receivedAt: 1000 }
+      var seedJson = JSON.stringify(seedObj)
+      sh('mkdir -p "$3" && chmod 755 "$3"', symTarget)
+      sh('printf %s "$3" > "' + symTarget + '/quotes.json"', seedJson)
+      sh('rm -rf "$3" && ln -s "' + symTarget + '" "$3"', symCacheDir)
+      var symFiles = Qt.createQmlObject('import "plugin" as Stonks; Stonks.OwnerOnly { pluginId: "symlink-test" }', started)
+      var fakeFeed = Qt.createQmlObject('import QtQuick; QtObject { property var quotes: ({}); property var entries: ({}); property var symbols: []; property var seeded: null; function seed(data) { seeded = data } }', started)
+      var symCache = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuotesCache { listsReady: true }', started)
+      symCache.files = symFiles
+      symCache.quoteFeed = fakeFeed
+      var symSettled = within(3000, function() { return symFiles.ready === true && symCache.seeded })
+      var symTargetMode = sh('stat -c %a "$3"', symTarget)
+      var symMade = symFiles.made
+      var symSeedKeys = fakeFeed.seeded ? Object.keys(fakeFeed.seeded) : ["not-seeded"]
+      symCache.destroy()
+      fakeFeed.destroy()
+      symFiles.destroy()
+      sh('rm -rf "$3"', symCacheDir)
+      sh('rm -rf "$3"', symTarget)
+      harness.check("OwnerOnly refuses a symlinked cache folder without chmodding its target, and QuotesCache waits and reads nothing from it",
+        symSettled && !symMade && symTargetMode === "755" && symSeedKeys.length === 0,
+        ["settled=" + symSettled, "made=" + symMade, "mode=" + symTargetMode, "keys=" + symSeedKeys.join(",")].join(" | "))
+
+      // OwnerOnly skips symlinks in chmod, clears creatingText after create,
+      // and serializes overlapping writeAsync writes without clobbering.
+      var chmodTarget = service.files.folder + "/chmod-target"
+      var chmodLink = service.files.folder + "/chmod-link"
+      var chmodClean = service.files.folder + "/chmod-clean"
+      sh('printf x > "$3" && chmod 644 "$3"', chmodTarget)
+      sh('rm -f "$3" && ln -s "' + chmodTarget + '" "$3"', chmodLink)
+      sh('printf y > "$3" && chmod 644 "$3"', chmodClean)
+      service.files.keep([chmodLink])
+      service.files.keep([chmodClean])
+      var cleanDone = within(3000, function() { return !!service.files.secured[chmodClean] })
+      var linkTargetMode = sh('stat -c %a "$3"', chmodTarget)
+      var linkNotSecured = !service.files.secured[chmodLink]
+      sh('rm -f "$3"', chmodLink)
+      sh('rm -f "$3"', chmodTarget)
+      sh('rm -f "$3"', chmodClean)
+
+      var createdPath = service.files.folder + "/created-once.json"
+      var createdOk = null
+      service.files.create(createdPath, '{"keep":false}\n', function(ok) { createdOk = ok })
+      var createSettled = within(3000, function() { return createdOk !== null })
+      var textCleared = service.files.creatingText === ""
+      sh('rm -f "$3"', createdPath)
+
+      var asyncA = service.files.folder + "/async-a.txt"
+      var asyncB = service.files.folder + "/async-b.txt"
+      service.files.writeAsync(asyncA, "FIRST-ASYNC\n")
+      service.files.writeAsync(asyncB, "SECOND-ASYNC\n")
+      var bothAsync = within(4000, function() {
+        return harness.readFile(asyncA) === "FIRST-ASYNC\n" && harness.readFile(asyncB) === "SECOND-ASYNC\n"
+          && sh('stat -c %a "$3"', asyncA) === "600" && sh('stat -c %a "$3"', asyncB) === "600"
+      })
+      sh('rm -f "$3"', asyncA)
+      sh('rm -f "$3"', asyncB)
+      harness.check("OwnerOnly skips symlinks in chmod, clears creatingText after create, and serializes overlapping writeAsync writes",
+        cleanDone && linkTargetMode === "644" && linkNotSecured && createSettled && createdOk === true && textCleared && bothAsync,
+        ["clean=" + cleanDone, "targetMode=" + linkTargetMode, "linkUnsecured=" + linkNotSecured,
+          "created=" + createdOk, "cleared=" + textCleared, "bothAsync=" + bothAsync].join(" | "))
 
       // Last, a link to a device: Quickshell's watch follows a link to what
       // it names, so it says no more of the file's place, mended or not.
