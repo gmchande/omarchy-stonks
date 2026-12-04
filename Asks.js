@@ -37,8 +37,14 @@ function watchedSymbols(allSymbols, featured, open) {
 }
 
 function readingOrder(featured, sights, shown, allSymbols) {
-  var order = featured ? [featured] : []
-  var add = function(s) { if (order.indexOf(s) < 0) order.push(s) }
+  var order = []
+  var seen = Object.create(null)
+  var add = function(s) {
+    if (!s || seen[s]) return
+    seen[s] = true
+    order.push(s)
+  }
+  if (featured) add(featured)
   sights.forEach(function(sight) { sight.symbols.forEach(add) })
   shown.forEach(add)
   allSymbols.forEach(add)
@@ -110,11 +116,18 @@ function runJudging(toJudge, asked, held, watched) {
 // (`twoDays`), and a batch asks two days for all when one wants two,
 // so coins batch apart from stocks.
 function quoteRequests(waiting, asked, symbols, featured, charted, bulk, coins) {
+  var rank = Object.create(null)
+  for (var r = 0; r < symbols.length; r++) rank[symbols[r]] = r
+  var rankOf = function(s) { return rank[s] !== undefined ? rank[s] : -1 }
   var order = waiting.slice().sort(function(a, b) {
-    return (b === featured) - (a === featured) || asked[a] - asked[b] || symbols.indexOf(a) - symbols.indexOf(b)
+    return (b === featured) - (a === featured) || asked[a] - asked[b] || rankOf(a) - rankOf(b)
   })
-  var alone = function(s) { return !bulk || charted.indexOf(s) >= 0 }
-  var coin = function(s) { return !!coins && coins.indexOf(s) >= 0 }
+  var chartedSet = Object.create(null)
+  for (var c = 0; c < charted.length; c++) chartedSet[charted[c]] = true
+  var coinSet = Object.create(null)
+  if (coins) for (var k = 0; k < coins.length; k++) coinSet[coins[k]] = true
+  var alone = function(s) { return !bulk || chartedSet[s] === true }
+  var coin = function(s) { return coinSet[s] === true }
   var charts = order.filter(alone).map(function(s) { return { symbols: [s], spark: false } })
   var batches = []
   var batched = order.filter(function(s) { return !alone(s) && !coin(s) })
@@ -125,7 +138,9 @@ function quoteRequests(waiting, asked, symbols, featured, charted, bulk, coins) 
   var coined = order.filter(function(s) { return !alone(s) && coin(s) })
   for (var j = 0; j < coined.length; j += Quote.SPARK_BATCH) batches.push({ symbols: coined.slice(j, j + Quote.SPARK_BATCH), spark: true })
   // Each batch is in the order asked, so its first symbol places it.
-  batches.sort(function(x, y) { return order.indexOf(x.symbols[0]) - order.indexOf(y.symbols[0]) })
+  var orderRank = Object.create(null)
+  for (var o = 0; o < order.length; o++) orderRank[order[o]] = o
+  batches.sort(function(x, y) { return orderRank[x.symbols[0]] - orderRank[y.symbols[0]] })
   return charts.concat(batches)
 }
 

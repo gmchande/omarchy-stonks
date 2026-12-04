@@ -10,6 +10,13 @@ function nextChangeMode(mode) {
   return mode === "pct" ? "abs" : mode === "abs" ? "open" : "pct"
 }
 
+// Caps far past real use so a hand edit can't freeze sorting, overflow
+// curl's argument limit, or stall layout on an oversized name.
+var MOST_SYMBOLS = 1000
+var MOST_LISTS = 100
+var MOST_SYMBOL = 32
+var MOST_LIST_NAME = 120
+
 // A hand edit can give an object with a length, as {"length": 1e12}: only
 // a list is read as one, so a few bytes can't hold the shell's thread. A
 // symbol holding half a UTF-16 pair, as a tool that cuts an emoji leaves
@@ -19,10 +26,11 @@ function normalizeSymbols(value) {
   if (typeof value === "string") list = value.split(/[\s,]+/)
   else if (Array.isArray(value)) list = value
   var out = []
-  var seen = {}
-  for (var i = 0; i < list.length; i++) {
-    var s = String(list[i] || "").trim().toUpperCase()
-    if (s && seen[s] !== true && carried(s)) {
+  var seen = Object.create(null)
+  for (var i = 0; i < list.length && out.length < MOST_SYMBOLS; i++) {
+    if (typeof list[i] !== "string") continue
+    var s = list[i].trim().toUpperCase()
+    if (s && s.length <= MOST_SYMBOL && seen[s] !== true && carried(s)) {
       seen[s] = true
       out.push(s)
     }
@@ -80,7 +88,7 @@ function listsFile(pluginId) {
 }
 
 function normalizeRefreshInterval(value) {
-  if (value === undefined || value === null || value === "") return 60
+  if (typeof value !== "number" && typeof value !== "string" || value === "") return 60
   var n = Math.floor(Number(value))
   if (n !== n) return 60
   if (n < 30) return 30
@@ -106,13 +114,23 @@ function fileSettings(src) {
   var from = src || {}
   var lists = normalizeLists(from.lists)
   var own = normalizeSymbols(from.symbols)
-  var symbols = own.length ? own : normalizeSymbols(["NVDA", "AAPL", "MSFT", "SPY", "TSLA"])
-  for (var i = 0; i < lists.length; i++) symbols = symbols.concat(lists[i].symbols)
-  symbols = normalizeSymbols(symbols)
+  var combined = own.length ? own.slice() : ["NVDA", "AAPL", "MSFT", "SPY", "TSLA"]
+  for (var i = 0; i < lists.length; i++) {
+    var members = lists[i].symbols
+    for (var m = 0; m < members.length; m++) combined.push(members[m])
+  }
+  var symbols = normalizeSymbols(combined)
+  var kept = Object.create(null)
+  for (var s = 0; s < symbols.length; s++) kept[symbols[s]] = true
+  for (var j = 0; j < lists.length; j++) {
+    if (lists[j].symbols.some(function(sym) { return kept[sym] !== true })) {
+      lists[j] = copyWith(lists[j], { symbols: lists[j].symbols.filter(function(sym) { return kept[sym] === true }) })
+    }
+  }
   return copyWith(from, {
     version: 1,
     symbols: symbols,
-    featured: String(from.featured || ""),
+    featured: typeof from.featured === "string" && from.featured.length <= MOST_SYMBOL ? from.featured : "",
     order: normalizeOrder(from.order || "manual"),
     reversed: normalizeReversed(from.order, from.reversed),
     changeMode: from.changeMode === "abs" || from.changeMode === "open" ? from.changeMode : "pct",
@@ -149,7 +167,7 @@ function withValues(settings, values) {
     var k = keys[j]
     var raw = values[k]
     var v
-    if (k === "featured") v = String(raw || "")
+    if (k === "featured") v = typeof raw === "string" && raw.length <= MOST_SYMBOL ? raw : ""
     else if (k === "list") {
       var idx = listIndex(settings.lists, raw)
       v = idx >= 0 ? settings.lists[idx].name : ""
@@ -190,10 +208,10 @@ function copyWith(from, values) {
 function normalizeLists(value) {
   if (!Array.isArray(value)) return []
   var lists = []
-  for (var i = 0; i < value.length; i++) if (value[i] && typeof value[i] === "object") lists.push(value[i])
+  for (var i = 0; i < value.length && lists.length < MOST_LISTS; i++) if (value[i] && typeof value[i] === "object") lists.push(value[i])
   var taken = { kALL: true }
   var names = lists.map(function(list) {
-    var name = listName(list.name)
+    var name = listName(list.name).slice(0, MOST_LIST_NAME)
     if (!name || taken["k" + name.toUpperCase()] === true) return null
     taken["k" + name.toUpperCase()] = true
     return name
@@ -202,9 +220,13 @@ function normalizeLists(value) {
   return lists.map(function(list, i) {
     var name = names[i]
     if (name === null) {
-      var base = listName(list.name) || "List"
+      var base = listName(list.name).slice(0, MOST_LIST_NAME) || "List"
       var n = next["k" + base.toUpperCase()] || 1
-      for (; taken["k" + (name = n === 1 ? base : base + " " + n).toUpperCase()] === true; n++) {}
+      for (; ; n++) {
+        var suffix = n === 1 ? "" : " " + n
+        name = base.slice(0, MOST_LIST_NAME - suffix.length) + suffix
+        if (taken["k" + name.toUpperCase()] !== true) break
+      }
       next["k" + base.toUpperCase()] = n + 1
       taken["k" + name.toUpperCase()] = true
     }
@@ -214,7 +236,7 @@ function normalizeLists(value) {
 }
 
 function listName(value) {
-  return String(value || "").replace(/\s+/g, " ").trim()
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : ""
 }
 
 function listIndex(lists, name) {
@@ -227,8 +249,10 @@ function listIndex(lists, name) {
 function listNameProblem(name, lists) {
   var n = listName(name)
   if (!n) return "Name the list"
+  if (n.length > MOST_LIST_NAME) return "Name is too long"
   if (n.toUpperCase() === "ALL") return "All already exists"
   if (listIndex(lists, n) >= 0) return n + " already exists"
+  if (lists && lists.length >= MOST_LISTS) return "At most " + MOST_LISTS + " lists"
   return ""
 }
 
@@ -273,8 +297,9 @@ function withList(settings, name, change) {
 }
 
 function withSymbolAdded(settings, symbol) {
-  var s = String(symbol || "").trim().toUpperCase()
-  if (!s) return settings
+  var s = typeof symbol === "string" ? symbol.trim().toUpperCase() : ""
+  if (!s || s.length > MOST_SYMBOL) return settings
+  if (settings.symbols.indexOf(s) < 0 && settings.symbols.length >= MOST_SYMBOLS) return settings
   return withList(settings, settings.list, function(list) {
     return copyWith(list, { symbols: list.symbols.concat([s]) })
   })
@@ -394,7 +419,7 @@ function listsHeld(settings) {
 // The settings rode the plugin ID's bar entry before the lists file.
 function settingsFromBar(config, id) {
   var bar = barEntryFor(config, id)
-  if (!bar || !bar.symbols || !bar.symbols.length) return null
+  if (!bar || (typeof bar.symbols !== "string" && !Array.isArray(bar.symbols)) || !bar.symbols.length) return null
   var from = {}
   for (var key in fileSettings(null)) if (key in bar) from[key] = bar[key]
   return fileSettings(from)

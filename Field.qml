@@ -40,11 +40,17 @@ FocusScope {
   property real bottomPadding: verticalPadding + Border.bottom(borderSpec)
   // A text set here puts the cursor at its end, as a TextField's does; a
   // TextEdit's would stay at the start.
+  property int maxLength: 4096
   property string text: ""
+  function cleanText(value) {
+    return String(value || "").replace(/\r\n|[\r\n\u2028\u2029]/g, " ").slice(0, root.maxLength)
+  }
   onTextChanged: {
-    if (area.text === text) return
+    var clean = cleanText(text)
+    if (clean !== text) { root.text = clean; return }
+    if (area.text === clean) return
     undoing = true
-    area.text = text
+    area.text = clean
     area.cursorPosition = area.length
     undoing = false
     // A text set here starts the undo afresh, as Qt's does.
@@ -259,6 +265,13 @@ FocusScope {
     onContentWidthChanged: root.scroll()
     onWidthChanged: root.scroll()
     onTextChanged: {
+      if (area.length > root.maxLength || /[\r\n\u2028\u2029]/.test(area.text)) {
+        var clean = root.cleanText(area.text)
+        var pos = Math.min(area.cursorPosition, clean.length)
+        area.text = clean
+        area.cursorPosition = pos
+        return
+      }
       root.noteText()
       root.text = area.text
       root.edited()
@@ -292,7 +305,7 @@ FocusScope {
   function key(event) {
     if (event.matches(StandardKey.Paste)) {
       event.accepted = true
-      pasteFrom(false)
+      if (!event.isAutoRepeat) pasteFrom(false)
     } else if (event.matches(StandardKey.Undo)) {
       event.accepted = true
       undo()
@@ -417,6 +430,7 @@ FocusScope {
       if (running || root.pasteAsked !== root.edits) return
       var text = Commands.readPastedText(root.pasteCode, pasted.data.byteLength, pasted.text, root.pasteCap)
       if (text === null) return
+      if (area.length - (area.selectionEnd - area.selectionStart) + text.length > root.maxLength) return
       // A paste is a step of its own, as a TextField's is.
       root.pasteStep = true
       area.remove(area.selectionStart, area.selectionEnd)
@@ -454,7 +468,7 @@ FocusScope {
   }
   function noteText() {
     var now = snapshot()
-    if (!undoing) {
+    if (!undoing && now.text !== shadow.text) {
       var kind = Undo.editKind(shadow.text, now.text, shadow.start, shadow.end, shadow.cursor, now.cursor)
       if (pasteStep || !Undo.joins(kind, run)) {
         undone = undone.concat([shadow]).slice(-100)
@@ -504,7 +518,9 @@ FocusScope {
     command: Commands.primaryCopy()
     onStarted: {
       write(text)
+      text = ""
       stdinEnabled = false
     }
+    onRunningChanged: if (!running) text = ""
   }
 }

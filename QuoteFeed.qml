@@ -187,10 +187,12 @@ Item {
   }
 
   function kept(map) {
+    var allow = Object.create(null)
+    for (var i = 0; i < symbols.length; i++) allow[symbols[i]] = true
     var out = {}
     var same = true
     for (var key in map) {
-      if (symbols.indexOf(key) >= 0) out[key] = map[key]
+      if (allow[key] === true) out[key] = map[key]
       else same = false
     }
     return same ? map : out

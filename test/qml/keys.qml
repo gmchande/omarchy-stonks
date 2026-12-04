@@ -848,14 +848,23 @@ Harness {
       keyClick(Qt.Key_A, C)
       keyClick(Qt.Key_V, C)
       var whole = within(2000, function() { return field.text === full })
+      // A second paste that would push the field past its length cap leaves the
+      // existing text untouched, and direct newlines are collapsed to spaces.
+      owner("text", "more")
+      var capBefore = asked()
+      keyClick(Qt.Key_V, C)
+      var capRead = within(2000, function() { return asked() === capBefore + 1 })
+      var capKept = capRead && !within(300, function() { return field.text !== full })
+      field.text = "a\nb\rc"
+      var singleLine = field.text === "a b c"
       fresh()
       owner("text", full + "x")
       var before = asked()
       keyClick(Qt.Key_V, C)
       var read = within(2000, function() { return asked() === before + 1 })
       var refused = read && !within(500, function() { return field.text !== "abc def" })
-      harness.check("a paste of 4096 bytes lands, and one of 4097 is read and refused",
-        whole && refused, [whole, read, field.text.length].join(" | "))
+      harness.check("a paste of 4096 bytes lands, one of 4097 or past the field cap is refused, and line breaks collapse to spaces",
+        whole && capKept && singleLine && refused, [whole, capKept, singleLine, read, field.text.length].join(" | "))
 
       // Owners that never stop and never answer: the field types on, and
       // neither lands. One that answers late, only once the test tells it,

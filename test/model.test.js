@@ -944,11 +944,40 @@ test("the data file reads as written and repairs hand edits", () => {
     { name: "Losers", symbols: [], order: "pct", reversed: true }
   ])
   // Thousands of lists of one name, as a hand edit or a sync could leave
-  // them, read at once, each under its own free name.
+  // them, read at once and stop at the list cap, each under its own free name.
   const began = performance.now()
   const many = M.readListsFile(JSON.stringify({ lists: Array.from({ length: 2000 }, () => ({ name: "a" })) }))
   expect(performance.now() - began).toBeLessThan(1000)
-  expect([many.lists.length, many.lists[1].name, many.lists[1999].name, new Set(many.lists.map(l => l.name)).size]).toEqual([2000, "a 2", "a 2000", 2000])
+  expect([many.lists.length, many.lists[1].name, many.lists[many.lists.length - 1].name, new Set(many.lists.map(l => l.name)).size])
+    .toEqual([M.MOST_LISTS, "a 2", "a " + M.MOST_LISTS, M.MOST_LISTS])
+  // Huge watchlists, oversized tickers and long list names are capped so a
+  // hand edit can't freeze sorting, blow past curl's argument limit, or
+  // crash first-run migration on non-string entries.
+  const hugeSyms = Array.from({ length: 2500 }, (_, i) => "S" + i.toString(36).toUpperCase())
+  const capped = M.readListsFile(JSON.stringify({
+    symbols: hugeSyms.concat(["A".repeat(40)]),
+    featured: "F".repeat(40),
+    lists: [{ name: "L".repeat(200), symbols: ["EXTRA", "B".repeat(40)] }]
+  }))
+  expect([capped.symbols.length, capped.symbols.includes("A".repeat(40)), capped.featured]).toEqual([M.MOST_SYMBOLS, false, ""])
+  expect([capped.lists[0].name.length, capped.lists[0].symbols]).toEqual([M.MOST_LIST_NAME, []])
+  expect(M.listNameProblem("N".repeat(M.MOST_LIST_NAME + 1), [])).not.toBe("")
+  expect(M.listNameProblem("One more", Array.from({ length: M.MOST_LISTS }, (_, i) => ({ name: "L" + i })))).not.toBe("")
+  expect(M.renameProblem({ lists: Array.from({ length: M.MOST_LISTS }, (_, i) => ({ name: "L" + i })) }, "L0", "Renamed")).toBe("")
+  expect(M.withSymbolAdded({ symbols: ["AAPL"], lists: [], list: "" }, "A".repeat(M.MOST_SYMBOL + 1)).symbols).toEqual(["AAPL"])
+  // Asks.quoteRequests stays fast even on a large watchlist (O(N log N)).
+  const askMap = Object.fromEntries(hugeSyms.map(s => [s, 1]))
+  const sortStart = performance.now()
+  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, [])
+  expect(performance.now() - sortStart).toBeLessThan(200)
+  expect(reqs.length).toBeGreaterThan(0)
+  // Search URL bounds long queries.
+  expect(M.searchUrl("Q".repeat(500)).length).toBeLessThan(350)
+  // Non-string entries with broken toString/valueOf never throw in settingsFromBar.
+  const hostileBar = { bar: { layout: { right: [{ id: "grvc.stonks", symbols: [{ toString: null }, "aapl"], featured: { toString: null }, refreshIntervalSec: { valueOf: null, toString: null } }] } } }
+  expect(() => M.settingsFromBar(hostileBar, "grvc.stonks")).not.toThrow()
+  expect(M.settingsFromBar(hostileBar, "grvc.stonks").symbols).toEqual(["AAPL"])
+  expect(M.settingsFromBar(hostileBar, "grvc.stonks").refreshIntervalSec).toBe(60)
   // An order an older build saved by the amount reads as % change, on All
   // and on a list, each keeping its direction and members.
   const byAmount = M.fileSettings({ symbols: ["AAPL", "MSFT"], order: "abs", reversed: true,
