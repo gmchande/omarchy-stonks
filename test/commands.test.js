@@ -230,24 +230,28 @@ test("the sounds made in an earlier run are used again only while what they're m
   expect(C.readSoundSurvey(first.sums.retro.slice(1).join("\n"), 5).sums.retro).toBeNull()
 }))
 
-test("the bell keeps quiet under Do Not Disturb and while an app records, and rings when nothing says otherwise", () => scratch(dir => {
+test("the bell keeps quiet under Do Not Disturb, when Omarchy doesn't answer, and while an app records, and rings only when both clear it", () => scratch(dir => {
   const bin = join(dir, "bin")
-  const ask = (dnd, dump) => {
-    standIn(bin, "omarchy-shell", `echo ${dnd}\n`)
+  const ask = (dndScript, dump) => {
+    standIn(bin, "omarchy-shell", dndScript)
     standIn(bin, "pw-dump", `cat <<'EOF'\n${dump}\nEOF\n`)
     const r = run(C.bellCheck(), { PATH: bin + ":" + process.env.PATH })
     return r.code === 0 && !C.recording(r.out)
   }
   const stream = (mediaClass, state, monitor) => ({ type: "PipeWire:Interface:Node", info: { state, props: { "media.class": mediaClass, ...(monitor ? { "stream.capture.sink": true } : {}) } } })
   const quiet = JSON.stringify([stream("Stream/Output/Audio", "running")])
-  expect(ask("off", quiet)).toBe(true)
-  expect(ask("on", quiet)).toBe(false)
+  expect(ask("echo off\n", quiet)).toBe(true)
+  expect(ask("echo on\n", quiet)).toBe(false)
+  // Failing, empty, unknown, or timed-out DND checks keep the bell quiet.
+  expect(ask("exit 1\n", quiet)).toBe(false)
+  expect(ask("echo ''\n", quiet)).toBe(false)
+  expect(ask("sleep 3\n", quiet)).toBe(false)
   // A call's microphone running stops it; a paused one, or a level meter
   // reading a speaker, doesn't.
-  expect(ask("off", JSON.stringify([stream("Stream/Input/Audio", "running")]))).toBe(false)
-  expect(ask("off", JSON.stringify([stream("Stream/Input/Audio", "suspended"), stream("Stream/Input/Audio", "running", true)]))).toBe(true)
+  expect(ask("echo off\n", JSON.stringify([stream("Stream/Input/Audio", "running")]))).toBe(false)
+  expect(ask("echo off\n", JSON.stringify([stream("Stream/Input/Audio", "suspended"), stream("Stream/Input/Audio", "running", true)]))).toBe(true)
   // An answer that doesn't read counts as recording.
-  expect(ask("off", "not json")).toBe(false)
+  expect(ask("echo off\n", "not json")).toBe(false)
 }))
 
 // The shell stops a command as QProcess::terminate does, with a TERM to the
@@ -338,6 +342,13 @@ test("a request hands on each answer whole as it comes, and never more than its 
     const capped = F.curlCommand(many, F.SPARK_CAP)
     expect(Number(capped[3])).toBeLessThanOrEqual(10 * F.MOST_URLS + 5)
     expect(capped.join(" ")).toContain("head -c " + F.MOST_URLS * (F.SPARK_CAP + F.MARK_ROOM))
+    // Real curl: -q comes first so ~/.curlrc is ignored, and --proto =https
+    // refuses non-HTTPS URLs before opening any socket (exit code 1).
+    writeFileSync(join(dir, ".curlrc"), '-w "FROM_CURLRC\\n"\n')
+    const realEnv = { HOME: dir, PATH: process.env.PATH }
+    const plainHttp = run(F.curlCommand(["http://127.0.0.1:1/"], 1000), realEnv, 'url = "http://127.0.0.1:1/"\n')
+    expect(plainHttp.out).not.toContain("FROM_CURLRC")
+    expect(plainHttp.out).toMatch(new RegExp(F.ANSWER_MARK + " 0 000 1\\b"))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

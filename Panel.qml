@@ -175,19 +175,21 @@ Panel {
       }
 
       // Keys reach the body's map first; any it leaves go on to the catcher,
-      // except auto-repeated action/close keys which are swallowed here so a
-      // held key never cascades through PanelKeyCatcher.
+      // except auto-repeated action/close keys (x/X, Space, Esc) which are
+      // swallowed here so a held key never cascades through PanelKeyCatcher.
       Item {
         id: bodyKeys
         objectName: "bodyKeys"
         function pressKey(event) {
-          if (keyCatcher.blocked) return
-          if (root.body.pressKey(event)) { event.accepted = true; return }
+          if (keyCatcher.blocked) return false
+          if (root.body.pressKey(event)) { event.accepted = true; return true }
           if (event.isAutoRepeat && (event.key === Qt.Key_Escape
               || event.key === Qt.Key_Space
               || event.key === Qt.Key_X || event.text === "x" || event.text === "X")) {
             event.accepted = true
+            return true
           }
+          return false
         }
         Keys.onPressed: function(event) { bodyKeys.pressKey(event) }
       }

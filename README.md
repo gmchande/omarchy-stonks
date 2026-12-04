@@ -241,8 +241,9 @@ Sounds are off until you click the speaker at the top right. Then adding,
 removing or undoing a row makes a short sound, a screenshot clicks like a
 shutter, a replay plays the line as it draws, and the chart chimes as you
 run the pointer along it. A soft bell rings as the market of the stock you
-last looked at opens and closes, unless Do Not Disturb is on or an app is
-recording from your microphone. Refreshes and prices make no sound.
+last looked at opens and closes, unless Do Not Disturb is on, Omarchy doesn't
+say it's off, or an app is recording from your microphone. Refreshes and
+prices make no sound.
 
 ## Screenshots
 

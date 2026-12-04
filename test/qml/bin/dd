@@ -2,9 +2,18 @@
 # A stand-in for dd, first on PATH inside the walks: the real one, but while
 # STONKS_FAKE_STATE/dd.hold exists, what it read waits until that file goes,
 # as a read held up by a busy disk, so a step can land a save while a read
-# is out. It touches STONKS_FAKE_STATE/dd.read once it has read.
+# is out. If STONKS_FAKE_STATE/dd.skip holds a positive count, that many
+# reads pass straight through before dd.hold takes effect. It touches
+# STONKS_FAKE_STATE/dd.read once it has read.
 real=$(PATH=${PATH#*:} command -v dd)
 [ -e "$STONKS_FAKE_STATE/dd.hold" ] || exec "$real" "$@"
+if [ -e "$STONKS_FAKE_STATE/dd.skip" ]; then
+  skip=$(cat "$STONKS_FAKE_STATE/dd.skip" 2>/dev/null || echo 0)
+  if [ "${skip:-0}" -gt 0 ]; then
+    echo $((skip - 1)) > "$STONKS_FAKE_STATE/dd.skip"
+    exec "$real" "$@"
+  fi
+fi
 read=$(mktemp)
 trap 'rm -f "$read"' EXIT
 trap 'exit 143' TERM

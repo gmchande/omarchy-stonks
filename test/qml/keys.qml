@@ -318,6 +318,38 @@ Harness {
       })
       harness.check("in the " + s.name + ", with the ? sheet open, " + removers.join(", ") + " close it and remove no row",
         removing.length === 0, "wrong: " + removing.join(" "))
+      // Holding Delete, Backspace, x or X removes one row per press; repeated
+      // events from holding the key down remove nothing further.
+      var repeatTarget = s.name === "popup" ? harness.find(s.body.parent.parent, "bodyKeys")
+        : harness.find(app.floatingWindow.contentItem, "keyCatcher")
+      var repeatRemovers = ["Delete", "Backspace"].concat(s.name === "popup" ? ["x", "Shift+X"] : [])
+      var repeatSpec = {
+        "Delete": { key: Qt.Key_Delete, text: "", modifiers: Qt.NoModifier },
+        "Backspace": { key: Qt.Key_Backspace, text: "", modifiers: Qt.NoModifier },
+        "x": { key: Qt.Key_X, text: "x", modifiers: Qt.NoModifier },
+        "Shift+X": { key: Qt.Key_X, text: "X", modifiers: Qt.ShiftModifier }
+      }
+      var repeatWrong = repeatRemovers.filter(function(token) {
+        base(s)
+        s.body.watchlist.cursorSymbol = "LONG1"
+        var beforeCount = service.symbols.length
+        press(token)
+        if (!within(1500, function() { return service.symbols.length === beforeCount - 1 })) return true
+        var spec = repeatSpec[token]
+        var acceptedAll = true
+        for (var r = 0; r < 3; r++) {
+          var ev = { key: spec.key, text: spec.text, modifiers: spec.modifiers, isAutoRepeat: true }
+          var handled = s.name === "popup" && typeof repeatTarget.pressKey === "function"
+            ? repeatTarget.pressKey(ev) : s.body.pressKey(ev)
+          if (!handled) acceptedAll = false
+        }
+        var extraRemoved = within(250, function() { return service.symbols.length !== beforeCount - 1 })
+        press("Ctrl+Z")
+        within(1500, function() { return service.symbols.length === beforeCount })
+        return !acceptedAll || extraRemoved
+      })
+      harness.check("in the " + s.name + ", holding " + repeatRemovers.join(", ") + " removes one row per press and ignores auto-repeat",
+        !!repeatTarget && repeatWrong.length === 0, "wrong: " + repeatWrong.join(" "))
       escapeOrder(s)
     }
 
@@ -349,7 +381,7 @@ Harness {
         var extra = []
         while ((list.displayedSymbols.length + extra.length) * list.rowPitch <= 2 * list.sightHeight + list.rowPitch) extra.push("LONG" + n++)
         var wanted = list.displayedSymbols.length + extra.length
-        service.save(Object.assign({}, service.fileSettings, { symbols: service.fileSettings.symbols.concat(extra) }))
+        service.persist({ symbols: service.fileSettings.symbols.concat(extra) })
         within(3000, function() { return list.displayedSymbols.length === wanted })
         quiet()
       }
@@ -409,7 +441,7 @@ Harness {
         quiet()
         return within(1000, function() { return JSON.stringify(state(b)) !== before }) || list.displayedSymbols.length !== (name === "Single" ? 1 : 0)
       })
-      service.save(kept)
+      service.persist(kept)
       quiet()
       harness.check("in the " + s.name + ", PgUp, PgDn, Home and End in a list of one row and an empty one change nothing",
         still.length === 0, "changed: " + still.join(" "))

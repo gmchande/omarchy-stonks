@@ -437,33 +437,39 @@ Item {
       root.arriving = root.arriving.concat([s])
     var previewed = s !== "" && s === root.previewSymbol
     var coming = previewed && root.arriving.indexOf(s) >= 0
-    var next = Settings.withSymbolAdded(root.fileSettings, s)
     // From an add still on its way, hand back the stock featured before it.
     var taken = root.featuredTaken
     var before = taken && taken.symbol === root.view.featured && !feed.quotes[taken.symbol] ? taken.before : root.view.featured
     if (coming) root.featuredTaken = { symbol: s, before: before }
-    if (coming || (previewed && !!feed.quotes[s])) next.featured = s
-    root.save(next)
+    var featureAdded = coming || (previewed && !!feed.quotes[s])
+    var list = root.listName
+    root.save(function(base) {
+      var next = Settings.withSymbolAdded(base, s, list)
+      return featureAdded ? Settings.withValues(next, { featured: s }) : next
+    })
   }
 
   // `shown`: the rows as the surface shows them, whose neighbour is featured
   // next.
   function removeSymbol(symbol, shown) {
-    root.remove(symbol, Settings.withMembership(root.fileSettings, symbol, root.listName, false, shown || root.shown))
+    var list = root.listName
+    var rows = (shown || root.shown).slice()
+    root.remove(symbol, function(base) { return Settings.withMembership(base, symbol, list, false, rows) })
   }
 
   // "" is All: unticking it is a removal, which can be undone.
   function setMembership(symbol, name, member, shown) {
-    var next = Settings.withMembership(root.fileSettings, symbol, name, member, shown || root.shown)
-    if (name === "" && !member) root.remove(symbol, next)
-    else root.save(next)
+    var rows = (shown || root.shown).slice()
+    var change = function(base) { return Settings.withMembership(base, symbol, name, member, rows) }
+    if (name === "" && !member) root.remove(symbol, change)
+    else root.save(change)
   }
 
-  function remove(symbol, next) {
+  function remove(symbol, change) {
     var before = root.fileSettings
     var quote = feed.quotes[symbol] || null
     var entry = feed.entries[symbol] || null
-    root.save(next)
+    root.save(change)
     root.lastRemoval = { symbol: symbol, before: before, left: root.fileSettings.featured, quote: quote, entry: entry }
   }
 
@@ -475,7 +481,7 @@ Item {
     // Only once.
     root.lastRemoval = null
     if (removal.quote) feed.restore(symbol, removal.quote, removal.entry)
-    root.save(Settings.withRemovalUndone(root.fileSettings, removal.before, symbol, removal.left))
+    root.save(function(base) { return Settings.withRemovalUndone(base, removal.before, symbol, removal.left) })
     root.askDue()
     feed.ask([symbol], root.wallSecond())
   }
@@ -483,19 +489,27 @@ Item {
   // Members still arriving keep their places, so the saved order holds
   // every member.
   function setManualOrder(rows) {
-    var members = root.symbols
-    var next = rows.slice()
-    for (var i = 0; i < members.length; i++)
-      if (next.indexOf(members[i]) < 0) next.splice(Math.min(i, next.length), 0, members[i])
-    root.save(Settings.withManualOrder(root.fileSettings, next))
+    var list = root.listName
+    var dragged = rows.slice()
+    root.save(function(base) {
+      var i = Settings.listIndex(base.lists, list)
+      if (list !== "" && i < 0) return base
+      var members = i >= 0 ? base.lists[i].symbols : base.symbols
+      var next = dragged.filter(function(s) { return members.indexOf(s) >= 0 })
+      for (var j = 0; j < members.length; j++)
+        if (next.indexOf(members[j]) < 0) next.splice(Math.min(j, next.length), 0, members[j])
+      return Settings.withManualOrder(base, next, list)
+    })
   }
 
   function setOrder(order) {
-    root.save(Settings.withListOrder(root.fileSettings, order))
+    var list = root.listName
+    root.save(function(base) { return Settings.withListOrder(base, order, list) })
   }
 
   function reverseOrder() {
-    root.save(Settings.withListReversed(root.fileSettings))
+    var list = root.listName
+    root.save(function(base) { return Settings.withListReversed(base, list) })
   }
 
   function switchList(name) {
@@ -505,7 +519,7 @@ Item {
   // Returns why not, or "". With a symbol, from its lists: the list holds it.
   function createList(name, symbol) {
     var problem = Settings.listNameProblem(name, root.fileSettings.lists)
-    if (problem === "") root.save(Settings.withListCreated(root.fileSettings, name, symbol))
+    if (problem === "") root.save(function(base) { return Settings.withListCreated(base, name, symbol) })
     return problem
   }
 
@@ -518,20 +532,20 @@ Item {
     var old = root.fileSettings.lists[i].name
     var now = Settings.listName(newName)
     if (old !== now) root.keyList(now, root.listKey(old))
-    root.save(Settings.withListRenamed(root.fileSettings, name, newName))
+    root.save(function(base) { return Settings.withListRenamed(base, name, newName) })
     if (old !== now) root.keyList(old, "#" + (++root.listKeyCount))
     return problem
   }
 
   function moveList(name, delta) {
-    root.save(Settings.withListMoved(root.fileSettings, name, delta))
+    root.save(function(base) { return Settings.withListMoved(base, name, delta) })
   }
 
   function deleteList(name) {
     var i = Settings.listIndex(root.fileSettings.lists, name)
     if (i < 0) return
     var old = root.fileSettings.lists[i].name
-    root.save(Settings.withListDeleted(root.fileSettings, name))
+    root.save(function(base) { return Settings.withListDeleted(base, name) })
     root.keyList(old, "#" + (++root.listKeyCount))
   }
 
@@ -556,7 +570,7 @@ Item {
   readonly property bool saving: listsFile.saving
   signal saveChecked(bool saved)
   function persist(values, settles) { listsFile.persist(values, settles) }
-  function save(next) { listsFile.save(next) }
+  function save(change) { listsFile.save(change) }
   function flushSave() { listsFile.flush() }
   function saveAgain() { listsFile.saveAgain() }
 

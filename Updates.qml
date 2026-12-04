@@ -70,14 +70,16 @@ Item {
     else updatePlugin.startDetached()
   }
 
+  readonly property bool restartCooling: restartCooldown.running
+
   Timer {
     id: restartCooldown
-    interval: 3000
+    interval: 2000
   }
 
   Timer {
     id: updateCooldown
-    interval: 3000
+    interval: 2000
   }
 
   Component.onCompleted: takeManifest(manifest.text())
