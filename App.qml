@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
+import "Format.js" as Format
 import "History.js" as History
 // The Stonks window. StonksBody does the rest; it is built as the window
 // first opens, and kept.
@@ -31,10 +32,13 @@ Item {
   readonly property alias floatingWindow: window
 
   function open(payloadJson) {
-    var payload = {}
-    try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
-    requestedSymbol = String(payload.symbol || "").toUpperCase()
-    requestedRange = History.historyRanges().indexOf(payload.range) >= 0 ? payload.range : ""
+    var payload = null
+    if (typeof payloadJson === "string" && payloadJson.length <= 4096) {
+      try { payload = JSON.parse(payloadJson || "{}") } catch (e) {}
+    }
+    var rawSymbol = payload && typeof payload.symbol === "string" ? payload.symbol.trim().toUpperCase() : ""
+    requestedSymbol = Format.validSymbol(rawSymbol) ? rawSymbol : ""
+    requestedRange = payload && typeof payload.range === "string" && History.historyRanges().indexOf(payload.range) >= 0 ? payload.range : ""
     closingFromHost = false
     // The views reset as the window opens, not as it closes. Shown first, so
     // the body reads the service again and the reset lays out the latest.

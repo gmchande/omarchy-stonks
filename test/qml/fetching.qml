@@ -1417,6 +1417,63 @@ Harness {
         capDone && capRuns.length === 2 && maxUrls === 10,
         ["done=" + capDone, "runs=" + capRuns.length, "max=" + maxUrls].join(" | "))
 
+      // App.open rejects non-string or oversized IPC payloads without throwing,
+      // Screens ignores noisy windowtitle events and coalesces rawEvent monitor
+      // refreshes, and Panel cleans up darkPanels even if bar nulls before destroy.
+      var badIpcOk = false
+      var overIpcOk = false
+      try {
+        app.open('{"symbol":{"toString":1,"valueOf":1}}')
+        badIpcOk = app.opened
+      } catch (e) { badIpcOk = false }
+      closeWindow()
+      var rangeBefore = service.range
+      var bigRange = rangeBefore === "5Y" ? "2Y" : "5Y"
+      try {
+        app.open('{"symbol":"KILN","range":"' + bigRange + '","pad":"' + Array(5001).join("x") + '"}')
+        overIpcOk = app.opened && service.range === rangeBefore
+      } catch (e) { overIpcOk = false }
+      closeWindow()
+
+      var fakeHypr = Qt.createQmlObject('import QtQuick\nQtObject {\n  property int refreshes: 0\n  property var monitors: ({ values: [Qt.createQmlObject("import QtQuick; QtObject { property var lastIpcObject: ({ dpmsStatus: false }) }", this)] })\n  function monitorFor() { return monitors.values[0] }\n  function refreshMonitors() { refreshes++ }\n  signal rawEvent(var event)\n}', harness)
+      var fakeInput = Qt.createQmlObject('import QtQuick; QtObject { property bool isIdle: true }', harness)
+      var screensComp = Qt.createComponent("plugin/Screens.qml")
+      var probeScreens = screensComp.createObject(pillWindow.contentItem, { hyprland: fakeHypr, input: fakeInput, watching: true })
+      for (var ni = 0; ni < 10; ni++) fakeHypr.rawEvent({ name: "windowtitlev2" })
+      var noiseIgnored = !within(350, function() { return fakeHypr.refreshes > 0 })
+      for (var wi = 0; wi < 10; wi++) fakeHypr.rawEvent({ name: "workspacev2" })
+      var coalescedOne = within(1000, function() { return fakeHypr.refreshes >= 1 })
+        && !within(350, function() { return fakeHypr.refreshes > 1 })
+      var refreshCount = fakeHypr.refreshes
+      probeScreens.destroy()
+      fakeHypr.destroy()
+      fakeInput.destroy()
+
+      var darkMon = Qt.createQmlObject('import QtQuick; QtObject { property var lastIpcObject: ({ dpmsStatus: false }) }', harness)
+      var prevPanelScreen = hyprlandStandIn.panelScreen
+      hyprlandStandIn.panelScreen = darkMon
+      var panelComp = Qt.createComponent("plugin/Panel.qml")
+      var tempPanel = panelComp.createObject(pillWindow.contentItem, { bar: barApi, settings: ({}) })
+      tempPanel.controller.show()
+      var registeredDark = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel) >= 0 })
+      tempPanel.bar = null
+      var cleanedDark = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel) < 0 })
+      tempPanel.destroy()
+      var tempPanel2 = panelComp.createObject(pillWindow.contentItem, { bar: barApi, settings: ({}) })
+      tempPanel2.controller.show()
+      var registeredDark2 = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel2) >= 0 })
+      tempPanel2.destroy()
+      var cleanedDark2 = within(1000, function() { return service.screens.darkPanels.indexOf(tempPanel2) < 0 })
+      hyprlandStandIn.panelScreen = prevPanelScreen
+      darkMon.destroy()
+
+      harness.check("App.open bounds IPC JSON, Screens throttles noisy rawEvents, and Panel clears darkPanels when bar nulls",
+        badIpcOk && overIpcOk && noiseIgnored && coalescedOne && refreshCount === 1
+          && registeredDark && cleanedDark && registeredDark2 && cleanedDark2,
+        ["badIpc=" + badIpcOk, "overIpc=" + overIpcOk, "noise=" + noiseIgnored, "coalesced=" + coalescedOne,
+          "refreshes=" + refreshCount, "regDark=" + registeredDark, "cleanDark=" + cleanedDark,
+          "regDark2=" + registeredDark2, "cleanDark2=" + cleanedDark2].join(" | "))
+
       harness.finish()
     }
   }

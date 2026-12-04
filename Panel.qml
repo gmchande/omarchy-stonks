@@ -61,8 +61,21 @@ Panel {
   // as a window no screen shows; the screens watch for that one to wake.
   readonly property bool screenOn: !root.service || !root.service.screens || root.service.screens.screenOn(panel.screen)
   readonly property bool dark: root.opened && !root.screenOn
-  onDarkChanged: if (root.service && root.service.screens) root.service.screens.panelDark(root, root.dark)
-  Component.onDestruction: if (root.dark) root.service.screens.panelDark(root, false)
+  property var heldScreens: null
+  property bool heldDark: false
+  function holdScreens() {
+    var screens = root.service ? root.service.screens : null
+    var want = !!screens && root.dark
+    if (heldScreens === screens && heldDark === want) return
+    if (heldScreens && heldDark) heldScreens.panelDark(root, false)
+    heldScreens = screens
+    heldDark = want
+    if (screens && want) screens.panelDark(root, true)
+  }
+  onServiceChanged: holdScreens()
+  onDarkChanged: holdScreens()
+  Component.onCompleted: holdScreens()
+  Component.onDestruction: if (heldScreens && heldDark) heldScreens.panelDark(root, false)
 
   function offerHint() {
     if (!root.opened || !root.body || !service || !service.ready || service.hinted || root.body.footerSays.text !== "") return

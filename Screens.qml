@@ -19,7 +19,7 @@ Item {
   // A screen's DPMS state and its special workspace come only in Hyprland's
   // answer about monitors (`lastIpcObject`), fresh only when asked. While a
   // screen is off, or a special workspace toggles, any event asks again.
-  readonly property var monitors: hyprland.monitors.values
+  readonly property var monitors: hyprland ? hyprland.monitors.values : []
   readonly property bool screensOff: monitors.length > 0 && monitors.every(function(m) {
     return !!m.lastIpcObject && m.lastIpcObject.dpmsStatus === false
   })
@@ -55,11 +55,20 @@ Item {
     if (next.length !== darkPanels.length) root.darkPanels = next
   }
   readonly property bool waking: screensOff || darkPanels.length > 0
+  Timer {
+    id: refreshSoon
+    interval: 250
+    onTriggered: if (root.hyprland) root.hyprland.refreshMonitors()
+  }
   Connections {
     target: root.hyprland
     enabled: root.waking || (root.watching && root.monitors.length > 0)
     function onRawEvent(event) {
-      if (root.screensOff || root.screenOff || event.name === "activespecial") root.hyprland.refreshMonitors()
+      var name = event && event.name ? String(event.name) : ""
+      if (name === "windowtitle" || name === "windowtitlev2") return
+      if (root.screensOff || root.screenOff || name === "activespecial" || name === "activespecialv2") {
+        if (!refreshSoon.running) refreshSoon.start()
+      }
     }
   }
   // Hyprland sends no event when a screen wakes, so while `waking` the
