@@ -17,7 +17,7 @@ function scratch(body) {
 }
 function run(argv, env, input) {
   const r = Bun.spawnSync(argv, { env, stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe" })
-  return { code: r.exitCode, out: r.stdout.toString() }
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }
 }
 // A folder of the tools named, linked from the system's, for a PATH that
 // holds nothing else.
@@ -157,11 +157,11 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
   expect([afterCreate.code, readFileSync(path, "utf8")]).toEqual([0, '{"symbols":["AAPL","AMD"]}\n'])
   expect(Bun.spawnSync(["ls", "-A", dir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
 
-  // Replace tightens a 0644 file on read, publishes 0600 when rev matches,
+  // Replace leaves 0644 permissions untouched on read, publishes 0600 when rev matches,
   // and exits 2 untouched when the file changed on disk (including same-size in-place writes).
   chmodSync(path, 0o644)
   const r0 = readL(path)
-  expect([r0.kind, r0.writable, statSync(path).mode & 0o777]).toEqual(["ok", true, 0o600])
+  expect([r0.kind, r0.writable, statSync(path).mode & 0o777]).toEqual(["ok", true, 0o644])
   const rep = pubL(path, "replace", '{"symbols":["MSFT"]}\n', r0.rev)
   const repRev = C.readPublishedLists(rep.out)
   expect([rep.code, readFileSync(path, "utf8"), statSync(path).mode & 0o777, repRev !== ""])
@@ -190,18 +190,133 @@ test("the lists file reader and publisher keep it 0600, confirm rev before repla
   expect([bomRead.kind, bomRead.text]).toEqual(["ok", '{"name":"Café"}\r\n'])
   expect(pubL(path, "replace", '{"name":"Café","ok":true}\n', bomRead.rev).code).toBe(0)
 
-  // Dotfiles symlink to user-owned regular file tightens on read and replaces target 0600 keeping link intact.
+  // Dotfiles symlink to user-owned regular file keeps target mode untouched on read
+  // and replaces target 0600 keeping link intact.
   const linkTarget = join(dir, "real-target.json")
   const linkPath = join(dir, "link.json")
   writeFileSync(linkTarget, '{"v":1}\n')
   chmodSync(linkTarget, 0o644)
   symlinkSync(linkTarget, linkPath)
   const lr = readL(linkPath)
-  expect([lr.kind, lr.writable, statSync(linkTarget).mode & 0o777]).toEqual(["ok", true, 0o600])
+  expect([lr.kind, lr.writable, statSync(linkTarget).mode & 0o777]).toEqual(["ok", true, 0o644])
   const linkRep = pubL(linkPath, "replace", '{"v":2}\n', lr.rev)
   const linkRev2 = C.readPublishedLists(linkRep.out)
   expect([linkRep.code, readFileSync(linkTarget, "utf8"), statSync(linkTarget).mode & 0o777]).toEqual([0, '{"v":2}\n', 0o600])
   expect(Bun.spawnSync(["test", "-L", linkPath]).exitCode).toBe(0)
+
+  // A save arriving between the final pre-check and `mv --exchange` is caught by
+  // inspecting the displaced file: the intervening save is swapped back intact,
+  // only our staged temp is removed, and replace exits 2 (conflict).
+  const raceDir = join(dir, "race-single")
+  mkdirSync(raceDir)
+  const raceFile = join(raceDir, "grvc.stonks.json")
+  writeFileSync(raceFile, '{"v":1}\n')
+  chmodSync(raceFile, 0o600)
+  const raceRev = readL(raceFile).rev
+  const realMv = Bun.spawnSync(["sh", "-c", "command -v mv"]).stdout.toString().trim()
+  const fakeBin1 = join(dir, "fake-mv-1")
+  mkdirSync(fakeBin1)
+  const mvCount1 = join(dir, "mv1.count")
+  writeFileSync(join(fakeBin1, "mv"), `#!/bin/sh
+n=$(cat "${mvCount1}" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "${mvCount1}"
+if [ "$n" = 1 ]; then
+  printf '{"v":"external-2"}\\n' > "${raceFile}.ext"
+  "${realMv}" -f "${raceFile}.ext" "${raceFile}"
+fi
+exec "${realMv}" "$@"
+`, { mode: 0o755 })
+  const raceRes = run(C.publishLists(raceFile, "replace"), {
+    PATH: `${fakeBin1}:${process.env.PATH}`, STONKS_TEXT: '{"v":"stale"}\n', STONKS_REV: raceRev
+  })
+  expect([raceRes.code, readFileSync(raceFile, "utf8")]).toEqual([2, '{"v":"external-2"}\n'])
+  expect(Bun.spawnSync(["ls", "-A", raceDir]).stdout.toString().trim().split("\n")).toEqual(["grvc.stonks.json"])
+
+  // A second external save landing before rollback prevents swap-back from
+  // clobbering the newer save and preserves the displaced file on disk (never unlinked).
+  const raceDir2 = join(dir, "race-double")
+  mkdirSync(raceDir2)
+  const raceFile2 = join(raceDir2, "grvc.stonks.json")
+  writeFileSync(raceFile2, '{"v":1}\n')
+  chmodSync(raceFile2, 0o600)
+  const raceRev2 = readL(raceFile2).rev
+  const fakeBin2 = join(dir, "fake-mv-2")
+  mkdirSync(fakeBin2)
+  const mvCount2 = join(dir, "mv2.count")
+  writeFileSync(join(fakeBin2, "mv"), `#!/bin/sh
+n=$(cat "${mvCount2}" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "${mvCount2}"
+if [ "$n" = 1 ]; then
+  printf '{"v":"external-2"}\\n' > "${raceFile2}.ext2"
+  "${realMv}" -f "${raceFile2}.ext2" "${raceFile2}"
+  "${realMv}" "$@"
+  rc=$?
+  printf '{"v":"external-3"}\\n' > "${raceFile2}.ext3"
+  "${realMv}" -f "${raceFile2}.ext3" "${raceFile2}"
+  exit "$rc"
+fi
+exec "${realMv}" "$@"
+`, { mode: 0o755 })
+  const raceRes2 = run(C.publishLists(raceFile2, "replace"), {
+    PATH: `${fakeBin2}:${process.env.PATH}`, STONKS_TEXT: '{"v":"stale"}\n', STONKS_REV: raceRev2
+  })
+  const keptMatch = raceRes2.err.match(/preserved displaced watchlist at (\S+)/)
+  expect([raceRes2.code, readFileSync(raceFile2, "utf8"), !!keptMatch]).toEqual([1, '{"v":"external-3"}\n', true])
+  expect(readFileSync(keptMatch[1], "utf8")).toBe('{"v":"external-2"}\n')
+
+  // A symlink repointed right before `mv --exchange` restores the original target untouched and exits 2.
+  const symDir = join(dir, "race-symlink")
+  mkdirSync(symDir)
+  const origTarget = join(symDir, "orig.json")
+  const newTarget = join(symDir, "new.json")
+  const symLink = join(symDir, "grvc.stonks.json")
+  writeFileSync(origTarget, '{"from":"orig"}\n')
+  chmodSync(origTarget, 0o644)
+  writeFileSync(newTarget, '{"from":"new"}\n')
+  symlinkSync(origTarget, symLink)
+  const symRev = readL(symLink).rev
+  const fakeBin3 = join(dir, "fake-mv-3")
+  mkdirSync(fakeBin3)
+  const mvCount3 = join(dir, "mv3.count")
+  writeFileSync(join(fakeBin3, "mv"), `#!/bin/sh
+n=$(cat "${mvCount3}" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "${mvCount3}"
+if [ "$n" = 1 ]; then
+  ln -sfn "${newTarget}" "${symLink}"
+fi
+exec "${realMv}" "$@"
+`, { mode: 0o755 })
+  const symRes = run(C.publishLists(symLink, "replace"), {
+    PATH: `${fakeBin3}:${process.env.PATH}`, STONKS_TEXT: '{"from":"stale"}\n', STONKS_REV: symRev
+  })
+  expect([symRes.code, readFileSync(origTarget, "utf8"), statSync(origTarget).mode & 0o777, readFileSync(newTarget, "utf8")])
+    .toEqual([2, '{"from":"orig"}\n', 0o644, '{"from":"new"}\n'])
+
+  // An external save landing right after `mv --exchange` (before newrev stat)
+  // must NOT be returned as our own rev: publishLists prints no rev so ListsFile re-reads it.
+  const postDir = join(dir, "race-post-exchange")
+  mkdirSync(postDir)
+  const postFile = join(postDir, "grvc.stonks.json")
+  writeFileSync(postFile, '{"v":1}\n')
+  chmodSync(postFile, 0o600)
+  const postRev = readL(postFile).rev
+  const fakeBin4 = join(dir, "fake-mv-4")
+  mkdirSync(fakeBin4)
+  writeFileSync(join(fakeBin4, "mv"), `#!/bin/sh
+"${realMv}" "$@"
+rc=$?
+printf '{"v":"after-exchange"}\\n' > "${postFile}.post"
+"${realMv}" -f "${postFile}.post" "${postFile}"
+exit "$rc"
+`, { mode: 0o755 })
+  const postRes = run(C.publishLists(postFile, "replace"), {
+    PATH: `${fakeBin4}:${process.env.PATH}`, STONKS_TEXT: '{"v":"ours"}\n', STONKS_REV: postRev
+  })
+  expect([postRes.code, C.readPublishedLists(postRes.out), readFileSync(postFile, "utf8")])
+    .toEqual([0, "", '{"v":"after-exchange"}\n'])
 
   // Dangling symlink is refused (not missing), and non-owned symlink is read-only and refused on replace.
   const danglingLink = join(dir, "dangling-link.json")

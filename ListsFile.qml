@@ -8,10 +8,10 @@ import "Settings.js" as Settings
 // The lists file, ~/.config/omarchy/<id>.json: one single-flight loop
 // (`idle` / `reading` / `writing`) over one confirmed disk snapshot and one
 // bounded queue of pending edit operations. Reads and publishes run off the
-// shell's thread (`Commands.readLists`, `Commands.publishLists`), tightening
-// owner-only permissions on read and verifying target and stat revision right
-// before moving a 0600 temp file into place. A file that can't be read or
-// whose revision moved is never written over.
+// shell's thread (`Commands.readLists`, `Commands.publishLists`), never
+// changing permissions on read and exchanging a 0600 temp file into place only
+// when the displaced file still matches the confirmed revision. A file that
+// can't be read or whose revision moved is never written over.
 Item {
   id: root
 
@@ -53,7 +53,6 @@ Item {
   property bool needRead: false
   property bool savePaused: false
   property bool userRetry: false
-  property bool chmodWarned: false
   property int conflicts: 0
   property int deferred: 0
 
@@ -156,26 +155,10 @@ Item {
     root.step()
   }
 
-  // On clean exit, publish whatever is queued (`inFlight`, then `pending`)
-  // detached onto the last confirmed snapshot via the same CAS check: if
-  // another program saved or replaced the file since that read, CAS exits 2
-  // untouched.
-  property var exitJob: null
+  // Stop timers on exit; never spawn a detached write after teardown.
   Component.onDestruction: {
     settleWrite.stop()
     retryTimer.stop()
-    var queued = root.concatOps(root.inFlight, root.pending).ops
-    if (!root.ready || root.unreadable || queued.length === 0) return
-    if (root.disk.status !== "ok" && root.disk.status !== "missing") return
-    if (root.disk.status === "ok" && (!root.disk.writable || !root.disk.rev)) return
-    var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
-    var body = JSON.stringify(root.replayOps(base, queued), null, 2) + "\n"
-    if (Commands.fileBytes(body) > root.saveCap || (root.disk.status === "ok" && body === root.disk.text)) return
-    root.exitJob = {
-      mode: root.disk.status === "missing" ? "create" : "replace",
-      rev: root.disk.rev, body: body
-    }
-    exitPublish.startDetached()
   }
 
   FileView {
@@ -219,6 +202,8 @@ Item {
       return
     }
     if (root.disk.status === "ok" && !root.disk.writable) {
+      var note = String(pubErr.text || "").trim()
+      if (note !== "") console.warn(note)
       console.warn("stonks: failed to write " + root.path)
       root.failSave()
       return
@@ -271,7 +256,7 @@ Item {
     if (!root.ready) root.adopt(root.fileSettings)
   }
 
-  // ---- Off-thread read, publish, first-run shell.json migration, and detached exit
+  // ---- Off-thread read, publish, and first-run shell.json migration
 
   property int readCode: -1
   Process {
@@ -329,12 +314,8 @@ Item {
       root.adopt(Settings.fileSettings(null))
       return
     }
-    if (answer.chmodFailed && !root.chmodWarned) {
-      root.chmodWarned = true
-      console.warn("stonks: can't restrict permissions on " + root.path)
-    }
     if (root.ready && root.disk.status === "ok" && answer.rev === root.disk.rev
-        && answer.writable === root.disk.writable && root.pending.length === 0) {
+        && answer.text === root.disk.text && answer.writable === root.disk.writable && root.pending.length === 0) {
       root.conflicts = 0
       root.deferred = 0
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
@@ -414,6 +395,7 @@ Item {
     command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode) : []
     environment: root.pubEnv
     stdout: StdioCollector { id: pubOut }
+    stderr: StdioCollector { id: pubErr }
     onExited: function(code) { root.pubCode = code }
     onRunningChanged: {
       if (running) return
@@ -443,15 +425,10 @@ Item {
         root.deferRetry()
         return
       }
+      var note = String(pubErr.text || "").trim()
+      if (note !== "") console.warn(note)
       console.warn("stonks: failed to write " + root.path)
       root.failSave()
     }
-  }
-
-  readonly property var exitEnv: root.exitJob ? ({ STONKS_TEXT: root.exitJob.body, STONKS_REV: root.exitJob.rev || "" }) : ({})
-  Process {
-    id: exitPublish
-    command: root.exitJob ? Commands.publishLists(root.path, root.exitJob.mode) : []
-    environment: root.exitEnv
   }
 }

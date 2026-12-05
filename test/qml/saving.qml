@@ -182,7 +182,7 @@ Harness {
 
       // Back-to-back async saves (`feature`, `setRange`, `style`) land in
       // order immediately off the shell's thread, while delayed wheel saves
-      // (`settles`) report saving and flush on restart, close and quit.
+      // (`settles`) report saving and flush on restart and close.
       restartsBefore = restarts()
       service.feature("MSFT")
       service.setRange("1W")
@@ -219,26 +219,15 @@ Harness {
       body.setStyle("smooth")
       landed()
 
-      var quitting = restart.createObject(started)
-      var quitReady = within(5000, function() { return quitting.ready })
-      quitting.persist({ range: "2Y" }, true)
-      var quitPending = quitting.saving
-      quitting.destroy()
-      var flushedOnQuit = within(3000, function() {
-        try { return JSON.parse(harness.readFile(harness.file)).range === "2Y" } catch (e) { return false }
-      })
-      within(3000, function() { return service.range === "2Y" })
       service.createList("Quick")
       var listSaved = within(3000, function() {
         try { return JSON.parse(harness.readFile(harness.file)).lists.some(function(l) { return l.name === "Quick" }) } catch (e) { return false }
       })
       service.deleteList("Quick")
       landed()
-      harness.check("back-to-back async saves land in order, and delayed saves flush on restart, close and quit",
-        markedSaving && heldRestart && asyncSaved && prefLanded && flushedOnClose && closeLanded && viewCloseOk
-          && quitReady && quitPending && flushedOnQuit && listSaved,
-        [markedSaving, heldRestart, asyncSaved, prefLanded, flushedOnClose, closeLanded, viewCloseOk,
-          quitReady, quitPending, flushedOnQuit, listSaved].join(" | "))
+      harness.check("back-to-back async saves land in order, and delayed saves flush on restart and close",
+        markedSaving && heldRestart && asyncSaved && prefLanded && flushedOnClose && closeLanded && viewCloseOk && listSaved,
+        [markedSaving, heldRestart, asyncSaved, prefLanded, flushedOnClose, closeLanded, viewCloseOk, listSaved].join(" | "))
 
       // A rapid burst of overlapping changes lands cleanly without a false
       // save-failed warning.
@@ -375,9 +364,9 @@ Harness {
           hasGoog: makeAfter.symbols.indexOf("GOOG") >= 0, hasAmd: makeAfter.symbols.indexOf("AMD") >= 0,
           range: makeAfter.range, failed: service.saveFailed }))
 
-      // Clean exit leaves an external edit untouched whether a read is out or
-      // the external save landed right before exit (unheard by inotify), and
-      // flushes a debounced edit when disk matches.
+      // Clean exit stops timers and spawns no detached write, leaving an
+      // external edit untouched whether a read is out, unheard by inotify, or
+      // queued behind a debounced change.
       var quitPath = harness.folder + "/grvc.stonks.quit.json"
       sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
       var quitA = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
@@ -397,7 +386,7 @@ Harness {
       var quitAAfter = JSON.parse(harness.readFile(quitPath))
       var quitAKept = quitAReady && quitARead && quitAGone && quitAHeld && quitAAfter.note === "ext-on-exit"
         && quitAAfter.symbols.indexOf("GOOG") >= 0 && quitAAfter.range !== nextRange
-      // External save right before destroy() (unheard by inotify): detached CAS refuses to overwrite it.
+      // External save right before destroy() (unheard by inotify): teardown spawns no detached write.
       sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
       var quitU = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
       var quitUReady = within(5000, function() { return quitU.ready && !quitU.saving })
@@ -417,59 +406,10 @@ Harness {
       })
       var quitUAfter = JSON.parse(harness.readFile(quitPath))
       var quitUKept = quitUReady && quitUGone && quitUHeld && quitUAfter.note === "unheard-on-exit" && quitUAfter.range === "6M"
-      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
-      var quitB = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
-      var quitBReady = within(5000, function() { return quitB.ready && !quitB.saving })
-      quitB.persist({ range: "6M" }, true)
-      sh('printf %s "$3" | jq \'.note = "ext-before-quit" | .symbols += ["AMD"]\' > "$2/grvc.stonks.quit.json.new" && mv "$2/grvc.stonks.quit.json.new" "$2/grvc.stonks.quit.json"', beforeWait)
-      var quitBRead = within(3000, function() { return quitB.allSymbols.indexOf("AMD") >= 0 })
-      var quitBDestroyed = false
-      quitB.Component.destruction.connect(function() { quitBDestroyed = true })
-      quitB.destroy()
-      var quitBGone = within(2000, function() { return quitBDestroyed })
-      var quitBSettled = within(3000, function() {
-        try { return JSON.parse(harness.readFile(quitPath)).range === "6M" } catch (e) { return false }
-      })
-      var quitBAfter = JSON.parse(harness.readFile(quitPath))
-      var quitBKept = quitBReady && quitBRead && quitBGone && quitBSettled && quitBAfter.note === "ext-before-quit" && quitBAfter.symbols.indexOf("AMD") >= 0 && quitBAfter.range === "6M"
-      // Shutdown mid-publish with no other writer keeps the queued change.
-      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
-      var quitW = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
-      var quitWReady = within(5000, function() { return quitW.ready && !quitW.saving })
-      sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
-      quitW.createList("MidWrite")
-      var quitWHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
-      var quitWDestroyed = false
-      quitW.Component.destruction.connect(function() { quitWDestroyed = true })
-      quitW.destroy()
-      var quitWGone = within(2000, function() { return quitWDestroyed })
-      sh('rm -f "$STONKS_FAKE_STATE/replace.hold"')
-      var quitWLanded = within(3000, function() {
-        try { return JSON.parse(harness.readFile(quitPath)).lists.some(function(l) { return l.name === "MidWrite" }) } catch (e) { return false }
-      })
-      // Shutdown while reading our own save back with a debounced change waiting keeps both.
-      sh('printf %s "$3" > "$2/grvc.stonks.quit.json"', beforeWait)
-      var quitR = restart.createObject(started, { pluginId: "grvc.stonks.quit" })
-      var quitRReady = within(5000, function() { return quitR.ready && !quitR.saving })
-      var quitRStyle = quitR.style === "retro" ? "smooth" : "retro"
-      sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold"')
-      quitR.setRange("6M")
-      quitR.flushSave()
-      var quitRHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/dd.read" ] && echo read') === "read" })
-      quitR.persist({ style: quitRStyle }, true)
-      var quitRDestroyed = false
-      quitR.Component.destruction.connect(function() { quitRDestroyed = true })
-      quitR.destroy()
-      var quitRGone = within(2000, function() { return quitRDestroyed })
-      sh('rm -f "$STONKS_FAKE_STATE/dd.hold"')
-      var quitRLanded = within(3000, function() {
-        try { var d = JSON.parse(harness.readFile(quitPath)); return d.range === "6M" && d.style === quitRStyle } catch (e) { return false }
-      })
       sh('rm -f "$2/grvc.stonks.quit.json" "$2/grvc.stonks.quit.json".*')
-      harness.check("clean exit leaves an external edit untouched whether reading or unheard, and saves queued edits even mid-write or mid-read when nothing else wrote",
-        quitAKept && quitUKept && quitBKept && quitWReady && quitWHeld && quitWGone && quitWLanded && quitRReady && quitRHeld && quitRGone && quitRLanded,
-        JSON.stringify({ quitAKept: quitAKept, quitUKept: quitUKept, quitUNote: quitUAfter.note || "",
-          quitURange: quitUAfter.range, quitBKept: quitBKept, quitWLanded: quitWLanded, quitRLanded: quitRLanded }))
+      harness.check("clean exit spawns no detached write and leaves external edits untouched whether reading or unheard",
+        quitAKept && quitUKept,
+        JSON.stringify({ quitAKept: quitAKept, quitUKept: quitUKept, quitUNote: quitUAfter.note || "", quitURange: quitUAfter.range }))
 
       // The update's restart gate (`saving`) never drops false before a
       // queued change lands behind a write or behind a read of an external save.
@@ -857,54 +797,46 @@ Harness {
         ["clean=" + cleanDone, "targetMode=" + linkTargetMode, "linkUnsecured=" + linkNotSecured,
           "bothAsync=" + bothAsync].join(" | "))
 
-      // An existing 0644 lists file is tightened on startup with no edit, an
-      // external same-text 0644 rewrite is tightened back to 0600, and a save
-      // flushed during Component.onDestruction leaves the file 0600.
+      // Opening a 0644 lists file or a dotfiles symlink never changes target
+      // permissions on read; saving writes 0600 (keeping the symlink intact);
+      // tearing down during a debounced edit spawns no detached overwrite.
       var permFile = harness.folder + "/grvc.stonks-permtest.json"
       var permInit = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT"], range: "1D" }, null, 2) + "\n"
       sh('printf %s "$3" > "' + permFile + '" && chmod 644 "' + permFile + '"', permInit)
       var permStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-permtest" }', started)
       var permReady = within(5000, function() { return permStart.ready })
-      var permStartupMode = ""
-      var tightenedOnStart = permReady && within(3000, function() {
-        permStartupMode = sh('stat -c %a "$3"', permFile)
-        return permStartupMode === "600"
+      var permStartupMode = sh('stat -c %a "$3"', permFile)
+      var untouchedOnStart = permReady && permStartupMode === "644"
+      // Saving an edit writes a fresh 0600 file.
+      permStart.persist({ range: "1Y" })
+      var permSaved = within(5000, function() {
+        if (permStart.saving) return false
+        try { return JSON.parse(harness.readFile(permFile)).range === "1Y" } catch (e) { return false }
       })
-      // External rewrite with identical text at 0644 is tightened back to 0600.
-      sh('printf %s "$3" > "' + permFile + '.new" && chmod 644 "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"', permInit)
-      var permSameMode = ""
-      var tightenedSameText = within(3000, function() {
-        permSameMode = sh('stat -c %a "$3"', permFile)
-        return permSameMode === "600"
-      })
-      // Debounced edit flushed during Component.onDestruction lands the edit
-      // and keeps the file 0600.
+      var permSavedMode = sh('stat -c %a "$3"', permFile)
+      // Tearing down during a debounced edit spawns no detached write that
+      // could overwrite a concurrent external save.
       permStart.persist({ range: "5Y" }, true)
       permStart.destroy()
-      var exitMode = ""
-      var exitRange = ""
-      var exitTightened = within(3000, function() {
-        exitMode = sh('stat -c %a "$3"', permFile)
-        try { exitRange = JSON.parse(harness.readFile(permFile)).range || "" } catch (e) { exitRange = "" }
-        return exitRange === "5Y" && exitMode === "600"
+      sh('jq \'.range = "3M"\' "' + permFile + '" > "' + permFile + '.new" && mv "' + permFile + '.new" "' + permFile + '"')
+      var exitNoOverwrite = !within(600, function() {
+        try { return JSON.parse(harness.readFile(permFile)).range !== "3M" } catch (e) { return true }
       })
       sh('rm -f "$3"', permFile)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-permtest")
 
       // A lists file kept as a symlink to a user-owned regular file (dotfiles)
-      // tightens its target to 0600 on startup, saves through it atomically
-      // while keeping the symlink intact, and finishes with saving=false.
+      // keeps target permissions untouched on startup read, saves through it
+      // atomically at 0600 while keeping the symlink intact, and finishes with
+      // saving=false.
       var dotDir = Quickshell.env("HOME") + "/dotfiles"
       var dotTarget = dotDir + "/stonks.json"
       var dotLink = harness.folder + "/grvc.stonks-dotlink.json"
       sh('mkdir -p "' + dotDir + '" && printf %s "$3" > "' + dotTarget + '" && chmod 644 "' + dotTarget + '" && ln -s "' + dotTarget + '" "' + dotLink + '"', permInit)
       var dotStart = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-dotlink" }', started)
       var dotReady = within(5000, function() { return dotStart.ready })
-      var dotStartMode = ""
-      var dotTightStart = dotReady && within(3000, function() {
-        dotStartMode = sh('stat -c %a "$3"', dotTarget)
-        return dotStartMode === "600"
-      })
+      var dotStartMode = sh('stat -c %a "$3"', dotTarget)
+      var dotUntouchedStart = dotReady && dotStartMode === "644"
       dotStart.setOrder("symbol")
       var dotSaved = within(5000, function() {
         if (dotStart.saving) return false
@@ -917,9 +849,9 @@ Harness {
       sh('rm -f "$3"', dotLink)
       sh('rm -rf "$3"', dotDir)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
-      harness.check("ListsFile tightens an existing 0644 file on startup, on same-text external 0644 rewrites, on exit saves, and through dotfiles symlinks",
-        tightenedOnStart && tightenedSameText && exitTightened && dotTightStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
-        ["start=" + permStartupMode, "same=" + permSameMode, "exit=" + exitMode + ":" + exitRange,
+      harness.check("ListsFile leaves permissions untouched on read, saves 0600 (through symlinks too), and spawns no detached write on exit",
+        untouchedOnStart && permSaved && permSavedMode === "600" && exitNoOverwrite && dotUntouchedStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
+        ["start=" + permStartupMode, "saved=" + permSaved + ":" + permSavedMode, "exitNoOverwrite=" + exitNoOverwrite,
           "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
 
       // Churn past retries never writes unconfirmed, keeps the edit pending,

@@ -266,10 +266,10 @@ function iniValue(raw) {
 }
 
 // The lists file's reader (`ListsFile`): resolves a symlink (refusing dangling
-// links rather than treating them as missing), tightens a user-owned non-0600
-// file in the same pass, reads up to `cap + 1` bytes without blocking, and
-// confirms `stat` and symlink target held across the read.
-// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <own> <chmodFail>"),
+// links rather than treating them as missing), reads up to `cap + 1` bytes
+// without blocking, and confirms `stat` and symlink target held across the
+// read. Never changes permissions on read.
+// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <own>"),
 //        2 = changed mid-read, 3 = missing, 4 = refused.
 function readLists(path, cap) {
   return bounded(5, ["sh", "-c",
@@ -285,14 +285,9 @@ function readLists(path, cap) {
     + "  target=$path\n"
     + "fi\n"
     + "[ -O \"$target\" ] && own=1 || own=0\n"
-    + "chmod_fail=0\n"
-    + "if [ \"$own\" = 1 ]; then\n"
-    + "  mode=$(stat -c %04a -- \"$target\" 2> /dev/null) || exit 4\n"
-    + "  case $mode in ??00) ;; *) chmod go= -- \"$target\" 2> /dev/null || chmod_fail=1 ;; esac\n"
-    + "fi\n"
-    + "rev1=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
+    + "rev1=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
     + "dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none || exit 4\n"
-    + "rev2=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
+    + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
     + "[ \"$rev1\" = \"$rev2\" ] || exit 2\n"
     + "if [ \"$link\" = 1 ]; then\n"
     + "  t2=$(readlink -f -- \"$path\" 2> /dev/null) || exit 2\n"
@@ -300,7 +295,7 @@ function readLists(path, cap) {
     + "else\n"
     + "  [ ! -L \"$path\" ] || exit 2\n"
     + "fi\n"
-    + "printf 'meta %s:%s %s %s\\n' \"$link\" \"$rev2\" \"$own\" \"$chmod_fail\" >&2",
+    + "printf 'meta %s:%s %s\\n' \"$link\" \"$rev2\" \"$own\" >&2",
     "sh", path, String(cap)])
 }
 
@@ -308,17 +303,22 @@ function readListsAnswer(code, bytes, text, stderr, cap) {
   if (code === 3) return { kind: "missing" }
   if (code === 2) return { kind: "changed" }
   if (code !== 0 || bytes > cap || !wholeText(String(text), bytes)) return { kind: "refused" }
-  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([01]) ([01])(?:\n|$)/)
+  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([01])(?:\n|$)/)
   if (!m) return { kind: "changed" }
-  return { kind: "ok", text: String(text), rev: m[1], writable: m[2] === "1", chmodFailed: m[3] === "1" }
+  return { kind: "ok", text: String(text), rev: m[1], writable: m[2] === "1" }
 }
 
 // Publishes the lists file into a 0600 temp file beside the target and commits
 // it atomically: `create` links it only if nothing is there; `replace` checks
-// the resolved target and stat revision before staging and again right before
-// `mv -f`. The text and expected revision ride `STONKS_TEXT` and `STONKS_REV`
-// (0400 in /proc/PID/environ), so the command line holds only the path and
-// constants.
+// target and stat revision before staging and again before `mv --exchange`,
+// then confirms the displaced file's metadata matches the expected revision
+// (aside from ctime, which `RENAME_EXCHANGE` bumps). The cleanup trap is
+// disarmed before exchanging so a displaced external save is never unlinked:
+// on conflict it swaps back only while the live path still holds our staged
+// file and removes the temp only if our staged file returns, else preserving
+// the displaced file on disk and failing closed. The text and expected revision
+// ride `STONKS_TEXT` and `STONKS_REV` (0400 in /proc/PID/environ), so the
+// command line holds only the path and constants.
 // Exits: 0 = landed ("<rev>"), 2 = conflict, 1 = error.
 function publishLists(path, mode) {
   return bounded(5, ["sh", "-c",
@@ -336,22 +336,25 @@ function publishLists(path, mode) {
     + "    link=0\n"
     + "    stage=$path\n"
     + "  fi\n"
-    + "  rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
+    + "  [ -f \"$stage\" ] && [ ! -L \"$stage\" ] && [ -O \"$stage\" ] || exit 2\n"
+    + "  rev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
     + "  [ \"$link:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
     + "fi\n"
     + "umask 077 && tmp=$(mktemp -- \"$stage.XXXXXX\") || exit 1\n"
     + "trap '[ -n \"$tmp\" ] && rm -f -- \"$tmp\"' EXIT\n"
     + "trap 'exit 143' INT TERM\n"
     + "printf '%s' \"$STONKS_TEXT\" > \"$tmp\" || exit 1\n"
+    + "ours=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$tmp\" 2> /dev/null) || exit 1\n"
     + "if [ \"$mode\" = create ]; then\n"
     + "  if ! ln -- \"$tmp\" \"$path\" 2> /dev/null; then\n"
     + "    [ -e \"$path\" ] || [ -L \"$path\" ] && exit 2\n"
     + "    exit 1\n"
     + "  fi\n"
+    + "  trap '' INT TERM\n"
     + "  rm -f -- \"$tmp\"\n"
     + "  tmp=\n"
-    + "  newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$path\" 2> /dev/null) || exit 0\n"
-    + "  printf '0:%s\\n' \"$newrev\"\n"
+    + "  newrev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$path\" 2> /dev/null) || exit 0\n"
+    + "  [ \"${newrev%:*}\" = \"$ours\" ] && printf '0:%s\\n' \"$newrev\"\n"
     + "  exit 0\n"
     + "fi\n"
     + "if [ -L \"$path\" ]; then\n"
@@ -361,13 +364,39 @@ function publishLists(path, mode) {
     + "  link2=0\n"
     + "  target2=$path\n"
     + "fi\n"
-    + "[ \"$target2\" = \"$stage\" ] || exit 2\n"
-    + "rev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 2\n"
-    + "[ \"$link2:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
-    + "mv -f -- \"$tmp\" \"$target2\" || exit 1\n"
+    + "[ \"$link2\" = \"$link\" ] && [ \"$target2\" = \"$stage\" ] || exit 2\n"
+    + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
+    + "[ \"$link:$rev2\" = \"$STONKS_REV\" ] || exit 2\n"
+    + "staged=$tmp\n"
     + "tmp=\n"
-    + "newrev=$(stat -c '%d:%i:%s:%.9Y:%.9Z' -- \"$target2\" 2> /dev/null) || exit 0\n"
-    + "printf '%s:%s\\n' \"$link2\" \"$newrev\"",
+    + "trap '' INT TERM\n"
+    + "if ! mv --exchange -- \"$staged\" \"$stage\" 2> /dev/null; then\n"
+    + "  rm -f -- \"$staged\"\n"
+    + "  [ ! -e \"$stage\" ] && [ ! -L \"$stage\" ] && exit 2\n"
+    + "  exit 1\n"
+    + "fi\n"
+    + "displaced=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$staged\" 2> /dev/null) || displaced=\n"
+    + "if [ \"$link\" = 1 ]; then\n"
+    + "  t3=$(readlink -f -- \"$path\" 2> /dev/null) || t3=\n"
+    + "else\n"
+    + "  [ ! -L \"$path\" ] && t3=$path || t3=\n"
+    + "fi\n"
+    + "if [ \"$link:$displaced\" = \"${STONKS_REV%:*}\" ] && [ \"$t3\" = \"$stage\" ]; then\n"
+    + "  rm -f -- \"$staged\"\n"
+    + "  newrev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2> /dev/null) || exit 0\n"
+    + "  [ \"${newrev%:*}\" = \"$ours\" ] && printf '%s:%s\\n' \"$link\" \"$newrev\"\n"
+    + "  exit 0\n"
+    + "fi\n"
+    + "cur=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$stage\" 2> /dev/null) || cur=\n"
+    + "if [ \"$cur\" = \"$ours\" ] && mv --exchange -- \"$staged\" \"$stage\" 2> /dev/null; then\n"
+    + "  back=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$staged\" 2> /dev/null) || back=\n"
+    + "  if [ \"$back\" = \"$ours\" ]; then\n"
+    + "    rm -f -- \"$staged\"\n"
+    + "    exit 2\n"
+    + "  fi\n"
+    + "fi\n"
+    + "printf 'stonks: preserved displaced watchlist at %s\\n' \"$staged\" >&2\n"
+    + "exit 1",
     "sh", path, mode])
 }
 
