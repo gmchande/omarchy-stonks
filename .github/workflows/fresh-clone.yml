@@ -11,9 +11,8 @@
 # - The font's glyphs (test/font.js): it reads the installed JetBrainsMono
 #   Nerd Font.
 #
-# Every action and tool is pinned to an exact version: actions by commit,
-# downloads by sha256. The runner image, with its bash and python3, is
-# pinned only as far as GitHub allows, to its ubuntu-24.04 label.
+# Runs in archlinux:latest to match Omarchy's userland (coreutils 9.5+ for
+# `mv --exchange`). Actions, Bun, and Omarchy's validator/themes are pinned.
 name: Checks
 
 on:
@@ -32,8 +31,12 @@ jobs:
   checks:
     name: Checks a fresh clone can run
     runs-on: ubuntu-24.04
+    container: archlinux:latest
     timeout-minutes: 5
     steps:
+      - name: Install Arch tools for checkout and checks
+        run: pacman -Syu --noconfirm --needed git unzip ripgrep jq desktop-file-utils tzdata
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -56,37 +59,23 @@ jobs:
             /themes/
             /bin/omarchy-plugin-validate
 
-      # ripgrep and jq for the boundaries, desktop-file-validate for the
-      # launcher entry; Omarchy's part moves out of the plugin's folder.
-      - name: Install ripgrep 15.2.0, jq 1.8.2, desktop-file-utils 0.27, and Omarchy's validator and themes
+      - name: Place Omarchy themes, validator, bun, and non-root user
         run: |
-          tools=$RUNNER_TEMP/tools
-          mkdir -p "$tools/bin"
-          sudo mkdir -p /usr/share/omarchy
-          sudo mv omarchy/themes /usr/share/omarchy/
-          mv omarchy/bin/omarchy-plugin-validate "$tools/bin/"
+          mkdir -p /usr/share/omarchy
+          mv omarchy/themes /usr/share/omarchy/
+          install -m 0755 omarchy/bin/omarchy-plugin-validate /usr/local/bin/omarchy-plugin-validate
           rm -rf omarchy
-          cd "$tools"
-          curl -fsSLO https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
-          curl -fsSL -o bin/jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
-          curl -fsSLO https://archive.ubuntu.com/ubuntu/pool/main/d/desktop-file-utils/desktop-file-utils_0.27-2build1_amd64.deb
-          sha256sum -c <<'EOF'
-          33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c  ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
-          b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f  bin/jq
-          a6b03256d0153a8d1213ee21123d15315945752308f31b63751d7b29543b8bc0  desktop-file-utils_0.27-2build1_amd64.deb
-          EOF
-          tar -xzf ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz --strip-components=1 -C bin ripgrep-15.2.0-x86_64-unknown-linux-musl/rg
-          dpkg-deb -x desktop-file-utils_0.27-2build1_amd64.deb deb
-          cp deb/usr/bin/desktop-file-validate bin/
-          chmod +x bin/*
-          echo "$tools/bin" >> "$GITHUB_PATH"
+          install -m 0755 "$(command -v bun)" /usr/local/bin/bun
+          useradd -m tester
+          chown -R tester:tester .
 
       # Every unit-test file; those reading the saved answers skip (77).
+      # Run as an ordinary user so 0600 and read-only permission checks apply.
       - name: Unit tests (bun test)
-        run: bash test/unit.sh || [ $? -eq 77 ]
+        run: env HOME=/home/tester runuser -u tester -- bash -c 'bash test/unit.sh || [ $? -eq 77 ]'
 
       - name: Source boundaries
-        run: bash test/boundaries.sh
+        run: env HOME=/home/tester runuser -u tester -- bash test/boundaries.sh
 
       - name: Launcher entry validates
         run: desktop-file-validate share/stonks.desktop
@@ -95,4 +84,4 @@ jobs:
         run: jq -e . manifest.json calendars.json > /dev/null
 
       - name: omarchy plugin validate
-        run: omarchy-plugin-validate .
+        run: env HOME=/home/tester runuser -u tester -- omarchy-plugin-validate .
