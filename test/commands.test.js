@@ -318,6 +318,36 @@ exit "$rc"
   expect([postRes.code, C.readPublishedLists(postRes.out), readFileSync(postFile, "utf8")])
     .toEqual([0, "", '{"v":"after-exchange"}\n'])
 
+  // An explicitly read-only file owned by the user in a writable directory (direct or via symlink)
+  // reports writable: false and is refused on replace without modifying its contents or mode.
+  if (process.getuid() !== 0) {
+    const roFile = join(dir, "readonly.json")
+    writeFileSync(roFile, '{"v":"ro"}\n', { mode: 0o444 })
+    chmodSync(roFile, 0o444)
+    const roRead = readL(roFile)
+    expect([roRead.kind, roRead.writable, statSync(roFile).mode & 0o777]).toEqual(["ok", false, 0o444])
+    expect(pubL(roFile, "replace", '{"v":"overwrite"}\n', roRead.rev).code).toBe(2)
+    expect([readFileSync(roFile, "utf8"), statSync(roFile).mode & 0o777]).toEqual(['{"v":"ro"}\n', 0o444])
+
+    const roTarget = join(dir, "ro-target.json")
+    const roLink = join(dir, "ro-link.json")
+    writeFileSync(roTarget, '{"v":"ro-link"}\n', { mode: 0o400 })
+    chmodSync(roTarget, 0o400)
+    symlinkSync(roTarget, roLink)
+    const roLinkRead = readL(roLink)
+    expect([roLinkRead.kind, roLinkRead.writable, statSync(roTarget).mode & 0o777]).toEqual(["ok", false, 0o400])
+    expect(pubL(roLink, "replace", '{"v":"overwrite"}\n', roLinkRead.rev).code).toBe(2)
+    expect([readFileSync(roTarget, "utf8"), statSync(roTarget).mode & 0o777]).toEqual(['{"v":"ro-link"}\n', 0o400])
+
+    // Making the file writable again allows the save to land.
+    chmodSync(roFile, 0o600)
+    const rwRead = readL(roFile)
+    expect(rwRead.writable).toBe(true)
+    expect(pubL(roFile, "replace", '{"v":"saved"}\n', rwRead.rev).code).toBe(0)
+    expect(readFileSync(roFile, "utf8")).toBe('{"v":"saved"}\n')
+    chmodSync(roTarget, 0o600)
+  }
+
   // Dangling symlink is refused (not missing), and non-owned symlink is read-only and refused on replace.
   const danglingLink = join(dir, "dangling-link.json")
   symlinkSync(join(dir, "missing-target.json"), danglingLink)

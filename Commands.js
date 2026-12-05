@@ -269,7 +269,7 @@ function iniValue(raw) {
 // links rather than treating them as missing), reads up to `cap + 1` bytes
 // without blocking, and confirms `stat` and symlink target held across the
 // read. Never changes permissions on read.
-// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <own>"),
+// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <writable>"),
 //        2 = changed mid-read, 3 = missing, 4 = refused.
 function readLists(path, cap) {
   return bounded(5, ["sh", "-c",
@@ -284,7 +284,7 @@ function readLists(path, cap) {
     + "  [ -f \"$path\" ] || exit 4\n"
     + "  target=$path\n"
     + "fi\n"
-    + "[ -O \"$target\" ] && own=1 || own=0\n"
+    + "[ -O \"$target\" ] && [ -w \"$target\" ] && writable=1 || writable=0\n"
     + "rev1=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
     + "dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none || exit 4\n"
     + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2> /dev/null) || exit 4\n"
@@ -295,7 +295,7 @@ function readLists(path, cap) {
     + "else\n"
     + "  [ ! -L \"$path\" ] || exit 2\n"
     + "fi\n"
-    + "printf 'meta %s:%s %s\\n' \"$link\" \"$rev2\" \"$own\" >&2",
+    + "printf 'meta %s:%s %s\\n' \"$link\" \"$rev2\" \"$writable\" >&2",
     "sh", path, String(cap)])
 }
 
@@ -336,7 +336,7 @@ function publishLists(path, mode) {
     + "    link=0\n"
     + "    stage=$path\n"
     + "  fi\n"
-    + "  [ -f \"$stage\" ] && [ ! -L \"$stage\" ] && [ -O \"$stage\" ] || exit 2\n"
+    + "  [ -f \"$stage\" ] && [ ! -L \"$stage\" ] && [ -O \"$stage\" ] && [ -w \"$stage\" ] || exit 2\n"
     + "  rev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
     + "  [ \"$link:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
     + "fi\n"
@@ -364,7 +364,7 @@ function publishLists(path, mode) {
     + "  link2=0\n"
     + "  target2=$path\n"
     + "fi\n"
-    + "[ \"$link2\" = \"$link\" ] && [ \"$target2\" = \"$stage\" ] || exit 2\n"
+    + "[ \"$link2\" = \"$link\" ] && [ \"$target2\" = \"$stage\" ] && [ -O \"$stage\" ] && [ -w \"$stage\" ] || exit 2\n"
     + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2> /dev/null) || exit 2\n"
     + "[ \"$link:$rev2\" = \"$STONKS_REV\" ] || exit 2\n"
     + "staged=$tmp\n"

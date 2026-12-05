@@ -16,11 +16,11 @@ scratch_home v1-data.json grvc.stonks.json
 export STONKS_DATA_FILES="$(ls "$plugin"/test/data-files/*.json | tr '\n' ' ')"
 export QT_QPA_PLATFORM=offscreen
 run_qs 120
-# The five saves the walk refuses warn once each.
+# The seven saves the walk refuses warn once each.
 lost='stonks: failed to write .*grvc\.stonks\.json'
 count=$(rg -c "$lost" "$work/log" || true)
-if [ "${count:-0}" != 5 ]; then
-  echo "FAIL expected five warnings of a lost save, got ${count:-0}"
+if [ "${count:-0}" != 7 ]; then
+  echo "FAIL expected seven warnings of a lost save, got ${count:-0}"
   code=1
 fi
 # The sound the walk can't write warns once: one that didn't land isn't

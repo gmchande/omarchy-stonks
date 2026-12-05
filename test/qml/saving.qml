@@ -570,6 +570,28 @@ Harness {
         retryKept, JSON.stringify({ failedFirst: failedFirst, saidStill: saidStill, retriedOk: retriedOk,
           featured: retriedFile.featured, range: retriedFile.range, saveFailed: service.saveFailed }))
 
+      // An explicitly read-only lists file inside a writable folder is never
+      // replaced until the user makes the file writable again.
+      var beforeRo = harness.readFile(harness.file)
+      sh('chmod 400 "$1"')
+      service.setRange("6M")
+      var roFailed = within(3000, function() { return service.saveFailed })
+      var roUntouched = harness.readFile(harness.file) === beforeRo
+        && sh('stat -c %a -- "$1"') === "400"
+      body.saveAgain()
+      var roStill = within(3000, function() { return body.note === body.stillUnsaved })
+      sh('chmod 600 "$1"')
+      body.saveAgain()
+      var roSaved = within(3000, function() {
+        if (service.saving || service.saveFailed) return false
+        try { return JSON.parse(harness.readFile(harness.file)).range === "6M" } catch (e) { return false }
+      })
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeRo)
+      within(3000, function() { return service.range === "1M" })
+      harness.check("an explicitly read-only lists file inside a writable folder is left untouched until made writable",
+        roFailed && roUntouched && roStill && roSaved,
+        JSON.stringify({ roFailed: roFailed, roUntouched: roUntouched, roStill: roStill, roSaved: roSaved }))
+
       // A file that can't be read, put in place while a read is out, as a
       // sync tool replaces one: a change made before that read lands writes
       // nothing over it, and the footer says the change isn't saved.
