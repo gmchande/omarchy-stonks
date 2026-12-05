@@ -20,9 +20,6 @@ trap 'rm -rf -- "$work"' EXIT
 # Warnings outside the house baseline, each file, category, and token with
 # its exact count. Fix one and lower its count here.
 declare -A listed=(
-  # Watchlist.qml: Omarchy's touchpad scroll factor, which shells before it
-  # lack, so the list falls back to 3.
-  ["Watchlist.qml missing-property touchpadScrollFactor"]=1
   # BarWidget.qml: injectPanel sets each property the loaded panel has,
   # checked with `in`; Qt 6.12 types Loader.item as a bare QObject.
   ["BarWidget.qml missing-property target"]=5
