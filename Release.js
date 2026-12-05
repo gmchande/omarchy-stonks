@@ -21,11 +21,6 @@ function updatesFromMain(config) {
   })
 }
 
-// The id every user's install has. A copy run under another, beside it,
-// wears a mark on its pill (`otherCopy`), so the two tell apart; a user
-// never sees it.
-var RELEASED_ID = "grvc.stonks"
-
 // What the footer says of saving and updating, from `state`, { unreadable,
 // saveFailed, editsUnsaved, updatedTo, releasedTo }: the lists file can't be
 // read, a save didn't land, changes made meanwhile wait, Stonks was updated
@@ -47,10 +42,6 @@ function footerNotice(state, listsFile) {
     updateOffer: state.releasedTo && updatedTo === "" ? state.releasedTo : "",
     restartable: restartable
   }
-}
-
-function otherCopy(id) {
-  return !!id && id !== RELEASED_ID
 }
 
 var VERSION = /^\d+(\.\d+)*$/

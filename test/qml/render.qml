@@ -38,18 +38,13 @@ Harness {
   // its full size, in place of the surface; share-scrub-of-<state>: the
   // same scrubbed to the day's middle print. lit-<state>: the surface after
   // a screenshot, its camera lit; quiet-<state>: with sounds off; both may
-  // lead, quiet- first. dev-<state>: the state as a second copy beside a
-  // user's draws it, run under grvc.stonks-dev, its mark on; it leads any
-  // other. round-<state>: the state on a desktop with rounded corners
+  // lead, quiet- first. round-<state>: the state on a desktop with rounded corners
   // (render.sh), ahead of every other. <state>-size-N: the state at text size N
   // (render.sh) in the frame the shell gives it there, the panel and the
   // smallest window grown with the text, as a reader sees it; the state as
   // named without the suffix. The pill sheet keeps its name and draws its
   // own frame.
-  readonly property string named: (Quickshell.env("STONKS_VISUAL_STATE") || "retro").replace(/^round-/, "")
-  readonly property bool devCopy: /^dev-/.test(named)
-  readonly property string copyId: devCopy ? "grvc.stonks-dev" : "grvc.stonks"
-  readonly property string asked: named.replace(/^dev-/, "")
+  readonly property string asked: (Quickshell.env("STONKS_VISUAL_STATE") || "retro").replace(/^round-/, "")
   readonly property bool quiet: /^quiet-/.test(asked)
   readonly property bool lit: /^(quiet-)?lit-/.test(asked)
   readonly property bool shareScrub: asked.indexOf("share-scrub-of-") === 0
@@ -347,8 +342,8 @@ Harness {
     property var symbols: ["AAPL", "SHOP.TO"]
     // The pill says it shows; a stub asks nothing either way.
     function pillShown(pill, shown) {}
-    // The copy's id (dev-<state>), as its lists file is named.
-    readonly property string pluginId: root.copyId
+    // The plugin's id, as its lists file is named.
+    readonly property string pluginId: "grvc.stonks"
     property bool listsUnreadable: false
     // A save that didn't land (popup-notice-save-*), said again after a
     // click that still didn't (popup-notice-save-again-*).
@@ -1604,8 +1599,8 @@ Harness {
               }
               PluginBarApi {
                 id: pillApi
-                pluginId: root.copyId
-                moduleName: root.copyId
+                pluginId: "grvc.stonks"
+                moduleName: "grvc.stonks"
                 shell: pillShell
                 // The bar mirrors these onto the facade; the render sets them.
                 foreground: Commons.Color.bar.text
@@ -1613,7 +1608,7 @@ Harness {
                 transparent: root.clearBar
                 fontFamily: Style.font.family
                 barSize: Style.bar.sizeHorizontal
-                layoutConfig: pillRow.modelData.right ? { left: [], center: [], right: [{ id: root.copyId }] } : ({})
+                layoutConfig: pillRow.modelData.right ? { left: [], center: [], right: [{ id: "grvc.stonks" }] } : ({})
               }
               BarWidget {
                 id: horizontalPill
@@ -1622,8 +1617,8 @@ Harness {
                 width: implicitWidth
                 height: parent.height
                 bar: pillApi
-                moduleName: root.copyId
-                settings: ({ id: root.copyId, barStyle: pillRow.modelData.style })
+                moduleName: "grvc.stonks"
+                settings: ({ id: "grvc.stonks", barStyle: pillRow.modelData.style })
               }
               // An Omarchy bar icon beside it, Bluetooth's, as the right
               // section draws its icons: what the animal is sized against.
@@ -1649,8 +1644,8 @@ Harness {
 
               PluginBarApi {
                 id: verticalApi
-                pluginId: root.copyId
-                moduleName: root.copyId
+                pluginId: "grvc.stonks"
+                moduleName: "grvc.stonks"
                 shell: pillShell
                 vertical: true
                 foreground: Commons.Color.bar.text
@@ -1666,8 +1661,8 @@ Harness {
                 width: parent.width
                 height: implicitHeight
                 bar: verticalApi
-                moduleName: root.copyId
-                settings: ({ id: root.copyId, barStyleVertical: pillRow.modelData.style === "icon" ? "icon" : "stacked" })
+                moduleName: "grvc.stonks"
+                settings: ({ id: "grvc.stonks", barStyleVertical: pillRow.modelData.style === "icon" ? "icon" : "stacked" })
               }
             }
 

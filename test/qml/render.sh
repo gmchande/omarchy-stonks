@@ -368,11 +368,6 @@ every_state() (
   for size in 9 16 20; do
     states="$states quiet-lit-popup-sweep-2026-10-07-1455-spy-smooth-size-$size"
   done
-  # A second copy beside a user's, run under grvc.stonks-dev: its mark on
-  # every pill form, and its header as a user's, in the panel, at 16 and in
-  # the window.
-  states="$states dev-pill-sheet dev-popup-sweep-2026-10-07-1455-spy-smooth dev-popup-sweep-2026-10-07-1455-spy-retro"
-  states="$states dev-popup-sweep-2026-10-07-1455-spy-smooth-size-16 dev-window-undo-retro"
   # On a desktop with rounded corners (round-<state>): smooth takes the
   # shell's radius and retro stays square, on the panel, its menus and
   # sheets, and a control under the pointer and pressed.
