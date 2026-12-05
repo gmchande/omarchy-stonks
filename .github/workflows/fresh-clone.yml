@@ -31,7 +31,9 @@ jobs:
   checks:
     name: Checks a fresh clone can run
     runs-on: ubuntu-24.04
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      options: --init
     timeout-minutes: 5
     steps:
       - name: Install Arch tools for checkout and checks
