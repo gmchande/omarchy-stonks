@@ -567,8 +567,8 @@ function fundamentalsWanted(charted, quotes, previewQuotes) {
   charted.forEach(function(s) {
     var quote = quotes[s] || previewQuotes[s]
     if (!quote || !Fundamentals.hasFundamentals(quote)) return
-    if (wanted.some(function(w) { return w.symbol === s })) return
-    wanted.push({ symbol: s, currency: String(quote.currency || "") })
+    if (wanted.indexOf(s) >= 0) return
+    wanted.push(s)
   })
   return wanted
 }

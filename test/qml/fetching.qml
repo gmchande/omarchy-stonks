@@ -875,69 +875,76 @@ Harness {
         [kilnIn, kilnShown, harness.calls("KILN.history") - kilnFrom].join(" "))
       body.selectRange("1D")
 
-      // The window closed while a stock's cap waits on a screen check: once
-      // the screens answer, nothing more is asked for it, its close or its
-      // rate. Open again, the cap and P/E come whole.
+      // The window closed while a stock's fundamentals wait on a screen check:
+      // once the screens answer, nothing is asked for it. Open again, the cap
+      // and P/E come whole in GBP.
       hyprlandStandIn.monitors = { values: [screenStandIn] }
-      touch("fundamentals.SHEL.L.hold")
-      var shelFrom = harness.calls("SHEL.L.fundamentals")
-      body.featureSymbol("SHEL.L")
-      var shelOut = within(5000, function() { return harness.calls("SHEL.L.fundamentals") === shelFrom + 1 })
       screensHeard()
       screenStandIn.holding = true
       // The screens' last answer, trusted for a second, runs out first.
       within(2000, function() { return Date.now() - service.screensAnsweredMs >= 1000 })
-      var waitingFrom = harness.requests().length
-      remove("fundamentals.SHEL.L.hold")
-      var shelIn = within(3000, function() { return harness.requests().slice(waitingFrom).indexOf("fundamentals SHEL.L 200") >= 0 })
-      var checking = within(1000, function() { return screenStandIn.unanswered > 0 })
+      var shelFrom = harness.calls("SHEL.L.fundamentals")
       var shelFundamentalsAt = harness.calls("FUNDAMENTALS")
-      var shelRatesAt = harness.calls("RATE")
+      body.featureSymbol("SHEL.L")
+      var checking = within(1000, function() { return screenStandIn.unanswered > 0 })
       closeWindow()
       screenStandIn.holding = false
       screensHeard()
       // Time for a request that must not go.
       var shelQuiet = !within(1000, function() {
-        return harness.calls("FUNDAMENTALS") !== shelFundamentalsAt || harness.calls("RATE") !== shelRatesAt
+        return harness.calls("FUNDAMENTALS") !== shelFundamentalsAt
       })
       openWindow()
       var shelWhole = within(5000, function() {
         var facts = body.yearLine ? body.yearLine.facts : []
-        return facts.length === 2 && facts.every(function(f) { return f.value !== "" })
+        return facts.length === 2 && facts[0].value.indexOf("GBP ") === 0 && facts[1].value !== ""
       })
-      harness.check("the window closed while a cap's close waits on the screens asks nothing more for it once they answer, and open again shows the cap and P/E",
-        shelOut && shelIn && checking && shelQuiet && shelWhole,
-        [shelOut, shelIn, checking, shelQuiet, shelWhole].join(" ") + " | " + harness.requests().slice(waitingFrom).join(", "))
+      harness.check("the window closed while fundamentals wait on the screens asks nothing once they answer, and open again shows the cap and P/E",
+        checking && shelQuiet && shelWhole && harness.calls("SHEL.L.fundamentals") === shelFrom + 1,
+        [checking, shelQuiet, shelWhole, harness.calls("SHEL.L.fundamentals") - shelFrom].join(" "))
       hyprlandStandIn.monitors = { values: [] }
 
-      // The window closed while a stock's cap is on its way: nothing more is
-      // asked for it, its close or its rate. Open again, the cap and P/E
-      // come whole.
+      // The window closed while a stock's fundamentals are in flight: nothing
+      // more is asked after it lands, and open again shows its cap and P/E
+      // from that answer.
       touch("fundamentals.SHOP.TO.hold")
-      var seriesFrom = harness.calls("SHOP.TO.fundamentals")
+      var shopFrom = harness.calls("SHOP.TO.fundamentals")
       body.featureSymbol("SHOP.TO")
-      var seriesOut = within(5000, function() { return harness.calls("SHOP.TO.fundamentals") === seriesFrom + 1 })
+      var shopOut = within(5000, function() { return harness.calls("SHOP.TO.fundamentals") === shopFrom + 1 })
       closeWindow()
       var capFrom = harness.requests().length
       var fundamentalsAt = harness.calls("FUNDAMENTALS")
-      var ratesAt = harness.calls("RATE")
       remove("fundamentals.SHOP.TO.hold")
-      var seriesIn = within(3000, function() { return harness.requests().slice(capFrom).indexOf("fundamentals SHOP.TO 200") >= 0 })
-      // Time for a request that must not go.
-      var quiet = !within(1000, function() {
-        return harness.calls("FUNDAMENTALS") !== fundamentalsAt || harness.calls("RATE") !== ratesAt
-      })
+      var shopIn = within(3000, function() { return harness.requests().slice(capFrom).indexOf("fundamentals SHOP.TO 200") >= 0 })
+      // Time for a follow-up request that must not go.
+      var quiet = !within(1000, function() { return harness.calls("FUNDAMENTALS") !== fundamentalsAt })
       openWindow()
       var whole = within(5000, function() {
         var facts = body.yearLine ? body.yearLine.facts : []
-        return facts.length === 2 && facts.every(function(f) { return f.value !== "" })
+        return facts.length === 2 && facts[0].value.indexOf("CAD ") === 0 && facts[1].value !== ""
       })
-      var batchedCloseRate = harness.record("runs.log").split("\n").some(function(line) {
-        return line.indexOf("fundamentals:SHOP.TO") >= 0 && line.indexOf("rate:USDCAD") >= 0
+      harness.check("the window closed while fundamentals are in flight asks nothing more, and open again shows the cap and P/E",
+        shopOut && shopIn && quiet && whole && harness.calls("SHOP.TO.fundamentals") === shopFrom + 1,
+        [shopOut, shopIn, quiet, whole, harness.calls("SHOP.TO.fundamentals") - shopFrom].join(" ") + " | " + harness.requests().slice(capFrom).join(", "))
+
+      // An expired session crumb (401 once) automatically refreshes cookie and
+      // crumb once and shows the equity's cap and P/E without pausing Yahoo.
+      touch("FUNDAMENTALS.401.once")
+      var ckBefore = harness.calls("COOKIE")
+      var crBefore = harness.calls("CRUMB")
+      var tokyoFrom = harness.calls("7203.T.fundamentals")
+      body.featureSymbol("7203.T")
+      var tokyoWhole = within(5000, function() {
+        var facts = body.yearLine ? body.yearLine.facts : []
+        return facts.length === 2 && facts[0].value.indexOf("JPY ") === 0 && facts[1].value !== ""
       })
-      harness.check("the window closed while a cap is on its way asks nothing more for it, and open again shows the cap and P/E in one batched close+rate run",
-        seriesOut && seriesIn && quiet && whole && batchedCloseRate,
-        [seriesOut, seriesIn, quiet, whole, batchedCloseRate].join(" ") + " | " + harness.requests().slice(capFrom).join(", "))
+      harness.check("an expired fundamentals crumb (401) refreshes cookie and crumb once and recovers without pausing Yahoo",
+        tokyoWhole && harness.calls("COOKIE") === ckBefore + 1 && harness.calls("CRUMB") === crBefore + 1
+          && harness.calls("7203.T.fundamentals") === tokyoFrom + 2 && !service.yahooGate.paused,
+        ["whole=" + tokyoWhole, "ck=" + (harness.calls("COOKIE") - ckBefore), "cr=" + (harness.calls("CRUMB") - crBefore),
+          "f=" + (harness.calls("7203.T.fundamentals") - tokyoFrom), "paused=" + service.yahooGate.paused].join(" "))
+      // Restore Eastern-time SHOP.TO for the bell check that follows.
+      body.featureSymbol("SHOP.TO")
       closeWindow()
 
       // The bell, sounds on, Do Not Disturb and the microphone answering a
@@ -1473,6 +1480,86 @@ Harness {
         ["badIpc=" + badIpcOk, "overIpc=" + overIpcOk, "noise=" + noiseIgnored, "coalesced=" + coalescedOne,
           "refreshes=" + refreshCount, "regDark=" + registeredDark, "cleanDark=" + cleanedDark,
           "regDark2=" + registeredDark2, "cleanDark2=" + cleanedDark2].join(" | "))
+
+      // Empty 200 OK cache preservation, budget-held retry, and bounded 401
+      // auth cooldown after a 24-hour expiry.
+      openWindow()
+      body.featureSymbol("SHOP.TO")
+      tryVerify(function() {
+        var facts = body.yearLine ? body.yearLine.facts : []
+        return facts.length === 2 && facts[0].value.indexOf("CAD ") === 0 && facts[1].value !== ""
+      }, 3000)
+      var cachedCap = body.yearLine.facts[0].value
+      var cachedPe = body.yearLine.facts[1].value
+      // Advance 24h so cached SHOP.TO, SHEL.L, 7203.T and NEST fundamentals expire.
+      touch("FUNDAMENTALS.empty")
+      var emptyReqFrom = harness.requests().length
+      harness.clockTo(harness.time + 86400)
+      var emptyLanded = within(5000, function() {
+        return harness.requests().slice(emptyReqFrom).indexOf("fundamentals SHOP.TO 200") >= 0
+      })
+      settle()
+      var keptCap = body.yearLine && body.yearLine.facts.length === 2 ? body.yearLine.facts[0].value : ""
+      var keptPe = body.yearLine && body.yearLine.facts.length === 2 ? body.yearLine.facts[1].value : ""
+      var emptyStatus = service.fundamentals["SHOP.TO"] ? service.fundamentals["SHOP.TO"].status : ""
+      remove("FUNDAMENTALS.empty")
+      harness.check("an empty 200 OK never overwrites previously cached market cap or P/E",
+        emptyLanded && keptCap === cachedCap && keptPe === cachedPe && emptyStatus === "failed",
+        ["landed=" + emptyLanded, "cap=" + cachedCap + "->" + keptCap, "pe=" + cachedPe + "->" + keptPe, "status=" + emptyStatus].join(" | "))
+
+      // Budget-held fundamentals wait for budget refill instead of marking the
+      // symbol failed permanently.
+      var yGate = service.yahooGate
+      var shelCheckedBefore = service.fundamentals["SHEL.L"] ? service.fundamentals["SHEL.L"].checkedAt : 0
+      var shelBudgetCalls = harness.calls("SHEL.L.fundamentals")
+      yGate.gate = Object.assign({}, yGate.gate, { left: 0, filledAt: harness.time, warned: true })
+      yGate.budgetDueAt = 0
+      body.featureSymbol("SHEL.L")
+      var pacedAt = harness.time
+      var paced = within(2000, function() { return yGate.budgetDueAt > pacedAt })
+      var heldStatus = service.fundamentals["SHEL.L"] ? service.fundamentals["SHEL.L"].status : ""
+      var heldCalls = harness.calls("SHEL.L.fundamentals") - shelBudgetCalls
+      harness.clockTo(yGate.budgetDueAt)
+      var refilled = within(5000, function() {
+        return harness.calls("SHEL.L.fundamentals") === shelBudgetCalls + 1
+          && service.fundamentals["SHEL.L"] && service.fundamentals["SHEL.L"].checkedAt > shelCheckedBefore
+      })
+      harness.check("budget-held fundamentals wait for budget refill rather than failing permanently",
+        paced && heldStatus !== "failed" && heldCalls === 0 && refilled,
+        ["paced=" + paced, "heldStatus=" + heldStatus, "heldCalls=" + heldCalls, "refilled=" + refilled].join(" | "))
+      yGate.gate = Object.assign({}, yGate.gate, { left: yGate.capacity, filledAt: harness.time })
+      yGate.budgetDueAt = 0
+
+      // Persistent 401 bounds auth refresh to one try and cools down across
+      // stock switches until the user refreshes.
+      touch("FUNDAMENTALS.401")
+      var ck401 = harness.calls("COOKIE")
+      var cr401 = harness.calls("CRUMB")
+      var tokyo401 = harness.calls("7203.T.fundamentals")
+      body.featureSymbol("7203.T")
+      var triedOnce = within(5000, function() {
+        return harness.calls("COOKIE") === ck401 + 1 && harness.calls("CRUMB") === cr401 + 1
+          && harness.calls("7203.T.fundamentals") === tokyo401 + 2
+          && service.fundamentals["7203.T"] && service.fundamentals["7203.T"].status === "failed"
+      })
+      // Switching to another expired equity during cooldown must not hammer auth.
+      body.featureSymbol("NEST")
+      var quietCooldown = !within(1000, function() {
+        return harness.calls("COOKIE") !== ck401 + 1 || harness.calls("CRUMB") !== cr401 + 1
+      })
+      var gateStillOpen = !service.yahooGate.paused
+      remove("FUNDAMENTALS.401")
+      var nestBefore = service.fundamentals["NEST"] ? service.fundamentals["NEST"].checkedAt : 0
+      service.refresh()
+      var recoveredAfterRefresh = within(5000, function() {
+        return service.fundamentals["NEST"] && service.fundamentals["NEST"].status === "ok"
+          && service.fundamentals["NEST"].checkedAt > nestBefore
+      })
+      closeWindow()
+      harness.check("persistent 401 bounds auth refresh, cools down across stock switches, leaves Yahoo unpaused, and recovers on refresh",
+        triedOnce && quietCooldown && gateStillOpen && recoveredAfterRefresh,
+        ["triedOnce=" + triedOnce, "quiet=" + quietCooldown, "gateOpen=" + gateStillOpen, "recovered=" + recoveredAfterRefresh,
+          "ck=" + (harness.calls("COOKIE") - ck401), "cr=" + (harness.calls("CRUMB") - cr401), "f=" + (harness.calls("7203.T.fundamentals") - tokyo401)].join(" | "))
 
       harness.finish()
     }

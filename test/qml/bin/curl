@@ -3,7 +3,8 @@
 # saved answers (test/fixtures) by symbol, so the real feeds run without
 # the network, and it logs what it is asked, which the walks count:
 # <SYMBOL>.calls and <SYMBOL>.history.calls, SEARCH.asked.calls,
-# FUNDAMENTALS.calls, RATE.calls, OVERNIGHT.calls, LASTTRADE.calls and INSTRUMENTS.calls in
+# COOKIE.calls, CRUMB.calls, FUNDAMENTALS.calls, OVERNIGHT.calls,
+# LASTTRADE.calls and INSTRUMENTS.calls in
 # STONKS_FAKE_STATE, each URL as "kind name status" in requests.log, and
 # each call's URLs in runs.log.
 #
@@ -31,9 +32,10 @@
 # A search answers the saved SHOP results after 0.4 s, whatever the words,
 # and fails while STONKS_FAKE_STATE/SEARCH.down exists.
 #
-# Fundamentals answer from test/fixtures/fundamentals by symbol (MSFT and
-# NVDA take AAPL's; a symbol with none saved gets SPY's, every series
-# empty), a rate from fx-<pair>.json or 404 for a pair with none saved.
+# Fundamentals answer from test/fixtures/fundamentals/quote-*.json by symbol
+# (AAPL, MSFT, NVDA, TALL* take aapl; NEST, LONG* take nbis; a symbol with
+# none saved gets spy), requiring the session cookie from fc.yahoo.com and
+# crumb from /v1/test/getcrumb.
 #
 # Robinhood's historicals answer from the moment's robinhood-day.json, in
 # the order asked, span=hour with each listing's last 12 slots, LONG<n> with
@@ -93,12 +95,13 @@ count() {
 kind_of() {
   case "$1" in
     *"raw.githubusercontent.com/"*) echo manifest ;;
+    *"fc.yahoo.com"*) echo cookie ;;
+    *"/v1/test/getcrumb"*) echo crumb ;;
     *"/v1/finance/search"*) echo search ;;
     *"api.robinhood.com/instruments/"*) echo instruments ;;
     *"api.robinhood.com/marketdata/quotes/"*) echo lasttrade ;;
     *"api.robinhood.com/"*) echo overnight ;;
-    *"/v8/finance/chart/"*"%3DX?"*) echo rate ;;
-    *"/fundamentals-timeseries/"*|*"interval=1d&period1="*) echo fundamentals ;;
+    *"/v7/finance/quote"*) echo fundamentals ;;
     *"/v7/finance/spark"*) echo spark ;;
     *"includePrePost=true"*) echo chart ;;
     *) echo history ;;
@@ -106,10 +109,8 @@ kind_of() {
 }
 name_of() {
   case "$2" in
-    search|instruments|manifest) echo "$2" ;;
-    spark|overnight|lasttrade) local s="${1#*symbols=}"; echo "${s%%&*}" ;;
-    fundamentals) local s="${1##*/timeseries/}"; s="${s##*/chart/}"; echo "${s%%\?*}" ;;
-    rate) local s="${1##*/chart/}"; echo "${s%%%3DX*}" ;;
+    search|instruments|manifest|cookie|crumb) echo "$2" ;;
+    spark|overnight|lasttrade|fundamentals) local s="${1#*symbols=}"; echo "${s%%&*}" ;;
     *) local s="${1##*/chart/}"; echo "${s%%\?*}" ;;
   esac
 }
@@ -192,38 +193,66 @@ serve() {
     fi
     exit
   fi
-  if [[ "$url" == *"/v8/finance/chart/"*"%3DX?"* ]]; then
-    pair="${url##*/chart/}"
-    pair="${pair%%%3DX*}"
-    count "$state/RATE.calls" > /dev/null
-    count "$state/$pair.rate.calls" > /dev/null
-    file="$fixtures/fundamentals/fx-$(tr 'A-Z' 'a-z' <<< "$pair").json"
-    [ -e "$file" ] || exit 44
-    cat "$file"
-    exit
+  if [[ "$url" == *"fc.yahoo.com"* ]]; then
+    count "$state/COOKIE.calls" > /dev/null
+    local ck
+    ck=$(cat "$state/YAHOO.cookie" 2>/dev/null || echo "A3=fake-cookie-1")
+    if [ -e "$state/COOKIE.bad" ]; then
+      [ "$include_headers" = 1 ] && printf 'HTTP/2 404 \r\ncontent-type: text/html\r\n\r\n'
+      printf '<!doctype html>404'
+      exit 44
+    fi
+    if [ "$include_headers" = 1 ]; then
+      printf 'HTTP/2 404 \r\nset-cookie: %s; Path=/; Secure; HttpOnly\r\ncontent-type: text/html\r\n\r\n' "$ck"
+    fi
+    printf '<!doctype html>404'
+    exit 44
   fi
-  # saved SYMBOL [SUFFIX]: the fundamentals fixture that answers for SYMBOL.
+  if [[ "$url" == *"/v1/test/getcrumb"* ]]; then
+    count "$state/CRUMB.calls" > /dev/null
+    local want_ck cr
+    want_ck=$(cat "$state/YAHOO.cookie" 2>/dev/null || echo "A3=fake-cookie-1")
+    cr=$(cat "$state/YAHOO.crumb" 2>/dev/null || echo "fake-crumb-1")
+    if [ -e "$state/CRUMB.401" ] || [ "$cookie_hdr" != "$want_ck" ]; then
+      printf '{"finance":{"result":null,"error":{"code":"Unauthorized","description":"Invalid Cookie"}}}'
+      exit 41
+    fi
+    printf '%s' "$cr"
+    exit 0
+  fi
+  # saved SYMBOL: the v7/finance/quote fixture that answers for SYMBOL.
   saved() {
     local name
-    case "$1" in AAPL|MSFT|NVDA) name=aapl ;; *) name=$(tr 'A-Z.' 'a-z-' <<< "$1") ;; esac
-    local file="$fixtures/fundamentals/$name${2:-}.json"
-    [ -e "$file" ] || file="$fixtures/fundamentals/spy${2:-}.json"
+    case "$1" in
+      AAPL|MSFT|NVDA|TALL*) name=aapl ;;
+      NEST|LONG*) name=nbis ;;
+      *) name=$(tr 'A-Z.' 'a-z-' <<< "$1") ;;
+    esac
+    local file="$fixtures/fundamentals/quote-$name.json"
+    [ -e "$file" ] || file="$fixtures/fundamentals/quote-spy.json"
     echo "$file"
   }
-  if [[ "$url" == *"/fundamentals-timeseries/"* || "$url" == *"interval=1d&period1="* ]]; then
+  if [[ "$url" == *"/v7/finance/quote"* ]]; then
     count "${STONKS_FAKE_STATE:?}/FUNDAMENTALS.calls" > /dev/null
-    if [[ "$url" == *"/timeseries/"* ]]; then
-      symbol="${url##*/timeseries/}"
-      symbol="${symbol%%\?*}"
-      count "$STONKS_FAKE_STATE/$symbol.fundamentals.calls" > /dev/null
-      file="$(saved "$symbol")"
-    else
-      symbol="${url##*/chart/}"
-      symbol="${symbol%%\?*}"
-      file="$(saved "$symbol" -closes)"
+    symbol="${url#*symbols=}"
+    symbol="${symbol%%&*}"
+    crumb_arg="${url#*crumb=}"
+    crumb_arg="${crumb_arg%%&*}"
+    count "$STONKS_FAKE_STATE/$symbol.fundamentals.calls" > /dev/null
+    local want_ck want_cr
+    want_ck=$(cat "$state/YAHOO.cookie" 2>/dev/null || echo "A3=fake-cookie-1")
+    want_cr=$(cat "$state/YAHOO.crumb" 2>/dev/null || echo "fake-crumb-1")
+    if [ -e "$state/FUNDAMENTALS.401" ] || rm "$state/FUNDAMENTALS.401.once" 2>/dev/null || [ "$cookie_hdr" != "$want_ck" ] || [ "$crumb_arg" != "$want_cr" ]; then
+      printf '{"finance":{"result":null,"error":{"code":"Unauthorized","description":"Invalid Crumb"}}}'
+      exit 41
     fi
-    cat "$file"
-    exit
+    if [ -e "$state/FUNDAMENTALS.empty" ]; then
+      printf '{"quoteResponse":{"result":[],"error":null}}'
+      exit 0
+    fi
+    file="$(saved "$symbol")"
+    sed "s/\"symbol\":\"[^\"]*\"/\"symbol\":\"$symbol\"/" < "$file"
+    exit 0
   fi
   symbol="${url##*/chart/}"
   symbol="${symbol%%\?*}"
@@ -289,11 +318,15 @@ urls=()
 format=""
 cap=0
 read_config=0
+include_headers=0
+cookie_hdr=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -w) format=$2; shift 2 ;;
     --max-filesize) cap=$2; shift 2 ;;
     -K) [ "${2:-}" = "-" ] && read_config=1; shift 2 ;;
+    -i) include_headers=1; shift ;;
+    -H) [[ "${2:-}" == "Cookie: "* ]] && cookie_hdr="${2#Cookie: }"; shift 2 ;;
     -A|--max-time|--connect-timeout|--proto) shift 2 ;;
     http*) urls+=("$1"); shift ;;
     *) shift ;;
@@ -301,7 +334,12 @@ while [ "$#" -gt 0 ]; do
 done
 if [ "$read_config" = 1 ]; then
   while IFS= read -r line || [ -n "$line" ]; do
-    if [[ "$line" =~ ^url[[:space:]]*=[[:space:]]*\"([^\"]+)\"$ ]]; then
+    if [ "$line" = "include" ]; then
+      include_headers=1
+    elif [[ "$line" =~ ^header[[:space:]]*=[[:space:]]*\"([^\"]+)\"$ ]]; then
+      hdr="${BASH_REMATCH[1]}"
+      [[ "$hdr" == "Cookie: "* ]] && cookie_hdr="${hdr#Cookie: }"
+    elif [[ "$line" =~ ^url[[:space:]]*=[[:space:]]*\"([^\"]+)\"$ ]]; then
       urls+=("${BASH_REMATCH[1]}")
     fi
   done
@@ -362,6 +400,7 @@ for i in "${!urls[@]}"; do
     case $served in
       0) status=200 ;;
       40) status=400 ;;
+      41) status=401 ;;
       44) status=404 ;;
       *) status=502 ;;
     esac

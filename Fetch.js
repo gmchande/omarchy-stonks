@@ -44,9 +44,25 @@ var MOST_OVERNIGHT_URLS = 4
 // another config directive.
 var SAFE_URL = /^https:\/\/[^\s\x22\\<>\x00-\x1f\x7f]+$/
 
-function curlConfig(urls) {
+// Request headers riding `curl -K -` stdin (never argv) reject quotes,
+// backslashes, newlines, control characters, non-ASCII and whitespace-only
+// values, so a server-supplied cookie cannot inject curl config directives.
+var SAFE_HEADER = /^[A-Za-z0-9-]+: [\x21\x23-\x5b\x5d-\x7e](?:[\x20-\x21\x23-\x5b\x5d-\x7e]*[\x21\x23-\x5b\x5d-\x7e])?$/
+var MOST_HEADERS = 4
+var MOST_HEADER_BYTES = 4096
+
+function curlConfig(urls, options) {
   if (!urls || urls.length === 0 || urls.length > MOST_URLS) return null
   var lines = []
+  if (options && options.includeHeaders) lines.push("include")
+  if (options && options.headers !== undefined) {
+    if (!Array.isArray(options.headers) || options.headers.length > MOST_HEADERS) return null
+    for (var h = 0; h < options.headers.length; h++) {
+      var hdr = options.headers[h]
+      if (typeof hdr !== "string" || hdr.length > MOST_HEADER_BYTES || !SAFE_HEADER.test(hdr)) return null
+      lines.push('header = "' + hdr + '"')
+    }
+  }
   for (var i = 0; i < urls.length; i++) {
     if (typeof urls[i] !== "string" || !SAFE_URL.test(urls[i])) return null
     lines.push('url = "' + urls[i] + '"')

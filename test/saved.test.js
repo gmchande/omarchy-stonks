@@ -248,7 +248,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   // not the IPO price's bar, and its 52 weeks are Yahoo's, not from 83.00.
   const after = listed("1152", robinhood.ANT)
   expect([after.price, after.dayOpen, after.points.some(p => p.p === 83)]).toEqual([108.24, 111.5, false])
-  expect(M.yearLine(after, null, null, null, after.points).range).toMatchObject({ lowText: "107.19", highText: "114.99" })
+  expect(M.yearLine(after, null, null, after.points).range).toMatchObject({ lowText: "107.19", highText: "114.99" })
   expect(lines(after, "11:52")).toMatchObject({ close: { label: "IPO PRICE", price: "83.00" }, caption: { label: "TODAY" }, move: "+30.41%" })
   expect([note(after, "pct"), note(after, "open")]).toEqual(["From its IPO price, 83.00", ""])
   // The next morning's pre-market counts from its first close, so the pill
@@ -1125,123 +1125,120 @@ test("the day line's title is 1D through its figures' last second, their weekday
   expect([dayLineAt(ckx, at("2026-10-16", "23:09")).title, dayLineAt(cvr, at("2026-10-16", "23:09")).title]).toEqual(["1D", "WED"])
 })
 
-// Saved answers from Sunday 25 October 2026, prices Friday's: the series,
-// the daily bars around the cap's date, the day, and Yahoo's rates.
-// NEST's, SPY's, and BTC-USD's are from 1 October.
-const fundamentals = name => M.parseFundamentals(fixture(`fundamentals/${name}.json`))
-const figures = name => {
-  const read = fundamentals(name)
-  return read.cap ? M.withCapClose(read, fixture(`fundamentals/${name}-closes.json`)) : read
-}
-const rate = pair => M.parseRate(fixture(`fundamentals/fx-${pair.toLowerCase()}.json`), pair)
-// Yahoo's saved rates as the feed keeps them, by pair.
-const rates = Object.fromEntries(["USDCAD", "USDGBP", "USDAUD"].map(pair => [pair, { value: rate(pair), checkedAt: 0 }]))
-// A listing's figures as the feed keeps them, the pair its P/E needs, and
-// its Friday day.
-const listing = name => {
-  const q = M.parseChart(fixture(`fundamentals/${name}-2026-10-25-day.json`))
-  const f = figures(`${name}-2026-10-25`)
-  return { q, f, pair: M.ratePair(f, q.currency) }
-}
+// Saved v7/finance/quote answers from 10 December 2026 across US, dual-class,
+// ADR, unprofitable, cross-currency, and sub-unit currency listings.
+const quoteFundamentals = (name, symbol) => M.parseFundamentals(fixture(`fundamentals/quote-${name}.json`), symbol)
 
-test("Yahoo's cap is the newer of its own snapshot and the quarter's end, with that date's close, beside the latest EPS", () => {
-  const cap = (value, date, currency, close) => ({ value, date, currency, close })
-  const eps = (value, currency) => ({ value, date: "2026-06-30", currency })
-  const own = name => M.latestSnapshot(fixture(`fundamentals/${name}-2026-10-25.json`).timeseries.result, "trailingMarketCap").date
-  // AAPL's own snapshot, 17 September, is newer than the quarter's end.
-  expect(figures("aapl-2026-10-25")).toEqual({ cap: cap(4918238660000, "2026-09-17", "USD", 337), eps: eps(8.72, "USD") })
-  // PIER's own is a year old: the quarter's end, 30 June, takes its place.
-  expect(own("pier")).toBe("2025-10-02")
-  expect(figures("pier-2026-10-25")).toEqual({ cap: cap(896414500, "2026-06-30", "USD", 38.88999938964844), eps: eps(2.94, "USD") })
-  // The cap in the listing's currency, the EPS in the one it reports in:
-  // Shopify and Shell report in dollars, Shell's cap in pounds while its
-  // prices are in pence.
-  expect(own("shop-to")).toBe("2025-10-03")
-  expect(figures("shop-to-2026-10-25")).toEqual({ cap: cap(209197184573, "2026-06-30", "CAD", 162.25999450683594), eps: eps(1.48, "USD") })
-  expect(figures("shel-l-2026-10-25")).toEqual({ cap: cap(162552239092, "2026-06-30", "GBP", 2933), eps: eps(4.52, "USD") })
-  expect(figures("7203-t-2026-10-25")).toEqual({ cap: cap(36316507956160, "2026-07-31", "JPY", 3067), eps: eps(351.38, "JPY") })
-  // ORE.AX reports half-yearly: no quarter's end, its own snapshot alone.
-  expect(figures("ore-ax-2026-10-25")).toEqual({ cap: cap(306416424997, "2026-07-31", "AUD", 60.310001373291016), eps: eps(1.932, "USD") })
-  // NEST's latest trailing diluted EPS is a loss, so it has none.
-  expect(figures("nest").eps).toBeNull()
-  // An ETF and a cryptocurrency: every series empty, so no close to ask for.
-  for (const name of ["spy", "btc-usd"]) {
-    expect(fundamentals(name)).toEqual({ cap: null, eps: null })
-    expect(M.capCloseUrl(name.toUpperCase(), fundamentals(name))).toBeNull()
-  }
-  // An answer that is not a timeseries, closes that are not a chart, or a
-  // chart without the cap's close is no answer: the feed keeps the figures
-  // it had.
-  expect(M.parseFundamentals({ finance: { error: "Too Many Requests" } })).toBeNull()
-  expect(M.withCapClose(fundamentals("aapl-2026-10-25"), null)).toBeNull()
-  expect(M.withCapClose(fundamentals("aapl-2026-10-25"), { chart: { result: [{ meta: { gmtoffset: -14400 } }] } })).toBeNull()
+test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice and ignores non-equities", () => {
+  const aapl = quoteFundamentals("aapl", "AAPL")
+  expect(aapl).toEqual({
+    cap: { value: 4986718126080, price: 343.15, currency: "USD", quoteCurrency: "USD" },
+    pe: { ratio: 38.42665, price: 343.15, quoteCurrency: "USD" },
+    eps: { value: 8.93, currency: "USD" }
+  })
+  // Dual-class (GOOGL) preserves total company cap across share classes;
+  // ADR (TSM) already carries Yahoo's converted USD EPS and P/E.
+  expect(quoteFundamentals("googl", "GOOGL")).toEqual({
+    cap: { value: 3348393623552, price: 272.36, currency: "USD", quoteCurrency: "USD" },
+    pe: { ratio: 14.380147, price: 272.36, quoteCurrency: "USD" },
+    eps: { value: 18.94, currency: "USD" }
+  })
+  expect(quoteFundamentals("tsm", "TSM")).toEqual({
+    cap: { value: 1682647416832, price: 324.43, currency: "USD", quoteCurrency: "USD" },
+    pe: { ratio: 20.796793, price: 324.43, quoteCurrency: "USD" },
+    eps: { value: 15.6, currency: "USD" }
+  })
+  // Sub-unit listings map to whole currency codes on cap and carry Yahoo's P/E.
+  expect(quoteFundamentals("shel-l", "SHEL.L")).toEqual({
+    cap: { value: 212229849088, price: 3778, currency: "GBP", quoteCurrency: "GBp" },
+    pe: { ratio: 8.786046, price: 3778, quoteCurrency: "GBp" },
+    eps: { value: 4.3, currency: "GBP" }
+  })
+  expect(quoteFundamentals("sbk-jo", "SBK.JO")).toEqual({
+    cap: { value: 462296285184, price: 28549, currency: "ZAR", quoteCurrency: "ZAc" },
+    pe: { ratio: 9.068933, price: 28549, quoteCurrency: "ZAc" },
+    eps: { value: 31.48, currency: "ZAR" }
+  })
+  expect(quoteFundamentals("lumi-ta", "LUMI.TA")).toEqual({
+    cap: { value: 108470198272, price: 7389, currency: "ILS", quoteCurrency: "ILA" },
+    pe: { ratio: 10.4217205, price: 7389, quoteCurrency: "ILA" },
+    eps: { value: 7.09, currency: "ILS" }
+  })
+  expect(quoteFundamentals("teva-ta", "TEVA.TA")).toEqual({
+    cap: { value: 147253542912, price: 12620, currency: "ILS", quoteCurrency: "ILA" },
+    pe: { ratio: 94.887215, price: 12620, quoteCurrency: "ILA" },
+    eps: { value: 1.33, currency: "ILS" }
+  })
+  // Unprofitable equities keep market cap and omit P/E.
+  expect(quoteFundamentals("oklo", "OKLO")).toEqual({
+    cap: { value: 3594519808, price: 18.4061, currency: "USD", quoteCurrency: "USD" },
+    pe: null,
+    eps: null
+  })
+  expect(quoteFundamentals("nbis", "NBIS")).toEqual({
+    cap: { value: 26328995840, price: 89.89, currency: "USD", quoteCurrency: "USD" },
+    pe: null,
+    eps: null
+  })
+  // An equity with P/E but no marketCap still parses cleanly.
+  expect(quoteFundamentals("reliance-ns", "RELIANCE.NS")).toEqual({
+    cap: null,
+    pe: { ratio: 21.07449, price: 1278.8, quoteCurrency: "INR" },
+    eps: { value: 60.68, currency: "INR" }
+  })
+  // ETFs and cryptocurrencies carry trailingPE or marketCap on v7/finance/quote,
+  // yet parseFundamentals and hasFundamentals both leave them out.
+  expect(quoteFundamentals("spy", "SPY")).toBeNull()
+  expect(quoteFundamentals("btc-usd", "BTC-USD")).toBeNull()
+  expect(M.parseFundamentals({ finance: { error: "Too Many Requests" } }, "AAPL")).toBeNull()
+  expect(M.parseFundamentals(fixture("fundamentals/quote-aapl.json"), "MSFT")).toBeNull()
   // Only an equity is asked.
   expect([quote, shop, btc].map(M.hasFundamentals)).toEqual([true, true, false])
   expect(M.hasFundamentals(M.parseChart(fixture("spy-2026-09-11-day-prepost.json")))).toBe(false)
   expect(M.hasFundamentals({ ...quote, symbol: "^GSPC", instrumentType: "INDEX" })).toBe(false)
 })
 
-// Against Yahoo's own live figures for these, each cap is within 3% and
-// each P/E within 4%.
-test("the 52-week line moves the cap with the price, and divides the price by the EPS in the price's currency", () => {
-  const year = (q, f, held = rates) => said(M.yearLine(q, f, null, held))
-  const facts = (q, f, held) => year(q, f, held).split(" · ").slice(2).join(" · ")
-  const read = name => facts(listing(name).q, listing(name).f)
-  expect(read("aapl")).toBe("MKT CAP USD 5.07T · P/E 39.9")
-  expect(read("pier")).toBe("MKT CAP USD 1.1B · P/E 15.5")
-  expect(read("7203-t")).toBe("MKT CAP JPY 36.77T · P/E 8.8")
-  // Earnings in dollars, at Yahoo's rate: 236.24 / (1.48 × 1.4004) is 114.0,
-  // and from 100 a P/E has no decimals.
-  expect(listing("shop-to").pair).toBe("USDCAD")
-  expect(read("shop-to")).toBe("MKT CAP CAD 304.6B · P/E 114")
+test("the 52-week line scales Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
+  const year = (q, f) => said(M.yearLine(q, f, null))
+  const facts = (q, f) => year(q, f).split(" · ").slice(2).join(" · ")
+  const atPrice = (symbol, currency, price) => ({
+    symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796928645, points: [], session: {}
+  })
+  expect(facts(atPrice("AAPL", "USD", 343.15), quoteFundamentals("aapl", "AAPL"))).toBe("MKT CAP USD 4.99T · P/E 38.4")
+  expect(facts(atPrice("GOOGL", "USD", 272.36), quoteFundamentals("googl", "GOOGL"))).toBe("MKT CAP USD 3.35T · P/E 14.4")
+  expect(facts(atPrice("TSM", "USD", 324.43), quoteFundamentals("tsm", "TSM"))).toBe("MKT CAP USD 1.68T · P/E 20.8")
+  expect(facts(atPrice("7203.T", "JPY", 3373), quoteFundamentals("7203-t", "7203.T"))).toBe("MKT CAP JPY 39.59T · P/E 9.8")
+  // Cross-currency CAD/USD listing: Yahoo's P/E moves cleanly past 100 with no decimals.
+  const shopF = quoteFundamentals("shop-to", "SHOP.TO")
+  expect(facts(atPrice("SHOP.TO", "CAD", 210.34), shopF)).toBe("MKT CAP CAD 270.6B · P/E 93.1")
+  expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("MKT CAP CAD 303.9B · P/E 105")
   // One that rounds up to 100 has none either: never "100.0".
   expect([M.peText(99.94), M.peText(99.96)]).toEqual(["99.9", "100"])
-  // London's price in pence over earnings in pounds: 40.33 / (4.52 × 0.7477).
-  expect(listing("shel-l").pair).toBe("USDGBP")
-  expect(read("shel-l")).toBe("MKT CAP GBP 223.5B · P/E 11.9")
-  expect(listing("ore-ax").pair).toBe("USDAUD")
-  expect(read("ore-ax")).toBe("MKT CAP AUD 279.7B · P/E 20.1")
-  // Before its cap comes, a slot is as wide as its currency in capitals and 999.9B, the P/E's as 99.9.
-  expect(M.yearLine(listing("shel-l").q, null, null, rates).facts.map(f => f.widest)).toEqual(["GBP 888.8B", "88.8"])
+  // Sub-unit listings: GBp -> GBP, ZAc -> ZAR, ILA -> ILS, accurate P/E (never off by 100x).
+  expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("MKT CAP GBP 212.2B · P/E 8.8")
+  expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("MKT CAP ZAR 462.3B · P/E 9.1")
+  expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("MKT CAP ILS 108.5B · P/E 10.4")
+  expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("MKT CAP ILS 147.3B · P/E 94.9")
+  // Missing marketCap leaves Mkt cap blank while keeping P/E.
+  expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("MKT CAP _ · P/E 21.1")
+  // Before its cap comes, a slot is as wide as its whole-unit currency in capitals and 999.9B, the P/E's as 99.9.
+  expect(M.yearLine(atPrice("SHEL.L", "GBp", 3778), null).facts.map(f => f.widest)).toEqual(["GBP 888.8B", "88.8"])
+  expect(M.yearLine(atPrice("SBK.JO", "ZAc", 28549), null).facts.map(f => f.widest)).toEqual(["ZAR 888.8B", "88.8"])
+  expect(M.yearLine(atPrice("LUMI.TA", "ILA", 7389), null).facts.map(f => f.widest)).toEqual(["ILS 888.8B", "88.8"])
   // A cap whose currency Yahoo doesn't name says none.
-  expect(facts(listing("pier").q, { ...listing("pier").f, cap: { ...listing("pier").f.cap, currency: null } })).toBe("MKT CAP 1.1B · P/E 15.5")
-  // Without its pair's rate, or after the rate failed, a P/E is left out,
-  // never shown in the wrong currency; the cap still shows. A rate answer
-  // for another pair is no rate.
-  const shopTo = listing("shop-to")
-  expect(facts(shopTo.q, shopTo.f, {})).toBe("MKT CAP CAD 304.6B · P/E _")
-  expect(facts(shopTo.q, shopTo.f, { USDCAD: { value: null, checkedAt: 0 } })).toBe("MKT CAP CAD 304.6B · P/E _")
-  expect([rate("USDCAD"), M.parseRate(fixture("fundamentals/fx-usdgbp.json"), "USDCAD")]).toEqual([1.4004, null])
-  // Yahoo answers a pair from USD under its short name about half the time,
-  // GBP=X for USDGBP=X, at the same rate: Shell keeps its P/E. The short
-  // name stands only for a pair from USD: GBP=X is no answer for EURGBP.
-  const short = pair => M.parseRate(fixture(`fundamentals/fx-${pair.toLowerCase()}-short.json`), pair)
-  expect([short("USDGBP"), short("USDCAD")]).toEqual([0.7477, 1.4004])
-  const shell = listing("shel-l")
-  expect(facts(shell.q, shell.f, { USDGBP: { value: short("USDGBP"), checkedAt: 0 } })).toBe("MKT CAP GBP 223.5B · P/E 11.9")
-  expect(M.parseRate(fixture("fundamentals/fx-usdgbp-short.json"), "EURGBP")).toBeNull()
-  // A price in a small unit other than pence, cents of rand against
-  // earnings in rand, asks no rate and has no P/E.
-  const rand = { ...figures("shop-to-2026-10-25"), eps: { value: 1.48, date: "2026-06-30", currency: "ZAR" } }
-  expect(M.ratePair(rand, "ZAc")).toBe("")
-  expect(facts({ ...shopTo.q, currency: "ZAc" }, rand)).toBe("MKT CAP CAD 304.6B · P/E _")
-  // A quote at `price`, stamped `days` after `date`'s 20:00 UTC: the cap
-  // and the P/E follow the price.
-  const at = (q, price, date, days = 0) => ({ ...q, price, marketTime: M.dateEpoch(date) + days * DAY + 20 * 3600 })
-  const pier = listing("pier")
-  expect(facts(at(pier.q, 38.89, "2026-06-30"), pier.f)).toBe("MKT CAP USD 896.4M · P/E 13.2")
-  expect(facts(at(pier.q, 91.26, "2026-10-23"), pier.f)).toBe("MKT CAP USD 2.1B · P/E 31.0")
-  // A cap 200 days old still moves with the price; at 201 it is left out.
-  expect(facts(at(pier.q, 38.89, "2026-06-30", 200), pier.f)).toBe("MKT CAP USD 896.4M · P/E 13.2")
-  expect(facts(at(pier.q, 38.89, "2026-06-30", 201), pier.f)).toBe("MKT CAP _ · P/E 13.2")
+  const aaplF = quoteFundamentals("aapl", "AAPL")
+  expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("MKT CAP 4.99T · P/E 38.4")
+  // Cap and P/E move linearly with the live price from Yahoo's anchor price.
+  expect(facts(atPrice("AAPL", "USD", 343.15 * 1.1), aaplF)).toBe("MKT CAP USD 5.49T · P/E 42.3")
   // After a loss there is no P/E.
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
-  expect(year(at(nest, 226.61, "2026-09-23"), figures("nest"))).toBe("52W · 73.52–299.86 @226.61 · MKT CAP USD 61.6B · P/E _")
+  expect(facts(atPrice("OKLO", "USD", 18.4061), quoteFundamentals("oklo", "OKLO"))).toBe("MKT CAP USD 3.6B · P/E _")
+  expect(year({ ...nest, price: 89.89 }, quoteFundamentals("nbis", "NBIS"))).toBe("52W · 73.52–299.86 @89.89 · MKT CAP USD 26.3B · P/E _")
   // An ETF and a cryptocurrency have their 52-week range only, and no slot
   // for a cap or a P/E they never have.
   expect(year(M.parseChart(fixture("spy-2026-09-11-day-prepost.json")), null)).toBe("52W · 629.28–779.37 @764.29")
   expect(year(btc, null)).toBe("52W · 57,748–126,198 @77,152")
-  expect(M.yearLine(null, pier.f)).toBeNull()
+  expect(M.yearLine(null, aaplF)).toBeNull()
 })
 
 // Yahoo's 52-week marks can trail the day: a day past one shows the same
@@ -1255,12 +1252,12 @@ test("a day past its 52-week mark widens the 52-week range to it", () => {
   expect(said(M.yearLine(under, null)).split(" · ")[1]).toBe("314.74-–344.57 @325.13")
   // A trade Stonks shows past Yahoo's marks, as a night's above its 52-week
   // high, widens them too, so a week ending on it never tops the year.
-  expect(said(M.yearLine(quote, null, null, rates, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }])).split(" · ")[1]).toBe("225.95–345.03+ @325.13")
-  expect(said(M.yearLine(quote, null, null, rates, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }])).split(" · ")[1]).toBe("225.50-–344.57 @325.13")
+  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }])).split(" · ")[1]).toBe("225.95–345.03+ @325.13")
+  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }])).split(" · ")[1]).toBe("225.50-–344.57 @325.13")
   // So does the price on top, which the chart's bars can trail.
-  expect(said(M.yearLine({ ...quote, price: 345.03 }, null, null, rates, [])).split(" · ")[1]).toBe("225.95–345.03+ @345.03")
+  expect(said(M.yearLine({ ...quote, price: 345.03 }, null, null, [])).split(" · ")[1]).toBe("225.95–345.03+ @345.03")
   // A trade that reads as the mark, short of it by float noise, leaves it.
-  expect(said(M.yearLine(quote, null, null, rates, [{ t: quote.marketTime, p: 344.57 + 1e-9 }])).split(" · ")[1]).toBe("225.95–344.57 @325.13")
+  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime, p: 344.57 + 1e-9 }])).split(" · ")[1]).toBe("225.95–344.57 @325.13")
 })
 
 // Yahoo's 52 weeks leave out the 1Y range's first day, so on 1Y the line is
@@ -1305,13 +1302,13 @@ test("on 1Y the 52-week line is the range's low and high", () => {
   const nightNewest = { t: goog.q.marketTime + 4 * 3600, p: 410, phase: "overnight", stepped: true }
   const lifted = M.rangeEnds(goog.h, null, goog.q, night)
   const hWithNight = M.withNewest(goog.h, nightNewest, null)
-  expect([ends(M.rangeLine(hWithNight, lifted, goog.q)), ends(M.yearLine(goog.q, null, lifted, null, night, nightNewest))])
+  expect([ends(M.rangeLine(hWithNight, lifted, goog.q)), ends(M.yearLine(goog.q, null, lifted, night, nightNewest))])
     .toEqual(["241.18–410.00", "241.18–410.00+"])
-  expect(M.yearLine(goog.q, null, lifted, null, night, nightNewest).range.price)
+  expect(M.yearLine(goog.q, null, lifted, night, nightNewest).range.price)
     .toBe(M.rangeLine(hWithNight, lifted, goog.q).range.price)
   // Off 1Y, 52W also puts its tick on the newest extended/overnight trade.
   const afterNewest = { t: quote.marketTime + 4 * 3600, p: 345.03, phase: "post", stepped: false }
-  expect(M.yearLine(quote, null, null, rates, [afterNewest], afterNewest).range.price).toBe(345.03)
+  expect(M.yearLine(quote, null, null, [afterNewest], afterNewest).range.price).toBe(345.03)
   // On 1D during after-hours, dayLine puts its tick on the newest after-hours
   // trade (matching the range it widened); during pre-market once figuresDay
   // turns ahead of the held day, it uses the newest pre-market trade; at night
@@ -1617,15 +1614,17 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
   // out of the words asked; a whole emoji goes.
   expect([M.searchUrl("AAPL\ud83d"), M.searchUrl("\udc00\udc00X🚀")].map(url => url.match(/q=([^&]*)/)[1])).toEqual(["AAPL", "X%F0%9F%9A%80"])
   expect(M.historyUrl("AAPL", "1D")).toBeNull()
-  // The saved fundamentals answers are the feed's own requests.
+  // The saved v7/finance/quote answers are the feed's own requests.
   const saved = name => readFileSync(join(fixtures, "fundamentals", name + ".url"), "utf8").replace(/^# /, "").trim()
-  const asked = Number(saved("aapl-2026-10-25").match(/period2=(\d+)/)[1])
-  expect(M.fundamentalsUrl("AAPL", asked)).toBe(saved("aapl-2026-10-25"))
-  expect(asked - Number(saved("aapl-2026-10-25").match(/period1=(\d+)/)[1])).toBe(400 * DAY)
-  for (const [name, symbol] of [["aapl", "AAPL"], ["pier", "PIER"], ["shop-to", "SHOP.TO"], ["7203-t", "7203.T"], ["shel-l", "SHEL.L"], ["ore-ax", "ORE.AX"]])
-    expect(M.capCloseUrl(symbol, fundamentals(name + "-2026-10-25"))).toBe(saved(name + "-2026-10-25-closes"))
-  for (const pair of ["USDCAD", "USDGBP", "USDAUD"])
-    expect(M.rateUrl(pair)).toBe(saved("fx-" + pair.toLowerCase()))
+  for (const [name, symbol] of [
+    ["aapl", "AAPL"], ["nbis", "NBIS"], ["shop-to", "SHOP.TO"], ["shel-l", "SHEL.L"],
+    ["7203-t", "7203.T"], ["googl", "GOOGL"], ["tsm", "TSM"], ["oklo", "OKLO"],
+    ["sbk-jo", "SBK.JO"], ["lumi-ta", "LUMI.TA"], ["teva-ta", "TEVA.TA"], ["reliance-ns", "RELIANCE.NS"]
+  ]) {
+    const url = saved("quote-" + name)
+    const crumb = decodeURIComponent(url.match(/crumb=([^&]+)/)[1])
+    expect(M.quoteUrl(symbol, crumb)).toBe(url)
+  }
 })
 
 test("the saved NVDA split response uses split-adjusted close columns on both sides", () => {
@@ -3962,7 +3961,7 @@ test("an overnight trade is its own line under the price, measured from the clos
   expect([M.money(reed.quote.dayLow), M.money(Math.min(...reedNight.map(p => p.p))), reedNight.some(p => p.t < M.chartSpan(reed.day).start)])
     .toEqual(["21.27", "21.00", true])
   const reedDay = M.dayLine(reed.quote, M.exchangeDay(reed.quote, now), reed.day).range
-  const reedYear = M.yearLine(reed.quote, null, null, null, reed.day.trades).range
+  const reedYear = M.yearLine(reed.quote, null, null, reed.day.trades).range
   expect([M.money(reedDay.low), reedDay.lowTone, M.money(reedYear.low), reedYear.lowTone]).toEqual(["21.00", "down", "21.00", "down"])
   // Sunday 25 October at 23:35: NBIS's night has fallen to 152.15, under
   // Friday's low; the row is still Friday's.

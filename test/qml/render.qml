@@ -297,12 +297,10 @@ Harness {
   // its own 1Y on show, dimmed, until it comes.
   readonly property var loadingKind: /^popup-loading-(aapl|shel-l|btc-usd)-/.exec(stateName)
   property string loadingNext: ""
-  // The saved cap and EPS by symbol, the cap with its close, as the feed
-  // keeps them: AAPL, NEST, SHOP.TO, 7203.T, and SHEL.L have them; any
-  // other symbol shows what its quote alone gives. And Yahoo's saved rates
-  // by pair, which SHOP.TO's and SHEL.L's P/Es need.
+  // The saved cap and P/E by symbol from Yahoo's v7/finance/quote, as the
+  // feed keeps them: AAPL, NEST (backed by NBIS), SHOP.TO, 7203.T, and SHEL.L
+  // have them; any other symbol shows what its quote alone gives.
   property var savedFigures: ({})
-  property var savedRates: ({})
 
   function fundamentalsAnswer(path) {
     var view = Qt.createQmlObject('import Quickshell.Io; FileView { blockLoading: true }', root)
@@ -312,12 +310,8 @@ Harness {
     return json
   }
 
-  function figures(name) {
-    return Fundamentals.withCapClose(Fundamentals.parseFundamentals(fundamentalsAnswer(name)), fundamentalsAnswer(name + "-closes"))
-  }
-
-  function rate(pair) {
-    return { value: Fundamentals.parseRate(fundamentalsAnswer("fx-" + pair.toLowerCase()), pair), checkedAt: 0 }
+  function figures(name, symbol) {
+    return Fundamentals.parseFundamentals(fundamentalsAnswer("quote-" + name), symbol)
   }
 
   FileView { id: aaplFile; path: fixtureDir + "/aapl.json"; blockLoading: true }
@@ -381,7 +375,6 @@ Harness {
     readonly property string hero: previewSymbol || featuredSymbol
     readonly property var fundamentals: root.savedFigures[hero]
       ? ({ [hero]: { status: "ok", fundamentals: root.savedFigures[hero] } }) : ({})
-    readonly property var rates: root.savedRates
     property var arriving: []
     property var lastRemoval: null
     // Robinhood's prints, answered, on the overnight states only; on the
@@ -476,9 +469,8 @@ Harness {
     var nestMonth = History.parseHistory(JSON.parse(nestMonthFile.text()), "1M")
     var weekly = History.parseHistory(JSON.parse(weeklyFile.text()), "5Y")
     var shortHistory = History.parseHistory(JSON.parse(shortFile.text()), "All")
-    root.savedFigures = { AAPL: root.figures("aapl"), NEST: root.figures("nest"), "SHOP.TO": root.figures("shop-to"),
-      "7203.T": root.figures("7203-t"), "SHEL.L": root.figures("shel-l") }
-    root.savedRates = { USDCAD: root.rate("USDCAD"), USDGBP: root.rate("USDGBP") }
+    root.savedFigures = { AAPL: root.figures("aapl", "AAPL"), NEST: root.figures("nbis", "NBIS"),
+      "SHOP.TO": root.figures("shop-to", "SHOP.TO"), "7203.T": root.figures("7203-t", "7203.T"), "SHEL.L": root.figures("shel-l", "SHEL.L") }
     if (root.pillSheet) {
       root.pillQuote = nestDay
       root.now = nestDay.marketTime + 120

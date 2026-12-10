@@ -102,11 +102,10 @@ Item {
   property var nights: ({})
   property int dayClock: 0
   property var previewEntries: ({})
-  // Each symbol's cap and P/E, and the currency rates P/Es need.
+  // Each symbol's cap and P/E.
   property var fundamentalEntries: ({})
   // Every range the service holds, by `History.historyKey`.
   property var histories: ({})
-  property var rates: ({})
   property var lists: []
   // The current list's members, those still arriving included.
   property var members: []
@@ -144,7 +143,6 @@ Item {
   Binding on dayClock { when: root.showing; value: root.service?.viewDayClock ?? 0; restoreMode: Binding.RestoreNone }
   Binding on previewEntries { when: root.reading; value: root.service?.previewEntries; restoreMode: Binding.RestoreNone }
   Binding on fundamentalEntries { when: root.reading; value: root.service?.fundamentals; restoreMode: Binding.RestoreNone }
-  Binding on rates { when: root.reading; value: root.service?.rates; restoreMode: Binding.RestoreNone }
   Binding on histories { when: root.reading; value: root.service?.histories; restoreMode: Binding.RestoreNone }
   Binding on lists { when: root.reading; value: root.service?.lists; restoreMode: Binding.RestoreNone }
   // Each list's identity (`Service.listKey`), by which the rows keep their
@@ -343,16 +341,12 @@ Item {
   // Every stock in All as the table holds it: its day's and its 52 weeks'
   // facts and prices, by the shape of their widest, so a refresh that keeps
   // every shape lays nothing out again. Per-symbol results are cached by quote
-  // and rates reference so a batch only recomputes symbols that changed.
-  readonly property var listInfoCache: ({ by: {}, rates: null })
+  // reference so a batch only recomputes symbols that changed.
+  readonly property var listInfoCache: ({ by: {} })
   readonly property var listInfoNow: {
     if (!surfaceOpen) return null
     var all = lists.length ? lists[0].symbols : []
     var cache = listInfoCache
-    if (cache.rates !== rates) {
-      cache.by = {}
-      cache.rates = rates
-    }
     var facts = {}
     var ranges = {}
     var nextBy = {}
@@ -363,7 +357,7 @@ Item {
       var had = cache.by[sym]
       if (!had || had.quote !== q) {
         var day = Figures.dayLine(q, 0, null)
-        var year = Fundamentals.yearLine(q, null, null, rates, [])
+        var year = Fundamentals.yearLine(q, null, null, [])
         var fList = [day.facts, History.rangeFacts(day.range.widest), year.facts, History.rangeFacts(year.range.widest)]
         var fKeys = fList.map(function(list) {
           return list.map(function(f) { return f.label + " " + f.widest }).join("|")
@@ -389,7 +383,7 @@ Item {
   property var listInfo: ({ key: "", factLists: [], ranges: [] })
   onListInfoNowChanged: if (listInfoNow && listInfoNow.key !== listInfo.key) listInfo = listInfoNow
   readonly property var yearLine: chart ? Fundamentals.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
-    historyShown && history.range === "1Y" ? rangeEnds : null, rates, shownTrades, featuredNewest) : null
+    historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
     function(t) { return Market.tradeClock(featuredQuote, t, calendars) }) : null
   // Said under the price: what a scrub's move counts from, the dashed line

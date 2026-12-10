@@ -2,160 +2,165 @@
 .import "Format.js" as Format
 .import "Quote.js" as Quote
 
-// Cap and P/E from Yahoo's timeseries, the rate a P/E may need, and the
-// 52-week line. Knows nothing of sessions or charts.
+// Market cap and P/E from Yahoo's v7/finance/quote (anchored at Yahoo's
+// regularMarketPrice so both move with the live price), plus the 52-week line.
+// Knows nothing of sessions or charts.
 
-var FUNDAMENTALS_URL = "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+var COOKIE_URL = "https://fc.yahoo.com"
+var CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
+var QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
+var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE"
 
-// Yahoo keeps a cap as dated snapshots: its own, weeks or months apart (once
-// ten months), and one at each quarter's end. 400 days reaches both.
-var FUNDAMENTALS_DAYS = 400
+// One symbol is asked; a small bound keeps a hostile response list cheap.
+var MOST_FUNDAMENTALS = 8
+var MOST_COOKIE_HEADERS = 8
+var MOST_COOKIE_HEADER_BYTES = 16384
+var MOST_COOKIE_BYTES = 2048
+var MOST_CRUMB_BYTES = 128
 
-// A quarter's end reaches the answer about 45 days after it, and a
-// half-yearly reporter's own snapshot can be six months old.
-var CAP_MAX_AGE_DAYS = 200
+// A listing's cap and P/E are kept for a day.
+var FUNDAMENTALS_FRESH = 24 * 60 * 60
 
-// Three types are asked, each at most a snapshot a day.
-var MOST_SERIES = 12
-var MOST_SNAPSHOTS = FUNDAMENTALS_DAYS + 1
+// After fresh auth acquisition fails, wait before trying again unless the
+// reader refreshes or Yahoo answers again.
+var AUTH_COOLDOWN = 5 * 60
 
-// Yahoo sends an ETF, an index or a coin none.
+// Yahoo sends an ETF, an index or a coin none Stonks shows.
 function hasFundamentals(quote) {
   return !!quote && quote.instrumentType === "EQUITY"
 }
 
-function fundamentalsUrl(symbol, now) {
-  return FUNDAMENTALS_URL + encodeURIComponent(symbol) + "?type=trailingMarketCap,quarterlyMarketCap,trailingDilutedEPS"
-    + "&period1=" + (now - FUNDAMENTALS_DAYS * 24 * 60 * 60) + "&period2=" + now
+// Printable ASCII token without whitespace, quotes, backslashes, or HTML/JSON
+// delimiters, so error pages and curl config metacharacters never pass.
+var SAFE_CRUMB = /^[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7a\x7c\x7e]{1,128}$/
+
+function parseCrumb(body) {
+  if (typeof body !== "string" || body.length > MOST_CRUMB_BYTES * 2) return ""
+  var trimmed = body.trim()
+  return SAFE_CRUMB.test(trimmed) ? trimmed : ""
 }
 
-function validIsoDate(date) {
-  if (!/^\d{4}-\d\d-\d\d$/.test(date)) return false
-  var epoch = dateEpoch(date)
-  return Format.isMoment(epoch) && new Date(epoch * 1000).toISOString().slice(0, 10) === date
+var HTTP_STATUS_LINE = /^HTTP\/\d(?:\.\d)? \d{3}\b/i
+var COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,64}$/
+var COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,2048}$/
+
+// Extracts validated cookie pairs strictly from an HTTP response's header
+// block (before the first blank line), never from the response body.
+function parseCookie(text) {
+  if (typeof text !== "string" || !HTTP_STATUS_LINE.test(text)) return ""
+  var sep = text.search(/\r?\n\r?\n/)
+  var head = sep >= 0 ? text.slice(0, sep) : text
+  if (head.length > MOST_COOKIE_HEADER_BYTES) return ""
+  var lines = head.split(/\r?\n/)
+  var names = []
+  var byName = Object.create(null)
+  for (var i = 1; i < lines.length; i++) {
+    var match = /^set-cookie:[ \t]*([^\r\n]+)$/i.exec(lines[i])
+    if (!match) continue
+    var pair = match[1].split(";")[0].trim()
+    var eq = pair.indexOf("=")
+    if (eq <= 0) continue
+    var name = pair.slice(0, eq).trim()
+    var value = pair.slice(eq + 1).trim()
+    if (!COOKIE_NAME.test(name) || !COOKIE_VALUE.test(value)) continue
+    if (!(name in byName)) {
+      if (names.length >= MOST_COOKIE_HEADERS) break
+      names.push(name)
+    }
+    byName[name] = value
+  }
+  var out = names.map(function(n) { return n + "=" + byName[n] }).join("; ")
+  return out.length <= MOST_COOKIE_BYTES ? out : ""
 }
 
-function latestSnapshot(results, type) {
-  var latest = null
-  var all = Format.fetchedList(results, MOST_SERIES) || []
-  for (var i = 0; i < all.length; i++) {
-    var meta = all[i] && all[i].meta
-    if (!meta || !meta.type || meta.type[0] !== type) continue
-    var series = Format.fetchedList(all[i][type] || [], MOST_SNAPSHOTS) || []
-    for (var j = 0; j < series.length; j++) {
-      var point = series[j]
-      var value = point && point.reportedValue ? point.reportedValue.raw : null
-      var date = point ? Format.fetchedText(point.asOfDate, Format.MOST_CODE) : ""
-      if (!Format.isFiniteNumber(value) || !validIsoDate(date)) continue
-      if (!latest || date > latest.date)
-        latest = { value: value, date: date, currency: Format.fetchedText(point.currencyCode, Format.MOST_CODE) }
+function quoteUrl(symbol, crumb) {
+  if (!Format.validSymbol(symbol) || !parseCrumb(crumb)) return ""
+  return QUOTE_URL + "?symbols=" + encodeURIComponent(symbol)
+    + "&fields=" + QUOTE_FIELDS
+    + "&crumb=" + encodeURIComponent(crumb)
+}
+
+// Markets quoted in sub-units (pence, rand cents, agorot) report market cap
+// and Yahoo's trailing EPS in whole units.
+function wholeUnits(currency) {
+  var code = String(currency || "")
+  if (code === "GBp") return { currency: "GBP", per: 100 }
+  if (code === "ZAc") return { currency: "ZAR", per: 100 }
+  if (code === "ILA" || code === "ILa") return { currency: "ILS", per: 100 }
+  return { currency: code, per: 1 }
+}
+
+// Returns null on any error, empty result, non-equity, wrong symbol, or
+// stripped payload with neither cap nor P/E/EPS, so previously cached figures
+// are never overwritten by a broken 200 OK.
+function parseFundamentals(json, symbol) {
+  var target = String(symbol || "").trim().toUpperCase()
+  if (!target || !json || !json.quoteResponse || json.quoteResponse.error) return null
+  var results = Format.fetchedList(json.quoteResponse.result, MOST_FUNDAMENTALS)
+  if (!results) return null
+  var item = null
+  for (var i = 0; i < results.length; i++) {
+    var candidate = results[i]
+    if (candidate && typeof candidate.symbol === "string" && candidate.symbol.toUpperCase() === target) {
+      item = candidate
+      break
     }
   }
-  return latest
+  if (!item || item.quoteType !== "EQUITY") return null
+  var anchorPrice = item.regularMarketPrice
+  var hasAnchor = Format.isFiniteNumber(anchorPrice) && anchorPrice > 0
+  var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
+  var units = wholeUnits(rawCurrency)
+  var cap = hasAnchor && Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
+    ? { value: item.marketCap, price: anchorPrice, currency: units.currency, quoteCurrency: rawCurrency }
+    : null
+  var epsRaw = item.epsTrailingTwelveMonths
+  var loss = Format.isFiniteNumber(epsRaw) && epsRaw <= 0
+  var pe = !loss && hasAnchor && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
+    ? { ratio: item.trailingPE, price: anchorPrice, quoteCurrency: rawCurrency }
+    : null
+  var eps = !loss && Format.isFiniteNumber(epsRaw) && epsRaw > 0 && /^[A-Z]{3}$/.test(units.currency)
+    ? { value: epsRaw, currency: units.currency }
+    : null
+  if (!cap && !pe && !eps) return null
+  return { cap: cap, pe: pe, eps: eps }
 }
-
-function parseFundamentals(json) {
-  var results = Format.fetchedList(json && json.timeseries && json.timeseries.result, MOST_SERIES)
-  if (!results) return null
-  var own = latestSnapshot(results, "trailingMarketCap")
-  var quarter = latestSnapshot(results, "quarterlyMarketCap")
-  var cap = !quarter || (own && own.date >= quarter.date) ? own : quarter
-  var eps = latestSnapshot(results, "trailingDilutedEPS")
-  return {
-    cap: cap && cap.value > 0 ? cap : null,
-    eps: eps && eps.value > 0 ? eps : null
-  }
-}
-
-function dateEpoch(date) {
-  var parts = String(date || "").split("-")
-  return Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])) / 1000
-}
-
-// The cap is taken at its date's close, so that close moves it with the
-// price since. The week before covers holidays.
-function capCloseUrl(symbol, fundamentals) {
-  if (!fundamentals.cap) return null
-  return Quote.CHART_URL + encodeURIComponent(symbol) + "?interval=1d&period1=" + (dateEpoch(fundamentals.cap.date) - 7 * 24 * 60 * 60)
-    + "&period2=" + (dateEpoch(fundamentals.cap.date) + 2 * 24 * 60 * 60)
-}
-
-// Null without the cap's close: the new EPS stands and the cap goes unknown.
-function withCapClose(fundamentals, json) {
-  var result = json && json.chart && json.chart.result && json.chart.result[0]
-  if (!result || !result.meta) return null
-  var times = Format.fetchedList(result.timestamp || [], Quote.MOST_BARS)
-  var bars = result.indicators && result.indicators.quote && result.indicators.quote[0]
-  var closes = Format.fetchedList(bars && bars.close ? bars.close : [], Quote.MOST_BARS)
-  if (!times || !closes) return null
-  var offset = result.meta.gmtoffset || 0
-  var close = null
-  for (var i = 0; i < times.length; i++) {
-    if (!Format.isMoment(times[i] + offset)) return null
-    var day = new Date((times[i] + offset) * 1000).toISOString().slice(0, 10)
-    if (day <= fundamentals.cap.date && Quote.knownPrice(closes[i]) !== null) close = closes[i]
-  }
-  return close === null ? null : Object.assign({}, fundamentals, { cap: Object.assign({}, fundamentals.cap, { close: close }) })
-}
-
-// London quotes pence ("GBp") against earnings in pounds.
-function wholeUnits(currency) {
-  return currency === "GBp" ? { currency: "GBP", per: 100 } : { currency: String(currency || ""), per: 1 }
-}
-
-// As Yahoo names it: "USDCAD" turns USD into CAD. A code that isn't three
-// capitals is a small unit (ZAc), and a P/E through it would be off by 100.
-function ratePair(fundamentals, currency) {
-  var eps = fundamentals && fundamentals.eps
-  var into = wholeUnits(currency).currency
-  if (!eps || eps.currency === into) return ""
-  return /^[A-Z]{3}$/.test(eps.currency) && /^[A-Z]{3}$/.test(into) ? eps.currency + into : ""
-}
-
-// A listing's cap and P/E, and a currency rate, are asked for once a day.
-var FUNDAMENTALS_FRESH = 24 * 60 * 60
 
 function freshFundamentals(entry, now) {
   return entry && entry.status === "ok" && now - entry.checkedAt < FUNDAMENTALS_FRESH ? entry : null
 }
 
-// A pair whose rate failed is held too: every listing that needs it waits
-// with it until a refresh.
-function rateHeld(pair, rates, failedPairs, now) {
-  return !pair || failedPairs.indexOf(pair) >= 0 || (!!rates[pair] && now - rates[pair].checkedAt < FUNDAMENTALS_FRESH)
+// A listing's cap and P/E are due when missing, when the last ask failed, or
+// when they are a day old.
+function fundamentalsDue(entry, now) {
+  return !freshFundamentals(entry, now)
 }
 
-// A listing's cap and P/E are due when the last ask failed, when they are a
-// day old, or when the rate its P/E needs isn't held.
-function fundamentalsDue(entry, currency, rates, failedPairs, now) {
-  var current = freshFundamentals(entry, now)
-  return !current || !rateHeld(ratePair(current.fundamentals, currency), rates, failedPairs, now)
+function capValue(fundamentals, price, currency) {
+  var cap = fundamentals ? fundamentals.cap : null
+  if (!cap || !Format.isFiniteNumber(cap.value) || cap.value <= 0
+      || !Format.isFiniteNumber(cap.price) || cap.price <= 0
+      || !Format.isFiniteNumber(price) || price <= 0) return null
+  if (cap.quoteCurrency && currency && cap.quoteCurrency !== currency) return null
+  var scaled = cap.value * price / cap.price
+  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
 }
 
-function rateUrl(pair) {
-  return Quote.CHART_URL + encodeURIComponent(pair + "=X") + "?range=1d&interval=1d"
-}
-
-// Units of the second currency to one of the first. Yahoo answers a pair
-// from USD under either name, about half the time the short one: GBP=X for
-// USDGBP=X.
-function parseRate(json, pair) {
-  var meta = json && json.chart && json.chart.result && json.chart.result[0] && json.chart.result[0].meta
-  var into = pair.slice(3)
-  var named = meta && (meta.symbol === pair + "=X" || (pair.slice(0, 3) === "USD" && meta.symbol === into + "=X"))
-  if (!named || meta.currency !== into) return null
-  var rate = meta.regularMarketPrice
-  return Format.isFiniteNumber(rate) && rate > 0 ? rate : null
-}
-
-function peRatio(fundamentals, price, currency, rates) {
-  var eps = fundamentals ? fundamentals.eps : null
-  if (!eps) return null
+function peRatio(fundamentals, price, currency) {
+  if (!fundamentals || !Format.isFiniteNumber(price) || price <= 0) return null
+  var pe = fundamentals.pe
+  if (pe && Format.isFiniteNumber(pe.ratio) && pe.ratio > 0
+      && Format.isFiniteNumber(pe.price) && pe.price > 0) {
+    if (pe.quoteCurrency && currency && pe.quoteCurrency !== currency) return null
+    var scaled = pe.ratio * price / pe.price
+    return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
+  }
+  var eps = fundamentals.eps
+  if (!eps || !Format.isFiniteNumber(eps.value) || eps.value <= 0) return null
   var units = wholeUnits(currency)
-  var held = rates ? rates[ratePair(fundamentals, currency)] : null
-  var rate = eps.currency && eps.currency === units.currency ? 1 : held ? held.value : null
-  var ratio = rate ? price / units.per / (eps.value * rate) : null
-  return Format.isFiniteNumber(ratio) ? ratio : null
+  if (!eps.currency || eps.currency !== units.currency || !/^[A-Z]{3}$/.test(units.currency)) return null
+  var ratio = price / units.per / eps.value
+  return Format.isFiniteNumber(ratio) && ratio > 0 ? ratio : null
 }
 
 // One decimal under 100, as far as that decimal doesn't round up to it.
@@ -173,7 +178,7 @@ function peText(value) {
 // day's high and low, compare at the listing's decimals, so float noise never
 // passes a mark. The cap and P/E slots stay while unknown, so the line keeps
 // its shape.
-function yearLine(quote, fundamentals, yearEnds, rates, trades, newest) {
+function yearLine(quote, fundamentals, yearEnds, trades, newest) {
   if (!quote) return null
   var q = quote
   var head = Quote.headlineQuote(q)
@@ -208,15 +213,14 @@ function yearLine(quote, fundamentals, yearEnds, rates, trades, newest) {
   var facts = []
   if (hasFundamentals(q)) {
     var cap = fundamentals ? fundamentals.cap : null
-    var pe = head ? peRatio(fundamentals, head.price, q.currency, rates) : null
-    // Until the cap comes, the listing's code sizes its slot.
-    var named = cap ? cap.currency : String(q.currency || "").toUpperCase()
+    var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
+    var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
+    // Until the cap comes, the listing's whole-unit code sizes its slot.
+    var named = cap ? cap.currency : wholeUnits(q.currency).currency.toUpperCase()
     var code = named ? named + " " : ""
     facts.push({
       label: "MKT CAP",
-      value: head && Format.isMoment(head.t) && cap && Format.isFiniteNumber(cap.close) && cap.close > 0
-        && Math.floor((head.t - dateEpoch(cap.date)) / (24 * 60 * 60)) <= CAP_MAX_AGE_DAYS
-        ? code + Format.compactNumber(cap.value * head.price / cap.close) : "",
+      value: capNum !== null ? code + Format.compactNumber(capNum) : "",
       widest: code + Format.widest("999.9B")
     })
     facts.push({ label: "P/E", value: pe !== null ? peText(pe) : "", widest: Format.widest("99.9") })
