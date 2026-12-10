@@ -2349,30 +2349,87 @@ test("a range's chart answered under a quarter hour ago is shown as is, stays fr
   expect(M.historiesKept(held, { "S3|1M": { status: "failed" } }, [], 40)["S3|1M"]).toEqual({ history: null, status: "failed", receivedAt: 3 })
 })
 
-test("a listing's cap and P/E are asked for once a day, at once after a failure, and when the rate its P/E needs isn't held; a rate that failed waits for a refresh", () => {
+test("a listing's cap and P/E are asked for once a day, and at once after a failure", () => {
   const now = 1000000
-  const ok = (checkedAt, eps) => ({ status: "ok", checkedAt, fundamentals: { cap: null, eps } })
-  const usd = { value: 7, date: "2026-09-30", currency: "USD" }
-  const gbp = { value: 4.52, date: "2026-06-30", currency: "USD" }
-  const due = (entry, currency, rates = {}, failedPairs = []) => M.fundamentalsDue(entry, currency, rates, failedPairs, now)
-  expect([due(ok(now - 86399, usd), "USD"), due(ok(now - 86400, usd), "USD"), due(undefined, "USD"), due({ status: "failed", checkedAt: now }, "USD")])
+  const ok = checkedAt => ({ status: "ok", checkedAt, fundamentals: { cap: { value: 1e12, price: 100, currency: "USD", quoteCurrency: "USD" }, pe: null } })
+  const due = entry => M.fundamentalsDue(entry, now)
+  expect([due(ok(now - 86399)), due(ok(now - 86400)), due(undefined), due({ status: "failed", checkedAt: now })])
     .toEqual([false, true, true, true])
-  // A London listing's EPS is in dollars: its P/E needs Yahoo's USDGBP,
-  // fresh for a day; one that failed holds until a refresh clears it.
-  const pair = "USDGBP"
-  expect([due(ok(now, gbp), "GBP"), due(ok(now, gbp), "GBP", { [pair]: { value: 0.79, checkedAt: now - 60 } }),
-    due(ok(now, gbp), "GBP", { [pair]: { value: 0.79, checkedAt: now - 86400 } }), due(ok(now, gbp), "GBP", {}, [pair])]).toEqual([true, false, true, false])
-  expect([M.freshFundamentals(ok(now - 60, usd), now), M.freshFundamentals(ok(now - 86400, usd), now)]).toEqual([ok(now - 60, usd), null])
+  expect([M.freshFundamentals(ok(now - 60), now), M.freshFundamentals(ok(now - 86400), now)]).toEqual([ok(now - 60), null])
+})
+
+test("cookie and crumb parsing keep only valid HTTP headers and safe tokens", () => {
+  const fc = "HTTP/2 404 \r\ndate: Thu, 10 Dec 2026 18:00:00 GMT\r\nset-cookie: A3=d=AQABBKT0_a-b&S=1; Expires=Fri, 10 Dec 2027 18:00:00 GMT; Path=/; Secure; HttpOnly\r\n\r\n<!doctype html>Set-Cookie: EVIL=body"
+  expect(M.parseCookie(fc)).toBe("A3=d=AQABBKT0_a-b&S=1")
+  // Multiple Set-Cookie headers combine; duplicate names keep the latest; body headers are ignored.
+  const multi = "HTTP/1.1 200 OK\nSet-Cookie: A3=old; Path=/\nSet-Cookie: B=two\nSet-Cookie: A3=new; Secure\n\nSet-Cookie: BODY=nope\n"
+  expect(M.parseCookie(multi)).toBe("A3=new; B=two")
+  // Non-HTTP text, empty deletions, quotes, backslashes, spaces, and control chars are rejected.
+  expect(M.parseCookie("set-cookie: A3=no-status-line\r\n\r\n")).toBe("")
+  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=; Max-Age=0\r\n\r\n")).toBe("")
+  expect(M.parseCookie('HTTP/2 404\r\nset-cookie: A3=a"b; Path=/\r\n\r\n')).toBe("")
+  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a\\b; Path=/\r\n\r\n")).toBe("")
+  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a b; Path=/\r\n\r\n")).toBe("")
+  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a\x00b; Path=/\r\n\r\n")).toBe("")
+  expect(M.parseCookie("HTTP/2 404\r\n" + "x-pad: " + "a".repeat(17000) + "\r\nset-cookie: A3=ok\r\n\r\n")).toBe("")
+  // Crumb parsing trims valid tokens and rejects errors, JSON, HTML, and curl metacharacters.
+  expect([M.parseCrumb("98CA7ksr9d5\n"), M.parseCrumb("ab/CD.1-2_3+4=")]).toEqual(["98CA7ksr9d5", "ab/CD.1-2_3+4="])
+  for (const bad of ["", "   ", "Too Many Requests", '{"finance":{"error":"Unauthorized"}}', "<html>401</html>", 'a"b', "a\\b", "a\nb", "a".repeat(129)])
+    expect(M.parseCrumb(bad), bad).toBe("")
+})
+
+test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", () => {
+  const equity = (symbol, currency, price) => ({
+    symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796900000, points: [], session: {}
+  })
+  const factMap = line => Object.fromEntries(line.facts.map(f => [f.label, f]))
+  // GBp -> GBP, ZAc -> ZAR, ILA/ILa -> ILS, KWF -> KWD: widest slot before load matches whole code.
+  for (const [sub, whole] of [["GBp", "GBP"], ["ZAc", "ZAR"], ["ILA", "ILS"], ["ILa", "ILS"], ["KWF", "KWD"]]) {
+    expect(M.wholeCurrency(sub)).toBe(whole)
+    expect(factMap(M.yearLine(equity("X", sub, 3000), null))["MKT CAP"].widest).toBe(whole + " 888.8B")
+  }
+  // Trailing P/E anchored at regularMarketPrice scales cleanly in sub-units (never off by 100x or 1000x).
+  const shelParsed = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "SHEL.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 3778, marketCap: 212229849088, trailingPE: 8.786046, epsTrailingTwelveMonths: 4.3
+  }] } }, "SHEL.L")
+  expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 3778), shelParsed))["MKT CAP"].value).toBe("GBP 212.2B")
+  expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 3778), shelParsed))["P/E"].value).toBe("8.8")
+  expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 4000), shelParsed))["P/E"].value).toBe("9.3")
+  for (const [sym, sub, whole, price, pe, wantPe] of [
+    ["SBK.JO", "ZAc", "ZAR", 28549, 9.068933, "9.1"],
+    ["LUMI.TA", "ILA", "ILS", 7389, 10.4217205, "10.4"],
+    ["TEVA.TA", "ILa", "ILS", 12620, 94.887215, "94.9"],
+    ["NBK.KW", "KWF", "KWD", 902, 15.033334, "15.0"]
+  ]) {
+    const parsed = M.parseFundamentals({ quoteResponse: { result: [{
+      symbol: sym, quoteType: "EQUITY", currency: sub, regularMarketPrice: price, marketCap: 100e9, trailingPE: pe
+    }] } }, sym)
+    const facts = factMap(M.yearLine(equity(sym, sub, price), parsed))
+    expect([sym, facts["MKT CAP"].value, facts["P/E"].value]).toEqual([sym, whole + " 100.0B", wantPe])
+  }
+  // Unprofitable equity (EPS <= 0) keeps Mkt cap and leaves P/E out, even if trailingPE were present.
+  const loss = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "OKLO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 18.4, marketCap: 3.6e9, epsTrailingTwelveMonths: -0.96, trailingPE: 99
+  }] } }, "OKLO")
+  expect([loss.cap.value, loss.pe]).toEqual([3.6e9, null])
+  // Unit-currency mismatch between quote and fundamentals (e.g. GBp vs GBP) refuses to scale by 100x.
+  expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["MKT CAP"].value).toBe("")
+  expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["P/E"].value).toBe("")
+  // Empty 200 OK or stripped equity payload returns null so cached figures are never overwritten.
+  expect(M.parseFundamentals({ quoteResponse: { result: [], error: null } }, "AAPL")).toBeNull()
+  expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 343 }], error: null } }, "AAPL")).toBeNull()
+  // ETF / crypto / index return null even if Yahoo sends trailingPE or marketCap.
+  expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "SPY", quoteType: "ETF", currency: "USD", regularMarketPrice: 706, trailingPE: 21.4, epsTrailingTwelveMonths: 32.9 }] } }, "SPY")).toBeNull()
+  expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "BTC-USD", quoteType: "CRYPTOCURRENCY", currency: "USD", regularMarketPrice: 47000, marketCap: 950e9 }] } }, "BTC-USD")).toBeNull()
 })
 
 test("the caps and P/Es wanted are the charted stocks', the featured one first, each once its quote is in, and only an equity's", () => {
   const quotes = { MSFT: { ...usStock("MSFT"), currency: "USD" }, "BTC-USD": coin("BTC-USD") }
   const preview = { "SHOP.TO": { ...usStock("SHOP.TO"), exchange: "TOR", currency: "CAD" } }
   // SHOP.TO, search's preview, before its quote and after.
-  expect(M.fundamentalsWanted(["MSFT", "SHOP.TO"], quotes, {})).toEqual([{ symbol: "MSFT", currency: "USD" }])
-  expect(M.fundamentalsWanted(["MSFT", "SHOP.TO"], quotes, preview))
-    .toEqual([{ symbol: "MSFT", currency: "USD" }, { symbol: "SHOP.TO", currency: "CAD" }])
-  expect(M.fundamentalsWanted(["MSFT", "MSFT"], quotes, {})).toEqual([{ symbol: "MSFT", currency: "USD" }])
+  expect(M.fundamentalsWanted(["MSFT", "SHOP.TO"], quotes, {})).toEqual(["MSFT"])
+  expect(M.fundamentalsWanted(["MSFT", "SHOP.TO"], quotes, preview)).toEqual(["MSFT", "SHOP.TO"])
+  expect(M.fundamentalsWanted(["MSFT", "MSFT"], quotes, {})).toEqual(["MSFT"])
   expect(M.fundamentalsWanted(["BTC-USD"], quotes, {})).toEqual([])
   expect(M.fundamentalsWanted([], quotes, preview)).toEqual([])
 })
@@ -2627,40 +2684,34 @@ test("a hostile range answer reads as no answer, at once", async () => {
 }, 60000)
 
 test("a hostile cap and P/E answer leaves the figures it would have fed unknown, at once", async () => {
-  const series = (type, value, date = "2026-09-30") => ({ meta: { type: [type] }, [type]: [{ asOfDate: date, currencyCode: "USD", reportedValue: { raw: value } }] })
-  const timeseries = edit => {
-    const answer = { timeseries: { result: [series("trailingMarketCap", 4e12), series("quarterlyMarketCap", 3e12, "2026-06-30"), series("trailingDilutedEPS", 7)] } }
-    if (edit) edit(answer.timeseries.result)
+  const item = edit => {
+    const q = { symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 250, marketCap: 4e12, trailingPE: 35, epsTrailingTwelveMonths: 7 }
+    if (edit) edit(q)
+    return q
+  }
+  const quoteAnswer = edit => {
+    const answer = { quoteResponse: { result: [item()], error: null } }
+    if (edit) edit(answer.quoteResponse)
     return answer
   }
-  const read = "M.parseFundamentals(json)"
-  const figures = { cap: { value: 4e12, date: "2026-09-30", currency: "USD" }, eps: { value: 7, date: "2026-09-30", currency: "USD" } }
-  const quarter = { value: 3e12, date: "2026-06-30", currency: "USD" }
-  const closes = `M.withCapClose(${JSON.stringify(figures)}, json)`
-  const closed = { ...figures, cap: { ...figures.cap, close: 250 } }
-  const rate = "M.parseRate(json, 'USDCAD')"
-  const rateAnswer = edit => chartAnswer(r => { r.meta.symbol = "USDCAD=X"; r.meta.currency = "CAD"; r.meta.regularMarketPrice = 1.4; if (edit) edit(r) })
-  const day = Date.UTC(2026, 8, 30) / 1000 + 14 * 3600
+  const read = "M.parseFundamentals(json, 'AAPL')"
+  const figures = {
+    cap: { value: 4e12, price: 250, currency: "USD", quoteCurrency: "USD" },
+    pe: { ratio: 35, price: 250, quoteCurrency: "USD" }
+  }
   const cases = [
-    { name: "an answer, as sent", call: read, answer: timeseries(), want: figures },
-    { name: "the cap's series posing", call: read, answer: timeseries(r => { r[0].trailingMarketCap = POSING }), want: { cap: quarter, eps: figures.eps } },
-    { name: "both caps' series posing", call: read,
-      answer: timeseries(r => { r[0].trailingMarketCap = POSING; r[1].quarterlyMarketCap = POSING }), want: { cap: null, eps: figures.eps } },
-    { name: "the EPS series posing", call: read, answer: timeseries(r => { r[2].trailingDilutedEPS = POSING }), want: { cap: figures.cap, eps: null } },
-    { name: "the series posing", call: "M.latestSnapshot(json, 'trailingMarketCap')", answer: POSING },
-    { name: "the series over budget", call: read, answer: timeseries(r => r.push(...times(M.MOST_SERIES - 2).map(() => series("trailingDilutedEPS", 7)))) },
-    { name: "the cap's snapshots over budget", call: read,
-      answer: timeseries(r => { r[0].trailingMarketCap = times(M.MOST_SNAPSHOTS + 1).map(() => r[0].trailingMarketCap[0]) }), want: { cap: quarter, eps: figures.eps } },
-    { name: "the closes, as sent", call: closes, answer: chartAnswer(r => { r.timestamp = [day]; bars(r).close = [250] }), want: closed },
-    { name: "the closes' times posing", call: closes, answer: chartAnswer(r => { r.timestamp = POSING }) },
-    { name: "the closes posing", call: closes, answer: chartAnswer(r => { r.timestamp = [day]; bars(r).close = POSING }) },
-    { name: "the closes over budget", call: closes,
-      answer: chartAnswer(r => { r.timestamp = times(M.MOST_BARS + 1).map(t => t - T0 - 300 * M.MOST_BARS + day); bars(r).close = r.timestamp.map(() => 250) }) },
-    { name: "the closes' times no Date holds", call: closes, answer: chartAnswer(r => { r.timestamp = [1e300]; bars(r).close = [250] }) },
-    { name: "a rate, as sent", call: rate, answer: rateAnswer(), want: 1.4 },
-    { name: "a rate posing", call: rate, answer: rateAnswer(r => { r.meta.regularMarketPrice = POSING }) },
-    { name: "a rate for another pair", call: rate, answer: rateAnswer(r => { r.meta.symbol = "USDGBP=X" }) },
-    { name: "a rate in another currency", call: rate, answer: rateAnswer(r => { r.meta.currency = "GBP" }) }
+    { name: "an answer, as sent", call: read, answer: quoteAnswer(), want: figures },
+    { name: "the result list posing", call: read, answer: quoteAnswer(r => { r.result = POSING }) },
+    { name: "the result list over budget", call: read, answer: quoteAnswer(r => { r.result = times(M.MOST_FUNDAMENTALS + 1).map(() => item()) }) },
+    { name: "an error in the response", call: read, answer: quoteAnswer(r => { r.error = { code: "Unauthorized" } }) },
+    { name: "empty result", call: read, answer: quoteAnswer(r => { r.result = [] }) },
+    { name: "another symbol's quote", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.symbol = "MSFT" })] }) },
+    { name: "a non-equity quote", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.quoteType = "ETF" })] }) },
+    { name: "regularMarketPrice posing", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.regularMarketPrice = POSING })] }) },
+    { name: "marketCap and trailingPE posing", call: read,
+      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = POSING; q.trailingPE = POSING; q.epsTrailingTwelveMonths = POSING })] }) },
+    { name: "negative cap and P/E", call: read,
+      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = -1; q.trailingPE = -5; q.epsTrailingTwelveMonths = -2 })] }) }
   ]
   expect(await hostile(cases)).toEqual(cases.map(c => [c.name, c.want === undefined ? null : c.want]))
 }, 60000)
@@ -2971,8 +3022,9 @@ test("a fetched name or code past its length reads as not sent", () => {
     { symbol: "OTHER", quoteType: "WARRANT", typeDisp: long(1e5) }
   ] })
   expect(found).toEqual({ results: [{ symbol: "SHOP", name: "Shopify", exchange: "", instrumentType: "EQUITY" }], note: "Stonks doesn't show mutual funds or warrants", topLeftOut: false })
-  const cap = { meta: { type: ["trailingMarketCap"] }, trailingMarketCap: [{ asOfDate: "2026-09-30", currencyCode: long(1e5), reportedValue: { raw: 4e12 } }] }
-  expect(M.parseFundamentals({ timeseries: { result: [cap] } }).cap.currency).toBe("")
+  expect(M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "AAPL", quoteType: "EQUITY", currency: long(1e5), regularMarketPrice: 250, marketCap: 4e12
+  }] } }, "AAPL").cap.currency).toBe("")
   // A spark listing under a symbol past its length is one Yahoo didn't send.
   const spark = symbol => M.sparkResults({ spark: { result: [{ symbol, response: [chartAnswer().chart.result[0]] }] } })
   expect([Object.keys(spark("X")), Object.keys(spark(long(1e5)))]).toEqual([["X"], []])
@@ -3529,30 +3581,18 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   // 4. Control and BIDI formatting characters stripped from fetched text.
   expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c Inc.", 200)).toBe("Apple[31m Inc.")
 
-  // 5. Fundamentals validates asOfDate, rejects infinite P/E, and requires finite head.t for cap staleness.
-  const badDates = M.parseFundamentals({
-    timeseries: {
-      result: [{
-        meta: { type: ["trailingMarketCap"] },
-        trailingMarketCap: [
-          { asOfDate: "not-a-date", currencyCode: "USD", reportedValue: { raw: 1e12 } },
-          { asOfDate: "2026-02-30", currencyCode: "USD", reportedValue: { raw: 1e12 } },
-          { asOfDate: "2026-99-99", currencyCode: "USD", reportedValue: { raw: 1e12 } }
-        ]
-      }]
-    }
-  })
-  expect(badDates.cap).toBeNull()
-  expect(M.peRatio({ eps: { value: 1e-300, currency: "USD" } }, 1e308, "USD", {})).toBeNull()
+  // 5. Fundamentals rejects infinite cap/P/E and invalid anchor prices.
+  expect(M.peRatio({ pe: { ratio: 1e300, price: 1e-100, quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
+  expect(M.capValue({ cap: { value: 1e300, price: 1e-100, currency: "USD", quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
   expect(M.money(Infinity)).toBe("—")
   expect(M.money(-Infinity)).toBe("—")
   expect(M.compactNumber(Infinity)).toBe("—")
-  const nullTimeQuote = {
+  const zeroAnchorQuote = {
     symbol: "AAPL", instrumentType: "EQUITY", exchange: "NASDAQ", currency: "USD",
     price: 100, marketTime: null, points: [], session: {}
   }
-  const staleCap = { cap: { value: 1e12, date: "2020-01-01", currency: "USD", close: 100 }, eps: null }
-  expect(M.yearLine(nullTimeQuote, staleCap).facts[0].value).toBe("")
+  const badCap = { cap: { value: 1e12, price: 0, currency: "USD", quoteCurrency: "USD" }, pe: null }
+  expect(M.yearLine(zeroAnchorQuote, badCap).facts[0].value).toBe("")
 
   // 6. Overnight timestamps must satisfy isMoment (not just isFiniteNumber).
   const edgeTime = "+275760-09-13T00:00:00.000Z"

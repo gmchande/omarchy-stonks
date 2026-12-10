@@ -32,8 +32,8 @@ Item {
   // A stopped run's answers are what came before the stop.
   signal ended(var answers)
 
-  function send(urls, cap) {
-    var cfg = Fetch.curlConfig(urls)
+  function send(urls, cap, options) {
+    var cfg = Fetch.curlConfig(urls, options)
     root.count = urls.length
     root.sentUnder = gate ? gate.pauses : 0
     root.told = false

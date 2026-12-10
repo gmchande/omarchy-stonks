@@ -554,6 +554,29 @@ test("a request hands on each answer whole as it comes, and never more than its 
       ["https://example.com/a\x00"],
       ["https://example.com/<a>"]
     ]) expect(F.curlConfig(bad)).toBeNull()
+    // Optional headers and response-header inclusion ride stdin (-K -) too,
+    // never argv, and any header with config metacharacters or control chars fails closed.
+    const authCfg = F.curlConfig(["https://query1.finance.yahoo.com/v1/test/getcrumb"],
+      { headers: ["Cookie: A3=abc-123_456&d=1"], includeHeaders: true })
+    expect(authCfg).toBe('include\nheader = "Cookie: A3=abc-123_456&d=1"\nurl = "https://query1.finance.yahoo.com/v1/test/getcrumb"\n')
+    for (const badHeader of [
+      "",
+      "Cookie:",
+      "Cookie: ",
+      "Cookie:   ",
+      "Cookie: a ",
+      "NoColon",
+      "Bad Name: value",
+      'Cookie: a"b',
+      "Cookie: a\\b",
+      "Cookie: a\nurl = \"https://evil.test\"",
+      "Cookie: a\rX-Evil: 1",
+      "Cookie: a\x00b",
+      "Cookie: a\x7fb",
+      "Cookie: café",
+      "Cookie: " + "a".repeat(4097)
+    ]) expect(F.curlConfig(["https://example.com/a"], { headers: [badHeader] }), badHeader).toBeNull()
+    expect(F.curlConfig(["https://example.com/a"], { headers: Array.from({ length: 5 }, (_, i) => `X-H${i}: ok`) })).toBeNull()
     standIn(bin, "curl", 'printf "ARGS:%s\\n" "$*"\ncat\n')
     const piped = run(argv, env, cfg)
     expect(piped.out.startsWith("ARGS:-q --proto =https ")).toBe(true)

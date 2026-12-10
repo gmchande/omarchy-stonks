@@ -758,7 +758,6 @@ Item {
   }
   readonly property var histories: historyFeed.entries
   readonly property var fundamentals: fundamentalsFeed.entries
-  readonly property var rates: fundamentalsFeed.rates
   QuoteFeed {
     id: previewFeed
     symbols: root.previewRests && root.previewSymbol !== "" && root.allSymbols.indexOf(root.previewSymbol) < 0
@@ -1440,6 +1439,7 @@ Item {
   onNowChanged: {
     if (yahooGate.budgetDueAt > 0 && root.now >= yahooGate.budgetDueAt) yahooGate.budgetDueAt = 0
     if (historyFeed.waitingForBudget) historyFeed.sendWaiting()
+    if (fundamentalsFeed.waitingForBudget) fundamentalsFeed.sendWaiting()
     if (robinhoodGate.budgetDueAt > 0 && root.now >= robinhoodGate.budgetDueAt) robinhoodGate.budgetDueAt = 0
     if (githubGate.budgetDueAt > 0 && root.now >= githubGate.budgetDueAt) githubGate.budgetDueAt = 0
     stepDayClock()

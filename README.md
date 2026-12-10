@@ -89,12 +89,12 @@ percent since the open.
 
 Under the ranges are the range's low and high, the open (or a longer
 range's first price) and the volume, then the 52-week low and high, the
-market cap and the P/E. The market cap is Yahoo's last reported figure,
-moved with the price since. When a company reports earnings in another
-currency, the P/E converts them at Yahoo's rate for the day, and nothing
-else is converted. Yahoo's 52-week low and high leave out trades outside
-the session, so when Stonks shows one beyond them, such as a trade
-overnight, they widen to take it in.
+market cap and the P/E. Both the market cap and the P/E move with the
+price from Yahoo's last figures. When a company reports earnings in
+another currency, Yahoo's P/E already converts them at its own rate, and
+nothing else is converted. Yahoo's 52-week low and high leave out trades
+outside the session, so when Stonks shows one beyond them, such as a
+trade overnight, they widen to take it in.
 
 The top line names the moment in the market's day, such as Power hour, and
 says when the market opens or closes, on the exchange's clock. For a US
@@ -417,8 +417,8 @@ charts stop.
 
 **Sites**, and nothing else:
 
-- `query1.finance.yahoo.com` for prices, charts, the market cap and P/E,
-  and the currency rate a P/E needs. It asks once for every row as the
+- `query1.finance.yahoo.com` for prices, charts, and each equity's market
+  cap and P/E. It asks once for every row as the
   shell starts. Then, with only the pill on screen, it asks for the pill's
   stock alone: every minute while its market trades, every 5 minutes
   before and after the session, and every 15 minutes while it's closed.
@@ -433,6 +433,10 @@ charts stop.
   900.
 - `query2.finance.yahoo.com` for search as you type, asking for each word
   once while search is open.
+- `fc.yahoo.com` for an anonymous session cookie that
+  `query1.finance.yahoo.com` requires for market cap and P/E, kept in
+  memory alone. Stonks asks once, and again only if Yahoo rejects the
+  session.
 - `api.robinhood.com` for overnight prices, and for trades that fill a
   stretch Yahoo left empty. For US stocks in sight (or the stock the pill
   shows), it asks the day each listed, again 5 minutes later if that fails,
