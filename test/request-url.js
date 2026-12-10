@@ -43,7 +43,7 @@ export function requestUrl(raw) {
     else if (u.pathname === '/v1/test/getcrumb') {
       if (u.search) throw new Error('unexpected parameters')
     } else if (u.pathname === '/v7/finance/quote') {
-      parameters({fields:'symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE'},
+      parameters({fields:'symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency'},
         {symbols:s=>symbol(s) && !s.includes(','), crumb:s=>!!s && !/[\s"\\<>{}]/.test(s)})
     } else throw new Error('unknown Yahoo route')
   } else throw new Error('unknown host')

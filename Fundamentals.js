@@ -2,14 +2,14 @@
 .import "Format.js" as Format
 .import "Quote.js" as Quote
 
-// Market cap and P/E from Yahoo's v7/finance/quote (anchored at Yahoo's
-// regularMarketPrice so both move with the live price), plus the 52-week line.
+// Market cap, P/E and sales from Yahoo's v7/finance/quote (anchored at Yahoo's
+// regularMarketPrice so each moves with the live price), plus the 52-week line.
 // Knows nothing of sessions or charts.
 
 var COOKIE_URL = "https://fc.yahoo.com"
 var CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
 var QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
-var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE"
+var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency"
 
 // One symbol is asked; a small bound keeps a hostile response list cheap.
 var MOST_FUNDAMENTALS = 8
@@ -18,7 +18,7 @@ var MOST_COOKIE_HEADER_BYTES = 16384
 var MOST_COOKIE_BYTES = 2048
 var MOST_CRUMB_BYTES = 128
 
-// A listing's cap and P/E are kept for a day.
+// A listing's cap, P/E and sales are kept for a day.
 var FUNDAMENTALS_FRESH = 24 * 60 * 60
 
 // After fresh auth acquisition fails, wait before trying again unless the
@@ -111,23 +111,28 @@ function parseFundamentals(json, symbol) {
   var anchorPrice = item.regularMarketPrice
   if (!Format.isFiniteNumber(anchorPrice) || anchorPrice <= 0) return null
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
+  var whole = wholeCurrency(rawCurrency)
   var cap = Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
-    ? { value: item.marketCap, price: anchorPrice, currency: wholeCurrency(rawCurrency), quoteCurrency: rawCurrency }
+    ? { value: item.marketCap, price: anchorPrice, currency: whole, quoteCurrency: rawCurrency }
     : null
   var epsRaw = item.epsTrailingTwelveMonths
   var loss = Format.isFiniteNumber(epsRaw) && epsRaw <= 0
   var pe = !loss && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
     ? { ratio: item.trailingPE, price: anchorPrice, quoteCurrency: rawCurrency }
     : null
+  var finCurrency = Format.fetchedText(item.financialCurrency, Format.MOST_CODE)
+  var sales = whole && finCurrency === whole && Format.isFiniteNumber(item.revenue) && item.revenue > 0
+    ? { value: item.revenue, currency: finCurrency }
+    : null
   if (!cap && !pe) return null
-  return { cap: cap, pe: pe }
+  return { cap: cap, pe: pe, sales: sales }
 }
 
 function freshFundamentals(entry, now) {
   return entry && entry.status === "ok" && now - entry.checkedAt < FUNDAMENTALS_FRESH ? entry : null
 }
 
-// A listing's cap and P/E are due when missing, when the last ask failed, or
+// A listing's cap, P/E and sales are due when missing, when the last ask failed, or
 // when they are a day old.
 function fundamentalsDue(entry, now) {
   return !freshFundamentals(entry, now)
@@ -153,9 +158,24 @@ function peRatio(fundamentals, price, currency) {
   return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
 }
 
+function psRatio(fundamentals, price, currency) {
+  var sales = fundamentals ? fundamentals.sales : null
+  if (!sales || !Format.isFiniteNumber(sales.value) || sales.value <= 0) return null
+  var cap = capValue(fundamentals, price, currency)
+  if (cap === null) return null
+  if (fundamentals.cap && fundamentals.cap.currency && sales.currency && fundamentals.cap.currency !== sales.currency) return null
+  var ratio = cap / sales.value
+  return Format.isFiniteNumber(ratio) && ratio > 0 ? ratio : null
+}
+
 // One decimal under 100, as far as that decimal doesn't round up to it.
 function peText(value) {
   return value < 99.95 ? value.toFixed(1) : Format.grouped(String(Math.round(value)))
+}
+
+// Two decimals under 1, then as peText, each boundary where rounding would cross it.
+function psText(value) {
+  return value < 0.995 ? value.toFixed(2) : peText(value)
 }
 
 // On 1Y the range is the chart's own low and high (`yearEnds`), so the line
@@ -166,7 +186,7 @@ function peText(value) {
 // weeks leave out the night and the hours around the session. A longer range
 // never stands in: its ends can be older than a year. Trades, and on 1Y the
 // day's high and low, compare at the listing's decimals, so float noise never
-// passes a mark. The cap and P/E slots stay while unknown, so the line keeps
+// passes a mark. The cap and P/E (or P/S) slots stay while unknown, so the line keeps
 // its shape.
 function yearLine(quote, fundamentals, yearEnds, trades, newest) {
   if (!quote) return null
@@ -205,6 +225,7 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
     var cap = fundamentals ? fundamentals.cap : null
     var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
     var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
+    var ps = pe === null && head ? psRatio(fundamentals, head.price, q.currency) : null
     // Until the cap comes, the listing's whole-unit code sizes its slot.
     var named = cap ? cap.currency : wholeCurrency(q.currency).toUpperCase()
     var code = named ? named + " " : ""
@@ -213,7 +234,12 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
       value: capNum !== null ? code + Format.compactNumber(capNum) : "",
       widest: code + Format.widest("999.9B")
     })
-    facts.push({ label: "P/E", value: pe !== null ? peText(pe) : "", widest: Format.widest("99.9") })
+    var showPs = pe === null && ps !== null
+    facts.push({
+      label: showPs ? "P/S" : "P/E",
+      value: pe !== null ? peText(pe) : showPs ? psText(ps) : "",
+      widest: Format.widest("88,888")
+    })
   }
   return { title: "52W", range: line, facts: facts }
 }
