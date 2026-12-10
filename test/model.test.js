@@ -380,6 +380,53 @@ test("a US over-the-counter stock closes on OTC Markets' holidays and early on i
     .toEqual([false, false, false])
 })
 
+test("a Texas Stock Exchange listing reads TXSE, uses the US calendar and cent rounding, and trades at night", () => {
+  const est = (start, end) => ({ start, end, gmtoffset: -18000, timezone: "EST" })
+  const day = {
+    pre: est(at("2026-11-25", "04:00"), at("2026-11-25", "09:30")),
+    regular: est(at("2026-11-25", "09:30"), at("2026-11-25", "16:00")),
+    post: est(at("2026-11-25", "16:00"), at("2026-11-25", "20:00"))
+  }
+  const cents = M.centExchanges(calendars)
+  const answer = (fullExchangeName) => ({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "ET", longName: "Energy Transfer LP", instrumentType: "EQUITY",
+          exchangeName: "TEX", fullExchangeName, exchangeTimezoneName: "America/New_York",
+          currency: "USD", priceHint: 4, gmtoffset: -18000, timezone: "EST",
+          regularMarketPrice: 18.45, regularMarketTime: at("2026-11-25", "16:00"),
+          chartPreviousClose: 18.2, previousClose: 18.2,
+          regularMarketDayHigh: 18.6, regularMarketDayLow: 18.1,
+          currentTradingPeriod: day,
+          tradingPeriods: { pre: [[day.pre]], regular: [[day.regular]], post: [[day.post]] }
+        },
+        timestamp: [at("2026-11-25", "09:30"), at("2026-11-25", "15:55")],
+        indicators: { quote: [{ open: [18.25, 18.4], high: [18.6, 18.5], low: [18.1, 18.35], close: [18.3, 18.45], volume: [1000, 2000] }] }
+      }]
+    }
+  })
+  // Yahoo sends exchangeName "TEX" (and in search, only the code "TEX").
+  const found = M.parseSearch({ quotes: [{ symbol: "ET", quoteType: "EQUITY", exchange: "TEX", longname: "Energy Transfer LP" }] })
+  expect(found.results[0].exchange).toBe("TXSE")
+  const et = M.parseChart(answer("TXSE"), cents, at("2026-11-25", "16:20"))
+  const etCodeOnly = M.parseChart(answer(undefined), cents, at("2026-11-25", "16:20"))
+  expect([et.exchange, etCodeOnly.exchange]).toEqual(["TXSE", "TXSE"])
+  // US calendar, holidays, early closes, Reg NMS whole-cent rounding from $1,
+  // and Robinhood overnight trading all apply.
+  expect(M.calendarFor(calendars, et)).toBe(US)
+  expect(M.calendarLookup(calendars)(et)).toBe(US)
+  expect(cents).toContain("TXSE")
+  expect(et.priceDigits).toBe(2)
+  expect(M.priceDigits(et.price, 4, cents.indexOf(et.exchange) >= 0)).toBe(2)
+  expect(marketStatus(et, at("2026-11-26", "12:00"), 0, calendars)).toBe("Thanksgiving Day · opens Fri 09:30")
+  expect(marketStatus(et, at("2026-11-27", "12:00"), 0, calendars)).toBe("Power hour · closes in 1h")
+  expect(M.hasOvernight(et, calendars)).toBe(true)
+  expect([M.nightTrades(et, true, at("2026-11-24", "21:00"), calendars), M.nightTrades(et, true, at("2026-11-25", "21:00"), calendars)]).toEqual([true, false])
+  // ^VIX on CBOE INDICES still has no US calendar, and OTC stays out of US overnight.
+  expect(M.calendarFor(calendars, { symbol: "^VIX", exchange: "CBOE INDICES", instrumentType: "INDEX" })).toBeNull()
+})
+
 test("formatting", () => {
   expect(M.duration(4200)).toBe("1h 10m")
   expect(M.duration(300)).toBe("5m")
