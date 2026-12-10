@@ -2,7 +2,7 @@
   "generatedAt": "2026-10-26",
   "calendars": {
     "US": {
-      "exchanges": ["NASDAQ", "NYSE", "NYSE ARCA", "NYSE AMERICAN", "CBOE", "S&P", "DOW"],
+      "exchanges": ["NASDAQ", "NYSE", "NYSE ARCA", "NYSE AMERICAN", "CBOE", "TXSE", "S&P", "DOW"],
       "indexes": ["^RUT"],
       "timezone": "America/New_York",
       "utcOffsets": [
