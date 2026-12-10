@@ -469,7 +469,7 @@ Harness {
     var nestMonth = History.parseHistory(JSON.parse(nestMonthFile.text()), "1M")
     var weekly = History.parseHistory(JSON.parse(weeklyFile.text()), "5Y")
     var shortHistory = History.parseHistory(JSON.parse(shortFile.text()), "All")
-    root.savedFigures = { AAPL: root.figures("aapl", "AAPL"), NEST: root.figures("nbis", "NBIS"),
+    root.savedFigures = { AAPL: root.figures("aapl", "AAPL"), NEST: root.figures("nbis-ps", "NBIS"),
       "SHOP.TO": root.figures("shop-to", "SHOP.TO"), "7203.T": root.figures("7203-t", "7203.T"), "SHEL.L": root.figures("shel-l", "SHEL.L") }
     if (root.pillSheet) {
       root.pillQuote = nestDay

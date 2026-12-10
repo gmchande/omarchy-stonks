@@ -21,7 +21,7 @@ test('fake curl rejects a wrong host, route or vendor query and records it', () 
     expect(JSON.parse(got.stdout.toString()).chart.result[0].meta.symbol).toBe('AAPL')
     expect(call(correct.replace('range=1d&interval=5m','interval=5m&range=1d')).stdout.toString()).toBe(got.stdout.toString())
     // Cookie, crumb, and v7/finance/quote routes pass validation and enforce auth via -K -.
-    const fields = 'symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE'
+    const fields = 'symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency'
     const cookieRes = call(null, {}, ['-K', '-'], 'include\nurl = "https://fc.yahoo.com"\n')
     expect(cookieRes.exitCode).toBe(0)
     expect(cookieRes.stdout.toString()).toContain('set-cookie: A3=fake-cookie-1;')

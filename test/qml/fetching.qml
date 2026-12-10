@@ -1555,11 +1555,25 @@ Harness {
         return service.fundamentals["NEST"] && service.fundamentals["NEST"].status === "ok"
           && service.fundamentals["NEST"].checkedAt > nestBefore
       })
+      settle()
+      var yearRow = harness.find(body, "yearLine")
+      var yearTexts = []
+      var walkTexts = function(item) {
+        if (!item) return
+        if (item.text !== undefined && item.visible && item.text !== "") yearTexts.push(item.text)
+        var kids = item.children || []
+        for (var i = 0; i < kids.length; i++) walkTexts(kids[i])
+      }
+      walkTexts(yearRow)
+      var nestPsRendered = yearTexts.indexOf("P/S") >= 0 && yearTexts.indexOf("P/s") < 0
+        && body.yearLine && body.yearLine.facts.length === 2 && body.yearLine.facts[1].label === "P/S" && body.yearLine.facts[1].value !== ""
       closeWindow()
       harness.check("persistent 401 bounds auth refresh, cools down across stock switches, leaves Yahoo unpaused, and recovers on refresh",
         triedOnce && quietCooldown && gateStillOpen && recoveredAfterRefresh,
         ["triedOnce=" + triedOnce, "quiet=" + quietCooldown, "gateOpen=" + gateStillOpen, "recovered=" + recoveredAfterRefresh,
           "ck=" + (harness.calls("COOKIE") - ck401), "cr=" + (harness.calls("CRUMB") - cr401), "f=" + (harness.calls("7203.T.fundamentals") - tokyo401)].join(" | "))
+      harness.check("an unprofitable same-currency equity renders P/S (never P/s) in the 52-week info table",
+        nestPsRendered, yearTexts.join(" | "))
 
       harness.finish()
     }

@@ -33,7 +33,7 @@
 # and fails while STONKS_FAKE_STATE/SEARCH.down exists.
 #
 # Fundamentals answer from test/fixtures/fundamentals/quote-*.json by symbol
-# (AAPL, MSFT, NVDA, TALL* take aapl; NEST, LONG* take nbis; a symbol with
+# (AAPL, MSFT, NVDA, TALL* take aapl; NEST, LONG* take nbis-ps; a symbol with
 # none saved gets spy), requiring the session cookie from fc.yahoo.com and
 # crumb from /v1/test/getcrumb.
 #
@@ -225,7 +225,7 @@ serve() {
     local name
     case "$1" in
       AAPL|MSFT|NVDA|TALL*) name=aapl ;;
-      NEST|LONG*) name=nbis ;;
+      NEST|LONG*) name=nbis-ps ;;
       *) name=$(tr 'A-Z.' 'a-z-' <<< "$1") ;;
     esac
     local file="$fixtures/fundamentals/quote-$name.json"

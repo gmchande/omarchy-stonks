@@ -2409,15 +2409,45 @@ test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", ()
   }
   // Unprofitable equity (EPS <= 0) keeps Mkt cap and leaves P/E out, even if trailingPE were present.
   const loss = M.parseFundamentals({ quoteResponse: { result: [{
-    symbol: "OKLO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 18.4, marketCap: 3.6e9, epsTrailingTwelveMonths: -0.96, trailingPE: 99
+    symbol: "OKLO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 18.4, marketCap: 3.6e9, epsTrailingTwelveMonths: -0.96, trailingPE: 99,
+    revenue: 3071000, financialCurrency: "USD"
   }] } }, "OKLO")
-  expect([loss.cap.value, loss.pe]).toEqual([3.6e9, null])
+  expect([loss.cap.value, loss.pe, loss.sales]).toEqual([3.6e9, null, { value: 3071000, currency: "USD" }])
+  expect(factMap(M.yearLine(equity("OKLO", "USD", 18.4), loss))["P/S"]).toEqual({ label: "P/S", value: "1,172", widest: "88,888" })
+  // Sub-unit same-currency loss-maker (GBp/GBP) shows P/S; cross-currency (USD/CNY) or non-positive revenue stays blank.
+  const ocdo = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "OCDO.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 296, marketCap: 2479997696, epsTrailingTwelveMonths: -0.3,
+    revenue: 1744700030, financialCurrency: "GBP"
+  }] } }, "OCDO.L")
+  expect(factMap(M.yearLine(equity("OCDO.L", "GBp", 296), ocdo))["P/S"].value).toBe("1.4")
+  expect(factMap(M.yearLine(equity("OCDO.L", "GBP", 2.96), ocdo))["P/E"].value).toBe("")
+  const crossLoss = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "NIO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 2.48, marketCap: 6.21e9, epsTrailingTwelveMonths: -0.05,
+    revenue: 1.26e11, financialCurrency: "CNY"
+  }] } }, "NIO")
+  expect(crossLoss.sales).toBeNull()
+  expect(factMap(M.yearLine(equity("NIO", "USD", 2.48), crossLoss))["P/E"].value).toBe("")
+  const zeroRev = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "QS", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 2.75, marketCap: 1.71e9, epsTrailingTwelveMonths: -0.61,
+    revenue: 0, financialCurrency: "USD"
+  }] } }, "QS")
+  expect(zeroRev.sales).toBeNull()
+  // P/S formatting: two decimals below 1 (with boundary at 0.995), one from 1 under 99.95, grouped whole above.
+  expect([M.psText(0.03), M.psText(0.7539), M.psText(0.994), M.psText(0.996), M.psText(12.0689), M.psText(99.94), M.psText(99.96), M.psText(1170.08)])
+    .toEqual(["0.03", "0.75", "0.99", "1.0", "12.1", "99.9", "100", "1,170"])
+  // Profitable equity with same-currency revenue still shows P/E, never P/S.
+  const prof = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 341.43, marketCap: 4.96e12, epsTrailingTwelveMonths: 8.93, trailingPE: 38.234,
+    revenue: 4.78e11, financialCurrency: "USD"
+  }] } }, "AAPL")
+  expect(factMap(M.yearLine(equity("AAPL", "USD", 341.43), prof))["P/E"].value).toBe("38.2")
+  expect(factMap(M.yearLine(equity("AAPL", "USD", 341.43), prof))["P/S"]).toBeUndefined()
   // Unit-currency mismatch between quote and fundamentals (e.g. GBp vs GBP) refuses to scale by 100x.
   expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["MKT CAP"].value).toBe("")
   expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["P/E"].value).toBe("")
-  // Empty 200 OK or stripped equity payload returns null so cached figures are never overwritten.
+  // Empty 200 OK or stripped equity payload (including revenue alone without cap or P/E) returns null so cached figures are never overwritten.
   expect(M.parseFundamentals({ quoteResponse: { result: [], error: null } }, "AAPL")).toBeNull()
-  expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 343 }], error: null } }, "AAPL")).toBeNull()
+  expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 343, revenue: 1e9, financialCurrency: "USD" }], error: null } }, "AAPL")).toBeNull()
   // ETF / crypto / index return null even if Yahoo sends trailingPE or marketCap.
   expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "SPY", quoteType: "ETF", currency: "USD", regularMarketPrice: 706, trailingPE: 21.4, epsTrailingTwelveMonths: 32.9 }] } }, "SPY")).toBeNull()
   expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "BTC-USD", quoteType: "CRYPTOCURRENCY", currency: "USD", regularMarketPrice: 47000, marketCap: 950e9 }] } }, "BTC-USD")).toBeNull()
@@ -2697,7 +2727,8 @@ test("a hostile cap and P/E answer leaves the figures it would have fed unknown,
   const read = "M.parseFundamentals(json, 'AAPL')"
   const figures = {
     cap: { value: 4e12, price: 250, currency: "USD", quoteCurrency: "USD" },
-    pe: { ratio: 35, price: 250, quoteCurrency: "USD" }
+    pe: { ratio: 35, price: 250, quoteCurrency: "USD" },
+    sales: null
   }
   const cases = [
     { name: "an answer, as sent", call: read, answer: quoteAnswer(), want: figures },
@@ -2709,9 +2740,9 @@ test("a hostile cap and P/E answer leaves the figures it would have fed unknown,
     { name: "a non-equity quote", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.quoteType = "ETF" })] }) },
     { name: "regularMarketPrice posing", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.regularMarketPrice = POSING })] }) },
     { name: "marketCap and trailingPE posing", call: read,
-      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = POSING; q.trailingPE = POSING; q.epsTrailingTwelveMonths = POSING })] }) },
+      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = POSING; q.trailingPE = POSING; q.epsTrailingTwelveMonths = POSING; q.revenue = POSING; q.financialCurrency = POSING })] }) },
     { name: "negative cap and P/E", call: read,
-      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = -1; q.trailingPE = -5; q.epsTrailingTwelveMonths = -2 })] }) }
+      answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = -1; q.trailingPE = -5; q.epsTrailingTwelveMonths = -2; q.revenue = -100 })] }) }
   ]
   expect(await hostile(cases)).toEqual(cases.map(c => [c.name, c.want === undefined ? null : c.want]))
 }, 60000)
@@ -3581,9 +3612,10 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   // 4. Control and BIDI formatting characters stripped from fetched text.
   expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c Inc.", 200)).toBe("Apple[31m Inc.")
 
-  // 5. Fundamentals rejects infinite cap/P/E and invalid anchor prices.
+  // 5. Fundamentals rejects infinite cap/P/E/P/S and invalid anchor prices.
   expect(M.peRatio({ pe: { ratio: 1e300, price: 1e-100, quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
   expect(M.capValue({ cap: { value: 1e300, price: 1e-100, currency: "USD", quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
+  expect(M.psRatio({ cap: { value: 1e300, price: 100, currency: "USD", quoteCurrency: "USD" }, sales: { value: 1e-100, currency: "USD" } }, 100, "USD")).toBeNull()
   expect(M.money(Infinity)).toBe("—")
   expect(M.money(-Infinity)).toBe("—")
   expect(M.compactNumber(Infinity)).toBe("—")
