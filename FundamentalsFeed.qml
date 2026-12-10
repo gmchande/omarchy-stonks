@@ -30,10 +30,7 @@ Item {
   readonly property bool busy: job !== null || wanted.some(root.due)
 
   onWantedChanged: look()
-  onNowChanged: {
-    if (waitingForBudget) sendWaiting()
-    else look()
-  }
+  onNowChanged: look()
 
   function wants(symbol) {
     return wanted.indexOf(symbol) >= 0

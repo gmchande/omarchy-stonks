@@ -325,8 +325,6 @@ while [ "$#" -gt 0 ]; do
     -w) format=$2; shift 2 ;;
     --max-filesize) cap=$2; shift 2 ;;
     -K) [ "${2:-}" = "-" ] && read_config=1; shift 2 ;;
-    -i) include_headers=1; shift ;;
-    -H) [[ "${2:-}" == "Cookie: "* ]] && cookie_hdr="${2#Cookie: }"; shift 2 ;;
     -A|--max-time|--connect-timeout|--proto) shift 2 ;;
     http*) urls+=("$1"); shift ;;
     *) shift ;;

@@ -1133,58 +1133,52 @@ test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice and ign
   const aapl = quoteFundamentals("aapl", "AAPL")
   expect(aapl).toEqual({
     cap: { value: 4986718126080, price: 343.15, currency: "USD", quoteCurrency: "USD" },
-    pe: { ratio: 38.42665, price: 343.15, quoteCurrency: "USD" },
-    eps: { value: 8.93, currency: "USD" }
+    pe: { ratio: 38.42665, price: 343.15, quoteCurrency: "USD" }
   })
   // Dual-class (GOOGL) preserves total company cap across share classes;
-  // ADR (TSM) already carries Yahoo's converted USD EPS and P/E.
+  // ADR (TSM) already carries Yahoo's converted USD P/E.
   expect(quoteFundamentals("googl", "GOOGL")).toEqual({
     cap: { value: 3348393623552, price: 272.36, currency: "USD", quoteCurrency: "USD" },
-    pe: { ratio: 14.380147, price: 272.36, quoteCurrency: "USD" },
-    eps: { value: 18.94, currency: "USD" }
+    pe: { ratio: 14.380147, price: 272.36, quoteCurrency: "USD" }
   })
   expect(quoteFundamentals("tsm", "TSM")).toEqual({
     cap: { value: 1682647416832, price: 324.43, currency: "USD", quoteCurrency: "USD" },
-    pe: { ratio: 20.796793, price: 324.43, quoteCurrency: "USD" },
-    eps: { value: 15.6, currency: "USD" }
+    pe: { ratio: 20.796793, price: 324.43, quoteCurrency: "USD" }
   })
   // Sub-unit listings map to whole currency codes on cap and carry Yahoo's P/E.
   expect(quoteFundamentals("shel-l", "SHEL.L")).toEqual({
     cap: { value: 212229849088, price: 3778, currency: "GBP", quoteCurrency: "GBp" },
-    pe: { ratio: 8.786046, price: 3778, quoteCurrency: "GBp" },
-    eps: { value: 4.3, currency: "GBP" }
+    pe: { ratio: 8.786046, price: 3778, quoteCurrency: "GBp" }
   })
   expect(quoteFundamentals("sbk-jo", "SBK.JO")).toEqual({
     cap: { value: 462296285184, price: 28549, currency: "ZAR", quoteCurrency: "ZAc" },
-    pe: { ratio: 9.068933, price: 28549, quoteCurrency: "ZAc" },
-    eps: { value: 31.48, currency: "ZAR" }
+    pe: { ratio: 9.068933, price: 28549, quoteCurrency: "ZAc" }
   })
   expect(quoteFundamentals("lumi-ta", "LUMI.TA")).toEqual({
     cap: { value: 108470198272, price: 7389, currency: "ILS", quoteCurrency: "ILA" },
-    pe: { ratio: 10.4217205, price: 7389, quoteCurrency: "ILA" },
-    eps: { value: 7.09, currency: "ILS" }
+    pe: { ratio: 10.4217205, price: 7389, quoteCurrency: "ILA" }
   })
   expect(quoteFundamentals("teva-ta", "TEVA.TA")).toEqual({
     cap: { value: 147253542912, price: 12620, currency: "ILS", quoteCurrency: "ILA" },
-    pe: { ratio: 94.887215, price: 12620, quoteCurrency: "ILA" },
-    eps: { value: 1.33, currency: "ILS" }
+    pe: { ratio: 94.887215, price: 12620, quoteCurrency: "ILA" }
+  })
+  expect(quoteFundamentals("nbk-kw", "NBK.KW")).toEqual({
+    cap: { value: 8280272384, price: 902, currency: "KWD", quoteCurrency: "KWF" },
+    pe: { ratio: 15.033334, price: 902, quoteCurrency: "KWF" }
   })
   // Unprofitable equities keep market cap and omit P/E.
   expect(quoteFundamentals("oklo", "OKLO")).toEqual({
     cap: { value: 3594519808, price: 18.4061, currency: "USD", quoteCurrency: "USD" },
-    pe: null,
-    eps: null
+    pe: null
   })
   expect(quoteFundamentals("nbis", "NBIS")).toEqual({
     cap: { value: 26328995840, price: 89.89, currency: "USD", quoteCurrency: "USD" },
-    pe: null,
-    eps: null
+    pe: null
   })
   // An equity with P/E but no marketCap still parses cleanly.
   expect(quoteFundamentals("reliance-ns", "RELIANCE.NS")).toEqual({
     cap: null,
-    pe: { ratio: 21.07449, price: 1278.8, quoteCurrency: "INR" },
-    eps: { value: 60.68, currency: "INR" }
+    pe: { ratio: 21.07449, price: 1278.8, quoteCurrency: "INR" }
   })
   // ETFs and cryptocurrencies carry trailingPE or marketCap on v7/finance/quote,
   // yet parseFundamentals and hasFundamentals both leave them out.
@@ -1214,17 +1208,19 @@ test("the 52-week line scales Yahoo's cap and P/E with the live price across cur
   expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("MKT CAP CAD 303.9B · P/E 105")
   // One that rounds up to 100 has none either: never "100.0".
   expect([M.peText(99.94), M.peText(99.96)]).toEqual(["99.9", "100"])
-  // Sub-unit listings: GBp -> GBP, ZAc -> ZAR, ILA -> ILS, accurate P/E (never off by 100x).
+  // Sub-unit listings: GBp -> GBP, ZAc -> ZAR, ILA -> ILS, KWF -> KWD, accurate P/E.
   expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("MKT CAP GBP 212.2B · P/E 8.8")
   expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("MKT CAP ZAR 462.3B · P/E 9.1")
   expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("MKT CAP ILS 108.5B · P/E 10.4")
   expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("MKT CAP ILS 147.3B · P/E 94.9")
+  expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("MKT CAP KWD 8.3B · P/E 15.0")
   // Missing marketCap leaves Mkt cap blank while keeping P/E.
   expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("MKT CAP _ · P/E 21.1")
   // Before its cap comes, a slot is as wide as its whole-unit currency in capitals and 999.9B, the P/E's as 99.9.
   expect(M.yearLine(atPrice("SHEL.L", "GBp", 3778), null).facts.map(f => f.widest)).toEqual(["GBP 888.8B", "88.8"])
   expect(M.yearLine(atPrice("SBK.JO", "ZAc", 28549), null).facts.map(f => f.widest)).toEqual(["ZAR 888.8B", "88.8"])
   expect(M.yearLine(atPrice("LUMI.TA", "ILA", 7389), null).facts.map(f => f.widest)).toEqual(["ILS 888.8B", "88.8"])
+  expect(M.yearLine(atPrice("NBK.KW", "KWF", 902), null).facts.map(f => f.widest)).toEqual(["KWD 888.8B", "88.8"])
   // A cap whose currency Yahoo doesn't name says none.
   const aaplF = quoteFundamentals("aapl", "AAPL")
   expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("MKT CAP 4.99T · P/E 38.4")
@@ -1619,7 +1615,7 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
   for (const [name, symbol] of [
     ["aapl", "AAPL"], ["nbis", "NBIS"], ["shop-to", "SHOP.TO"], ["shel-l", "SHEL.L"],
     ["7203-t", "7203.T"], ["googl", "GOOGL"], ["tsm", "TSM"], ["oklo", "OKLO"],
-    ["sbk-jo", "SBK.JO"], ["lumi-ta", "LUMI.TA"], ["teva-ta", "TEVA.TA"], ["reliance-ns", "RELIANCE.NS"]
+    ["sbk-jo", "SBK.JO"], ["lumi-ta", "LUMI.TA"], ["teva-ta", "TEVA.TA"], ["nbk-kw", "NBK.KW"], ["reliance-ns", "RELIANCE.NS"]
   ]) {
     const url = saved("quote-" + name)
     const crumb = decodeURIComponent(url.match(/crumb=([^&]+)/)[1])

@@ -80,19 +80,20 @@ function quoteUrl(symbol, crumb) {
     + "&crumb=" + encodeURIComponent(crumb)
 }
 
-// Markets quoted in sub-units (pence, rand cents, agorot) report market cap
-// and Yahoo's trailing EPS in whole units.
-function wholeUnits(currency) {
+// Markets quoted in sub-units (pence, rand cents, agorot, Kuwaiti fils) report
+// market cap in whole units.
+function wholeCurrency(currency) {
   var code = String(currency || "")
-  if (code === "GBp") return { currency: "GBP", per: 100 }
-  if (code === "ZAc") return { currency: "ZAR", per: 100 }
-  if (code === "ILA" || code === "ILa") return { currency: "ILS", per: 100 }
-  return { currency: code, per: 1 }
+  if (code === "GBp") return "GBP"
+  if (code === "ZAc") return "ZAR"
+  if (code === "ILA" || code === "ILa") return "ILS"
+  if (code === "KWF") return "KWD"
+  return code
 }
 
 // Returns null on any error, empty result, non-equity, wrong symbol, or
-// stripped payload with neither cap nor P/E/EPS, so previously cached figures
-// are never overwritten by a broken 200 OK.
+// stripped payload with neither cap nor P/E, so previously cached figures are
+// never overwritten by a broken 200 OK.
 function parseFundamentals(json, symbol) {
   var target = String(symbol || "").trim().toUpperCase()
   if (!target || !json || !json.quoteResponse || json.quoteResponse.error) return null
@@ -108,22 +109,18 @@ function parseFundamentals(json, symbol) {
   }
   if (!item || item.quoteType !== "EQUITY") return null
   var anchorPrice = item.regularMarketPrice
-  var hasAnchor = Format.isFiniteNumber(anchorPrice) && anchorPrice > 0
+  if (!Format.isFiniteNumber(anchorPrice) || anchorPrice <= 0) return null
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
-  var units = wholeUnits(rawCurrency)
-  var cap = hasAnchor && Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
-    ? { value: item.marketCap, price: anchorPrice, currency: units.currency, quoteCurrency: rawCurrency }
+  var cap = Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
+    ? { value: item.marketCap, price: anchorPrice, currency: wholeCurrency(rawCurrency), quoteCurrency: rawCurrency }
     : null
   var epsRaw = item.epsTrailingTwelveMonths
   var loss = Format.isFiniteNumber(epsRaw) && epsRaw <= 0
-  var pe = !loss && hasAnchor && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
+  var pe = !loss && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
     ? { ratio: item.trailingPE, price: anchorPrice, quoteCurrency: rawCurrency }
     : null
-  var eps = !loss && Format.isFiniteNumber(epsRaw) && epsRaw > 0 && /^[A-Z]{3}$/.test(units.currency)
-    ? { value: epsRaw, currency: units.currency }
-    : null
-  if (!cap && !pe && !eps) return null
-  return { cap: cap, pe: pe, eps: eps }
+  if (!cap && !pe) return null
+  return { cap: cap, pe: pe }
 }
 
 function freshFundamentals(entry, now) {
@@ -147,20 +144,13 @@ function capValue(fundamentals, price, currency) {
 }
 
 function peRatio(fundamentals, price, currency) {
-  if (!fundamentals || !Format.isFiniteNumber(price) || price <= 0) return null
-  var pe = fundamentals.pe
-  if (pe && Format.isFiniteNumber(pe.ratio) && pe.ratio > 0
-      && Format.isFiniteNumber(pe.price) && pe.price > 0) {
-    if (pe.quoteCurrency && currency && pe.quoteCurrency !== currency) return null
-    var scaled = pe.ratio * price / pe.price
-    return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
-  }
-  var eps = fundamentals.eps
-  if (!eps || !Format.isFiniteNumber(eps.value) || eps.value <= 0) return null
-  var units = wholeUnits(currency)
-  if (!eps.currency || eps.currency !== units.currency || !/^[A-Z]{3}$/.test(units.currency)) return null
-  var ratio = price / units.per / eps.value
-  return Format.isFiniteNumber(ratio) && ratio > 0 ? ratio : null
+  var pe = fundamentals ? fundamentals.pe : null
+  if (!pe || !Format.isFiniteNumber(pe.ratio) || pe.ratio <= 0
+      || !Format.isFiniteNumber(pe.price) || pe.price <= 0
+      || !Format.isFiniteNumber(price) || price <= 0) return null
+  if (pe.quoteCurrency && currency && pe.quoteCurrency !== currency) return null
+  var scaled = pe.ratio * price / pe.price
+  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
 }
 
 // One decimal under 100, as far as that decimal doesn't round up to it.
@@ -216,7 +206,7 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
     var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
     var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
     // Until the cap comes, the listing's whole-unit code sizes its slot.
-    var named = cap ? cap.currency : wholeUnits(q.currency).currency.toUpperCase()
+    var named = cap ? cap.currency : wholeCurrency(q.currency).toUpperCase()
     var code = named ? named + " " : ""
     facts.push({
       label: "MKT CAP",

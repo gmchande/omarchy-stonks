@@ -434,8 +434,9 @@ charts stop.
 - `query2.finance.yahoo.com` for search as you type, asking for each word
   once while search is open.
 - `fc.yahoo.com` for an anonymous session cookie that
-  `query1.finance.yahoo.com` requires for market cap and P/E, kept only
-  in memory and never written to disk.
+  `query1.finance.yahoo.com` requires for market cap and P/E, kept in
+  memory alone. Stonks asks once, and again only if Yahoo rejects the
+  session.
 - `api.robinhood.com` for overnight prices, and for trades that fill a
   stretch Yahoo left empty. For US stocks in sight (or the stock the pill
   shows), it asks the day each listed, again 5 minutes later if that fails,

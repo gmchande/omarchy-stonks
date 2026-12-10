@@ -2304,7 +2304,7 @@ test("a range's chart answered under a quarter hour ago is shown as is, stays fr
 
 test("a listing's cap and P/E are asked for once a day, and at once after a failure", () => {
   const now = 1000000
-  const ok = checkedAt => ({ status: "ok", checkedAt, fundamentals: { cap: { value: 1e12, price: 100, currency: "USD", quoteCurrency: "USD" }, pe: null, eps: null } })
+  const ok = checkedAt => ({ status: "ok", checkedAt, fundamentals: { cap: { value: 1e12, price: 100, currency: "USD", quoteCurrency: "USD" }, pe: null } })
   const due = entry => M.fundamentalsDue(entry, now)
   expect([due(ok(now - 86399)), due(ok(now - 86400)), due(undefined), due({ status: "failed", checkedAt: now })])
     .toEqual([false, true, true, true])
@@ -2331,31 +2331,31 @@ test("cookie and crumb parsing keep only valid HTTP headers and safe tokens", ()
     expect(M.parseCrumb(bad), bad).toBe("")
 })
 
-test("sub-unit currencies show their whole code on Mkt cap and accurate P/E via trailingPE or EPS fallback", () => {
+test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", () => {
   const equity = (symbol, currency, price) => ({
     symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796900000, points: [], session: {}
   })
   const factMap = line => Object.fromEntries(line.facts.map(f => [f.label, f]))
-  // GBp -> GBP, ZAc -> ZAR, ILA/ILa -> ILS: widest slot before load already matches whole code.
-  for (const [sub, whole] of [["GBp", "GBP"], ["ZAc", "ZAR"], ["ILA", "ILS"], ["ILa", "ILS"]]) {
-    expect(M.wholeUnits(sub)).toEqual({ currency: whole, per: 100 })
+  // GBp -> GBP, ZAc -> ZAR, ILA/ILa -> ILS, KWF -> KWD: widest slot before load matches whole code.
+  for (const [sub, whole] of [["GBp", "GBP"], ["ZAc", "ZAR"], ["ILA", "ILS"], ["ILa", "ILS"], ["KWF", "KWD"]]) {
+    expect(M.wholeCurrency(sub)).toBe(whole)
     expect(factMap(M.yearLine(equity("X", sub, 3000), null))["MKT CAP"].widest).toBe(whole + " 888.8B")
   }
-  // Trailing P/E anchored at regularMarketPrice scales cleanly in sub-units (never off by 100x).
+  // Trailing P/E anchored at regularMarketPrice scales cleanly in sub-units (never off by 100x or 1000x).
   const shelParsed = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "SHEL.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 3778, marketCap: 212229849088, trailingPE: 8.786046, epsTrailingTwelveMonths: 4.3
   }] } }, "SHEL.L")
   expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 3778), shelParsed))["MKT CAP"].value).toBe("GBP 212.2B")
   expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 3778), shelParsed))["P/E"].value).toBe("8.8")
   expect(factMap(M.yearLine(equity("SHEL.L", "GBp", 4000), shelParsed))["P/E"].value).toBe("9.3")
-  // When trailingPE is absent, EPS fallback divides sub-unit price by 100 (ZAc, ILA, ILa, GBp).
-  for (const [sym, sub, whole, price, eps, wantPe] of [
-    ["SBK.JO", "ZAc", "ZAR", 28549, 31.48, "9.1"],
-    ["LUMI.TA", "ILA", "ILS", 7389, 7.09, "10.4"],
-    ["TEVA.TA", "ILa", "ILS", 12620, 1.33, "94.9"]
+  for (const [sym, sub, whole, price, pe, wantPe] of [
+    ["SBK.JO", "ZAc", "ZAR", 28549, 9.068933, "9.1"],
+    ["LUMI.TA", "ILA", "ILS", 7389, 10.4217205, "10.4"],
+    ["TEVA.TA", "ILa", "ILS", 12620, 94.887215, "94.9"],
+    ["NBK.KW", "KWF", "KWD", 902, 15.033334, "15.0"]
   ]) {
     const parsed = M.parseFundamentals({ quoteResponse: { result: [{
-      symbol: sym, quoteType: "EQUITY", currency: sub, regularMarketPrice: price, marketCap: 100e9, epsTrailingTwelveMonths: eps
+      symbol: sym, quoteType: "EQUITY", currency: sub, regularMarketPrice: price, marketCap: 100e9, trailingPE: pe
     }] } }, sym)
     const facts = factMap(M.yearLine(equity(sym, sub, price), parsed))
     expect([sym, facts["MKT CAP"].value, facts["P/E"].value]).toEqual([sym, whole + " 100.0B", wantPe])
@@ -2364,14 +2364,7 @@ test("sub-unit currencies show their whole code on Mkt cap and accurate P/E via 
   const loss = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "OKLO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 18.4, marketCap: 3.6e9, epsTrailingTwelveMonths: -0.96, trailingPE: 99
   }] } }, "OKLO")
-  expect([loss.cap.value, loss.pe, loss.eps]).toEqual([3.6e9, null, null])
-  // Unrecognized sub-unit currency refuses EPS fallback rather than being off by 100x,
-  // while unit-invariant trailingPE still scales accurately.
-  const oddNoPe = M.parseFundamentals({ quoteResponse: { result: [{
-    symbol: "ODD", quoteType: "EQUITY", currency: "XXx", regularMarketPrice: 5000, marketCap: 10e9, epsTrailingTwelveMonths: 5
-  }] } }, "ODD")
-  expect(oddNoPe.eps).toBeNull()
-  expect(M.peRatio(oddNoPe, 5000, "XXx")).toBeNull()
+  expect([loss.cap.value, loss.pe]).toEqual([3.6e9, null])
   // Unit-currency mismatch between quote and fundamentals (e.g. GBp vs GBP) refuses to scale by 100x.
   expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["MKT CAP"].value).toBe("")
   expect(factMap(M.yearLine(equity("SHEL.L", "GBP", 37.78), shelParsed))["P/E"].value).toBe("")
@@ -2657,8 +2650,7 @@ test("a hostile cap and P/E answer leaves the figures it would have fed unknown,
   const read = "M.parseFundamentals(json, 'AAPL')"
   const figures = {
     cap: { value: 4e12, price: 250, currency: "USD", quoteCurrency: "USD" },
-    pe: { ratio: 35, price: 250, quoteCurrency: "USD" },
-    eps: { value: 7, currency: "USD" }
+    pe: { ratio: 35, price: 250, quoteCurrency: "USD" }
   }
   const cases = [
     { name: "an answer, as sent", call: read, answer: quoteAnswer(), want: figures },
@@ -2668,8 +2660,7 @@ test("a hostile cap and P/E answer leaves the figures it would have fed unknown,
     { name: "empty result", call: read, answer: quoteAnswer(r => { r.result = [] }) },
     { name: "another symbol's quote", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.symbol = "MSFT" })] }) },
     { name: "a non-equity quote", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.quoteType = "ETF" })] }) },
-    { name: "regularMarketPrice posing", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.regularMarketPrice = POSING })] }),
-      want: { cap: null, pe: null, eps: { value: 7, currency: "USD" } } },
+    { name: "regularMarketPrice posing", call: read, answer: quoteAnswer(r => { r.result = [item(q => { q.regularMarketPrice = POSING })] }) },
     { name: "marketCap and trailingPE posing", call: read,
       answer: quoteAnswer(r => { r.result = [item(q => { q.marketCap = POSING; q.trailingPE = POSING; q.epsTrailingTwelveMonths = POSING })] }) },
     { name: "negative cap and P/E", call: read,
@@ -3545,7 +3536,6 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
 
   // 5. Fundamentals rejects infinite cap/P/E and invalid anchor prices.
   expect(M.peRatio({ pe: { ratio: 1e300, price: 1e-100, quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
-  expect(M.peRatio({ eps: { value: 1e-300, currency: "USD" } }, 1e308, "USD")).toBeNull()
   expect(M.capValue({ cap: { value: 1e300, price: 1e-100, currency: "USD", quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
   expect(M.money(Infinity)).toBe("—")
   expect(M.money(-Infinity)).toBe("—")
@@ -3554,7 +3544,7 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
     symbol: "AAPL", instrumentType: "EQUITY", exchange: "NASDAQ", currency: "USD",
     price: 100, marketTime: null, points: [], session: {}
   }
-  const badCap = { cap: { value: 1e12, price: 0, currency: "USD", quoteCurrency: "USD" }, pe: null, eps: null }
+  const badCap = { cap: { value: 1e12, price: 0, currency: "USD", quoteCurrency: "USD" }, pe: null }
   expect(M.yearLine(zeroAnchorQuote, badCap).facts[0].value).toBe("")
 
   // 6. Overnight timestamps must satisfy isMoment (not just isFiniteNumber).
