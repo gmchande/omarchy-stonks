@@ -252,10 +252,9 @@ clipboard, with a notification that opens it in your screenshot editor.
 <details>
 <summary>Keys</summary>
 
-`?` opens a sheet with these keys (and closes it again):
-
 | Key | Does |
 | --- | --- |
+| `?` | Open or close the keyboard shortcuts |
 | `↑` `↓` | Move the selection |
 | Page Up or Page Down | Move a screenful |
 | Home or End | First or last row |
