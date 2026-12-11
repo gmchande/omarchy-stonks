@@ -8,10 +8,9 @@
 # of their own. Writes media/*.png, or into STONKS_README_OUT to look at
 # first.
 #
-# `readme.sh --marketplace SCALE DIR` writes no README picture: it grabs
-# the maintainer's marketplace picture's two, drawn at SCALE, into DIR:
-# popup.png, Nebius's (NBIS) smooth panel, and strip.png, its pill on the
-# bar, from the capture named below with NBIS alone on the list.
+# `readme.sh --marketplace SCALE DIR` writes the two pictures for the
+# marketplace card into DIR at SCALE. The chart and watchlist both come
+# from popup.png, the smooth panel. The ticker comes from strip.png.
 # The panel's card window is CardWindow.qml, as in keys.sh. HOME and curl
 # are scratch.
 scale=2 keep=""
@@ -24,13 +23,10 @@ out="${STONKS_README_OUT:-$plugin/media}"
 # The captures the committed pictures show. Named, not the newest, so a new
 # capture changes nothing until the commit that renders from it names it.
 # The night's is the demo watchlist on a Tuesday at 23:49, with Robinhood's
-# quotes, and its picture shows SPY. The marketplace's is Monday evening
-# after hours, with NBIS up on the day, and its list holds NBIS alone.
+# quotes, and its picture shows SPY. The marketplace card shows NVDA
+# between Apple and SPY after the close on Monday.
 demo=$(jq -c '.symbols' "$plugin/test/demo.json")
 night_moment=night-2026-11-24-2349 night_symbol=SPY
-if [ -n "$keep" ]; then
-  export STONKS_README_MARKETPLACE=NBIS
-fi
 
 # at_moment MOMENT LISTED [LISTS]: the next run's watchlist is LISTED, with
 # the lists LISTS (the demo's own by default), quoted from MOMENT, its clock
@@ -40,6 +36,7 @@ at_moment() {
   [ -d "$STONKS_FIXTURES/moments/$1" ] || { echo "FAIL no saved capture $1"; exit 1; }
   local stamp=${1#*-}
   export STONKS_README_AT=$(( $(date -d "${stamp:0:10} ${stamp:11:2}:${stamp:13:2}" +%s) + 60 ))
+  export STONKS_README_SYMBOLS="$2"
   jq --argjson listed "$2" --argjson lists "${3:-null}" \
     '. + { hinted: true, symbols: $listed } | if $lists then .lists = $lists else . end' \
     "$plugin/test/demo.json" > "$HOME/.config/omarchy/grvc.stonks.json"
@@ -54,7 +51,9 @@ card_window
 # the window's grab takes a ground of that colour under the body.
 patch_copy plugin/App.qml '/^      Loader {$/i\      Rectangle { anchors.fill: parent; color: window.color }'
 if [ -n "$keep" ]; then
-  at_moment jump-2026-11-23-1756 '["NBIS"]' '[]'
+  export STONKS_README_MARKETPLACE=NVDA
+  listed=$(jq -c --arg symbol "$STONKS_README_MARKETPLACE" '.[1] = $symbol' <<< "$demo")
+  at_moment watch-2026-10-26-1955 "$listed" '[]'
 else
   at_moment demo-2026-10-19-1146 "$demo"
 fi

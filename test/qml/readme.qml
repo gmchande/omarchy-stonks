@@ -14,9 +14,8 @@ import "plugin" as Stonks
 // runs it again in Catppuccin Latte. With STONKS_README_NIGHT naming a
 // symbol on the list, it grabs only the night picture, that symbol's panel:
 // readme.sh runs it again at the night's capture. With
-// STONKS_README_MARKETPLACE naming a symbol, alone on the list, it grabs
-// only the marketplace picture's two: that symbol's smooth panel and its
-// pill on the bar.
+// STONKS_README_MARKETPLACE set, it grabs the featured stock's smooth
+// panel and its pill on the bar.
 Harness {
   id: harness
   walk: false
@@ -24,8 +23,7 @@ Harness {
 
   readonly property string rawDir: Quickshell.env("STONKS_README_RAW")
   readonly property string marketplace: Quickshell.env("STONKS_README_MARKETPLACE") || ""
-  readonly property var demo: marketplace ? [marketplace] : ["AAPL", "JNJ", "SPY", "^GSPC", "BTC-USD", "SHEL.L", "7203.T"]
-  readonly property var us: marketplace ? [marketplace] : ["AAPL", "JNJ", "SPY"]
+  readonly property var demo: JSON.parse(Quickshell.env("STONKS_README_SYMBOLS"))
   readonly property bool light: Quickshell.env("STONKS_README_LIGHT") === "1"
   readonly property string night: Quickshell.env("STONKS_README_NIGHT") || ""
 
@@ -128,7 +126,8 @@ Harness {
     // Robinhood's prints of the US listings, asked for once a surface
     // opens, which say whether each trades at night.
     function robinhoodIn() {
-      return harness.us.every(function(s) {
+      // The three US listings come first on both watchlists.
+      return harness.demo.slice(0, 3).every(function(s) {
         var night = service.nights[s]
         return !!night && night.status === "ok"
       })
@@ -194,9 +193,9 @@ Harness {
 
     function test_pictures() {
       quiet()
-      if (harness.marketplace) return marketplacePictures()
       verify(service.symbols.join(",") === harness.demo.join(",") && service.featuredSymbol === "AAPL"
         && service.listName === "" && service.range === "1D", "the demo watchlist, AAPL featured, on All and the day: " + service.symbols.join(","))
+      if (harness.marketplace) return marketplacePictures()
       if (harness.light) return lightPicture()
       if (harness.night) return nightPicture()
 
@@ -272,13 +271,12 @@ Harness {
     // open, and its pill on the bar.
     function marketplacePictures() {
       var symbol = harness.marketplace
-      verify(service.symbols.join(",") === symbol, symbol + " alone on the list: " + service.symbols.join(","))
       service.persist({ style: "smooth" })
       service.feature(symbol)
       tryVerify(function() { return service.featuredSymbol === symbol }, 3000, symbol + " featured")
       panel.open()
       var body = panel.body
-      grab("popup", panel.keyboardPanel.card, body, function() { return !service.retro && body.surfaceOpen && service.featuredSymbol === symbol })
+      grab("popup", panel.keyboardPanel.card, body, function() { return !service.retro && body.surfaceOpen && service.featuredSymbol === symbol && robinhoodIn() })
       grab("strip", heroStrip, body, robinhoodIn)
       panel.close()
       harness.finish()
