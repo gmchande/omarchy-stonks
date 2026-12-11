@@ -1,199 +1,176 @@
 # Stonks
 
-Stonks puts your stocks in the Omarchy bar, day and night. A small pill
-shows how one stock is doing right now. Click it for the chart and your
-lists.
+Stonks puts your watchlist in the Omarchy bar. Scroll over the ticker
+to switch stocks. Click it for the chart and your lists.
 
 <img src="preview.png" alt="Stonks in the Omarchy bar. The pill shows Nebius (NBIS) up 23.43%. Below it, the panel shows Nebius Group at 100.36 after hours, over the day's line chart, which jumps before the open. Beside it: 'Your stocks in the Omarchy bar, day and night. Free · No account · No API key'">
+
+Follow stocks, ETFs, indexes and crypto around the world. US stocks and
+ETFs show pre-market, after-hours and overnight trades when available.
+Stonks is free. You don't need an account or API key.
+
+[Try the demo](https://getstonks.app/) · [Omarchy marketplace](https://plugins.omarchy.org/plugin.html?id=grvc.stonks)
+
+## Install
+
+Stonks runs on Omarchy 4.0.6 and later.
 
 ```sh
 omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
 ```
 
-Made for Omarchy 4.5, and runs back to 4.0.6.
+Omarchy asks you to confirm and choose where the ticker goes. The default
+is the center of the bar. Stonks runs without a sandbox.
+[See what it runs](#what-it-runs).
 
-- Pre-market, after-hours and overnight prices for US stocks and ETFs, so
-  a move at 02:00 shows at 02:00.
-- Each price as Yahoo or Robinhood sent it, in the listing's own currency
-  and on its exchange's clock. Stonks never converts a price, since a
-  converted price is one nobody traded at.
-- A price more than two minutes old while its market trades says "As of"
-  and its time. A "!" on the pill means a refresh failed or is late.
-- Each market's hours on its own clock, with the holidays and early closes
-  of New York, US over-the-counter stocks, Toronto, London, Frankfurt,
-  Tokyo, Hong Kong and Sydney.
-- Stocks, ETFs, indexes and crypto, in lists of your own.
-- Eleven ranges from one day to all time. Point anywhere on the chart for
-  the price at that moment.
-- A screenshot of any chart, sized so X shows it whole.
-- Everything works by mouse alone, and `?` lists the keys.
-- Light on your computer: with the panel closed, 152 stocks and one
-  screen, Stonks uses about 0.1% of one core. It asks for a stock about
-  once a minute while its market trades, less often while it's shut, and
-  not at all while your screens are off.
-- Free, with no account and no API key.
+<details>
+<summary>Manual setup and older versions of Omarchy</summary>
 
-Stonks doesn't track your holdings, send price alerts or show news.
+Leave out `--enable` and say no when Omarchy offers to enable the plugin.
+Once you've read the code, run `omarchy plugin enable grvc.stonks`.
 
-Website: [getstonks.app](https://getstonks.app) · On the marketplace:
-[plugins.omarchy.org](https://plugins.omarchy.org/plugin.html?id=grvc.stonks)
+On Omarchy 4.5 and later, Stonks follows the shell's animation settings,
+presses in like the bar's icons and saves screenshots where Omasnap does.
 
-## Install
+</details>
 
-The command at the top installs Stonks. Omarchy warns that plugins run
-without a sandbox and asks you to confirm, then asks where in the bar to
-put `grvc.stonks`, Stonks' id. The center is the default. To read the code
-before it runs, leave out `--enable`, say no when Omarchy offers to enable
-it, and run `omarchy plugin enable grvc.stonks` when you're ready.
+## Your first watchlist
 
-On Omarchy 4 before 4.5, back to 4.0.6, Stonks runs without what 4.5
-added: moving at the shell's own pace, keeping still when you turn
-animations off, pressing in like the bar's icons, and saving screenshots
-where Omasnap saves yours.
+Stonks starts with NVDA, AAPL, MSFT, SPY and TSLA.
 
-Stonks starts with NVDA, AAPL, MSFT, SPY and TSLA, so the pill has
-something to show. Add your own and remove the ones you don't follow.
+- **Add a stock.** Click the ticker, choose **+ Find or add a symbol** and
+  type a name or symbol. Click a result to add it. Click the × beside any
+  starter stock to remove it.
+- **Read a move.** Point along the day's chart to see what the stock and
+  the rest of your list were doing at that moment. Click the bull or bear
+  to replay the chart.
+- **Keep the chart open.** Middle-click the ticker for a tiled window.
+  Right-click to change how the ticker looks.
 
-## The pill
+When a US stock trades overnight, the day's chart fades. The bright line
+shows overnight trades. The dashed line marks the close.
+
+## Guide
+
+Press `?` in Stonks to see the keys. You can do everything with the mouse.
+Stonks doesn't track holdings, send price alerts or show news.
+
+<details>
+<summary>The pill in your bar</summary>
 
 <img src="media/pill.png" width="200" alt="The pill four ways: a sparkline, an arrow, the price as text, and an icon for the day">
 
-The pill shows today's move for the stock you last looked at, as a
-sparkline, an arrow, the price as text, or an icon: a bull on an up day, a
-bear on a down one. Right-click it to switch. On a bar at the side of the
-screen, it switches between the icon and the symbol over its change.
+The ticker, or pill, follows the last stock you looked at. Right-click
+to switch between a sparkline, an arrow, the price and an icon. A bull
+means up and a bear means down. On a side bar, choose the icon or the
+symbol above its change.
 
-Click the pill for the panel, or middle-click it for the window. Scroll over
-it to step through your list, and drag it to move it along the bar. Point
-at it for what it has no room for: the icon's symbol and move, "After
-hours" or "Pre-market" for a price from outside the session, and the time
-of a late price.
+Drag the pill to move it. Point at it for the symbol and move behind the
+icon, the time of a late price or the name of the trading session. At
+night it shows the overnight move, with the previous day in grey. Point
+at it to see how the day ended.
 
-At night, from the stock's first trade until the new day's first prices
-arrive soon after 04:00, the pill shows tonight's price and move, as the
-panel does. Its line draws the closed day in grey, and pointing at it
-shows how that day ended.
+</details>
 
-## Reading the chart
+<details>
+<summary>Reading the chart</summary>
 
 <img src="media/scrub.png" width="480" alt="The panel scrubbed back an hour and a half, to 10:16 in the morning. The price, the change, and the rows show that moment">
 
-Run the pointer along the chart to see where a stock was at any moment,
-such as the morning's low. The price, the change and the rows follow it.
-Click the bull or bear at the top left to replay the chart.
+**Time.** The header names the moment in the market's day, such as Power
+hour, and tells you when the market opens or closes on its own clock.
+Stonks knows the holidays and early closes for New York, US over-the-counter
+stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
-Pick a range under the chart, from 1D to ALL, and every stock shows that
-range. The rows always show the day: click the %, ± or bell at the end of
-the list's header to show their change as a percent, an amount, or the
-percent since the open.
+Pick one of eleven ranges, from 1D to ALL. Stonks keeps that range as
+you switch stocks. The rows show the day. Click %, ± or the bell above
+them for the change in percent, in money or in percent since the open.
 
-Under the ranges are the range's low and high, the open (or a longer
-range's first price) and the volume, then the 52-week low and high, the
-market cap and the P/E. A company with no P/E, such as one that lost
-money over the last year, shows its P/S instead: the market cap over its
-last 12 months of sales, when reported in its listing's currency, and
-left out otherwise since Stonks never converts. The market cap, the P/E
-and the P/S all move with the price from Yahoo's last figures. When a
-company reports earnings in another currency, Yahoo's P/E already
-converts them at its own rate, and nothing else is converted. Yahoo's
-52-week low and high leave out trades outside the session, so when Stonks
-shows one beyond them, such as a trade overnight, they widen to take it
-in.
+**Price.** US stocks include the latest trades outside regular hours.
+Elsewhere the price comes from the regular session. A saved price waiting
+for a refresh says "As of" with its time. At night a price more than two
+minutes old also dims.
 
-The top line names the moment in the market's day, such as Power hour, and
-says when the market opens or closes, on the exchange's clock. For a US
-stock, the large price is its newest trade, after the close too. Elsewhere
-it's the regular session's.
+**Change.** On 1D, the dashed line marks the close Stonks measures from.
+Look under the price for that close. When the large price is still the
+close, look there for the pre-market or after-hours price instead. The
+line under the move names the session and gives the change in the other
+unit. Indexes move in points. A coin's day is the last 24 hours. Longer
+ranges measure from their start.
 
-The move beside the price counts from the close that the chart's dashed
-line marks, and the line under the price names that close, such as FRI
-CLOSE 158.74. While the large price is still the close, that line shows the
-pre-market or after-hours price instead. The line under the move names the
-move and gives it in the other unit, such as TODAY +4.57 USD, OVERNIGHT
-−1.83 USD or PRE-MARKET −5.74 USD. A move in money always names its
-currency, except an index's, which moves in points. On a longer range, the
-move counts from the range's start. A coin never closes, so its day is its
-last 24 hours.
+On a US stock's first day, every range measures from the IPO price and
+says SINCE IPO. Until the first trade, you'll see the IPO price, with
+no change and an empty chart.
 
-On a US stock's first day, the move counts from its IPO price, as Yahoo
-counts it, and the line under the price names it: IPO PRICE 83.00. Every
-range counts from it that day, and says SINCE IPO. Until any new listing
-first trades, its IPO price is the large price, with IPO PRICE under it, no
-move, and an empty chart.
+**Figures.** Below the chart are the range's low, high, open and volume.
+For a longer range the open is its first price. The 52-week low and high
+include trades outside regular hours that go beyond Yahoo's figures.
 
-The 1D chart runs by the clock from the open to the close, or for a US
-stock from 04:00, when its pre-market starts, to the end of after hours,
-20:00 on most days. The line stops at the newest price and the hours still
-to come stay empty, so the open sits in the same place every day, and a
-jump before it shows where it happened. The regular session is bright and
-the hours around it dim.
+Market cap and P/E move with the price from Yahoo's last figures. If a
+company reports earnings in another currency, Yahoo's P/E includes its
+exchange rate. When there's no P/E, Stonks shows P/S if the company
+reports sales in the listing's currency. That's market cap divided by
+the last 12 months of sales. Stonks never converts a price.
+
+**The trading day.** On 1D the line stops at the latest price. The empty
+space to its right is the day still to come. US charts usually span
+04:00 to 20:00 New York time. The regular session is bright. Pre-market
+and after-hours trades draw faintly. Other markets run from open to close.
 
 <img src="media/night.png" width="480" alt="SPY's panel on a Tuesday night: 713.57 overnight, down 0.72% from the day's close of 718.78. The day that closed draws faint, green above the dashed line at that close and red below, and tonight's trades draw bright red at its end">
 
-After the close, the chart keeps the day that closed until the next open,
-and adds what trades in between at its end: tonight's trades, for a US
-stock that trades at night, then any US stock's pre-market. The closed
-day narrows to make room, and hours the market is shut take none, so a
-weekend or a holiday adds nothing.
+**Overnight.** SPY closed at 718.78 in this example. At 713.57 it was
+down 5.21 overnight, or 0.72%. The pill, chart and SPY row all measure
+from that same close.
 
-Those trades belong to the day ahead. From the first of them, the move
-counts from the close just gone, and the dashed line marks that close. The
-closed day draws fainter, since the move doesn't count it: a thinner line,
-or in retro every other cell lit, still green above the dashed line and red
-below. For about ten minutes after the open, until the new day has three
-five-minute bars, the chart still keeps the day just closed, with the new
-day's first trades at its end, so one or two trades don't fill the chart. A
-US stock's bars count from 04:00, so one that traded before the open turns
-right at it.
+The chart keeps the last trading day and makes room for overnight and
+pre-market trades at the end. Closed hours, weekends and holidays take
+no space. The first of those trades starts the next day's move. The
+dashed line shifts to the latest close. Above it is green, below it red.
+The old day thins out, or lights every other cell in retro. The current
+session is bright.
 
-Stonks shows a US stock's night once Robinhood's prices hold a trade of it
-from 20:00 to 04:00, tonight or the night before. For such a stock, once
-tonight has traded, the chart brightens the session trading now, such as
-tonight or the pre-market. Each row shows the same price, move and chart in
-small. While rows in the list count tonight's moves, the list's header says
-OVERNIGHT, rows trading tonight show only their name, and rows still on
-their day name that day after their name (such as "Mon"). A list with no
-stock trading tonight keeps its day. Where Yahoo has no prices for half an
-hour or more of the pre-market or after hours, the chart draws Robinhood's
-trades there, never in place of Yahoo's.
+Stonks shows the night for a US stock when Robinhood reports a trade
+between 20:00 and 04:00 tonight or the night before. Robinhood also
+fills gaps of at least half an hour in Yahoo's pre-market or after-hours
+chart, without replacing any Yahoo prices.
 
-A price says "As of" and its time when it's more than two minutes behind
-while its market trades, saved from before and not yet refreshed, or dimmed
-at night because its last trade is more than two minutes old.
+When the list says OVERNIGHT, rows still showing the previous day name
+that day. A list with no overnight trades keeps its day. After the open,
+the chart keeps the previous day until it has three five-minute bars for
+the new one. US pre-market bars count, so the chart can switch at the
+open.
 
-## Your lists
+</details>
+
+<details>
+<summary>Your lists</summary>
 
 <img src="media/lists.png" width="480" alt="The list menu open over the rows: All with seven symbols, US with four, New list, and Manage lists">
 
-Click the list's name to switch lists, start one, or manage them. All
-holds every symbol you follow, and your own lists each hold some of them.
-To choose which lists a row is in, right-click it and pick "Choose
-lists…", or Ctrl-click it. "New list…" there starts a list holding that
-stock. In Manage lists, drag a list to move it, as you drag a row. All
-stays first.
+**All** holds every symbol you follow. Click the list name to switch,
+create or manage lists. Right-click a stock and pick **Choose lists…**
+or Ctrl-click it. Pick **New list…** to start one with that stock.
 
-To find or add a stock, click "+ Find or add a symbol" or press `/`, and
-type a name or a symbol. Stocks in the list you're looking at come first,
-with today's move, then Yahoo's results. The chart shows the highlighted
-result before you add it, and Enter or a click adds it. Right after you
-start a list, search matches stocks in All first as you type, and stays
-open after each add, listing what you've added, until you click DONE or
-press Esc.
+Press `/` to search. Matches in the current list come first, then Yahoo's
+results. The chart previews the highlighted result. Click it or press
+Enter to add it. In a new list, matches from All come first and search
+stays open until you click DONE or press Esc.
 
-To remove a row, click the × beside its symbol, or select it and press
-Delete. It leaves the list you're looking at, and removing it from All
-removes it from every list, asking first if one of your lists holds it.
-For 5 seconds, a button such as "Undo NVDA" brings it back. `Ctrl+Z` does
-too, until you change a list again.
+Removing a stock from All removes it everywhere. Stonks asks first if
+another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
+until you change a list again.
 
-The line beside the list's name counts the rows up, in green, and down, in
-red. Click the order at the right of the header, such as MANUAL, to sort by
-symbol, name or change, and its arrow to reverse it. Sorting by change
-ranks by percent, since amounts in different currencies can't be compared.
-In your own order, drag a row to move it. Hold it at the top or bottom of
-the rows and the list scrolls.
+The green and red line above the rows counts stocks up and down. Click
+MANUAL to sort by symbol, name or percent change. Click the arrow to
+reverse the order. In manual order, drag rows to arrange them. Hold one
+at either edge to scroll. Drag lists in Manage lists to reorder them.
+All stays first.
 
-## The window
+</details>
+
+<details>
+<summary>The window, key bindings and app launcher</summary>
 
 <img src="media/window.png" width="720" alt="Stonks' window: the panel's chart and rows, at the window's width">
 
@@ -223,7 +200,10 @@ mkdir -p ~/.local/share/icons/hicolor/scalable/apps
 cp ~/.config/omarchy/plugins/grvc.stonks/share/grvc.stonks.svg ~/.local/share/icons/hicolor/scalable/apps/
 ```
 
-## Smooth or retro
+</details>
+
+<details>
+<summary>Smooth or retro</summary>
 
 <img src="media/retro.png" width="480" alt="The panel in retro: block digits and a chart of pixel columns">
 
@@ -239,7 +219,10 @@ color, which Omarchy keeps for what's selected. Where a theme's pair is
 missing, too alike or too faint, Stonks uses its own. On a clear bar over
 a light wallpaper, the pill's green and red darken with the bar's text.
 
-## Sounds
+</details>
+
+<details>
+<summary>Sounds</summary>
 
 Sounds are off until you click the speaker at the top right. Then adding,
 removing or undoing a row makes a short sound, a screenshot clicks like a
@@ -249,7 +232,10 @@ last looked at opens and closes, unless Do Not Disturb is on, Omarchy doesn't
 say it's off, or an app is recording from your microphone. Refreshes and
 prices make no sound.
 
-## Screenshots
+</details>
+
+<details>
+<summary>Screenshots</summary>
 
 Click the camera at the top right for a picture of the chart, sized so X
 shows it whole. It shows the company's name, the price and its move, the
@@ -261,7 +247,10 @@ the chart takes it back to now.
 Like Omarchy's own screenshots, it goes to your screenshots folder and the
 clipboard, with a notification that opens it in your screenshot editor.
 
-## Keys
+</details>
+
+<details>
+<summary>Keys</summary>
 
 `?` opens a sheet with these keys (and closes it again):
 
@@ -290,11 +279,13 @@ delete it, which `⏎` confirms. In the panel, `j` `k` move the selection,
 removes the selected row, and Tab or `Shift+Tab` switches to the bar's
 next or previous panel.
 
+</details>
+
 ## If something's wrong
 
-A "!" on the pill means a refresh of its stock failed or is late. Point at
-the pill to see which and, where Stonks knows, why and when it tries
-again.
+A **!** on the ticker means a refresh failed or is late. Point at it
+for details. Press `r` in the panel to retry unless the price server
+has asked Stonks to wait.
 
 <details>
 <summary>What each message means, and what to do</summary>
@@ -374,11 +365,17 @@ and what your broker or the exchange showed then.
 
 ## What it runs
 
-Stonks isn't investment advice, and isn't affiliated with Yahoo or
-Robinhood. Yahoo's endpoints are unofficial and Robinhood's data is for
-personal use, so either may change or stop without notice. Robinhood's
-prices fill the night, from 20:00 to 04:00 New York time, where Yahoo's
-charts stop.
+Prices come from Yahoo Finance and Robinhood, in the listing's currency
+and on the exchange's clock. Stonks shows **As of** and the trade time
+when a price is more than two minutes old while its market trades.
+
+With the panel closed, 152 stocks and one screen, Stonks uses about 0.1%
+of one core. It stops fetching prices when all screens are off.
+
+Robinhood supplies overnight prices from 20:00 to 04:00 New York time.
+Its data is for personal use. Yahoo's endpoints are unofficial.
+Either service can change or stop without notice. Stonks is independent
+of both and gives no investment advice.
 
 <details>
 <summary>The commands it runs, the sites it asks, and the files it writes</summary>
@@ -484,7 +481,10 @@ omarchy plugin update grvc.stonks
 omarchy restart shell
 ```
 
-Or click the footer when it says "Update to …". A terminal opens, shows
+<details>
+<summary>Updating from the panel</summary>
+
+Click the footer when it says "Update to …". A terminal opens, shows
 what changes and asks. Say yes, and it updates Stonks and restarts the
 shell. If Stonks has changes it hasn't saved, or can't read your lists
 file, it updates without the restart; once that's resolved, the footer says
@@ -495,15 +495,20 @@ Stonks never updates itself.
 From 1.2.1 or earlier, the terminal first stops at a page of the changes,
 which `q` closes. Then say yes.
 
+</details>
+
 ## Remove
 
 ```sh
 omarchy plugin remove grvc.stonks
 ```
 
-That removes the plugin and its pill, but leaves your lists, the saved
-prices, and the launcher files if you added them. Delete what you don't
-want:
+This keeps your lists, settings, cached prices and any shortcuts you added.
+
+<details>
+<summary>Delete saved data and optional shortcuts</summary>
+
+Run only the lines for the files you want to delete.
 
 ```sh
 rm ~/.config/omarchy/grvc.stonks.json   # your lists; keep it to reinstall later
@@ -514,6 +519,8 @@ rm -f ~/.local/share/applications/stonks.desktop ~/.local/share/icons/hicolor/sc
 If you added them, also delete the `{ "id": "grvc.stonks" }` entry from
 `plugins` in `~/.config/omarchy/shell.json`, and the `o.bind` lines from
 `~/.config/hypr/bindings.lua`.
+
+</details>
 
 ## Contributing
 
