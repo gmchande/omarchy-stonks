@@ -3,7 +3,7 @@
 Stonks puts your watchlist in the Omarchy bar. Scroll over the ticker
 to switch stocks. Click it for the chart and your lists.
 
-<img src="preview.png" alt="Stonks in the Omarchy bar. The pill shows Nebius (NBIS) up 23.43%. Below it, the panel shows Nebius Group at 100.36 after hours, over the day's line chart, which jumps before the open. Beside it: 'Your stocks in the Omarchy bar, day and night. Free · No account · No API key'">
+<img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66%. NVIDIA sits between Apple and SPY on the watchlist. Its chart shows the climb to 216.57 after hours.">
 
 Follow stocks, ETFs, indexes and crypto around the world. US stocks and
 ETFs show pre-market, after-hours and overnight trades when available.
