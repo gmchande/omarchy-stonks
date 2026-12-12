@@ -106,8 +106,10 @@ no change and an empty chart.
 For a longer range the open is its first price. The 52-week low and high
 include trades outside regular hours that go beyond Yahoo's figures.
 
-Market cap and P/E move with the price from Yahoo's last figures. If a
-company reports earnings in another currency, Yahoo's P/E includes its
+Stonks updates Yahoo's market cap and P/E as the price moves. It leaves
+those figures blank unless Yahoo quotes the latest price and the price
+behind the figures in the same unit. If a company reports earnings in
+another currency, Yahoo's P/E includes its
 exchange rate. When there's no P/E, Stonks shows P/S if the company
 reports sales in the listing's currency. That's market cap divided by
 the last 12 months of sales. Stonks never converts a price.
@@ -417,10 +419,10 @@ of both and gives no investment advice.
 
 **Sites**, and nothing else:
 
-- `query1.finance.yahoo.com` for prices, charts, and each equity's market
-  cap, P/E and sales. It asks once for every row as the
-  shell starts. Then, with only the pill on screen, it asks for the pill's
-  stock alone: every minute while its market trades, every 5 minutes
+- `query1.finance.yahoo.com` for prices and charts. When the shell starts,
+  Stonks asks for a price for each row. With only the pill on screen,
+  it then checks just that stock every minute while its market trades,
+  every 5 minutes
   before and after the session, and every 15 minutes while it's closed.
   With the panel or the window open, it also asks for the rest of All, the
   rows in sight first: every minute while a row's market trades and every
@@ -430,12 +432,14 @@ of both and gives no investment advice.
   or the window. It also asks for a search result you pause on. To change
   "every minute", set `"refreshIntervalSec"` in
   `~/.config/omarchy/grvc.stonks.json` to a number of seconds from 30 to
-  900.
+  900. Stonks asks for market cap, P/E and sales only when you view a
+  stock's chart. It keeps those figures in memory for a day.
 - `query2.finance.yahoo.com` for search as you type, asking for each word
   once while search is open.
-- `fc.yahoo.com` for an anonymous cookie that `query1.finance.yahoo.com`
-  requires for market cap, P/E and sales, kept in memory alone. Stonks asks once
-  after each restart, and again if Yahoo rejects it or asking fails.
+- `fc.yahoo.com` for the anonymous cookie Yahoo requires for market
+  cap, P/E and sales. Stonks asks when it first needs the cookie, then
+  again if Yahoo rejects it or the request fails. It keeps the cookie
+  in memory until the shell restarts.
 - `api.robinhood.com` for overnight prices, and for trades that fill a
   stretch Yahoo left empty. For US stocks in sight (or the stock the pill
   shows), it asks the day each listed, again 5 minutes later if that fails,

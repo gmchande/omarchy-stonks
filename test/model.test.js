@@ -2420,7 +2420,14 @@ test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", ()
     revenue: 1744700030, financialCurrency: "GBP"
   }] } }, "OCDO.L")
   expect(factMap(M.yearLine(equity("OCDO.L", "GBp", 296), ocdo))["P/S"].value).toBe("1.4")
-  expect(factMap(M.yearLine(equity("OCDO.L", "GBP", 2.96), ocdo))["P/E"].value).toBe("")
+  // Without a matching price unit, 2.96 pounds could be mistaken for 2.96 pence.
+  for (const currency of ["GBP", ""]) {
+    const facts = factMap(M.yearLine(equity("OCDO.L", currency, 2.96), ocdo))
+    expect(facts["P/S"]).toBeUndefined()
+    expect(facts["P/E"].value).toBe("")
+    expect(facts["MKT CAP"].value).toBe("")
+  }
+  expect(factMap(M.yearLine(equity("SHEL.L", "", 37.78), shelParsed))["P/E"].value).toBe("")
   const crossLoss = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "NIO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 2.48, marketCap: 6.21e9, epsTrailingTwelveMonths: -0.05,
     revenue: 1.26e11, financialCurrency: "CNY"

@@ -2,8 +2,8 @@
 .import "Format.js" as Format
 .import "Quote.js" as Quote
 
-// Market cap, P/E and sales from Yahoo's v7/finance/quote (anchored at Yahoo's
-// regularMarketPrice so each moves with the live price), plus the 52-week line.
+// Market cap, P/E and sales from Yahoo's v7/finance/quote, plus the 52-week line.
+// Market cap and the ratios move with the live price. Sales stay fixed.
 // Knows nothing of sessions or charts.
 
 var COOKIE_URL = "https://fc.yahoo.com"
@@ -138,32 +138,32 @@ function fundamentalsDue(entry, now) {
   return !freshFundamentals(entry, now)
 }
 
+// Both prices must use the same unit. A pound and a penny share a
+// whole currency but comparing them would scale the figure by 100.
+function scaledFigure(anchor, value, price, currency) {
+  if (!currency || anchor.quoteCurrency !== currency) return null
+  if (!Format.isFiniteNumber(value) || value <= 0
+      || !Format.isFiniteNumber(anchor.price) || anchor.price <= 0
+      || !Format.isFiniteNumber(price) || price <= 0) return null
+  var scaled = value * price / anchor.price
+  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
+}
+
 function capValue(fundamentals, price, currency) {
   var cap = fundamentals ? fundamentals.cap : null
-  if (!cap || !Format.isFiniteNumber(cap.value) || cap.value <= 0
-      || !Format.isFiniteNumber(cap.price) || cap.price <= 0
-      || !Format.isFiniteNumber(price) || price <= 0) return null
-  if (cap.quoteCurrency && currency && cap.quoteCurrency !== currency) return null
-  var scaled = cap.value * price / cap.price
-  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
+  return cap ? scaledFigure(cap, cap.value, price, currency) : null
 }
 
 function peRatio(fundamentals, price, currency) {
   var pe = fundamentals ? fundamentals.pe : null
-  if (!pe || !Format.isFiniteNumber(pe.ratio) || pe.ratio <= 0
-      || !Format.isFiniteNumber(pe.price) || pe.price <= 0
-      || !Format.isFiniteNumber(price) || price <= 0) return null
-  if (pe.quoteCurrency && currency && pe.quoteCurrency !== currency) return null
-  var scaled = pe.ratio * price / pe.price
-  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
+  return pe ? scaledFigure(pe, pe.ratio, price, currency) : null
 }
 
 function psRatio(fundamentals, price, currency) {
   var sales = fundamentals ? fundamentals.sales : null
   if (!sales || !Format.isFiniteNumber(sales.value) || sales.value <= 0) return null
   var cap = capValue(fundamentals, price, currency)
-  if (cap === null) return null
-  if (fundamentals.cap && fundamentals.cap.currency && sales.currency && fundamentals.cap.currency !== sales.currency) return null
+  if (cap === null || !sales.currency || fundamentals.cap.currency !== sales.currency) return null
   var ratio = cap / sales.value
   return Format.isFiniteNumber(ratio) && ratio > 0 ? ratio : null
 }
