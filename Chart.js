@@ -57,23 +57,17 @@ function viewChart(symbol, range, quotes, entries, histories, nights, calendars,
   return chart
 }
 
-// The day the chart, a row's line and the pill's draw, so all three show one.
-// For a US stock or ETF, the trading day whose open has come by `dayClock`,
-// the shell's clock five minutes at a time, from 04:00, with what has
-// traded since its end joined, running on to that clock, until the next
-// open: from Yahoo's day and Robinhood's trades where those show it trading
-// at night (`Overnight.tradesAtNight`, `Day.dayChart`); for one with no
-// night trades, Yahoo's own and its coming pre-market (`Day.sessionDay`);
-// `waiting` until Robinhood's trades come. Without `nights`, as in a
-// harness that stubs the service, Yahoo's own. Any other listing's is its
-// quote's day, or the coming day once it has a trade (`Quote.tailDay`). Any
-// listing's, London's, Tokyo's or a US stock's, stays the last until its
-// first bar, then holds it through the new day's first minutes
-// (`CarriedClose.heldDay`).
+// The chart, row and pill draw the same day. US stocks and ETFs wait
+// for Robinhood's answer to tell whether they trade at night. Without
+// `nights`, as in a harness, they use Yahoo's day alone. Joined hours
+// run to `dayClock`, the shell's clock in five-minute steps (Day.js).
+// Other listings take the new day at its first trade (`Quote.tailDay`).
+// All can hold the previous day through the first bars (`CarriedClose.heldDay`).
 function dayDrawn(symbol, quote, nights, calendars, dayClock) {
   var us = Overnight.hasOvernight(quote, calendars)
   var night = us && nights ? nights[symbol] : null
-  var atNight = !!night && Overnight.tradesAtNight(night, Calendar.calendarFor(calendars, quote))
+  var cal = us ? Calendar.calendarFor(calendars, quote) : null
+  var atNight = !!night && Overnight.tradesAtNight(night, cal)
   var held = CarriedClose.heldDay(quote, atNight ? night.bars : null, us)
   var out = { day: Quote.tailDay(quote) || held || quote, latest: null, tradesAtNight: atNight, waiting: false }
   if (!us) return out
@@ -81,7 +75,7 @@ function dayDrawn(symbol, quote, nights, calendars, dayClock) {
     var built = Day.dayChart(held || quote, night, calendars, dayClock)
     out.day = built.day
     out.latest = built.latest
-  } else if (night || !nights) out.day = Day.sessionDay(held || quote, dayClock)
+  } else if (night || !nights) out.day = Day.sessionDay(held || quote, dayClock, cal)
   else out.waiting = true
   return out
 }
@@ -111,11 +105,10 @@ function newestTradeOf(symbol, quote, nights, calendars, lastTrades) {
 // Robinhood's answer before it comes (`Overnight.overnightAnswer`'s shape).
 var NO_ANSWER = { bars: [], from: null, through: null }
 
-// x runs by the clock along the day's axis (`chartSpan`): from the first trade
-// or the open, whichever is earlier, so the line reaches the bell from where it
-// came, to hold every trade; or, for a US stock or ETF, from 04:00 to its
-// 20:00 (`Day.js`), so a quiet hour shows as one, the hours to come stay
-// empty, and a finished day ends at its last trade. `ext` marks trades
+// x runs by the clock from the first trade or the open, whichever is
+// earlier, through at least the regular close. For a US stock or ETF the
+// first trade after the close makes room for the rest of the evening
+// until it ends (`Day.tradedAxis`). `ext` marks trades
 // outside the regular session. `dim` marks those that don't trade now: the
 // extended hours, or on a day lit where it trades now (`Day.litFrom`),
 // every trade before that, and a row's columns light what it leaves. The

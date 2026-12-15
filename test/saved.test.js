@@ -337,13 +337,8 @@ test("a day with no bar says nothing against the trade its quote holds, and a th
   const cvr = M.parseChart(fixture("moments/power-user-2026-10-16/cvr.json"), cents)
   expect(M.dayNote(cvr, M.epochAt(US, "2026-10-16", "14:09"), calendars)).toBe("No trades today")
   expect(M.dayNote(cvr, M.epochAt(US, "2026-10-17", "12:00"), calendars)).toBe("No trades on Fri")
-  // CVR's Monday 26 October at 20:30, its 16:00 trade the session's last,
-  // with a night trade added at 21:00 on Sunday: the chart starts at
-  // 04:00, after Sunday's trade, but the day traded twice, so nothing is
-  // said. With Sunday's trade alone, the chart draws none of the day and
-  // the note says the one trade it had. Once Robinhood's answer reaches
-  // 19:55 the day is over, and its axis still runs from 04:00 to 20:00:
-  // the trade before the day never sets its end.
+  // A Sunday night trade counts toward Monday's total, even when the
+  // chart has no trades of its own. The empty chart still spans the session.
   const monday = M.parseChart(fixture("moments/watch-2026-10-26-1800/cvr.json"))
   const cvrNight = traded("watch-2026-10-26-1800", fixture("moments/watch-2026-10-26-1800/robinhood-day.json").results.map(r => r.symbol)).CVR
   const sundayTrade = { t: at("2026-10-25", "21:00"), p: 10.2, s: "overnight" }
@@ -351,7 +346,7 @@ test("a day with no bar says nothing against the trade its quote holds, and a th
   const evening = at("2026-10-26", "20:30")
   expect([thin(monday.points.slice(-1)), thin([])].map(day => [day.points.length, M.dayNote(day, evening, calendars)]))
     .toEqual([[1, ""], [0, "Traded only at Sun 21:00"]])
-  expect(M.chartSpan(thin([], at("2026-10-26", "19:55")))).toMatchObject({ start: at("2026-10-26", "04:00"), end: at("2026-10-26", "20:00") })
+  expect(M.chartSpan(thin([], at("2026-10-26", "19:55")))).toMatchObject({ start: at("2026-10-26", "09:30"), end: at("2026-10-26", "16:00") })
 })
 
 test("the headline uses the regular quote or labels the last chart trade with its time", () => {
@@ -1475,6 +1470,11 @@ test("a published closure is closed, whatever Yahoo's periods say", () => {
     .toEqual(["Closed · opens Mon 09:30", false, true, 900, at("2026-11-30", "04:00")])
   const bfDay = M.dayChart(nestBf, { bars: [], through: bf("13:30") }, calendars, bf("13:30")).day
   expect([bfDay.axis.ticks.includes(bf("13:00")), bfDay.axis.ticks.includes(bf("16:00"))]).toEqual([true, false])
+  expect(M.chartSpan(bfDay).end).toBe(bf("13:00"))
+  const post = { ...nestBf, points: [{ t: bf("14:00"), p: 100 }] }
+  const after = M.lineDay("NEST", post, noNight(["NEST"]), calendars, bf("14:05"))
+  expect(M.chartSpan(after).end).toBe(bf("17:00"))
+  expect(M.chartGeometry(after).ticks.map(x => M.timeAtFraction(after, x))).toEqual([bf("13:00")])
   const tcehyBf = { ...savedDay("otc-2026-11-25-1641", "tcehy"), marketTime: bf("13:00"),
     session: { pre: null, regular: { start: bf("09:30"), end: bf("16:00") }, post: null }, current: null }
   expect([marketStatus(tcehyBf, bf("13:30"), 0, calendars), M.marketAsleep(tcehyBf, false, bf("13:30"), calendars),
@@ -2284,36 +2284,29 @@ const dayAt = (set, name) => {
 // The line under the price at `now`, as the hero reads it.
 const stripAt = (built, now) => M.extendedStack(built.quote, built.latest, now, built.day)
 
-test("the 1D chart is the trading day from 04:00 to its 20:00, the hours to come empty, and until the next open the day that closed", () => {
-  // Wednesday 7 October, 11:53, its newest bar 11:50: the day runs from
-  // its pre-market, 04:00, to Wednesday's 20:00, each trade at its time,
-  // the night before it left out.
+test("1D makes room for after hours at the first trade past the close, then joins the night until the next open", () => {
+  // Wednesday 11:53. NEST traded from 04:00, so only the opening bell
+  // falls inside the chart.
   const quote = savedDay("2026-10-07-1153", "nest")
   const { day } = dayAt("2026-10-07-1153", "nest")
-  expect(M.chartSpan(day)).toMatchObject({ start: at("2026-10-07", "04:00"), end: at("2026-10-07", "20:00") })
+  expect(M.chartSpan(day)).toMatchObject({ start: at("2026-10-07", "04:00"), end: at("2026-10-07", "16:00") })
   expect([...new Set(day.points.map(p => p.s))]).toEqual(["pre", "reg"])
-  expect(M.chartGeometry(day).points.at(-1).x).toBeCloseTo((day.points.at(-1).t - at("2026-10-07", "04:00")) / (16 * 3600), 5)
+  expect(M.chartGeometry(day).points.at(-1).x).toBeCloseTo((day.points.at(-1).t - at("2026-10-07", "04:00")) / (12 * 3600), 5)
   expect(day.points.at(-1).t).toBeGreaterThan(at("2026-10-07", "11:50"))
-  // Ticks at the open and the close.
-  expect(M.chartGeometry(day).ticks.map(x => M.timeAtFraction(day, x))).toEqual([at("2026-10-07", "09:30"), at("2026-10-07", "16:00")])
+  expect(M.chartGeometry(day).ticks.map(x => M.timeAtFraction(day, x))).toEqual([at("2026-10-07", "09:30")])
   // Measured from Tuesday's close, the quote's previous close.
   expect(day.prevClose).toBe(quote.prevClose)
-  // Nebius on Monday 26 October: at 07:00 Friday's day, from its 04:00,
-  // with the night and the pre-market joined at its end; from the open,
-  // Monday's, from 04:00 to its 20:00, at 09:35, noon, 15:00 and 19:55.
+  // At 07:00 Nebius still shows Friday with the night and pre-market
+  // joined. Monday's chart reaches 16:00 by day and 20:00 after hours.
   const spans = ["0700", "0935", "1200", "1500", "1955"].map(m => M.chartSpan(dayAt(`watch-2026-10-26-${m}`, "nbis").day))
-  expect(spans[0]).toMatchObject({ start: at("2026-10-23", "04:00"), skip: { from: at("2026-10-23", "20:00"), to: at("2026-10-25", "20:00") } })
+  expect(spans[0]).toMatchObject({ start: at("2026-10-23", "07:00"), skip: { from: at("2026-10-23", "20:00"), to: at("2026-10-25", "20:00") } })
   expect(spans[0].end).toBeGreaterThan(at("2026-10-26", "06:45"))
-  expect(spans.slice(1).map(a => [a.start, a.end])).toEqual(Array(4).fill([at("2026-10-26", "04:00"), at("2026-10-26", "20:00")]))
-  // The open stays in its place. Nebius on Monday 26 October, thinned to
-  // five trades by day and three by night, read as a running shell holds
-  // it every five minutes from 04:10 to 03:55 on Tuesday: by day Robinhood
-  // answered once, after 04:00, so its newest slot stays 04:05; by night it
-  // answers every five minutes, its newest slot five minutes old, quiet
-  // ones included. The chart starts at Friday's 04:00 until Monday's first
-  // price of the session, then at Monday's, which it keeps; Monday's axis
-  // ends at its 20:00 until tonight joins it, then at the newest slot,
-  // never stepping back.
+  expect(spans.slice(1).map(a => [a.start, a.end])).toEqual(["16:00", "16:00", "16:00", "20:00"]
+    .map(end => [at("2026-10-26", "04:00"), at("2026-10-26", end)]))
+  // Replay a sparse Monday every five minutes. Friday has no daytime
+  // trades here. Monday starts at 04:30 and its 16:00 trade leaves the
+  // close at the edge until the 18:00 bar arrives. Robinhood's newest
+  // slot stays at 04:05 by day and runs five minutes behind at night.
   const quiet = savedDay("watch-2026-10-27-0130", "nbis")
   const sparse = ["04:30", "09:35", "14:00", "16:00", "18:00"].map(c => at("2026-10-26", c))
   const quietDay = quiet.points.filter(p => sparse.includes(p.t))
@@ -2327,11 +2320,12 @@ test("the 1D chart is the trading day from 04:00 to its 20:00, the hours to come
     const day = M.dayChart({ ...quiet, wholeDay: false, points: quietDay.filter(p => p.t + 300 <= t) }, { bars: quietNight.filter(b => b.t <= through), through }, calendars).day
     axes.push([t, M.chartSpan(day)])
   }
-  const opened = axes.findIndex(([, a]) => a.start === at("2026-10-26", "04:00"))
+  const opened = axes.findIndex(([, a]) => a.start === at("2026-10-26", "04:30"))
   expect(axes[opened][0]).toBe(at("2026-10-26", "09:40"))
-  expect(axes.slice(0, opened).every(([, a]) => a.start === at("2026-10-23", "04:00"))).toBe(true)
-  expect(axes.slice(opened).every(([, a]) => a.start === at("2026-10-26", "04:00"))).toBe(true)
-  expect(axes.filter(([t]) => t >= at("2026-10-26", "09:40") && t < at("2026-10-26", "20:00")).every(([, a]) => a.end === at("2026-10-26", "20:00"))).toBe(true)
+  expect(axes.slice(0, opened).every(([, a]) => a.start === at("2026-10-23", "09:30"))).toBe(true)
+  expect(axes.slice(opened).every(([, a]) => a.start === at("2026-10-26", "04:30"))).toBe(true)
+  const running = axes.slice(opened).filter(([t]) => t < at("2026-10-26", "20:00"))
+  expect(running.every(([t, a]) => a.end === at("2026-10-26", t < at("2026-10-26", "18:05") ? "16:00" : "20:00"))).toBe(true)
   const night = axes.filter(([t]) => t > at("2026-10-26", "20:00")).map(([t, a]) => [t, a.end])
   expect(night.every(([t, end], k) => end === t - 300 && (k === 0 || end > night[k - 1][1]))).toBe(true)
 })
@@ -3295,9 +3289,9 @@ test("a weekend shows Friday from 04:00 to its last trade, then Sunday's night a
   // and its previous close Thursday's: Friday is dashed at Thursday's close
   // until its bell, never at its own.
   expect([M.chartSpan(dawn.day).start, M.dayBase(dawn.day), M.nightBell(dawn.day), dawn.day.points.at(-1).s, M.newestTrade(dawn.quote, dawn.latest, calendars, dawn.day).base])
-    .toEqual([at("2026-10-23", "04:00"), sunday.quote.prevClose, at("2026-10-23", "16:00"), "pre", M.regularClose(sunday.quote)])
+    .toEqual([at("2026-10-23", "04:20"), sunday.quote.prevClose, at("2026-10-23", "16:00"), "pre", M.regularClose(sunday.quote)])
   expect(M.newestPoint(early)).toBe(early.points.at(-1))
-  expect(M.chartSpan(dayAt("watch-2026-10-26-0405", "jnj").day).start).toBe(at("2026-10-23", "04:00"))
+  expect(M.chartSpan(dayAt("watch-2026-10-26-0405", "jnj").day).start).toBe(at("2026-10-23", "04:20"))
   // 07:00 from Yahoo's two-day answer: a scrub of Friday's after hours
   // reads the same in the panel and in the row, both from Friday's close,
   // the dashed line.
@@ -3311,16 +3305,16 @@ test("a weekend shows Friday from 04:00 to its last trade, then Sunday's night a
   // Friday, its joined hours running on to now: the day turns with the new
   // session's first trade.
   const bell = M.dayChart(savedDay("watch-2026-10-26-0925", "nbis"), robinhood("watch-2026-10-26-0925"), calendars, at("2026-10-26", "09:30")).day
-  expect([M.chartSpan(bell).start, M.chartSpan(bell).end]).toEqual([at("2026-10-23", "04:00"), at("2026-10-26", "09:30")])
+  expect([M.chartSpan(bell).start, M.chartSpan(bell).end]).toEqual([at("2026-10-23", "09:25"), at("2026-10-26", "09:30")])
   // Answers more than a day behind the clock keep their own day: the 09:25
   // answer read a week on is still Friday, with Monday's pre-market joined.
   const stale = M.dayChart(savedDay("watch-2026-10-26-0925", "nbis"), robinhood("watch-2026-10-26-0925"), calendars, at("2026-11-02", "12:00")).day
-  expect([M.chartSpan(stale).start, M.chartSpan(stale).end < at("2026-10-26", "09:30")]).toEqual([at("2026-10-23", "04:00"), true])
-  // 09:35: Monday's chart from 04:00 to its 20:00, dashed at Friday's
+  expect([M.chartSpan(stale).start, M.chartSpan(stale).end < at("2026-10-26", "09:30")]).toEqual([at("2026-10-23", "09:25"), true])
+  // 09:35: Monday's chart from 04:00 to its 16:00, dashed at Friday's
   // close, the dot on the session's trade.
   const open = dayAt("watch-2026-10-26-0935", "nbis")
   expect([M.chartSpan(open.day).start, M.chartSpan(open.day).end, M.dayBase(open.day)])
-    .toEqual([at("2026-10-26", "04:00"), at("2026-10-26", "20:00"), M.regularClose(sunday.quote)])
+    .toEqual([at("2026-10-26", "04:00"), at("2026-10-26", "16:00"), M.regularClose(sunday.quote)])
   const first = M.chartGeometry(open.day)
   expect(open.day.points[first.points.indexOf(M.newestPoint(first))].t).toBeGreaterThanOrEqual(at("2026-10-26", "09:30"))
   // Yahoo still on Friday, with no price: Monday's pre-market counts from
@@ -3361,13 +3355,13 @@ test("every price stands at its time from its day's first trade, a quiet night a
   const top = M.rowModel(quote, 0, "pct", M.newestTrade(quote, built.latest, calendars, day))
   expect(M.rowModel(day, built.latest.t, "pct").changeLine).toBe(top.changeLine)
   expect(againstDashedLine(day, "SILK")).toBe(`SILK all against ${M.money(quote.prevClose)} then ${M.money(quote.price)}`)
-  // Friday 13:42: Friday's own day from its 04:00, its pre-market in and
+  // Friday 13:42: Friday's own day from its 04:45, its pre-market in and
   // Thursday night's 13 trades left out; every trade at its time, a quiet
   // hour as wide as a busy one.
   const friday = dayAt("day", "silk").day
   const fridaySpan = M.chartSpan(friday)
   const fridayLine = M.chartGeometry(friday).points
-  expect([fridaySpan.start, friday.points[0].s, friday.points.some(p => p.t < at("2026-10-02", "04:00"))]).toEqual([at("2026-10-02", "04:00"), "pre", false])
+  expect([fridaySpan.start, friday.points[0].s, friday.points.some(p => p.t < at("2026-10-02", "04:00"))]).toEqual([at("2026-10-02", "04:45"), "pre", false])
   expect(friday.points.map((p, k) => Math.abs(fridayLine[k].x - (p.t - fridaySpan.start) / (fridaySpan.end - fridaySpan.start)) < 1e-9).every(Boolean)).toBe(true)
   // Sunday 22:30, SILK, and Sunday 23:35, JNJ: Friday, then the night's
   // trades where the clock puts them, the weekend taking no room: the line
@@ -3556,7 +3550,7 @@ test("at the open the chart holds the last session, with the new one's first tra
   for (const atNight of [true, false]) {
     const day = nbisDay("watch-2026-10-26-0935", nineThirtyFive, atNight)
     expect([atNight, sessionDate(day), M.chartSpan(day).start, M.chartSpan(day).end, M.pointSession(day, day.points[0]), M.pointSession(day, day.points.at(-1))])
-      .toEqual([atNight, "2026-10-26", at("2026-10-26", "04:00"), at("2026-10-26", "20:00"), "pre", "reg"])
+      .toEqual([atNight, "2026-10-26", at("2026-10-26", "04:00"), at("2026-10-26", "16:00"), "pre", "reg"])
     expect([atNight, M.dayBase(day), M.nightBell(day)]).toEqual([atNight, fridayClose, null])
     // A scrub of any trade on the chart, the pre-market's too, reads it on
     // the panel and on the row, which reads its own line, against Friday's
@@ -3575,7 +3569,7 @@ test("at the open the chart holds the last session, with the new one's first tra
   }
   // Berkshire's A shares at 09:35, no pre-market trade: Monday's first
   // bars alone would draw a spike, so the chart holds Friday from its
-  // 04:00, with Monday's first trades at its end, asked for two days
+  // 09:30, with Monday's first trades at its end, asked for two days
   // meanwhile, dashed at Thursday's close until Friday's bell and at
   // Friday's after it, which they count from.
   const brkAt = set => M.carryClose(savedDay("watch-2026-10-25-1000", "brk-a"),
@@ -3583,7 +3577,7 @@ test("at the open the chart holds the last session, with the new one's first tra
   const brk = brkAt("watch-2026-10-26-0935")
   const brkDay = M.viewChart("BRK-A", "1D", { "BRK-A": brk }, {}, {}, noNight(["BRK-A"]), calendars, nineThirtyFive).day
   expect([M.twoDays(brk, nineThirtyFive, calendars), sessionDate(brkDay), M.chartSpan(brkDay).start, brkDay.points.at(-1).t >= at("2026-10-26", "09:30"), M.nightBell(brkDay)])
-    .toEqual([true, "2026-10-23", at("2026-10-23", "04:00"), true, at("2026-10-23", "16:00")])
+    .toEqual([true, "2026-10-23", at("2026-10-23", "09:30"), true, at("2026-10-23", "16:00")])
   // The figures under the chart are the held day's, Friday's, and Yahoo
   // gives only Monday's volume, so none.
   const line = M.dayLine(brk, M.exchangeDay(brk, nineThirtyFive), brkDay)
@@ -4043,38 +4037,28 @@ test("the line under the price: Friday night's is the after-hours, a quiet night
   expect(M.extendedStack(savedDay("listings-2026-10-07-0100", "btc-usd"), null, now)).toBeNull()
 })
 
-test("a listing with no night trades draws Yahoo's day by the clock from 04:00, to its last trade once over, the coming day from its first trade, and a stray trade of Yahoo's after 20:00 makes no overnight line", () => {
+test("without night trades, 1D covers the regular session and the extended hours that traded, then joins the next pre-market", () => {
   const notAllDay = (set, file, symbol, received) => {
     const q = M.parseChart(fixture(`moments/${set}/${file}.json`), cents, received)
     return { quote: q, ...M.viewChart(symbol, "1D", { [symbol]: q }, {}, {}, noNight([symbol]), calendars) }
   }
-  // Sunday 10:00: BRK-A's Friday, answered after it ended: its 61 bars from
-  // its first trade at the open to its last at 16:00, the open in its place
-  // after the pre-market's empty hours and the last trade on the right
-  // edge, nothing made up after it. Answered at 19:00, the day still
-  // running, it ran on to 20:00, the last bar where the clock put it, the
-  // hours to come empty.
-  const brk = notAllDay("watch-2026-10-25-1000", "brk-a", "BRK-A", answeredAt("watch-2026-10-25-1000"))
-  const friday = M.chartGeometry(brk.day)
-  expect(M.chartSpan(brk.day)).toMatchObject({ start: at("2026-10-23", "04:00"), end: at("2026-10-23", "16:00") })
-  expect([brk.day.points.length, brk.day.points.at(-1).t, friday.points.at(-1).x]).toEqual([61, at("2026-10-23", "16:00"), 1])
-  expect(friday.points[0].x).toBeCloseTo(5.5 / 12, 9)
-  const early = notAllDay("watch-2026-10-25-1000", "brk-a", "BRK-A", at("2026-10-23", "19:00")).day
-  expect(M.chartSpan(early)).toMatchObject({ start: at("2026-10-23", "04:00"), end: at("2026-10-23", "20:00") })
-  expect(M.chartGeometry(early).points.at(-1).x).toBeCloseTo(12 / 16, 9)
-  // Its open and close are ticked, where the clock puts 09:30 and 16:00.
-  expect(M.chartGeometry(early).ticks.map(x => M.timeAtFraction(early, x))).toEqual([at("2026-10-23", "09:30"), at("2026-10-23", "16:00")])
-  // Power Solutions' Monday, read at Tuesday 03:50: no trade before the
-  // open, one after hours at 16:56; from 04:00 to that trade, on the right
-  // edge, where the day's full 04:00 to 20:00 left it floating.
+  // BRK-A traded from bell to bell. The 16:00 trade leaves the chart
+  // unchanged all evening and into the weekend.
+  for (const received of [at("2026-10-23", "19:00"), answeredAt("watch-2026-10-25-1000")]) {
+    const brk = notAllDay("watch-2026-10-25-1000", "brk-a", "BRK-A", received)
+    const friday = M.chartGeometry(brk.day)
+    expect(M.chartSpan(brk.day)).toMatchObject({ start: at("2026-10-23", "09:30"), end: at("2026-10-23", "16:00") })
+    expect([friday.points.length, friday.points[0].x, friday.points.at(-1).x, friday.ticks]).toEqual([61, 0, 1, []])
+    expect(load("Share.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00" })
+  }
+  // Power Solutions traded from the open to 16:56. Both trades sit at the edges.
   const psix = notAllDay("watch-2026-10-27-0350", "psix", "PSIX", answeredAt("watch-2026-10-27-0350")).day
-  expect([M.chartSpan(psix).start, M.chartSpan(psix).end, psix.points[0].t]).toEqual([at("2026-10-26", "04:00"), psix.points.at(-1).t, at("2026-10-26", "09:30")])
+  expect([M.chartSpan(psix).start, M.chartSpan(psix).end, psix.points[0].t]).toEqual([at("2026-10-26", "09:30"), psix.points.at(-1).t, at("2026-10-26", "09:30")])
   expect(Math.abs(psix.points.at(-1).t - at("2026-10-26", "16:56"))).toBeLessThan(60)
-  // CVR's Friday, its last trade 15:35: the day ends there, the close's
-  // 16:00 past its edge, the open ticked.
+  // CVR's last trade at 15:35 leaves the rest of the session empty.
   const cvrFriday = notAllDay("watch-2026-10-25-1000", "cvr", "CVR", answeredAt("watch-2026-10-25-1000")).day
-  expect([M.chartSpan(cvrFriday).end, M.chartGeometry(cvrFriday).ticks.map(x => M.timeAtFraction(cvrFriday, x))])
-    .toEqual([at("2026-10-23", "15:35"), [at("2026-10-23", "09:30")]])
+  expect([M.lastTradeTime(cvrFriday), M.chartSpan(cvrFriday).end, M.chartGeometry(cvrFriday).ticks])
+    .toEqual([at("2026-10-23", "15:35"), at("2026-10-23", "16:00"), []])
   // Friday 06:00, AAPL read as a listing Robinhood doesn't trade all day:
   // its two-day answer holds Friday's pre-market, so the chart is
   // Thursday's from its 04:00 with the pre-market joined, the night between
@@ -4103,7 +4087,7 @@ test("a listing with no night trades draws Yahoo's day by the clock from 04:00, 
   // chart. It is still asked for two days past the bell (`twoDays`), and
   // the chart stays on Friday until Monday's first trade, 13:10's. By 15:00,
   // more than an hour past the open, it is asked for one day, and the chart
-  // is Monday's from that trade, as it trades.
+  // shows Monday from the open, with the morning empty.
   const cvrAt = (set, received) => M.parseChart(joined(fixture("moments/watch-2026-10-25-1000/cvr.json"), fixture(`moments/${set}/cvr.json`)), cents, received)
   const opened = cvrAt("watch-2026-10-26-0935", at("2026-10-26", "09:35"))
   expect(M.twoDays(opened, at("2026-10-26", "09:35"), calendars)).toBe(true)
@@ -4112,17 +4096,17 @@ test("a listing with no night trades draws Yahoo's day by the clock from 04:00, 
   const traded = M.parseChart(fixture("moments/watch-2026-10-26-1500/cvr.json"), cents, at("2026-10-26", "15:00"))
   expect([M.twoDays(cvrAt("watch-2026-10-26-1500", at("2026-10-26", "15:00")), at("2026-10-26", "15:00"), calendars), sessionDate(cvrDay(traded)), cvrDay(traded).points[0].t])
     .toEqual([false, "2026-10-26", at("2026-10-26", "13:10")])
-  // 01:00: KILN's Tuesday and BOLT's from 04:00, though KILN first
-  // traded at 07:50.
-  for (const [file, symbol] of [["kiln", "KILN"], ["bolt", "BOLT"]]) {
+  expect(M.chartSpan(cvrDay(traded))).toMatchObject({ start: at("2026-10-26", "09:30"), end: at("2026-10-26", "16:00") })
+  // The first pre-market trade sets each chart's left edge.
+  for (const [file, symbol, first] of [["kiln", "KILN", "07:50"], ["bolt", "BOLT", "04:00"]]) {
     const chart = notAllDay("listings-2026-10-07-0100", file, symbol)
-    expect(M.chartSpan(chart.day)).toMatchObject({ start: at("2026-10-06", "04:00"), end: at("2026-10-06", "20:00") })
+    expect(M.chartSpan(chart.day)).toMatchObject({ start: at("2026-10-06", first), end: at("2026-10-06", "20:00") })
     const line = M.extendedStack(chart.quote, chart.latest, at("2026-10-07", "01:00"), chart.day)
     expect(line && line.label).not.toBe("OVERNIGHT")
   }
-  // 14:55: KILN keeps Yahoo's day from 04:00, every trade of it.
+  // On Wednesday KILN first traded at the open.
   const kiln = notAllDay("listings-2026-10-07-1455", "kiln", "KILN")
-  expect(M.chartSpan(kiln.day).start).toBe(at("2026-10-07", "04:00"))
+  expect(M.chartSpan(kiln.day).start).toBe(at("2026-10-07", "09:30"))
   expect(kiln.day.points.length).toBe(kiln.quote.points.length)
   // The keys step five minutes at a time, by the clock, as the trades
   // stand.
@@ -4185,7 +4169,7 @@ test("a night's chart on each saved moment: its span, its trades, and what a scr
   // scrub three quarters in reading the night after midnight against
   // Friday's close.
   const monday = dayAt("monday", "nest")
-  expect(M.chartSpan(monday.day).start).toBe(at("2026-09-25", "04:00"))
+  expect(M.chartSpan(monday.day).start).toBe(at("2026-09-25", "07:55"))
   const dawn = M.timeAtFraction(monday.day, 0.75)
   expect(marketStatus(monday.day, at("2026-09-28", "08:00"), dawn, calendars)).toMatch(/^At 0[0-3]:\d\d · Overnight$/)
   expect(M.rowModel(monday.day, dawn, "pct").priceText).not.toBe("237.33")
@@ -4205,10 +4189,10 @@ test("a night's chart on each saved moment: its span, its trades, and what a scr
   expect([sundayNight(ez.day).map(p => p.t), ez.day.litFrom]).toEqual([[at("2026-10-04", "22:40")], at("2026-10-04", "22:40")])
   expect(stripAt(ez, at("2026-10-05", "00:36"))).toMatchObject({ label: "OVERNIGHT", time: "22:40", price: "19.71", changeText: "\u22123.71%" })
   expect(sundayNight(dayAt("live-2026-10-05", "toy").day).length).toBe(5)
-  // Wednesday 06:00: Tuesday from its 04:00 with the night and the
+  // Wednesday 06:00: Tuesday from its 05:55 with the night and the
   // pre-market joined, read past Tuesday's bell from Tuesday's close.
   const six = dayAt("2026-10-07-0600", "nest").day
-  expect(M.chartSpan(six).start).toBe(at("2026-10-06", "04:00"))
+  expect(M.chartSpan(six).start).toBe(at("2026-10-06", "05:55"))
   expect(M.scrubBaselineText(six, M.lastTradeTime(six), M.exchangeDay(six, at("2026-10-07", "06:00")), calendars)).toBe("TUE CLOSE 249.87")
 })
 
