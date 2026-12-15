@@ -1,16 +1,14 @@
 .pragma library
 .import "Calendar.js" as Calendar
 .import "CarriedClose.js" as CarriedClose
+.import "Market.js" as Market
 .import "Overnight.js" as Overnight
 .import "Quote.js" as Quote
 
-// The day a US stock's or ETF's 1D chart draws: from its pre-market, 04:00,
-// on an axis that runs by the clock to its 20:00, and until the next open
-// the day that closed with what has traded since joined at its end. For one
-// that trades at night (`Overnight.tradesAtNight`), built from Yahoo's day
-// and Robinhood's trades (`Overnight.allTrades`, `dayChart`); for one with
-// no night trades, from Yahoo's alone (`sessionDay`). Knows nothing of how
-// the chart draws it.
+// A US stock's or ETF's 1D chart keeps the day that closed until the next
+// open, with what has traded since joined at its end. For a stock that
+// trades at night, dayChart combines Yahoo's day with Robinhood's trades.
+// Otherwise sessionDay uses Yahoo's alone.
 
 // Where the trades joined to the day that closed, tonight's or the coming
 // day's pre-market, start counting from its close: its bell, so its after
@@ -80,7 +78,7 @@ function joinedHours(cal, win, edge) {
 function windowSession(cal, quote, win) {
   var on = function(s) { return !!s && !!s.regular && Calendar.dateStringOf(Calendar.localDate(s.regular.start, cal)) === win.date }
   if (on(quote.session)) return quote.session
-  if (on(quote.next)) return quote.next
+  if (on(quote.next)) return Market.clampedSession(quote.next, cal)
   var segs = Calendar.segmentsOn(cal, win.date)
   var open = segs[0].start
   var close = segs[segs.length - 1].end
@@ -88,17 +86,17 @@ function windowSession(cal, quote, win) {
     post: { start: close, end: Calendar.postClose(cal, win.date) } }
 }
 
-// The day's open and bell, and where joined hours begin: tonight's open,
-// and the coming day's midnight, pre-market and open.
-function windowTicks(cal, win, session, joined) {
-  var ticks = [win.open]
-  var segs = Calendar.segmentsOn(cal, win.date)
-  var early = cal.earlyCloses && cal.earlyCloses[win.date]
-  if (segs.length && segs[0].start === session.regular.start)
-    ticks.push(early ? Math.min(session.regular.end, segs[segs.length - 1].end) : session.regular.end)
-  else for (var i = 0; i < segs.length; i++) ticks.push(segs[i].end)
-  if (joined) ticks.push(joined.from, Calendar.epochAt(cal, joined.date, "00:00"), Calendar.epochAt(cal, joined.date, cal.overnight.close), joined.opens)
-  return ticks
+// Keep the whole regular session, even on a day with no trades. The first
+// pre-market trade sets the left edge. A trade past the bell opens up the
+// evening until the day ends, when the last trade sets the right edge.
+function tradedAxis(points, reg, dayEnd, over) {
+  var first = points.length ? points[0].t : reg.start
+  var last = points.length ? points[points.length - 1].t : reg.end
+  return {
+    start: Math.min(first, reg.start),
+    end: last > reg.end && !over ? Math.max(dayEnd, last) : Math.max(reg.end, last),
+    ticks: [reg.start, reg.end]
+  }
 }
 
 var LIT_SESSIONS = ["pre", "post", "overnight"]
@@ -140,6 +138,9 @@ function dayEdge(cal, reach, now) {
 function dayChart(quote, answer, calendars, now) {
   var cal = Calendar.calendarFor(calendars, quote)
   if (!cal || !cal.overnight || !quote.session.regular) return { day: quote, latest: null }
+  // allTrades labels each trade with its session, so it needs the early bell too.
+  var yahoo = Market.clampedSession(quote.session, cal)
+  if (yahoo !== quote.session) quote = Object.assign({}, quote, { session: yahoo })
   var all = Overnight.allTrades(quote, answer.bars)
   var latest = all.length ? all[all.length - 1] : null
   var reach = latest ? Math.max(latest.t, answer.through !== null ? answer.through : latest.t) : quote.session.regular.start
@@ -157,26 +158,29 @@ function dayChart(quote, answer, calendars, now) {
   var closedOn = !!head && head.t !== null && head.t >= win.start && head.t < (joined ? joined.opens : win.end)
   var points = all.filter(function(p) { return p.t >= win.start })
   var opened = Overnight.marketDay(cal, win.date).start
-  // Over once Robinhood's bars reach the day's end, or Yahoo's own day is
-  // whole, and a day over ends at its last trade; joined hours never are.
+  // Over once Robinhood's bars reach the day's end or Yahoo's day is whole.
   var reachedEnd = answer.through !== null && answer.through + Overnight.SLOT >= win.end
   var over = !joined && (reachedEnd || (own && !!quote.wholeDay))
-  var axis = {
-    start: win.start,
-    end: joined ? edge : over && points.length ? points[points.length - 1].t : win.end,
-    ticks: windowTicks(cal, win, session, joined),
-    // When the day's last hour ends (`Figures.dayNote`).
-    closes: joined ? joined.opens : win.end
+  var reg = session.regular
+  if (reg.start !== win.open) {
+    var segs = Calendar.segmentsOn(cal, win.date)
+    reg = { start: segs[0].start, end: segs[segs.length - 1].end }
   }
-  if (joined && joined.skip) axis.skip = joined.skip
+  var axis = tradedAxis(points, reg, win.end, over)
+  // A quiet chart can end before the day's last hour does (`Figures.dayNote`).
+  axis.closes = joined ? joined.opens : win.end
+  if (joined) {
+    axis.end = edge
+    axis.ticks.push(joined.from, Calendar.epochAt(cal, joined.date, "00:00"), Calendar.epochAt(cal, joined.date, cal.overnight.close), joined.opens)
+    if (joined.skip) axis.skip = joined.skip
+  }
   var tonight = joined ? joined.from : null
   return {
     day: Object.assign({}, quote, {
       session: session,
       next: null,
       points: points,
-      // Every trade of the day from its night's open, which its low and high
-      // count (`Figures.figuresTrades`), though the chart starts at 04:00.
+      // The low and high include the night before the chart starts.
       trades: all.filter(function(p) { return p.t >= opened }),
       prevClose: own || closedOn ? quote.prevClose : Quote.regularClose(quote),
       dayOpen: own ? quote.dayOpen : null,
@@ -190,35 +194,33 @@ function dayChart(quote, answer, calendars, now) {
   }
 }
 
-// A stock with no night trades: Yahoo's day from its pre-market,
-// once Yahoo's answer holds the coming day's pre-market (`Quote.tailDay`),
-// that joined at its end, the night between taking no room, as is the
-// coming day's first minutes on a day held through them
-// (`CarriedClose.heldDay`). The axis runs on to `now`, the shell's clock
-// five minutes at a time, through the coming day's end, or without one, or
-// with an answer staler than that, to the newest trade. A stray trade Yahoo
-// sends after 20:00 is no night's price.
-function sessionDay(quote, now) {
-  var reg = quote.session.regular
+// A stock with no night trades joins the next pre-market (`Quote.tailDay`)
+// or the first minutes of a held day (`CarriedClose.heldDay`), skipping
+// the night between. Joined hours run to the shell's clock (`now`) in
+// five-minute steps. Without a clock or with a stale answer they stop at
+// the latest trade. A stray trade past 20:00 doesn't start a night.
+function sessionDay(quote, now, cal) {
+  var session = Market.clampedSession(quote.session, cal)
+  var reg = session.regular
   if (!reg) return quote
   var tail = Quote.tailDay(quote)
   var all = quote.points
   var start = Quote.periodsStart(quote.session)
   var points = all.filter(function(p) { return p.t >= start })
-  var last = points.length ? points[points.length - 1].t : null
   var tonight = tail ? Quote.tailStart(quote) : null
-  var axis = { start: start, ticks: [reg.start, reg.end] }
+  var dayEnd = (session.post || reg).end
+  var axis = tradedAxis(points, reg, dayEnd, quote.wholeDay)
   if (tonight !== null) {
-    var ends = Quote.dayEnd(quote)
+    var last = points[points.length - 1].t
     axis.end = now > last && now < Quote.dayEnd(tail) ? now : last
     axis.ticks.push(tonight)
-    if (ends < tonight) axis.skip = { from: ends, to: tonight }
-  } else axis.end = quote.wholeDay && last !== null ? last : Math.max(Quote.dayEnd(quote), last !== null ? last : 0)
+    if (dayEnd < tonight) axis.skip = { from: dayEnd, to: tonight }
+  }
   return Object.assign({}, quote, {
+    session: session,
     next: null,
     points: points,
-    // Every trade of the day, which its low and high count
-    // (`Figures.figuresTrades`), though the chart starts at 04:00.
+    // The low and high include trades before the chart starts.
     trades: all,
     axis: axis,
     tonight: tonight
