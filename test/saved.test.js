@@ -1471,10 +1471,22 @@ test("a published closure is closed, whatever Yahoo's periods say", () => {
   const bfDay = M.dayChart(nestBf, { bars: [], through: bf("13:30") }, calendars, bf("13:30")).day
   expect([bfDay.axis.ticks.includes(bf("13:00")), bfDay.axis.ticks.includes(bf("16:00"))]).toEqual([true, false])
   expect(M.chartSpan(bfDay).end).toBe(bf("13:00"))
-  const post = { ...nestBf, points: [{ t: bf("14:00"), p: 100 }] }
-  const after = M.lineDay("NEST", post, noNight(["NEST"]), calendars, bf("14:05"))
-  expect(M.chartSpan(after).end).toBe(bf("17:00"))
-  expect(M.chartGeometry(after).ticks.map(x => M.timeAtFraction(after, x))).toEqual([bf("13:00")])
+  const post = { ...nestBf, points: [{ t: bf("12:55"), p: 99 }, { t: bf("14:00"), p: 100 }] }
+  const yahoo = M.lineDay("NEST", post, noNight(["NEST"]), calendars, bf("14:05"))
+  const combined = M.dayChart(post, { bars: [], through: bf("14:00") }, calendars).day
+  for (const after of [combined, yahoo]) {
+    const line = M.chartGeometry(after)
+    expect(line.end).toBe(bf("17:00"))
+    expect(line.ticks.map(x => M.timeAtFraction(after, x))).toEqual([bf("13:00")])
+    expect(line.points.map(p => p.faint)).toEqual([false, true])
+    expect(after.dayOpen).toBe(post.dayOpen)
+  }
+  // Monday's pre-market joins Friday where its shortened evening ended.
+  const monday = at("2026-11-30", "04:00")
+  const joined = M.sessionDay({ ...post, next: { pre: { start: monday } },
+    points: post.points.concat({ t: monday, p: 101, s: "pre" }) }, monday, US)
+  expect(M.nightBell(joined)).toBe(bf("13:00"))
+  expect(M.stepTime(joined, monday, -1)).toBe(bf("16:55"))
   const tcehyBf = { ...savedDay("otc-2026-11-25-1641", "tcehy"), marketTime: bf("13:00"),
     session: { pre: null, regular: { start: bf("09:30"), end: bf("16:00") }, post: null }, current: null }
   expect([marketStatus(tcehyBf, bf("13:30"), 0, calendars), M.marketAsleep(tcehyBf, false, bf("13:30"), calendars),

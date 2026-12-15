@@ -114,16 +114,11 @@ exchange rate. When there's no P/E, Stonks shows P/S if the company
 reports sales in the listing's currency. That's market cap divided by
 the last 12 months of sales. Stonks never converts a price.
 
-**The trading day.** On 1D the line stops at the latest price. The chart
-shows the full regular session, even on a quiet day. For US stocks and
-ETFs that's usually 09:30 to 16:00 New York time.
-
-If the stock trades before the open, the chart starts at its first
-pre-market trade. The first trade after the close extends the chart to
-20:00. Once the day is over, the chart ends at the last after-hours
-trade. On half days the market closes at 13:00 and after hours end at
-17:00. The regular session is bright. Pre-market and after-hours trades
-draw faintly.
+**The trading day.** On 1D the line stops at the latest price. The empty
+space to its right is the session still to come. Charts run from open to
+close, starting earlier when pre-market trades and opening out to 20:00
+New York time once an after-hours trade arrives. The regular session is
+bright. Pre-market and after-hours trades draw faintly.
 
 <img src="media/night.png" width="480" alt="SPY's panel on a Tuesday night: 713.57 overnight, down 0.72% from the day's close of 718.78. The day that closed draws faint, green above the dashed line at that close and red below, and tonight's trades draw bright red at its end">
 

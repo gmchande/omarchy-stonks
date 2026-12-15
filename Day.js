@@ -78,7 +78,7 @@ function joinedHours(cal, win, edge) {
 function windowSession(cal, quote, win) {
   var on = function(s) { return !!s && !!s.regular && Calendar.dateStringOf(Calendar.localDate(s.regular.start, cal)) === win.date }
   if (on(quote.session)) return quote.session
-  if (on(quote.next)) return quote.next
+  if (on(quote.next)) return Market.clampedSession(quote.next, cal)
   var segs = Calendar.segmentsOn(cal, win.date)
   var open = segs[0].start
   var close = segs[segs.length - 1].end
@@ -138,6 +138,9 @@ function dayEdge(cal, reach, now) {
 function dayChart(quote, answer, calendars, now) {
   var cal = Calendar.calendarFor(calendars, quote)
   if (!cal || !cal.overnight || !quote.session.regular) return { day: quote, latest: null }
+  // allTrades labels each trade with its session, so it needs the early bell too.
+  var yahoo = Market.clampedSession(quote.session, cal)
+  if (yahoo !== quote.session) quote = Object.assign({}, quote, { session: yahoo })
   var all = Overnight.allTrades(quote, answer.bars)
   var latest = all.length ? all[all.length - 1] : null
   var reach = latest ? Math.max(latest.t, answer.through !== null ? answer.through : latest.t) : quote.session.regular.start
@@ -158,8 +161,11 @@ function dayChart(quote, answer, calendars, now) {
   // Over once Robinhood's bars reach the day's end or Yahoo's day is whole.
   var reachedEnd = answer.through !== null && answer.through + Overnight.SLOT >= win.end
   var over = !joined && (reachedEnd || (own && !!quote.wholeDay))
-  var reg = session.regular.start === win.open
-    ? Market.clampedSession(session, cal).regular : Calendar.segmentsOn(cal, win.date)[0]
+  var reg = session.regular
+  if (reg.start !== win.open) {
+    var segs = Calendar.segmentsOn(cal, win.date)
+    reg = { start: segs[0].start, end: segs[segs.length - 1].end }
+  }
   var axis = tradedAxis(points, reg, win.end, over)
   // A quiet chart can end before the day's last hour does (`Figures.dayNote`).
   axis.closes = joined ? joined.opens : win.end
@@ -202,15 +208,16 @@ function sessionDay(quote, now, cal) {
   var start = Quote.periodsStart(quote.session)
   var points = all.filter(function(p) { return p.t >= start })
   var tonight = tail ? Quote.tailStart(quote) : null
-  var axis = tradedAxis(points, reg, (session.post || reg).end, quote.wholeDay)
+  var dayEnd = (session.post || reg).end
+  var axis = tradedAxis(points, reg, dayEnd, quote.wholeDay)
   if (tonight !== null) {
     var last = points[points.length - 1].t
-    var ends = Quote.dayEnd(quote)
     axis.end = now > last && now < Quote.dayEnd(tail) ? now : last
     axis.ticks.push(tonight)
-    if (ends < tonight) axis.skip = { from: ends, to: tonight }
+    if (dayEnd < tonight) axis.skip = { from: dayEnd, to: tonight }
   }
   return Object.assign({}, quote, {
+    session: session,
     next: null,
     points: points,
     // The low and high include trades before the chart starts.
