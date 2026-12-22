@@ -2823,10 +2823,9 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // Monday 04:20 JNJ's pre-market price, up on Friday's close though Friday fell, counts up.
   const early = topsAt("watch-2026-10-26-0420")
   expect(M.listBreadth(["JNJ"], early.quotes, null, 0, "pct", early.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
-  // A night's price dims once its trade is more than two minutes old, and
-  // says "AS OF" with its time beside the symbol, as a late day price does.
+  // Name the time after two minutes, keep the colour through fifteen.
   const nbis = sunday.newest.NBIS
-  expect([M.newestStale(nbis, nbis.t + 120), M.newestStale(nbis, nbis.t + 121)]).toEqual([false, true])
+  expect([121, 900, 901].map(age => M.newestStale(nbis, nbis.t + age))).toEqual([false, false, true])
   expect([M.staleNightNote(sunday.quotes.NBIS, nbis, nbis.t + 120, calendars),
     M.staleNightNote(sunday.quotes.NBIS, nbis, nbis.t + 121, calendars),
     M.staleNightNote(sunday.quotes.NBIS, nbis, at("2026-10-26", "00:05"), calendars)])
@@ -2834,7 +2833,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // An after-hours price never dims.
   expect([M.newestStale(sunday.newest.PSIX, sunday.newest.PSIX.t + DAY),
     M.staleNightNote(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.newest.PSIX.t + DAY, calendars)]).toEqual([false, ""])
-  // The pill's hover gives a night's price's time once it dims, and names
+  // The pill's hover gives a night's price's time after two minutes, and names
   // a session outside the regular one, with its time only where a row
   // says "As of": a price saved before a refresh, a week on with its date,
   // since a weekday would read as this week's. A failed refresh's warning
@@ -3971,9 +3970,8 @@ test("an overnight trade is its own line under the price, measured from the clos
   const strip = name => stripAt(dayAt("night", name), now)
   const nest = savedDay("night", "nest")
   const nestDay = dayAt("night", "nest").day
-  // NEST traded to 22:50, ten minutes ago: Robinhood's newest bar, past two
-  // minutes old, so it dims.
-  expect(strip("nest")).toEqual({ price: "234.27", changeText: "+0.86%", tone: "up", label: "OVERNIGHT", time: "22:50", stale: true })
+  // NEST traded ten minutes ago. Its time shows and the move keeps its ink.
+  expect(strip("nest")).toEqual({ price: "234.27", changeText: "+0.86%", tone: "up", label: "OVERNIGHT", time: "22:50", stale: false })
   expect(stripAt(dayAt("night", "nest"), at("2026-10-01", "22:52")).stale).toBe(false)
   expect(M.money(M.regularClose(nest))).toBe("232.28")
   // The night's trades are the line of the day they open, its newest the

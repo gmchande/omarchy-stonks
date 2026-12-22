@@ -78,7 +78,7 @@ function dayNote(day, now, calendars) {
 }
 
 function exchangeDay(quote, t) {
-  return quote && Format.isFiniteNumber(t) ? Math.floor((t + (quote.gmtoffset || 0)) / 86400) : null
+  return quote && Format.isFiniteNumber(t) ? Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) : null
 }
 
 // Titled against the later of today and the day drawn, so Monday's figures
@@ -572,13 +572,13 @@ function listingNote(quote, row, mode) {
 // closed day ended, "today −3.45%" or "Fri −1.42%". Else the session of a
 // price from outside the regular one, "after hours", with "as of 23:12"
 // once late, by the rules the rows and the panel go by: a row's "As of"
-// (`Freshness.freshnessText`) and the panel's dimmed night price
-// (`newestStale`). Nothing while a warning names both itself. `fresh` is
+// (`Freshness.freshnessText`) and the panel's night trade time
+// (`nightTimeShown`). Nothing while a warning names both itself. `fresh` is
 // the pill's own (`Freshness.freshness`).
 function pillNote(quote, newest, fresh, mode, calendars, retro) {
   if (Freshness.freshnessWarns(fresh)) return ""
   var now = fresh.now
-  var late = fresh.state === "aged" || fresh.state === "saved" || newestStale(newest, now)
+  var late = fresh.state === "aged" || fresh.state === "saved" || nightTimeShown(newest, now)
   var session = [newest ? Market.phaseLabel(newest.phase).toLowerCase() : "", late ? asOfNote(quote, fresh.asOf, now, calendars) : ""]
     .filter(function(part) { return part !== "" }).join(" ")
   if (!newest || !newest.joined) return session
@@ -597,12 +597,16 @@ function asOfNote(quote, t, now, calendars) {
   return "as of " + Market.tradeDay(quote, t, now, calendars) + Market.tradeTime(quote, t, calendars)
 }
 
+function nightTimeShown(newest, now) {
+  return !!newest && newest.phase === "overnight" && now - newest.t > Overnight.OVERNIGHT_AS_OF
+}
+
 function newestStale(newest, now) {
   return !!newest && newest.phase === "overnight" && now - newest.t > Overnight.OVERNIGHT_STALE
 }
 
 function staleNightNote(quote, newest, now, calendars) {
-  return quote && newestStale(newest, now) ? asOfNote(quote, newest.t, now, calendars).toUpperCase() : ""
+  return quote && nightTimeShown(newest, now) ? asOfNote(quote, newest.t, now, calendars).toUpperCase() : ""
 }
 
 // The bull or bear for a stock's day move, shared by the header and the pill.

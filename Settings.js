@@ -106,7 +106,7 @@ function fileSettings(src) {
   var from = src || {}
   var lists = normalizeLists(from.lists)
   var own = normalizeSymbols(from.symbols)
-  var combined = own.length ? own.slice() : ["NVDA", "AAPL", "MSFT", "SPY", "TSLA"]
+  var combined = own.length ? own.slice() : ["NVDA", "AAPL", "MSFT", "SPY", "TSLA", "BTC-USD"]
   for (var i = 0; i < lists.length; i++) {
     var members = lists[i].symbols
     for (var m = 0; m < members.length; m++) combined.push(members[m])

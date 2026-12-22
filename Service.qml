@@ -1384,7 +1384,8 @@ Item {
         if (pq) nt = Chart.newestTradeOf(sym, pq, root.nights, root.calendars)
       }
       if (!nt || nt.phase !== "overnight" || nt.t === null || nt.t === undefined) continue
-      var due = nt.t + Overnight.OVERNIGHT_STALE + 1
+      var stamp = nt.t + Overnight.OVERNIGHT_AS_OF + 1
+      var due = stamp > now ? stamp : nt.t + Overnight.OVERNIGHT_STALE + 1
       if (due > now && (!at || due < at)) at = due
     }
     return at

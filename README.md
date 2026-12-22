@@ -37,7 +37,7 @@ presses in like the bar's icons and saves screenshots where Omasnap does.
 
 ## Your first watchlist
 
-Stonks starts with NVDA, AAPL, MSFT, SPY and TSLA.
+Stonks starts with NVDA, AAPL, MSFT, SPY, TSLA and BTC-USD.
 
 - **Add a stock.** Click the ticker, choose **+ Find or add a symbol** and
   type a name or symbol. Click a result to add it. Click the × beside any
@@ -315,10 +315,9 @@ has asked Stonks to wait.
   Mexico 20, while Nasdaq, NYSE, Toronto and crypto came within a minute.
   [Yahoo's table](https://help.yahoo.com/kb/SLN2310.html) lists the rest.
   An overnight price is Robinhood's last trade, which Stonks asks for
-  every minute. Once that trade is more than two minutes old, as a thinly
-  traded stock's often is at night, it dims and the panel says "As of" and
-  its time beside the symbol. By day, a thinly traded stock says "As of" when
-  it last traded more than two minutes ago.
+  every minute. After two minutes the panel shows “As of” and the trade
+  time beside the symbol, just as it does by day. After 15 minutes the
+  overnight price and move turn grey.
 - **A price looks wrong.** Check the currency, since Stonks never converts.
   PENCE means pence, as Yahoo quotes many London listings, so 3,580.00 is
   £35.80. For a US stock, the large price may be a trade after the close.

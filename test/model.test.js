@@ -948,7 +948,11 @@ test("the data file reads as written and repairs hand edits", () => {
   // No file: the default library and cadence, in smooth; a file that chose
   // retro keeps it, as does every file a release before 1.2.0 wrote, since
   // each wrote its look.
-  expect(M.fileSettings(null).symbols).toEqual(["NVDA", "AAPL", "MSFT", "SPY", "TSLA"])
+  const original = ["NVDA", "AAPL", "MSFT", "SPY", "TSLA"]
+  const starter = original.concat("BTC-USD")
+  expect(M.fileSettings(null).symbols).toEqual(starter)
+  expect(M.fileSettings({ symbols: [] }).symbols).toEqual(starter)
+  expect(M.readListsFile(JSON.stringify({ symbols: original })).symbols).toEqual(original)
   expect(M.fileSettings(null).refreshIntervalSec).toBe(60)
   expect([M.fileSettings(null).style, M.fileSettings({ style: "retro" }).style, M.fileSettings({ style: "smooth" }).style]).toEqual(["smooth", "retro", "smooth"])
   // A saved range comes back; one Stonks doesn't draw is the day.
@@ -959,7 +963,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // Only a list is read as one: a hand edit's object with a length, as
   // {"length": 1e12}, would hold the shell's thread for each index it names.
   const posing = M.fileSettings({ symbols: { length: 2, 0: "NEST", 1: "SILK" }, lists: { length: 1, 0: { name: "Growth", symbols: ["BO"] } } })
-  expect([posing.symbols, posing.lists]).toEqual([["NVDA", "AAPL", "MSFT", "SPY", "TSLA"], []])
+  expect([posing.symbols, posing.lists]).toEqual([starter, []])
   // A symbol holding half a UTF-16 pair can't go in a URL, so it is left
   // out, in All and in a list.
   const halved = M.fileSettings({ symbols: ["NEST", "\ud800X"], lists: [{ name: "Growth", symbols: ["BO", "Y\udc00"] }] })
@@ -1716,6 +1720,11 @@ test("US 1D keeps the regular session and makes room for extended hours when the
 })
 
 test("each trade says its own time across a change of clocks, the 1D's day keeps its hours across it, and the day marks an early close", () => {
+  // Friday's first London trade was still Thursday in UTC. By Monday
+  // Yahoo's current offset no longer includes the hour of summer time.
+  const fridayStart = Date.parse("2026-10-22T23:00:00Z") / 1000
+  const fx = { gmtoffset: 0, clocks: [{ start: fridayStart, until: fridayStart + DAY, offset: 3600 }] }
+  expect(M.exchangeDay(fx, fridayStart)).toBe(M.exchangeDay(fx, fridayStart + 3600))
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
   const quote = {
@@ -1729,6 +1738,11 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
     points: [{ t: at("2026-10-30", "19:55"), p: 100 }]
   }
   const sundayTrade = { t: at("2026-11-01", "21:00"), p: 100.5, s: "overnight" }
+  const newest = { ...sundayTrade, phase: "overnight" }
+  for (const [age, note, dim] of [[120, "", false], [121, "AS OF 21:00", false], [900, "AS OF 21:00", false], [901, "AS OF 21:00", true]]) {
+    const now = newest.t + age
+    expect([M.staleNightNote(quote, newest, now, calendars), M.newestStale(newest, now)]).toEqual([note, dim])
+  }
   const sunday = M.dayChart(quote, { bars: [sundayTrade], through: sundayTrade.t }, calendars)
   expect(M.extendedStack(quote, sunday.latest, at("2026-11-01", "21:05"), sunday.day)).toMatchObject({ label: "OVERNIGHT", time: "21:00" })
   // Before the chart has its day, the trade's time is read on the
