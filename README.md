@@ -9,7 +9,7 @@ Follow stocks, ETFs, indexes and crypto around the world. US stocks and
 ETFs show pre-market, after-hours and overnight trades when available.
 Stonks is free. You don't need an account or API key.
 
-[Try the demo](https://getstonks.app/) · [Omarchy marketplace](https://plugins.omarchy.org/plugin.html?id=grvc.stonks)
+[Try the demo](https://getstonks.app/) · [Watch the 26-second video](https://getstonks.app/#film) · [Omarchy marketplace](https://plugins.omarchy.org/plugin.html?id=grvc.stonks)
 
 ## Install
 
