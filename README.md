@@ -1,6 +1,6 @@
 # Stonks
 
-Stonks puts your watchlist in the Omarchy bar. Scroll over the ticker
+Stonks puts your watchlist in the Omarchy 4 bar. Scroll over the ticker
 to switch stocks. Click it for the chart and your lists.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66%. NVIDIA sits between Apple and SPY on the watchlist. Its chart shows the climb to 216.57 after hours.">
@@ -13,7 +13,8 @@ Stonks is free. You don't need an account or API key.
 
 ## Install
 
-Stonks runs on Omarchy 4.0.6 and later.
+Stonks runs on Omarchy 4.0.6 and later. Install from
+[gmchande/omarchy-stonks](https://github.com/gmchande/omarchy-stonks):
 
 ```sh
 omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
