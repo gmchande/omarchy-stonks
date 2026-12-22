@@ -294,6 +294,7 @@ every_state() (
   # (eurusd), in both looks.
   for look in smooth retro; do
     states="$states popup-search-vfiax-$look popup-search-eurusd-$look"
+    states="$states popup-asset-gc-$look popup-asset-eurusd-$look popup-asset-tnx-$look"
   done
   # The views over the rows in the window at its smallest: the scrollbar
   # says more sits below. The list views read the same in both looks.

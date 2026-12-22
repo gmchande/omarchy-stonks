@@ -31,6 +31,7 @@ var EXCHANGE_NAMES = Object.assign(Object.create(null), {
   ASE: "NYSE AMERICAN", BTS: "CBOE", TEX: "TXSE", TOR: "TSX", VAN: "TSXV", NEO: "NEO", CNQ: "CSE", LSE: "LSE",
   IOB: "LSE", TYO: "TSE", JPX: "TSE", FRA: "FRA", GER: "XETRA", PAR: "PARIS", AMS: "AMSTERDAM",
   HKG: "HKEX", ASX: "ASX", NZE: "NZX", SES: "SGX", BSE: "BSE", NSI: "NSE", CCC: "CRYPTO", CCY: "FX",
+  CXI: "CBOE", CGI: "CBOE", FGI: "FTSE", NYB: "ICE", CMX: "COMEX", NYM: "NYMEX", CME: "CME", CBT: "CBOT",
   SNP: "S&P", DJI: "DOW", NIM: "NASDAQ", PNK: "OTC", OQB: "OTC", OQX: "OTC", OEM: "OTC", OID: "OTC", JNB: "JSE"
 })
 

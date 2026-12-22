@@ -18,6 +18,7 @@ function arrowAngle(pctChange) {
 // Yahoo names a pair with its currency ("Bitcoin USD"), so a name shown
 // whole that ends with the code already says it.
 function listingMeta(quote, nameCut) {
+  if (quote.instrumentType === "INDEX") return quote.exchange
   var code = quote.currency || ""
   var name = String(quote.name || "")
   var said = !nameCut && name.slice(-code.length - 1) === " " + code

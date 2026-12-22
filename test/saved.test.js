@@ -90,7 +90,7 @@ test("the listing line names a pair's currency once, and pence as pence", () => 
 test("a listing Yahoo names no currency for says its exchange alone, never USD", () => {
   const day = fixture("ftse-day.json")
   day.chart.result[0].meta.currency = null
-  expect(M.listingMeta(M.parseChart(day))).toBe("FTSE INDEX")
+  expect(M.listingMeta(M.parseChart(day))).toBe("FTSE")
 })
 
 test("parseChart drops a null close, even on the newest bar the stray filter never judges", () => {
@@ -1630,25 +1630,33 @@ test("parseSearch keeps tradable results with names and readable exchanges", () 
   expect(note).toBe("")
 })
 
-// "vfiax", a Vanguard fund Yahoo has, must not read "No matches", and
-// "eurusd" must not show two Zurich indexes with the currency itself hidden
-// without a word.
+// "vfiax" still explains the missing fund. "eurusd" leads with the pair.
 test("search names the kinds it leaves out, beside what it shows or alone", () => {
   const vfiax = fixture("search-vfiax.json")
   const eurusd = fixture("search-eurusd.json")
   expect(M.parseSearch(vfiax)).toEqual({ results: [], note: "Stonks doesn't show mutual funds", topLeftOut: true })
   const pair = M.parseSearch(eurusd)
-  expect(pair.results.map(r => r.symbol)).toEqual(["18QQ.Z", "Q0SF.Z"])
-  expect(pair.note).toBe("Stonks doesn't show currencies or futures")
-  // Yahoo's top answer is the currency, so search takes neither index for
-  // it (render.qml's popup-search-eurusd states).
-  expect([pair.topLeftOut, M.parseSearch(search).topLeftOut]).toEqual([true, false])
-  // Three kinds, in the answer's order; a kind with no name of Stonks' own
-  // goes by Yahoo's word for it.
+  expect(pair.results.map(r => r.symbol)).toEqual(["EURUSD=X", "M6E=F", "18QQ.Z", "Q0SF.Z"])
+  expect(pair.note).toBe("Stonks doesn't show dated futures")
+  expect([pair.topLeftOut, M.parseSearch(search).topLeftOut]).toEqual([false, false])
   expect(M.parseSearch({ quotes: vfiax.quotes.concat(eurusd.quotes) }).note)
-    .toBe("Stonks doesn't show mutual funds, currencies, or futures")
+    .toBe("Stonks doesn't show mutual funds or dated futures")
   expect(M.parseSearch({ quotes: [{ symbol: "W", quoteType: "WARRANT", typeDisp: "Warrant" }] }).note)
     .toBe("Stonks doesn't show warrants")
+})
+
+test("a search result opens the same listing, venue and price in the chart and row", () => {
+  for (const [name, symbol, exchange] of [["gc", "GC=F", "COMEX"], ["cl", "CL=F", "NYMEX"], ["es", "ES=F", "CME"],
+    ["tnx", "^TNX", "CBOE"], ["eurusd", "EURUSD=X", "FX"]]) {
+    const hit = M.parseSearch(fixture("assets/" + name + "-search.json")).results[0]
+    const chart = fixture("assets/" + name + "-chart.json")
+    const meta = chart.chart.result[0].meta
+    const q = M.parseChart(chart, cents, meta.regularMarketTime)
+    expect([hit.symbol, hit.exchange, hit.instrumentType]).toEqual([symbol, exchange, q.instrumentType])
+    expect([q.symbol, q.exchange, M.rowModel(q, 0, "pct").price]).toEqual([symbol, exchange, meta.regularMarketPrice])
+    expect(q.points.length).toBeGreaterThan(1)
+    expect(M.hasOvernight(q, calendars)).toBe(false)
+  }
 })
 
 test("request URLs are the exact strings Yahoo is sent, and history never takes the 1D path", () => {

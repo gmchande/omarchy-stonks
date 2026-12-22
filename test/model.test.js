@@ -427,6 +427,45 @@ test("a Texas Stock Exchange listing reads TXSE, uses the US calendar and cent r
   expect(M.calendarFor(calendars, { symbol: "^VIX", exchange: "CBOE INDICES", instrumentType: "INDEX" })).toBeNull()
 })
 
+test("benchmarks lead on their own words, keeping a matching stock and appearing once", () => {
+  const words = {
+    "GC=F": ["gold"], "CL=F": ["oil", "wti"], "SI=F": ["silver"],
+    "^TNX": ["us 10y", "10y", "10y yield", "treasury"], "^GSPC": ["s&p", "S&P 500"],
+    "^NDX": ["nasdaq 100"], "DX-Y.NYB": ["dxy"],
+    "EURUSD=X": ["eur/usd", "eurusd", "euro"], "USDJPY=X": ["usd/jpy", "usdjpy", "yen"]
+  }
+  for (const [symbol, names] of Object.entries(words)) {
+    for (const name of names) expect(M.localMatches(name, [], {})).toEqual([symbol])
+  }
+  expect(M.localMatches(" Gold ", ["GOLD", "GC=F"], {})).toEqual(["GC=F", "GOLD"])
+  expect(M.localMatches("gold mining", ["GOLD"], { GOLD: { name: "Gold Mining" } })).toEqual(["GOLD"])
+})
+
+test("search keeps currency pairs and continuous futures and explains dated contracts", () => {
+  const found = M.parseSearch({ quotes: [
+    { symbol: "GCZ27.CMX", quoteType: "FUTURE" }, { symbol: "GC=F", quoteType: "FUTURE", exchange: "CMX" },
+    { symbol: "M6EH27.CME", quoteType: "FUTURE" }, { symbol: "USDJPY=X", quoteType: "CURRENCY", exchange: "CCY" },
+    { symbol: "ZB=F", quoteType: "FUTURE", exchange: "CBT" }, { symbol: "DX-Y.NYB", quoteType: "INDEX", exchange: "NYB" },
+    { symbol: "GC270115C00001000", quoteType: "OPTION" }, { symbol: "VFIAX", quoteType: "MUTUALFUND" }
+  ] })
+  expect(found.results.map(r => [r.symbol, r.exchange])).toEqual([["GC=F", "COMEX"], ["USDJPY=X", "FX"], ["ZB=F", "CBOT"], ["DX-Y.NYB", "ICE"]])
+  expect(found.topLeftOut).toBe(true)
+  expect(found.note).toBe("Stonks doesn't show dated futures, options, or mutual funds")
+})
+
+test("indexes have no currency and keep the hours of the market they track", () => {
+  for (const [symbol, exchange, currency, cal] of [
+    ["^GSPC", "S&P", "USD", US], ["^FTSE", "FTSE", "GBP", calendars.calendars.LSE],
+    ["^HSI", "HANG SENG", "HKD", calendars.calendars.HKEX], ["^GDAXI", "DAX", "EUR", calendars.calendars.XETRA],
+    ["^VIX", "CBOE", "USD", null], ["^TNX", "CBOE", "USD", null]
+  ]) {
+    const q = { symbol, exchange, currency, instrumentType: "INDEX" }
+    expect(M.listingMeta(q, true)).toBe(exchange)
+    expect(M.calendarFor(calendars, q)).toBe(cal)
+    expect(M.calendarLookup(calendars)(q)).toBe(cal)
+  }
+})
+
 test("formatting", () => {
   expect(M.duration(4200)).toBe("1h 10m")
   expect(M.duration(300)).toBe("5m")
@@ -3227,17 +3266,17 @@ test("search finds the list's own stocks by symbol or by a word of their name, t
   const quotes = { "^GSPC": { name: "S&P 500" }, SPY: { name: "SPDR S&P 500 ETF Trust" }, VOO: { name: "Vanguard S&P 500 ETF" },
     GOOG: { name: "Alphabet Inc." }, S: { name: "SentinelOne, Inc." }, "SHOP.TO": { name: "Shopify Inc." } }
   const list = ["^GSPC", "SPY", "VOO", "GOOG", "SHOP.TO", "S", "SNOW"]
-  expect(M.ownMatches("s&p", list, quotes)).toEqual(["^GSPC", "SPY", "VOO"])
-  expect(M.ownMatches("alph", list, quotes)).toEqual(["GOOG"])
+  expect(M.localMatches("s&p", list, quotes)).toEqual(["^GSPC", "SPY", "VOO"])
+  expect(M.localMatches("alph", list, quotes)).toEqual(["GOOG"])
   // An exact symbol before those it starts, those before names; SNOW,
   // still loading, by its symbol alone.
-  expect(M.ownMatches("S ", list, quotes)).toEqual(["S", "SPY", "SHOP.TO", "SNOW", "^GSPC", "VOO"])
+  expect(M.localMatches("S ", list, quotes)).toEqual(["S", "SPY", "SHOP.TO", "SNOW", "^GSPC", "VOO"])
   // "ph" starts no word: Alphabet isn't found inside one.
-  expect(M.ownMatches("ph", list, quotes)).toEqual([])
-  expect(M.ownMatches(" ", list, quotes)).toEqual([])
+  expect(M.localMatches("ph", list, quotes)).toEqual([])
+  expect(M.localMatches(" ", list, quotes)).toEqual([])
   // No more than Yahoo is asked for, so its answers stay in reach below.
   const long = Array.from({ length: 20 }, (_, i) => "A" + i)
-  expect(M.ownMatches("a", long, {}).length).toBe(8)
+  expect(M.localMatches("a", long, {}).length).toBe(8)
 })
 
 test("Fidget greets each open once the panel has faded in, then fidgets ever more rarely, down to once a minute", () => {

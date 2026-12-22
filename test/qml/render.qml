@@ -535,8 +535,8 @@ Harness {
       }
       return
     }
-    if (root.loadingKind) {
-      var held = { aapl: "AAPL", "shel-l": "SHEL.L", "btc-usd": "BTC-USD" }[root.loadingKind[1]]
+    var asset = /^popup-asset-(gc|cl|es|tnx|eurusd)-/.exec(root.stateName)
+    if (asset || root.stateName.indexOf("popup-search-eurusd-") === 0 || root.loadingKind) {
       var dayOf = function(name) {
         var view = Qt.createQmlObject('import Quickshell.Io; FileView { blockLoading: true }', root)
         view.path = fixtureDir + "/" + name + ".json"
@@ -544,6 +544,25 @@ Harness {
         view.destroy()
         return json
       }
+      if (!root.loadingKind) {
+        // All five answers came at 18:52 New York time. Search previews
+        // the pair before it has joined the list.
+        root.now = Calendar.epochAt(stub.calendars.calendars.US, "2026-12-22", "18:52") + 4
+        var listings = {}, received = {}
+        ;["gc", "cl", "es", "tnx", "eurusd"].forEach(function(name) {
+          var q = root.readChart(dayOf("assets/" + name + "-chart"), Calendar.centExchanges(stub.calendars), root.now)
+          listings[q.symbol] = q
+          received[q.symbol] = { status: "ok", receivedAt: root.now }
+          if (name === (asset ? asset[1] : "gc")) stub.featuredSymbol = q.symbol
+        })
+        stub.symbols = Object.keys(listings).filter(function(s) { return !!asset || s !== "EURUSD=X" })
+        stub.shown = stub.symbols.slice()
+        stub.quotes = listings
+        stub.entries = received
+        stub.order = "manual"
+        return
+      }
+      var held = { aapl: "AAPL", "shel-l": "SHEL.L", "btc-usd": "BTC-USD" }[root.loadingKind[1]]
       stub.symbols = ["AAPL", "SHEL.L", "BTC-USD"]
       stub.shown = stub.symbols.slice()
       stub.quotes = { AAPL: aapl, "SHEL.L": root.readChart(dayOf("shel-l-day")), "BTC-USD": root.readChart(dayOf("btc-usd-day")) }
@@ -1125,10 +1144,7 @@ Harness {
         body.search.answer = root.stateName.indexOf("-none-") > 0 ? "none" : "failed"
       }
       // popup-search-vfiax-*: Yahoo's answer holds a mutual fund alone;
-      // -eurusd-: two indexes shown, a currency and futures left out. The
-      // note has to fit the panel's width on one line. The currency is
-      // Yahoo's top answer, so no result is chosen, as search's own landing
-      // chooses (`SymbolSearch.land`).
+      // -eurusd-: the pair chosen, only the dated futures left out.
       var leftOut = root.stateName.indexOf("-vfiax-") > 0 ? ["vfiax", vfiaxFile]
         : root.stateName.indexOf("-eurusd-") > 0 ? ["eurusd", eurusdFile] : null
       if (leftOut) {

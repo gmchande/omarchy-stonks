@@ -57,7 +57,14 @@ function withoutAnswer(kept, words) {
 // Yahoo sends at most the 8 asked for; past this, an answer is bad.
 var MOST_QUOTES = 40
 
-var FOLLOWED = ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"]
+var FOLLOWED = ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", "CURRENCY"]
+
+// A continuous symbol follows the front contract as it changes. A dated
+// contract (M6EH27.CME, for example) would stop updating at expiry.
+function followed(q) {
+  if (q.quoteType === "FUTURE") return /^[A-Z0-9]+=F$/.test(q.symbol)
+  return !q.quoteType || FOLLOWED.indexOf(q.quoteType) >= 0
+}
 
 function parseSearch(json) {
   var quotes = Format.fetchedList((json && json.quotes) || [], MOST_QUOTES)
@@ -76,7 +83,7 @@ function parseSearch(json) {
       longname: Format.fetchedText(quotes[i].longname, Format.MOST_NAME),
       shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
     }
-    if (q.quoteType && FOLLOWED.indexOf(q.quoteType) < 0) {
+    if (!followed(q)) {
       if (results.length === 0 && left.length === 0) topLeftOut = true
       left.push(q)
       continue
@@ -91,8 +98,7 @@ function parseSearch(json) {
 var KIND_NAMES = Object.assign(Object.create(null), {
   MUTUALFUND: "mutual funds",
   MONEY_MARKET: "money market funds",
-  CURRENCY: "currencies",
-  FUTURE: "futures",
+  FUTURE: "dated futures",
   OPTION: "options"
 })
 
@@ -122,20 +128,39 @@ function searchName(q) {
   return (lettered ? name.slice(0, -1) : name).trim()
 }
 
-// The list's own stocks a query names, at most as many as Yahoo is asked
-// for: a symbol it spells first, then symbols that start with it, then
-// names with a word that does, each group in the list's order. It reads
-// nothing but the list, so it answers as each letter lands.
-function ownMatches(query, symbols, quotes) {
+// Exact words only. Yahoo can return a company called GOLD and no gold
+// future. Keep those results below the benchmark, with no second lookup.
+var BENCHMARKS = [
+  { words: ["gold"], symbol: "GC=F", name: "Gold futures", exchange: "COMEX" },
+  { words: ["oil", "wti"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
+  { words: ["silver"], symbol: "SI=F", name: "Silver futures", exchange: "COMEX" },
+  { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
+  { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },
+  { words: ["nasdaq 100"], symbol: "^NDX", name: "Nasdaq 100", exchange: "NASDAQ" },
+  { words: ["dxy"], symbol: "DX-Y.NYB", name: "US Dollar Index", exchange: "ICE" },
+  { words: ["eur/usd", "eurusd", "euro"], symbol: "EURUSD=X", name: "EUR/USD", exchange: "FX" },
+  { words: ["usd/jpy", "usdjpy", "yen"], symbol: "USDJPY=X", name: "USD/JPY", exchange: "FX" }
+]
+
+function benchmark(query) {
+  var words = query.trim().toLowerCase().replace(/\s+/g, " ")
+  return BENCHMARKS.find(function(b) { return b.words.indexOf(words) >= 0 })
+}
+
+// The benchmark, then the list's own matches: the exact symbol, symbols
+// starting with the query, then names with a word that does.
+function localMatches(query, symbols, quotes) {
   var q = String(query || "").trim().toLowerCase()
   if (q === "") return []
-  var exact = []
+  var first = benchmark(q)
+  var exact = first ? [first.symbol] : []
   var bySymbol = []
   var byName = []
   for (var i = 0; i < symbols.length; i++) {
     var symbol = symbols[i]
     var lower = symbol.toLowerCase()
     var quote = quotes[symbol]
+    if (first && symbol === first.symbol) continue
     if (lower === q) exact.push(symbol)
     else if (lower.indexOf(q) === 0) bySymbol.push(symbol)
     else if (quote && (" " + String(quote.name || "").toLowerCase()).indexOf(" " + q) >= 0) byName.push(symbol)

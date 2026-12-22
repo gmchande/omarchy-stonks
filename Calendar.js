@@ -10,14 +10,20 @@ function calendarMap(calendars) {
   return calendars.calendars
 }
 
+// Cboe's Chicago indexes share a display name with its US stock exchange.
+function stockExchange(quote) {
+  return quote.instrumentType === "INDEX" && quote.exchange === "CBOE" ? "" : quote.exchange
+}
+
 // Yahoo files some indexes under a name that holds indexes on other hours
 // too (^FTSE beside FTSE's global ones, ^RUT beside Cboe's VVIX).
 function calendarFor(calendars, quote) {
   var map = calendarMap(calendars)
   if (!map || !quote || !quote.exchange) return null
+  var exchange = stockExchange(quote)
   for (var id in map) {
     var cal = map[id]
-    if (cal && ((cal.exchanges && cal.exchanges.indexOf(quote.exchange) >= 0) || (cal.indexes && cal.indexes.indexOf(quote.symbol) >= 0))) return cal
+    if (cal && ((cal.exchanges && cal.exchanges.indexOf(exchange) >= 0) || (cal.indexes && cal.indexes.indexOf(quote.symbol) >= 0))) return cal
   }
   return null
 }
@@ -44,7 +50,7 @@ function calendarLookup(calendars) {
   return function(quote) {
     if (!quote || !quote.exchange) return null
     if (quote.symbol && hasIndex["k" + quote.symbol] === true) return calendarFor(calendars, quote)
-    return byExchange["k" + quote.exchange] || null
+    return byExchange["k" + stockExchange(quote)] || null
   }
 }
 

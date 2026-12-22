@@ -33,9 +33,8 @@ OverRows {
 
   // Yahoo's answer.
   property var results: []
-  // The list's own stocks the field names (`Search.ownMatches`), each with
-  // its row's move and that move's tone: they lead, and Yahoo's same stock
-  // shows once, as theirs.
+  // Local matches, including a benchmark named by the field. A symbol
+  // Yahoo also sends shows only once, here.
   property var own: []
   readonly property var ownSymbols: own.map(function(r) { return r.symbol })
   readonly property var shown: own.concat(results.filter(function(r) { return ownSymbols.indexOf(r.symbol) < 0 }))
@@ -246,6 +245,8 @@ OverRows {
       showEmpty()
       return
     }
+    // Typing "gold" can leave GOLD selected from "gol".
+    if (Search.benchmark(text)) showResult(0)
     feed.askSoon()
   }
 

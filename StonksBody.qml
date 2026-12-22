@@ -684,12 +684,14 @@ Item {
 
   onFeaturedSymbolChanged: if (featuredSymbol !== landing) landing = ""
 
-  // The list's own stocks the search names, each with the move its row
+  // The benchmark and the list's own stocks, each with the move its row
   // shows at rest, and All's while a new list is being filled, so a stock
   // Stonks already follows comes at once, without asking Yahoo. Asked only
   // while search is open.
-  readonly property var ownFound: adding && search ? Search.ownMatches(search.searchText, filling ? lists[0].symbols : members, quotes).map(function(symbol) {
+  readonly property var ownFound: adding && search ? Search.localMatches(search.searchText, filling ? lists[0].symbols : members, quotes).map(function(symbol) {
     var quote = quotes[symbol]
+    var benchmark = !quote && Search.benchmark(search.searchText)
+    if (benchmark && symbol === benchmark.symbol) return benchmark
     var row = quote ? Figures.listRow(quote, changeMode, newestTrades[symbol] || null) : null
     return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "",
       move: row ? Format.lookSigns(row.changeLine, retro) : "", tone: row ? row.tone : "flat" }

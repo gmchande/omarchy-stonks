@@ -5,7 +5,7 @@ to switch stocks. Click it for the chart and your lists.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66%. NVIDIA sits between Apple and SPY on the watchlist. Its chart shows the climb to 216.57 after hours.">
 
-Follow stocks, ETFs, indexes and crypto around the world. US stocks and
+Follow stocks, ETFs, indexes, currencies, futures and crypto. US stocks and
 ETFs show pre-market, after-hours and overnight trades when available.
 Stonks is free. You don't need an account or API key.
 
@@ -156,8 +156,12 @@ open.
 create or manage lists. Right-click a stock and pick **Choose lists…**
 or Ctrl-click it. Pick **New list…** to start one with that stock.
 
-Press `/` to search. Matches in the current list come first, then Yahoo's
-results. The chart previews the highlighted result. Click it or press
+Press `/` to search. Try `gold` for gold futures, `10y` for the US Treasury
+yield or `euro` for EUR/USD. These benchmarks lead the results, followed
+by matches in your list and then Yahoo's other results. Futures follow
+the front contract as it changes. You can't pick an expiry date.
+
+The chart previews the highlighted result. Click it or press
 Enter to add it. In a new list, matches from All come first and search
 stays open until you click DONE or press Esc.
 
