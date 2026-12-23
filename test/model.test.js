@@ -1171,6 +1171,8 @@ test("the data file reads as written and repairs hand edits", () => {
   const moved = fromBar({ symbols: ["nvda", "spy"], order: "name", barStyle: "icon" })
   expect([moved.symbols, moved.order, "barStyle" in moved]).toEqual([["NVDA", "SPY"], "name", false])
   expect(fromBar({ barStyle: "icon" })).toBeNull()
+  const tray = { tray: [{ id: "grvc.stonks", symbols: ["SPY"] }] }
+  expect(M.settingsFromBar({ bar: { layout: tray } }, "grvc.stonks").symbols).toEqual(["SPY"])
   // A section a hand edit made an object with a length is no list.
   expect(M.settingsFromBar({ bar: { layout: { right: { length: 1, 0: { id: "grvc.stonks", symbols: ["NEST"] } } } } }, "grvc.stonks")).toBeNull()
 })
@@ -1324,10 +1326,14 @@ test("All can't be renamed, moved, or deleted, a list moves only between the nam
 })
 
 test("undo puts a removed stock back at its place in All and in each list that held it, and the hero only if the removal moved it", () => {
-  const before = library()
+  const before = library({ pinned: "BO" })
   const shown = ["NEST", "BO", "IRIS", "SPY"]
+  expect([library().pinned, library({ pinned: "GONE" }).pinned]).toEqual(["", ""])
   const out = M.withMembership(before, "BO", "", false, shown)
   const back = M.withRemovalUndone(out, before, "BO", out.featured)
+  expect([out.pinned, back.pinned]).toEqual(["", "BO"])
+  const repinned = M.withValues(out, { pinned: "IRIS" })
+  expect(M.withRemovalUndone(repinned, before, "BO", out.featured).pinned).toBe("IRIS")
   expect([back.symbols, back.lists.map(list => list.symbols), back.featured])
     .toEqual([before.symbols, before.lists.map(list => list.symbols), "NEST"])
   // The hero removed hands on to the next row, and comes back with its
@@ -1338,8 +1344,9 @@ test("undo puts a removed stock back at its place in All and in each list that h
   expect(M.withRemovalUndone(M.fileSettings({ ...heroOut, featured: "SPY" }), before, "NEST", heroOut.featured).featured).toBe("SPY")
   // Out of one list only, it goes back into that list at its place, and to
   // the chart if it was there.
-  const growth = library({ list: "Growth", featured: "BO" })
+  const growth = library({ list: "Growth", featured: "BO", pinned: "BO" })
   const offGrowth = M.withMembership(growth, "BO", "Growth", false, ["BO", "IRIS"])
+  expect(offGrowth.pinned).toBe("BO")
   const growthBack = M.withRemovalUndone(offGrowth, growth, "BO", offGrowth.featured)
   expect([growthBack.lists[1].symbols, growthBack.featured]).toEqual([["BO", "IRIS"], "BO"])
 })

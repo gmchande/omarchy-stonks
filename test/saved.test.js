@@ -85,6 +85,7 @@ test("the listing line names a pair's currency once, and pence as pence", () => 
   expect(M.currencyLabel("GBp")).toBe("PENCE")
   // Its price stays in pence, never turned into pounds.
   expect(M.rowModel(london, 0, "pct").priceText).toBe("3,589.00")
+  expect(M.pillPrice(london, M.rowModel(london, 0, "pct"))).toBe("3,589.00 PENCE")
 })
 
 test("a listing Yahoo names no currency for says its exchange alone, never USD", () => {
@@ -2644,6 +2645,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
     expect([day.points.at(-1).p > M.regularClose(day), row.changeText, M.rowNote(at.quotes.JNJ, row, true, at.now),
       M.rowNote(at.quotes["^GSPC"], gspcRow, true, at.now), M.money(rowLine.lo + (1 - rowLine.baselineY) * (rowLine.hi - rowLine.lo)),
       M.asideAt(rowLine, rowLine.points.at(-1).x), M.asideAt(rowLine, 0)]).toEqual([true, "+0.11%", "", "Fri", "263.81", false, true])
+    expect(M.pillPrice(at.quotes.JNJ, row)).toBe("264.11 USD")
+    expect(M.pillPrice(at.quotes["^GSPC"], gspcRow)).toBe(gspcRow.priceText)
     expect(at.pill("JNJ")).toBe("264.11 +0.11% bull | overnight as of 23:25 · Fri \u22121.42%")
   }
   // The list's header says OVERNIGHT while rows count tonight's moves, and

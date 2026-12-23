@@ -97,6 +97,7 @@ Harness {
       service.setMembership("NVDA", "Tech", true)
       service.switchList("Tech")
       service.setOrder("symbol")
+      service.persist({ pinned: "MSFT" })
       service.feature("NVDA")
       service.setRange("1Y")
       var wrote = landed()
@@ -111,12 +112,15 @@ Harness {
       // Ready once the lists file is read; the saved prices, read beside it,
       // can land after.
       var began = within(5000, function() { return next.ready && next.seeded })
-      var read = [next.listName, next.symbols.join(","), next.order, next.featuredSymbol, next.range].join(" ")
+      var read = [next.listName, next.symbols.join(","), next.order, next.featuredSymbol, next.range, next.barSymbol].join(" ")
       var unpriced = priced.filter(function(s) { return !next.quotes[s] })
       next.destroy()
       harness.check("a change is in the file, the file is its owner's alone, and a fresh start reads what was saved, the prices too",
-        wrote && mode === "600" && began && read === "Tech MSFT,NVDA symbol NVDA 1Y" && cached && priced.length > 0 && unpriced.length === 0,
+        wrote && mode === "600" && began && read === "Tech MSFT,NVDA symbol NVDA 1Y MSFT" && cached && priced.length > 0 && unpriced.length === 0,
         [wrote, mode, began, read, cached, priced.length + " priced, a fresh start without " + unpriced.join(",")].join(" | "))
+
+      service.persist({ pinned: "" })
+      landed()
 
       // Half a JSON object, as a hand edit leaves one.
       var good = harness.readFile(harness.file)

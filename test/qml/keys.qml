@@ -124,7 +124,7 @@ Harness {
 
     // Everything a key can change.
     function state(b) {
-      return { featured: service.featuredSymbol, range: service.range,
+      return { featured: service.featuredSymbol, pinned: service.pinned, range: service.range,
         order: service.order, reversed: service.reversed, list: service.listName,
         symbols: service.symbols.join(","), retro: service.retro, mode: service.changeMode,
         cursor: b.watchlist.cursorRow, scrub: b.scrubT, replay: b.motion.replayRunning,
@@ -140,6 +140,7 @@ Harness {
       if (!s.body || !s.body.surfaceOpen) s.open()
       var b = s.body
       b.undoRemoval()
+      if (service.pinned) service.persist({ pinned: "" })
       b.closeViews()
       b.endScrub()
       if (service.listName !== "") service.switchList("")
@@ -205,7 +206,10 @@ Harness {
       var selected = b.watchlist.cursorRow
       var before = state(b)
       var changed = [], effect = null
-      if (token === "⏎") {
+      if (token === "p") {
+        changed = ["pinned"]
+        effect = function() { return service.pinned === (before.pinned === selected ? "" : selected) }
+      } else if (token === "⏎") {
         changed = ["featured", "cursor"]
         effect = function() { return service.featuredSymbol === selected && b.watchlist.cursorRow === selected }
       } else if (token === "↑" || token === "↓") {
@@ -278,6 +282,17 @@ Harness {
       harness.check("in the " + s.name + ", every README key and Omarchy's Esc and Ctrl+↑ ↓" + (s.name === "popup" ? ", Tab and Shift+Tab" : "")
         + " do their documented action (" + (listed || []).length + " README keys)",
         listed !== null && dead.length === 0, listed === null ? "no key table in the README" : "wrong: " + dead.join(" "))
+      base(s)
+      s.body.watchlist.cursorSymbol = "LONG1"
+      press("p")
+      press("Delete")
+      var cleared = service.pinned === "" && service.symbols.indexOf("LONG1") < 0
+      press("Ctrl+Z")
+      var restored = within(1500, function() { return service.pinned === "LONG1" && pill.featuredSymbol === "LONG1" })
+      s.body.watchlist.cursorSymbol = "LONG1"
+      press("p")
+      harness.check(s.name + " Delete and undo restore the pin, p releases it", cleared && restored && service.pinned === ""
+        && pill.featuredSymbol === service.featuredSymbol, service.pinned)
       // Ctrl moves a row; Shift, which moved it once, moves the selection alone.
       base(s)
       var order = service.symbols.join(","), cursor = s.body.watchlist.cursorRow

@@ -586,6 +586,7 @@ Harness {
       hyprlandStandIn.toplevels = { values: [stonksToplevel] }
       hyprlandStandIn.monitors = { values: [screenStandIn] }
       stonksToplevel.workspace = workspaceThere
+      service.persist({ pinned: "NEST", featured: "^GSPC" })
       var away = countsOver("00:00, the window open on a workspace no screen shows: the pill's stock every 15 minutes, nothing else",
         1800, counts([2, 0, 0, 0, 0, 0, 0, 0]), function() {
           startAt(at(harness.wed7 + 86400, 0, 0))()
@@ -609,6 +610,22 @@ Harness {
       hyprlandStandIn.toplevels = { values: [] }
       hyprlandStandIn.monitors = { values: [] }
 
+      // Leave NEST out of the list and off the chart. Its pill still
+      // needs both the night bars and the latest trade.
+      service.createList("Index", "^GSPC")
+      service.switchList("Index")
+      openWindow()
+      var outside = harness.requests().length
+      tick(360, 5)
+      var pinnedRequests = harness.requests().slice(outside)
+      harness.check("a pin outside the open list keeps its night bars and last trades",
+        traded(outside).indexOf("NEST") >= 0 && pinnedRequests.some(function(l) { return /^lasttrade NEST /.test(l) }),
+        pinnedRequests.join(", "))
+      closeWindow()
+      service.deleteList("Index")
+      service.persist({ pinned: "", featured: "NEST" })
+      settle()
+
       // Robinhood gone in the night, nothing open: the pill marks its price
       // with a "!" from the trades' failed ask, says the refresh failed, and
       // drops the "!" once Robinhood answers again.
@@ -621,7 +638,7 @@ Harness {
           // The pill's "!" stays in the bar's own ink in every horizontal
           // style, never the move's green or red.
           var wasStyle = pill.settings
-          warnInkOk = ["text", "arrow", "sparkline"].every(function(style) {
+          warnInkOk = ["text", "full", "arrow", "sparkline"].every(function(style) {
             pill.settings = ({ id: "grvc.stonks", barStyle: style })
             var warn = harness.find(pill, "pillWarning")
             var move = harness.find(pill, "pillMove")
@@ -658,6 +675,8 @@ Harness {
       var tonight = function(price) {
         return !!pill.newest && pill.newest.joined && pill.newest.p === price
       }
+      var textSettings = pill.settings
+      pill.settings = { barStyle: "sparkline" }
       forming("240.00")
       tick(600, 5, function() {})
       var joinedFirst = tonight(240)
@@ -669,10 +688,16 @@ Harness {
       var pillAfter = pill.featured ? pill.featured.changeText : ""
       var after = harness.copiedHover
       mouseMove(pillWindow.contentItem, 1, 100)
+      pill.settings = { barStyle: "icon" }
+      mouseMove(pill, pill.width / 2, pill.height / 2)
+      harness.check("the icon names the stock before its price and move, then gives the session",
+        harness.copiedHover === "NEST 241.50 USD +2.62% · overnight as of 01:00 · Wed \u22125.82%", harness.copiedHover)
+      mouseMove(pillWindow.contentItem, 1, 100)
+      pill.settings = textSettings
       remove("NIGHT.bar")
       harness.check("at night the pill shows tonight's newest move, a new price on the same bar included, and its hover shows the closed day",
-        joinedFirst && pillFirst === "+1.99%" && entered === "Overnight as of 01:00 · Wed \u22125.82%"
-          && tonight(241.5) && pillAfter === "+2.62%" && after === "Overnight as of 01:00 · Wed \u22125.82%",
+        joinedFirst && pillFirst === "+1.99%" && entered === "240.00 USD · overnight as of 01:00 · Wed \u22125.82%"
+          && tonight(241.5) && pillAfter === "+2.62%" && after === "241.50 USD · overnight as of 01:00 · Wed \u22125.82%",
         [joinedFirst, pillFirst, entered, pillAfter, after].join(" | "))
 
       // Robinhood's quote then brings a trade at 01:19:30, newer than that
@@ -754,6 +779,7 @@ Harness {
       // Thursday 11:15, nothing open, every screen off: nothing is asked
       // for, the pill's stock and a refresh included. The key press that
       // turns a screen on asks at once for the pill's, with the clock still.
+      service.persist({ pinned: "NEST", featured: "^GSPC" })
       startAt(at(harness.wed7 + 86400, 11, 15))()
       hyprlandStandIn.monitors = { values: [screenStandIn] }
       screenStandIn.on = false
@@ -775,6 +801,8 @@ Harness {
         woke && harness.listed.every(function(s) { return dark[s] === 0 })
           && harness.listed.every(function(s) { return lit[s] === (s === "NEST" ? 1 : 0) }),
         (woke ? "" : "not within 2 s | ") + "off: " + JSON.stringify(dark) + " | on: " + JSON.stringify(lit))
+
+      service.persist({ pinned: "", featured: "NEST" })
 
       // Words typed into search with every screen off ask Yahoo nothing,
       // and the key that wakes a screen sends them, once.
@@ -818,6 +846,7 @@ Harness {
 
       // With the bar hidden and nothing open, the pill asks for nothing;
       // showing the bar again asks for its stock at once.
+      service.persist({ pinned: "NEST", featured: "^GSPC" })
       var hiddenReqs = countsOver("Thursday, bar hidden and nothing open: nothing is asked for",
         300, counts([0, 0, 0, 0, 0, 0, 0, 0]), function() {
           barState.barHidden = true
@@ -830,6 +859,8 @@ Harness {
       harness.check("with the bar hidden, Robinhood is asked nothing either, and unhiding asks for the pill's stock at once",
         hiddenReqs.filter(function(l) { return /^(overnight|instruments|lasttrade) /.test(l) }).length === 0 && unhidAsks,
         hiddenReqs.join(", ") + " | unhid: " + harness.requests().slice(unhideFrom).join(", "))
+
+      service.persist({ pinned: "", featured: "NEST" })
 
       // The panel open on a screen that's off, the other screen on: its rows
       // are asked as with the panel closed, the pill's stock alone. The key

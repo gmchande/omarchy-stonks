@@ -158,6 +158,11 @@ Harness {
   readonly property var pillFlatQuote: pillQuote ? Object.assign({}, pillQuote, { prevClose: pillQuote.price }) : null
   // The same price ten minutes older: late, as its row would say "As of".
   readonly property var pillLateQuote: pillQuote ? Object.assign({}, pillQuote, { marketTime: pillQuote.marketTime - 600 }) : null
+  function pricesFor(quotes, trades) {
+    var prices = {}
+    for (var symbol in quotes) if (quotes[symbol]) prices[symbol] = { quote: quotes[symbol], newest: trades[symbol] }
+    return prices
+  }
   function pillQuoteFor(day) { return day === "up" ? pillUpQuote : day === "flat" ? pillFlatQuote : day === "down" ? pillQuote : day === "late" ? pillLateQuote : null }
   // The pill at night (pill-sheet-night), { quote, newest }.
   property var nightPill: null
@@ -358,6 +363,9 @@ Harness {
     property var entries: ({})
     property var calendars: null
     property string featuredSymbol: "AAPL"
+    property string pinned: ""
+    readonly property string barSymbol: pinned || featuredSymbol
+    readonly property var newestFrom: root.pricesFor(quotes, newestTrades)
     property string order: "pct"
     property bool reversed: false
     property string changeMode: root.overnight && root.overnight.amount ? "abs" : "pct"
@@ -1185,6 +1193,7 @@ Harness {
       // cursor, put there as by the pointer, shows its remove button.
       // -featured- puts it on the featured row. The cursor a turn later,
       // once the rows show: set on no rows, it is let go.
+      stub.pinned = "BRK-A"
       var onFeatured = root.stateName.indexOf("-featured-") > 0
       Qt.callLater(function() { body.watchlist.cursorSymbol = onFeatured ? stub.featuredSymbol : stub.shown[2] })
       var still = stub.quotes["SHOP.TO"]
@@ -1364,9 +1373,8 @@ Harness {
     id: renderWindow
     visible: root.sizeLanded
     color: root.groundColor
-    // The window shows once the text size has landed (`sizeLanded`); the
-    // large sheet, at the size render.sh gives it, is given room for its
-    // seven rows, and a -size-N state the widths Style.space gives the
+    // The window shows once the text size has landed (`sizeLanded`).
+    // A -size-N state gets the widths Style.space gives the
     // surfaces at size N: the panel's 480 and the smallest window's 560
     // grow with the text, and the window is 720 or its smallest, whichever
     // is wider.
@@ -1374,7 +1382,7 @@ Harness {
       : (root.windowWidth ? root.windowWidth : root.chartHover ? 719 : (root.smallest ? Math.round(560 * root.sizeScale)
         : (root.popup ? Math.round(480 * root.sizeScale) : Math.max(720, Math.round(560 * root.sizeScale)))))
     implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 6 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
-      : root.stateName === "pill-sheet-large" ? 720 : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
+      : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
       : root.themeState ? Math.max(body.fittedHeight(body.chromeHeight + 3 * body.rowPitch - body.rowGap) + content.inset * 2, pillColumn.implicitHeight + 40)
       : (root.windowWidth ? 850
         : (root.smallest ? body.smallestHeight
@@ -1487,6 +1495,7 @@ Harness {
           // failed, then the pill in the right section with no form picked
           // there, where it is its icon, down and up.
           model: {
+            var styles = ["sparkline", "full", "arrow", "text", "icon"]
             if (root.themeState) {
               var retroLook = root.stateName.indexOf("theme-retro-") === 0
               return ["sparkline", "arrow", "text", "icon"].map(function(style) { return { style: style, retro: retroLook, compact: true, day: "down" } })
@@ -1505,7 +1514,7 @@ Harness {
             // look, each with its hover's words.
             if (root.stateName.indexOf("pill-sheet-night") === 0 || root.ipoPill)
               return [false, true].reduce(function(all, retro) {
-                return all.concat(["sparkline", "arrow", "text", "icon"].map(function(style) { return { style: style, retro: retro, day: root.ipoPill ? "ipo" : "night" } }))
+                return all.concat(styles.map(function(style) { return { style: style, retro: retro, day: root.ipoPill ? "ipo" : "night" } }))
               }, [])
             // pill-sheet-trouble: the text and icon forms in each look, in
             // each trouble (`troubleGate`), and with no price yet while
@@ -1528,19 +1537,19 @@ Harness {
               return [false, true].reduce(function(all, retro) {
                 return all.concat(["text", "icon"].map(function(style) { return { style: style, retro: retro, day: "down", open: true } }))
               }, [])
-            // pill-sheet-day: in the session, the text and icon forms in
+            // pill-sheet-day: in the session, every horizontal form in
             // each look, with a fresh price and a late one, each with its
             // hover's words, or none.
             if (root.stateName === "pill-sheet-day")
               return [false, true].reduce(function(all, retro) {
                 return all.concat(["down", "late"].reduce(function(forms, day) {
-                  return forms.concat(["text", "icon"].map(function(style) { return { style: style, retro: retro, day: day, hover: true } }))
+                  return forms.concat(styles.map(function(style) { return { style: style, retro: retro, day: day, hover: true } }))
                 }, []))
               }, [])
             var rows = []
             for (var look = 0; look < 2; look++) {
               var retro = look === 1
-              ;["sparkline", "arrow", "text", "icon"].forEach(function(style) { rows.push({ style: style, retro: retro, day: "down" }) })
+              styles.forEach(function(style) { rows.push({ style: style, retro: retro, day: "down" }) })
               ;["up", "flat", "waiting", "failed", "refresh failed"].forEach(function(day) { rows.push({ style: "icon", retro: retro, day: day }) })
               // The text form's row puts the stacked form on the side bar:
               // after a failed refresh, as tall as the fresh one above.
@@ -1548,7 +1557,7 @@ Harness {
             }
             var right = [{ style: "sparkline", retro: false, right: true, day: "down" }, { style: "sparkline", retro: true, right: true, day: "down" },
               { style: "sparkline", retro: false, right: true, day: "up" }, { style: "sparkline", retro: true, right: true, day: "up" }]
-            // At the larger size, the smooth look's rows fill the screen, the
+            // At the larger size, just the smooth rows, the
             // failed refresh's stacked row left out.
             return root.stateName === "pill-sheet-large" ? rows.filter(function(r) { return !r.retro && !(r.style === "text" && r.day !== "down") })
               .concat(right.filter(function(r) { return !r.retro })) : rows.concat(right)
@@ -1575,7 +1584,7 @@ Harness {
             // by a service stub of its own.
             Rectangle {
               id: pillCell
-              width: 230
+              width: Math.max(230, Style.space(205))
               height: Style.bar.sizeHorizontal
               anchors.verticalCenter: parent.verticalCenter
               color: root.clearBar ? root.lightWallpaper : root.barGround
@@ -1585,6 +1594,10 @@ Harness {
                 readonly property bool night: pillRow.modelData.day === "night" && !!root.nightPill
                 readonly property var own: night ? root.nightPill : pillRow.modelData.day === "ipo" ? root.ipoPill : null
                 function pillShown(pill, shown) {}
+                readonly property string pinned: ""
+                readonly property string barSymbol: featuredSymbol
+                readonly property var newestFrom: root.pricesFor(quotes, newestTrades)
+                readonly property var symbols: [featuredSymbol]
                 property string featuredSymbol: own ? own.quote.symbol : "NEST"
                 property var quotes: own ? ({ [featuredSymbol]: own.quote })
                   : ({ NEST: root.pillQuoteFor(pillRow.modelData.day === "refresh failed" ? "down" : pillRow.modelData.day) })

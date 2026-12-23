@@ -21,6 +21,7 @@ Rectangle {
   property var quote: null
   property var view: null
   property string status: "loading"
+  property bool pinned: false
   property bool featuredRow: false
   property bool cursor: false
   property bool removable: false
@@ -261,6 +262,7 @@ Rectangle {
 
   // In scene coordinates. `second` is Qt's double-click second press, which
   // the list may not act on (Watchlist.clickRow).
+  signal unpinRequested(real x, real y, bool second)
   signal featureRequested(real x, real y, bool second)
   signal menuRequested(real x, real y, bool second)
   // The release acts on the press's answer (Watchlist.clickCounts).
@@ -377,6 +379,8 @@ Rectangle {
     y: row.inset
     textFormat: Text.PlainText
     text: row.symbol
+    width: Math.min(implicitWidth, Math.max(0, detailText.width - Style.space(4) - removeButton.width - (row.pinned ? pinButton.width : 0)))
+    elide: Text.ElideRight
     color: row.look.foreground
     font.family: row.look.fontFamily
     font.pixelSize: Style.font.body
@@ -419,54 +423,75 @@ Rectangle {
   // under the pointer, never the urgent colour, which here means a
   // falling price. Beside the symbol, so nothing on the row moves for
   // it; no tip, which would cover the next row.
-  Item {
-    id: removeButton
-    objectName: "rowRemove"
-    visible: (row.removable || row.removeShown > 0) && symbolText.visible
-    opacity: row.removeShown
+  component RowAction: Item {
+    id: action
+    required property string glyph
+    required property var sprite
+    required property bool pressed
     width: Style.space(22)
     height: width
-    x: symbolText.x + symbolText.width + Style.space(4)
-    y: symbolText.y + (symbolText.height - height) / 2
-    readonly property bool hovered: mouse.containsMouse && mouse.onRemove(mouse.mouseX, mouse.mouseY)
+    y: Math.round(symbolText.y + (symbolText.height - height) / 2)
+    function hit(px, py) {
+      return visible && px >= x && px < x + width && py >= y && py < y + height
+    }
+    readonly property bool hovered: mouse.containsMouse && hit(mouse.mouseX, mouse.mouseY)
     property color ink: hovered ? row.look.foreground : row.look.dim
     Behavior on ink { ColorAnimation { duration: Motion.duration(Style, 60) } }
 
-    // The shell's 22 px target, its fill inset to clear the row's top.
     Rectangle {
       anchors.fill: parent
       anchors.margins: Style.space(2)
       radius: row.look.retro ? 0 : Style.cornerRadius
-      color: removeButton.hovered && mouse.pressed && mouse.pressedOnRemove && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
-        : removeButton.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
+      color: action.hovered && mouse.pressed && action.pressed && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
+        : action.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
       Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
     }
 
-    // Smooth: ×.
     Text {
       visible: !row.look.retro
       anchors.centerIn: parent
       textFormat: Text.PlainText
-      text: "󰅖"
-      color: removeButton.ink
+      text: action.glyph
+      color: action.ink
       font.family: row.look.fontFamily
       font.pixelSize: Style.font.body
     }
 
     Loader {
       anchors.centerIn: parent
-      active: row.look.retro
+      active: action.visible && row.look.retro
       sourceComponent: Component {
         PixelSprite {
-          width: Cells.REMOVE_SPRITE[0].length * 2
-          height: Cells.REMOVE_SPRITE.length * 2
-          columns: Cells.REMOVE_SPRITE[0].length
-          rows: Cells.REMOVE_SPRITE.length
-          pixels: Cells.spritePixels(Cells.REMOVE_SPRITE)
-          color: removeButton.ink
+          width: columns * 2
+          height: rows * 2
+          columns: action.sprite[0].length
+          rows: action.sprite.length
+          pixels: Cells.spritePixels(action.sprite)
+          color: action.ink
         }
       }
     }
+  }
+
+  RowAction {
+    id: pinButton
+    objectName: "rowPin"
+    visible: row.pinned && symbolText.visible
+    x: Math.round(symbolText.x + symbolText.width + Style.space(4))
+    pressed: mouse.pressedOnPin
+    glyph: "󰤱"
+    sprite: Cells.PIN_SPRITE
+  }
+
+  RowAction {
+    id: removeButton
+    objectName: "rowRemove"
+    visible: (row.removable || row.removeShown > 0) && symbolText.visible
+    opacity: row.removeShown
+    x: pinButton.x + (row.pinned ? pinButton.width : 0)
+    pressed: mouse.pressedOnRemove
+    glyph: "󰅖"
+    sprite: Cells.REMOVE_SPRITE
   }
 
   Text {
@@ -517,6 +542,7 @@ Rectangle {
     property string pressedSymbol: ""
     // Only a release on the button with no drag between removes: Qt
     // acts on a double-click's second press at mouse-down.
+    property bool pressedOnPin: false
     property bool pressedOnRemove: false
     Connections {
       target: row
@@ -525,20 +551,18 @@ Rectangle {
         mouse.pressY = -1
         mouse.dragged = false
         mouse.pressedSymbol = ""
+        mouse.pressedOnPin = false
         mouse.pressedOnRemove = false
       }
-    }
-
-    function onRemove(x, y) {
-      return row.removable && symbolText.visible && x >= removeButton.x && x < removeButton.x + removeButton.width
-        && y >= removeButton.y && y < removeButton.y + removeButton.height
     }
 
     onPressed: function(event) {
       pressedSymbol = row.symbol
       pressY = event.button === Qt.LeftButton ? event.y : -1
       dragged = false
-      pressedOnRemove = event.button === Qt.LeftButton && !(event.modifiers & Qt.ControlModifier) && onRemove(event.x, event.y)
+      var plain = event.button === Qt.LeftButton && !(event.modifiers & Qt.ControlModifier)
+      pressedOnPin = plain && pinButton.hit(event.x, event.y)
+      pressedOnRemove = plain && row.removable && removeButton.hit(event.x, event.y)
       if (pressedOnRemove) {
         var at = mapToItem(null, event.x, event.y)
         row.removePressed(at.x, at.y, false)
@@ -555,7 +579,7 @@ Rectangle {
     }
     onReleased: function(event) {
       if (dragged) row.dragEnded()
-      else if (pressedOnRemove && pressedSymbol === row.symbol && onRemove(event.x, event.y)) {
+      else if (pressedOnRemove && pressedSymbol === row.symbol && row.removable && removeButton.hit(event.x, event.y)) {
         var at = mapToItem(null, event.x, event.y)
         row.removeReleased(at.x, at.y)
       }
@@ -569,7 +593,9 @@ Rectangle {
       var at = mapToItem(null, event.x, event.y)
       if (event.button === Qt.RightButton) row.menuRequested(at.x, at.y, second)
       else if (event.modifiers & Qt.ControlModifier) row.listsRequested(at.x, at.y, second)
-      else if (pressedOnRemove) return
+      else if (pressedOnPin) {
+        if (pinButton.hit(event.x, event.y)) row.unpinRequested(at.x, at.y, second)
+      } else if (pressedOnRemove) return
       else if (event.button === Qt.LeftButton) row.featureRequested(at.x, at.y, second)
     }
     onClicked: function(event) { act(event, false) }

@@ -11,7 +11,7 @@ import "Freshness.js" as Freshness
 import "Format.js" as Format
 import "Tones.js" as Tones
 import "Motion.js" as Motion
-// The pill: the stock you last looked at, with what the panel shows on 1D at
+// The pill shows the pinned stock or the one last viewed, as on 1D at
 // every hour, whatever range the panel or the window shows. At night, how the
 // closed day ended sits in its hover.
 BarWidget {
@@ -23,7 +23,7 @@ BarWidget {
     ? bar.shell.serviceFor(moduleName) : null
   readonly property var service: plugin ? plugin.service : null
   readonly property var panel: panelLoader.item
-  readonly property string featuredSymbol: service ? service.featuredSymbol : ""
+  readonly property string featuredSymbol: service ? service.barSymbol : ""
   readonly property var featuredQuote: service && featuredSymbol ? (service.quotes[featuredSymbol] || null) : null
   // Matches what the panel shows on 1D, tonight's move included.
   readonly property var newest: featuredQuote ? (service.newestTrades[featuredSymbol] || null) : null
@@ -37,9 +37,10 @@ BarWidget {
   // A side bar's stacked move has no room for the "open" a top bar's pill
   // ends with; the hover says where it counts from.
   readonly property string openNote: vertical && !iconOnly && featured && service.changeMode === "open" ? "Since the open" : ""
-  // On a listing's first day, the hover names the IPO price, which the pill
-  // has no room to.
-  readonly property string listingNote: featured ? Figures.listingNote(featuredQuote, featured, service.changeMode) : ""
+  // Before the first trade the hover price already names the IPO offer.
+  readonly property string hoverPrice: hasPrice ? "" : Figures.pillPrice(featuredQuote, featured)
+  readonly property string listingNote: !featured ? "" : featuredQuote.untraded && !hasPrice
+    ? (warns ? "" : "Not traded yet") : Figures.listingNote(featuredQuote, featured, service.changeMode)
   readonly property bool barHidden: !!bar && !!bar.shell && !!bar.shell.bar && bar.shell.bar.barHidden === true
   // The day the 1D chart draws, once Robinhood has said which. Only the
   // day's five-minute clock redraws it, never the second; kept as the same
@@ -49,7 +50,7 @@ BarWidget {
   // show.
   readonly property var lineDayCache: ({ symbol: "", quote: null, bars: null, through: null, start: null, end: null, tonight: null, litFrom: null, day: null })
   readonly property var lineDay: {
-    if (!featuredQuote || barStyle !== "sparkline" || barHidden) return null
+    if (!featuredQuote || !hasLine || barHidden) return null
     var next = Chart.lineDay(featuredSymbol, featuredQuote, service.nights, service.calendars, service.dayClock)
     if (!next) return null
     var night = service.nights ? service.nights[featuredSymbol] : null
@@ -72,15 +73,19 @@ BarWidget {
   // The right section, among the bar's bare icons, and a side bar each keep
   // a form of their own, the icon until a right-click picks another, as the
   // clock keeps verticalFormat beside format: a move brings each one's back.
-  readonly property bool onRight: {
-    var layout = bar && bar.layoutConfig ? bar.layoutConfig : null
-    var right = layout && Array.isArray(layout.right) ? layout.right : []
-    return right.some(function(entry) {
+  function inSection(entries) {
+    return Array.isArray(entries) && entries.some(function(entry) {
       return (typeof entry === "string" ? entry : entry && entry.id) === root.moduleName
     })
   }
+  readonly property bool onRight: {
+    var layout = bar && bar.layoutConfig
+    return root.inTraySection === true || (!!layout && (inSection(layout.right) || inSection(layout.tray)))
+  }
   readonly property string styleKey: vertical ? "barStyleVertical" : onRight ? "barStyleRight" : "barStyle"
   readonly property string barStyle: setting(styleKey, vertical || onRight ? "icon" : "sparkline")
+  readonly property bool hasLine: barStyle === "sparkline" || barStyle === "full"
+  readonly property bool hasPrice: barStyle === "text" || barStyle === "full"
   readonly property bool iconOnly: barStyle === "icon"
   readonly property bool retro: service ? service.retro : setting("style", "retro") === "retro"
   // Judged without a quote too: a first fetch that failed is "! No data".
@@ -97,22 +102,11 @@ BarWidget {
     : Format.sentenceCase(Freshness.freshnessText(freshness, featuredQuote, service.calendars))
       + (hostPause ? "\n" + hostPause.why + "\n" + hostPause.when
         : freshness.state === "failed" && featured ? "\nRetrying" : "")
-  // The shell copies a hover's words only as the pointer enters, so they go
-  // to the bar again while it stays: a warning's, a new symbol's, a new
-  // listing's IPO price, and the pill's note: tonight's move, a session, a
-  // late price's time, which the pill shows nowhere else.
-  // Qt.callLater runs a function once, so changes together show once. A new
-  // figure on the pill alone never does, so a resting pointer sees no blink
-  // for what it can read on the pill.
+  // The shell copies the words on entry. Send just the changes while the
+  // pointer rests, once per turn even when several figures land together.
   function reshowTooltip() {
     if (button.tooltipHovered && button.bar) button.bar.showTooltip(button, button.tooltipText)
   }
-  onWarningTextChanged: Qt.callLater(reshowTooltip)
-  onFeaturedSymbolChanged: Qt.callLater(reshowTooltip)
-  onPillNoteChanged: Qt.callLater(reshowTooltip)
-  onOpenNoteChanged: Qt.callLater(reshowTooltip)
-  onListingNoteChanged: Qt.callLater(reshowTooltip)
-  onOpenedChanged: Qt.callLater(reshowTooltip)
   // Up and down for the bar's own ground (`TrendColors`).
   readonly property color upColor: plugin && plugin.trendColors ? plugin.trendColors.upOn(barGround) : button.foreground
   readonly property color downColor: plugin && plugin.trendColors ? plugin.trendColors.downOn(barGround) : Commons.Color.urgent
@@ -141,8 +135,7 @@ BarWidget {
     shownKind = Figures.animalKind(featured)
     holdService()
   }
-  // The service asks for the stock you last looked at only while a pill
-  // shows it (`Service.pillShown`) and the bar is visible.
+  // A hidden bar gives up its claim on the feeds.
   property var heldService: null
   property bool heldShown: false
   function holdService() {
@@ -162,9 +155,11 @@ BarWidget {
   // The bar is the surface most trusted at a glance, so a failed or overdue
   // refresh marks the pill too. Overdue names no source: not every reader
   // knows Yahoo.
-  readonly property string changeText: featured ? (warns ? "! " : "") + Format.lookSigns(featured.changeLine, retro)
-    : !warns ? "…" : freshness.state === "overdue" ? "! Can't get prices" : "! No data"
-  readonly property string moveText: featured ? Format.lookSigns(featured.changeLine, retro) : changeText
+  function pendingMove(state) {
+    return state === "overdue" ? "! Can't get prices" : state === "failed" ? "! No data" : "…"
+  }
+  readonly property string moveText: featured ? Format.lookSigns(featured.changeLine, retro) : pendingMove(freshness && freshness.state)
+  readonly property string changeText: featured && warns ? "! " + moveText : moveText
   // A side bar's stacked form: the symbol over the move, four characters a
   // line at most, in the rows' unit. The "!" takes a short line of its own
   // before the move, kept empty without one, and a percent's dash keeps the
@@ -193,10 +188,13 @@ BarWidget {
   // one symbol.
   property real wheelRemainder: 0
 
+  readonly property bool pinned: !!service && service.pinned !== ""
+  onPinnedChanged: wheelRemainder = 0
   function walk(angleDelta) {
+    if (!service || pinned) return
     var notches = Util.wheelSteps(wheelRemainder, angleDelta)
     wheelRemainder = notches.remainder
-    if (notches.steps !== 0 && service) service.featureStep(-notches.steps)
+    if (notches.steps !== 0) service.featureStep(-notches.steps)
   }
 
   function acknowledgeRefresh() {
@@ -225,7 +223,7 @@ BarWidget {
   }
 
   function cycleBarStyle() {
-    var ring = ["sparkline", "arrow", "text", "icon"]
+    var ring = ["sparkline", "full", "arrow", "text", "icon"]
     root.persistBarStyle(root.vertical ? (root.iconOnly ? "stacked" : "icon")
       : ring[(ring.indexOf(barStyle) + 1) % ring.length])
   }
@@ -282,13 +280,64 @@ BarWidget {
     }
   }
 
+  // Centre the row at its natural spacing inside the widest pill the
+  // wheel can reach. Only the stock whose price changed needs measuring.
+  FontMetrics { id: symbolMetrics; font: ticker.font }
+  FontMetrics { id: figureMetrics; font: move.font }
+  readonly property var measured: ({ key: "", rows: ({}) })
+  readonly property real widestRow: {
+    if (!service || vertical || iconOnly || barHidden || pinned) return 0
+    var font = figureMetrics.font
+    var key = [font.family, font.pixelSize, retro, service.changeMode].join("|")
+    var symbols = service.symbols
+    if (measured.key !== key || measured.symbols !== symbols) {
+      measured.key = key
+      measured.symbols = symbols
+      measured.rows = {}
+    }
+    // Service already pairs the quote and newest trade once per stock.
+    // Its record keeps its identity until an input changes.
+    var prices = service.newestFrom
+    var entries = service.entries
+    var owed = service.owed
+    var failed = service.nightFailed
+    var widest = 0
+    var gap = content.spacing
+    for (var i = 0; i < symbols.length; i++) {
+      var s = symbols[i]
+      var price = prices[s]
+      var cached = measured.rows[s]
+      if (!cached || cached.priceFrom !== price) {
+        var row = price ? Figures.rowModel(price.quote, 0, service.changeMode, price.newest) : null
+        cached = measured.rows[s] = {
+          priceFrom: price,
+          symbol: symbolMetrics.advanceWidth(s),
+          price: row ? figureMetrics.advanceWidth(row.priceText) : 0,
+          move: figureMetrics.advanceWidth(row ? Format.lookSigns(row.changeLine, retro) : "…")
+        }
+      }
+      var moveWidth = cached.move
+      if (owed[s] || failed[s] || (entries[s] && entries[s].status === "failed")) {
+        var fresh = Freshness.freshness(entries[s], price && price.quote, service.now, owed[s], false,
+          price && price.newest, failed[s], service.calendars)
+        if (Freshness.freshnessWarns(fresh)) moveWidth = price ? moveWidth + figureMetrics.advanceWidth("! ")
+          : figureMetrics.advanceWidth(pendingMove(fresh.state))
+      }
+      var priceWidth = hasPrice && cached.price ? cached.price + gap : 0
+      widest = Math.max(widest, cached.symbol + gap + priceWidth + moveWidth)
+    }
+    var graphic = hasLine ? lineLoader.width : barStyle === "arrow" ? arrow.implicitWidth : 0
+    return Math.ceil(widest + (graphic ? graphic + gap : 0))
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar
     labelVisible: false
     hasVisualContent: true
-    fixedWidth: root.vertical ? -1 : (root.iconOnly ? Style.bar.iconSlot : content.implicitWidth + Style.space(17))
+    fixedWidth: root.vertical ? -1 : root.iconOnly ? Style.bar.iconSlot
+      : Math.max(root.widestRow, content.implicitWidth) + Style.space(17)
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
     fixedHeight: root.vertical ? (root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(iconForm.implicitHeight) + 2)
@@ -299,9 +348,15 @@ BarWidget {
     // Fri −1.42%", "after hours", "as of 23:12"), and what a "!" means. Its
     // first word takes a capital: "Overnight · Fri −1.42%", "After hours" alone.
     // None while the panel is open: the bubble would land on its header.
-    readonly property string hoverLine: [root.iconOnly ? (root.featuredSymbol || "STONKS") + (!root.featured && root.warns ? " !" : " " + root.changeText) : "", root.openNote, root.listingNote, root.pillNote, root.warningText]
+    readonly property string hoverQuote: root.iconOnly
+      ? [root.featuredSymbol || "STONKS", root.hoverPrice, !root.featured && root.warns ? "!" : root.changeText]
+        .filter(function(part) { return part !== "" }).join(" ")
+      : root.hoverPrice
+    readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText]
       .filter(function(part) { return part !== "" }).join(" · ")
     tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1)
+
+    onTooltipTextChanged: Qt.callLater(root.reshowTooltip)
 
     onPressed: function(b) {
       // As on Omarchy's clock: a right-click changes the look, a middle-click
@@ -319,12 +374,14 @@ BarWidget {
     Row {
       id: content
       scale: button.pressScale || 1
-      anchors.centerIn: parent
+      x: Math.round((parent.width - width) / 2)
+      anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(6)
       visible: !root.vertical || root.iconOnly
 
       Loader {
-        visible: root.barStyle === "sparkline"
+        id: lineLoader
+        visible: root.hasLine
         active: visible && !root.barHidden
         anchors.verticalCenter: parent.verticalCenter
         width: Style.space(40)
@@ -362,6 +419,7 @@ BarWidget {
 
       // Its tilt is the size of today's move: flat at zero, 45° past 5%.
       Text {
+        id: arrow
         visible: root.barStyle === "arrow"
         anchors.verticalCenter: parent.verticalCenter
         text: "➜"
@@ -434,6 +492,7 @@ BarWidget {
       }
 
       Text {
+        id: ticker
         visible: !root.iconOnly
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
@@ -444,10 +503,10 @@ BarWidget {
         font.bold: true
       }
 
-      // The text form says the price too, as a ticker does. An old night's
+      // The text and full forms show the price too. An old night's
       // price and move dim, as on the panel and rows (`Hero.newestOld`).
       Text {
-        visible: root.barStyle === "text" && !!root.featured
+        visible: root.hasPrice && !!root.featured
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: root.featured ? root.featured.priceText : ""
@@ -457,9 +516,21 @@ BarWidget {
       }
 
       Row {
+        layoutDirection: Qt.RightToLeft
         visible: !root.iconOnly
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
+
+        Text {
+          id: move
+          objectName: "pillMove"
+          textFormat: Text.PlainText
+          text: root.moveText
+          // With no price, trouble is in the bar's ink, as the header says it.
+          color: root.featured ? (root.newestOld ? root.dimColor : root.trendColor) : root.warns ? button.foreground : root.dimColor
+          font.family: button.fontFamily
+          font.pixelSize: button.fontSize
+        }
 
         // Trouble stays in the bar's ink in every pill style, never the move's.
         Text {
@@ -468,16 +539,6 @@ BarWidget {
           textFormat: Text.PlainText
           text: "! "
           color: button.foreground
-          font.family: button.fontFamily
-          font.pixelSize: button.fontSize
-        }
-
-        Text {
-          objectName: "pillMove"
-          textFormat: Text.PlainText
-          text: root.moveText
-          // With no price, trouble is in the bar's ink, as the header says it.
-          color: root.featured ? (root.newestOld ? root.dimColor : root.trendColor) : root.warns ? button.foreground : root.dimColor
           font.family: button.fontFamily
           font.pixelSize: button.fontSize
         }

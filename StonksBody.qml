@@ -196,6 +196,7 @@ Item {
   readonly property string listLabel: listName !== "" ? listName : "All"
   readonly property var shown: view.shown
   readonly property string featuredSymbol: view.featured
+  readonly property string pinned: service ? service.pinned : ""
   readonly property string range: view.range
   readonly property string order: view.order
   readonly property bool reversed: view.reversed
@@ -868,7 +869,7 @@ Item {
   // moves, and the lists can keep their array when only the list changes.
   function rowMenuGround(symbol) {
     if (view.rows.indexOf(symbol) < 0) return ""
-    return JSON.stringify([view.list, lists.filter(function(list) { return list.symbols.indexOf(symbol) >= 0 }).map(function(list) { return list.name })])
+    return JSON.stringify([view.list, pinned === symbol, lists.filter(function(list) { return list.symbols.indexOf(symbol) >= 0 }).map(function(list) { return list.name })])
   }
   readonly property string rowMenuGroundNow: rowMenu ? rowMenuGround(rowMenu.symbol) : ""
   // Closed a turn later, so the binding doesn't read itself again.
@@ -893,7 +894,11 @@ Item {
     watchlist.cursorSymbol = symbol
     var top = row.mapToItem(root, Style.space(28), 0)
     var at = point ? root.mapFromItem(null, point.x, point.y) : top
-    var lines = rowMenuLines(symbol).concat(point ? [{ label: "Choose lists…", lists: true }] : [])
+    var lines = rowMenuLines(symbol)
+    if (point) {
+      lines.push({ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true })
+      lines.push({ label: "Choose lists…", lists: true })
+    }
     rowMenu = { symbol: symbol, lines: lines, ground: rowMenuGround(symbol), startLine: point ? -1 : 0, x: at.x,
       below: point ? at.y : top.y + row.height, above: at.y }
   }
@@ -902,6 +907,7 @@ Item {
     var menu = rowMenu
     var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
     if (line && line.lists) openSymbolLists(menu.symbol)
+    else if (line && line.pin) togglePin(menu.symbol)
     else if (line) removeFrom(menu.symbol, line.everywhere)
     rowMenu = null
   }
@@ -933,6 +939,12 @@ Item {
     else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) { if (!repeat) removeSelected() }
     else if (t === "?") { if (!repeat) toggleHelp() }
     else if (t === "a" || t === "/") { if (!repeat) startAdding() }
+    else if (t === "p") {
+      if (!repeat) {
+        if (showingHelp) showingHelp = false
+        else togglePin(watchlist.cursorRow)
+      }
+    }
     else if (t === "r") { if (!repeat) refreshRequested() }
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
@@ -973,6 +985,10 @@ Item {
     if (order === "manual") return
     showingHelp = false
     if (service) service.reverseOrder()
+  }
+
+  function togglePin(symbol) {
+    if (service && symbol) service.persist({ pinned: pinned === symbol ? "" : symbol })
   }
 
   function featureSymbol(symbol) {
@@ -1433,6 +1449,7 @@ Item {
     dayClock: root.dayClock
     entries: root.entries
     featuredSymbol: root.featuredSymbol
+    pinned: root.pinned
     scrubShown: root.watchlistScrubShown
     changeMode: root.changeMode
     now: root.now
@@ -1453,6 +1470,7 @@ Item {
     onSettlingChanged: Qt.callLater(root.featureLanding)
     onRowRested: Qt.callLater(root.featureLanding)
     onFeatureRequested: function(symbol) { root.featureSymbol(symbol) }
+    onUnpinRequested: root.togglePin(root.pinned)
     onRemoveRequested: function(symbol) { root.removeRow(symbol) }
     onMenuRequested: function(symbol, x, y) { root.openRowMenu(symbol, Qt.point(x, y)) }
     onManualOrderRequested: function(symbols) {

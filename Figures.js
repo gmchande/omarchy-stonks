@@ -559,6 +559,12 @@ function moveAwaited(quote, view) {
   return !!reg && !Format.isFiniteNumber(view.close) && Format.isFiniteNumber(view.asOf) && view.asOf >= reg.start
 }
 
+// Before the first trade, label the offer so it can't read as a trade.
+function pillPrice(quote, row) {
+  if (!row || (!quote.untraded && !Format.isFiniteNumber(row.price))) return ""
+  return inMoney(quote, row.priceText, "abs") + (quote.untraded ? " IPO price" : "")
+}
+
 // The pill's hover on a listing's first day: before its first trade, that
 // there is none yet, with the IPO price the pill shows; after it, the IPO
 // price, while the pill's move (`row`) counts from it: not since the open,
