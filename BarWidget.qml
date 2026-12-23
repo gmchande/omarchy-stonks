@@ -290,41 +290,42 @@ BarWidget {
     if (!service || vertical || iconOnly || barHidden || pinned) return widths
     var font = figureMetrics.font
     var key = [font.family, font.pixelSize, retro, service.changeMode].join("|")
-    var before = measured.key === key ? measured.rows : {}
-    var rows = {}
     var symbols = service.symbols
-    var quotes = service.quotes
-    var trades = service.newestTrades
+    if (measured.key !== key || measured.symbols !== symbols) {
+      measured.key = key
+      measured.symbols = symbols
+      measured.rows = {}
+    }
+    // Service already pairs the quote and newest trade once per stock.
+    // Its record keeps its identity until an input changes.
+    var prices = service.newestFrom
     var entries = service.entries
     var owed = service.owed
     var failed = service.nightFailed
     for (var i = 0; i < symbols.length; i++) {
       var s = symbols[i]
-      var q = quotes[s]
-      var latest = trades[s]
-      var cached = before[s]
-      if (!cached || cached.quote !== q || cached.latest !== latest) {
-        var row = q ? Figures.rowModel(q, 0, service.changeMode, latest) : null
-        cached = {
-          quote: q, latest: latest,
+      var price = prices[s]
+      var cached = measured.rows[s]
+      if (!cached || cached.priceFrom !== price) {
+        var row = price ? Figures.rowModel(price.quote, 0, service.changeMode, price.newest) : null
+        cached = measured.rows[s] = {
+          priceFrom: price,
           symbol: Math.ceil(symbolMetrics.advanceWidth(s)),
           price: row ? Math.ceil(figureMetrics.advanceWidth(Format.widest(row.priceText))) : 0,
           move: Math.ceil(figureMetrics.advanceWidth(row ? Format.widest(Format.lookSigns(row.changeLine, retro)) : "…"))
         }
       }
-      rows[s] = cached
       var moveWidth = cached.move
       if (owed[s] || failed[s] || (entries[s] && entries[s].status === "failed")) {
-        var fresh = Freshness.freshness(entries[s], q, service.now, owed[s], false, latest, failed[s], service.calendars)
-        if (Freshness.freshnessWarns(fresh)) moveWidth = q ? moveWidth + Math.ceil(figureMetrics.advanceWidth("! "))
+        var fresh = Freshness.freshness(entries[s], price && price.quote, service.now, owed[s], false,
+          price && price.newest, failed[s], service.calendars)
+        if (Freshness.freshnessWarns(fresh)) moveWidth = price ? moveWidth + Math.ceil(figureMetrics.advanceWidth("! "))
           : Math.ceil(figureMetrics.advanceWidth(pendingMove(fresh.state)))
       }
       widths.symbol = Math.max(widths.symbol, cached.symbol)
       widths.price = Math.max(widths.price, cached.price)
       widths.move = Math.max(widths.move, moveWidth)
     }
-    measured.key = key
-    measured.rows = rows
     return widths
   }
 

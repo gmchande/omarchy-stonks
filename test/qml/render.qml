@@ -158,6 +158,11 @@ Harness {
   readonly property var pillFlatQuote: pillQuote ? Object.assign({}, pillQuote, { prevClose: pillQuote.price }) : null
   // The same price ten minutes older: late, as its row would say "As of".
   readonly property var pillLateQuote: pillQuote ? Object.assign({}, pillQuote, { marketTime: pillQuote.marketTime - 600 }) : null
+  function pricesFor(quotes, trades) {
+    var prices = {}
+    for (var symbol in quotes) if (quotes[symbol]) prices[symbol] = { quote: quotes[symbol], newest: trades[symbol] }
+    return prices
+  }
   function pillQuoteFor(day) { return day === "up" ? pillUpQuote : day === "flat" ? pillFlatQuote : day === "down" ? pillQuote : day === "late" ? pillLateQuote : null }
   // The pill at night (pill-sheet-night), { quote, newest }.
   property var nightPill: null
@@ -360,6 +365,7 @@ Harness {
     property string featuredSymbol: "AAPL"
     property string pinned: ""
     readonly property string barSymbol: pinned || featuredSymbol
+    readonly property var newestFrom: root.pricesFor(quotes, newestTrades)
     property string order: "pct"
     property bool reversed: false
     property string changeMode: root.overnight && root.overnight.amount ? "abs" : "pct"
@@ -1574,6 +1580,7 @@ Harness {
                 function pillShown(pill, shown) {}
                 readonly property string pinned: ""
                 readonly property string barSymbol: featuredSymbol
+                readonly property var newestFrom: root.pricesFor(quotes, newestTrades)
                 readonly property var symbols: [featuredSymbol]
                 property string featuredSymbol: own ? own.quote.symbol : "NEST"
                 property var quotes: own ? ({ [featuredSymbol]: own.quote })
