@@ -2549,7 +2549,7 @@ test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", ()
     revenue: 3071000, financialCurrency: "USD"
   }] } }, "OKLO")
   expect([loss.cap.value, loss.pe, loss.sales]).toEqual([3.6e9, null, { value: 3071000, currency: "USD" }])
-  expect(factMap(M.yearLine(equity("OKLO", "USD", 18.4), loss))["P/S"]).toEqual({ label: "P/S", value: "1,172", widest: "88,888" })
+  expect(factMap(M.yearLine(equity("OKLO", "USD", 18.4), loss))["P/S"]).toEqual({ label: "P/S", value: "1,172" })
   // Sub-unit same-currency loss-maker (GBp/GBP) shows P/S; cross-currency (USD/CNY) or non-positive revenue stays blank.
   const ocdo = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "OCDO.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 296, marketCap: 2479997696, epsTrailingTwelveMonths: -0.3,
