@@ -167,8 +167,10 @@ yield or `euro` for EUR/USD. These benchmarks lead the results, followed
 by matches in your list and then Yahoo's other results. Futures follow
 the front contract as it changes. You can't pick an expiry date.
 
-The chart previews the highlighted result. Click it or press
-Enter to add it. In a new list, matches from All come first and search
+Click a result to preview its chart. You can change ranges while you
+look. Click **ADD** to add it or **SHOW** to open a stock already in
+your list. Enter takes the highlighted result.
+In a new list, matches from All come first and search
 stays open until you click DONE or press Esc.
 
 Removing a stock from All removes it everywhere. Stonks asks first if

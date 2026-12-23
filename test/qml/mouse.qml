@@ -943,9 +943,25 @@ Harness {
       // Yahoo's first result, once its rows are placed.
       var results = function() { return harness.findAll(body, "searchResult").filter(function(r) { return r.visible }).sort(function(a, b) { return a.y - b.y }) }
       var found = within(4000, function() { return results().length > 1 && harness.inPlace(results()) })
-      click(results()[0])
-      harness.check("the footer opens search, and a click on a result adds it",
-        searching && found && within(5000, function() { return service.symbols.indexOf("SHOP") >= 0 && !body.adding }), [searching, found, service.symbols.join(",")].join(" "))
+      var beforePreview = service.symbols.join(",")
+      click(results()[1])
+      var preview = within(5000, function() {
+        return body.adding && body.previewSymbol === "SHOP.TO" && body.chartSymbol === "SHOP.TO" && !!body.featuredQuote
+      })
+      clickRange("1Y")
+      var year = within(5000, function() {
+        return body.chartSymbol === "SHOP.TO" && body.historyShown && body.chartRange === "1Y"
+      })
+      clickRange("1D")
+      var backDay = within(3000, function() { return body.chartRange === "1D" && body.chartSymbol === "SHOP.TO" })
+      harness.check("clicking a search result previews its day and year without adding it or taking the field's keys",
+        searching && found && preview && year && backDay && body.adding && harness.find(body, "searchField").activeFocus
+          && service.symbols.join(",") === beforePreview, [searching, found, preview, year, backDay, body.previewSymbol].join(" "))
+      // Take a different result without highlighting it first.
+      click(harness.find(results()[0], "searchAction"))
+      harness.check("a result's ADD takes that stock and closes search",
+        within(5000, function() { return service.symbols.indexOf("SHOP") >= 0 && !body.adding })
+          && service.symbols.indexOf("SHOP.TO") < 0, service.symbols.join(","))
       quiet()
       rest()
       fillFollows("an add")
