@@ -82,12 +82,12 @@ OverRows {
   property var putBack: null
   // Filling a list just made, search stays open after each add: the field
   // empties for the next, and the stocks added so far are the empty field's
-  // results, each marked ADDED.
+  // results, each marked Added.
   property bool filling: false
   property var added: []
   function actionFor(symbol) {
-    if (putBack && symbol === putBack.symbol) return "UNDO"
-    return members.indexOf(symbol) < 0 ? "ADD" : filling ? "ADDED" : "SHOW"
+    if (putBack && symbol === putBack.symbol) return "Undo"
+    return members.indexOf(symbol) < 0 ? "Add" : filling ? "Added" : "Show"
   }
   function showEmpty() {
     chosenSymbol = ""
@@ -107,13 +107,13 @@ OverRows {
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty()
   // Every label takes the widest word's slot, so the exchange codes keep
   // their column whichever shows.
-  readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption, bold: true, letterSpacing: 1 })
+  readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption })
   readonly property int buttonWidth: Math.ceil(Math.max(addMetrics.advanceWidth, showMetrics.advanceWidth,
     putBack ? putBackMetrics.advanceWidth : 0, filling ? addedMetrics.advanceWidth : 0)) + Style.space(12)
-  TextMetrics { id: addMetrics; font: root.buttonFont; text: "ADD" }
-  TextMetrics { id: showMetrics; font: root.buttonFont; text: "SHOW" }
-  TextMetrics { id: putBackMetrics; font: root.buttonFont; text: "UNDO" }
-  TextMetrics { id: addedMetrics; font: root.buttonFont; text: "ADDED" }
+  TextMetrics { id: addMetrics; font: root.buttonFont; text: "Add" }
+  TextMetrics { id: showMetrics; font: root.buttonFont; text: "Show" }
+  TextMetrics { id: putBackMetrics; font: root.buttonFont; text: "Undo" }
+  TextMetrics { id: addedMetrics; font: root.buttonFont; text: "Added" }
   readonly property int rowPadding: Style.space(10)
   readonly property int columnGap: Style.space(10)
   readonly property int exchangeWidth: {
@@ -124,17 +124,7 @@ OverRows {
     return Math.min(widest, Style.space(110))
   }
   FontMetrics { id: exchangeMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
-  // The name gives way to the symbol, which is what you match on, until the
-  // name is down to half the room they share.
-  readonly property int sharedWidth: width - rowPadding * 2 - columnGap * 3 - exchangeWidth - buttonWidth
-  readonly property int symbolWidth: {
-    var font = symbolMetrics.font // read, so a look's new font measures again
-    var widest = Style.space(80)
-    for (var i = 0; i < shown.length; i++)
-      widest = Math.max(widest, Math.ceil(symbolMetrics.advanceWidth(shown[i].symbol)))
-    return Math.min(widest, Math.floor(sharedWidth / 2))
-  }
-  FontMetrics { id: symbolMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+  readonly property int sharedWidth: width - rowPadding * 2 - columnGap * 2 - exchangeWidth - buttonWidth
 
   // `pointed`: picked by a click, so the pointer rests where the pick was.
   signal picked(string symbol, bool pointed)
@@ -420,26 +410,28 @@ OverRows {
             anchors.leftMargin: root.rowPadding
             anchors.rightMargin: root.rowPadding
             spacing: root.columnGap
-            Text {
-              width: root.symbolWidth
+            Column {
+              width: root.sharedWidth
               anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: resultRow.modelData.symbol
-              color: root.look.foreground
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.body
-              font.bold: true
-              elide: Text.ElideRight
-            }
-            Text {
-              width: root.sharedWidth - root.symbolWidth
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: resultRow.modelData.name
-              color: root.look.dim
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              elide: Text.ElideRight
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: resultRow.modelData.symbol
+                color: root.look.foreground
+                font.family: root.look.fontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+                elide: Text.ElideRight
+              }
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: resultRow.modelData.name
+                color: root.look.dim
+                font.family: root.look.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+              }
             }
             Text {
               width: root.exchangeWidth

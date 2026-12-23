@@ -111,41 +111,12 @@ var REMOVE_SPRITE = [
   "#...#"
 ]
 
-// The header's speaker and camera, on cells 3 px apart in a 6 by 4 grid
-// (`GridIcon`). "M" "L" "A" (centre, radius, from and to degrees) "Z" build
-// a path; "fill", "stroke" and "hollow" (even-odd, for the lens's hole)
-// paint it, and "dot" fills a circle.
-var SOUND_CONE = [["M", 0.5, 3.5], ["L", 3.5, 3.5], ["L", 7.5, 0.5], ["L", 7.5, 10.5], ["L", 3.5, 7.5], ["L", 0.5, 7.5], ["Z"], ["fill"]]
-var SOUND_ON = { columns: 6, rows: 4,
-  path: SOUND_CONE.concat([["A", 7, 5.5, 3.8, -50, 50], ["stroke"], ["A", 7, 5.5, 7.4, -50, 50], ["stroke"]]) }
-var SOUND_OFF = { columns: 6, rows: 4,
-  path: SOUND_CONE.concat([["M", 10.5, 3.5], ["L", 14.5, 7.5], ["stroke"], ["M", 14.5, 3.5], ["L", 10.5, 7.5], ["stroke"]]) }
+// Header icons on a 6 by 4 grid of 3 px cells (GridIcon).
+var MORE = { columns: 6, rows: 4, path: [["dot", 3, 5.5, 1.6], ["dot", 8.5, 5.5, 1.6], ["dot", 14, 5.5, 1.6]] }
 var CAMERA_BODY = [["M", 0.5, 3], ["L", 4.8, 3], ["L", 6.3, 0.5], ["L", 10.7, 0.5], ["L", 12.2, 3], ["L", 16.5, 3], ["L", 16.5, 10.5], ["L", 0.5, 10.5], ["Z"],
   ["M", 11.3, 6.6], ["A", 8.5, 6.6, 2.8, 0, 359.9], ["Z"], ["hollow"]]
 var CAMERA = { columns: 6, rows: 4, path: CAMERA_BODY }
 var CAMERA_LIT = { columns: 6, rows: 4, path: CAMERA_BODY.concat([["dot", 8.5, 6.6, 1.6]]) }
-
-// Speaker icon mid-transition (`step` 0 = muted, 1 = unmuted): cone stays
-// anchored while arcs step outward on unmute and cross to × on mute.
-function soundShape(step) {
-  if (step >= 1) return SOUND_ON
-  if (step <= 0) return SOUND_OFF
-  var path = SOUND_CONE.slice()
-  if (step > 0.5) {
-    var u = (step - 0.5) * 2
-    var inner = Math.min(1, u * 1.6)
-    var outer = Math.max(0, Math.min(1, (u - 0.35) / 0.65))
-    path.push(["A", 7, 5.5, 2.2 + 1.6 * inner, -50 * inner, 50 * inner], ["stroke"])
-    if (outer > 0.05) path.push(["A", 7, 5.5, 5.4 + 2.0 * outer, -50 * outer, 50 * outer], ["stroke"])
-  } else {
-    var m = 1 - step * 2
-    var s1 = Math.min(1, m * 1.5)
-    var s2 = Math.max(0, Math.min(1, (m - 0.3) / 0.7))
-    if (s1 > 0.05) path.push(["M", 10.5, 3.5], ["L", 10.5 + 4 * s1, 3.5 + 4 * s1], ["stroke"])
-    if (s2 > 0.05) path.push(["M", 14.5, 3.5], ["L", 14.5 - 4 * s2, 3.5 + 4 * s2], ["stroke"])
-  }
-  return { columns: 6, rows: 4, path: path }
-}
 
 // Camera lens dot blooming from 0 to 1 as a screenshot lands.
 function cameraShape(bloom) {

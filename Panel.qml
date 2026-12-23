@@ -77,14 +77,6 @@ Panel {
   Component.onCompleted: holdScreens()
   Component.onDestruction: if (heldScreens && heldDark) heldScreens.panelDark(root, false)
 
-  function offerHint() {
-    if (!root.opened || !root.body || !service || !service.ready || service.hinted || root.body.footerSays.text !== "") return
-    root.body.showFirstRunHint()
-    service.persist({ hinted: true })
-  }
-  readonly property bool serviceReady: !!service && service.ready === true
-  onServiceReadyChanged: offerHint()
-
   // An open during the close's fade leaves the card where it is on screen.
   HeldAnchor {
     id: heldAnchor
@@ -99,11 +91,9 @@ Panel {
     if (opening) root.heldHeight = fading && root.shellEases ? Math.round(panel.drawnHeight) : -1
     bodyLoader.active = true
     root.controller.show()
-    // Before offerHint: an update notice goes ahead of the hint.
     if (updates) updates.check()
     if (opening) {
       root.body.resetInteraction()
-      offerHint()
       if (!fading) heldAnchor.hold()
       // On 4.0, an open during the close's fade eases the edge from where
       // it is.
@@ -218,10 +208,11 @@ Panel {
           // The rows' view is judged by the rows' room while the card has
           // shrunk to the key sheet or a view.
           rowsRoom: root.bodyRoom
-          // The screen's room, so the first-run hint gives way to the rows.
           screenRoom: panel.availableCardHeight > 0 ? panel.availableCardHeight - panel.verticalContentInset : 0
           edge: Math.round(root.shownHeight) - panel.verticalContentInset
           service: root.service
+          windowHost: root.plugin?.windowHost ?? null
+          barPill: root.hostWidget
           updates: root.updates
           sounds: root.sounds
           camera: root.camera

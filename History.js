@@ -171,7 +171,7 @@ function periodStats(history) {
   var bars = history && history.bars ? history.bars : []
   var lastBar = bars.length ? bars[bars.length - 1] : null
   var last = lastBar && Format.isFiniteNumber(lastBar.c) ? lastBar.c : null
-  var chg = Quote.change({ prevClose: history ? history.baseline : null, points: [] }, last, "pct")
+  var chg = Quote.change({ prevClose: history ? history.baseline : null, points: [] }, last)
   var high = null
   var low = null
   var counted = bars.length ? bars.concat(history.unclosed || []) : []
@@ -455,44 +455,12 @@ function rangeVolume(history) {
   return sum > 0 ? Format.compactNumber(sum) : ""
 }
 
-function rangeFacts(widest, start, volume, offered) {
-  return [
-    { label: offered ? "IPO" : "START", value: start || "", widest: widest },
-    { label: "VOL", value: volume || "", widest: Format.widest("999.9M") }
-  ]
-}
-
 // What a scrubbed range's move counts from, said under the price by the
 // panel and the screenshot: the range's start, or on a listing's first day
 // its IPO price (`offered`).
 function baselineLegend(history, quote) {
   var price = Quote.priceText(quote || history, history.baseline)
   return "┄ " + (history.offered ? "IPO PRICE " : String(history.range || "").toUpperCase() + " START ") + price
-}
-
-function rangeLine(history, ends, quote) {
-  if (!ends) return null
-  var head = quote ? Quote.headlineQuote(quote) : null
-  var last = history.bars[history.bars.length - 1]
-  var range = Quote.infoRange(quote || history, ends.low.p, ends.high.p, !newestBar(history) && head ? head.price : last.c)
-  var start = Format.isFiniteNumber(history.baseline) ? Quote.priceText(quote || history, history.baseline) : ""
-  return {
-    title: String(history.range || "").toUpperCase(),
-    range: range,
-    facts: rangeFacts(range.widest, start, rangeVolume(history), !!history.offered)
-  }
-}
-
-// The line each range held for a symbol would show under its chart, so the
-// info table keeps room for all of them and a change of range moves nothing.
-function heldLines(histories, symbol, quote, trades) {
-  var lines = []
-  Object.keys(HISTORY_RANGES).forEach(function(range) {
-    var entry = histories[historyKey(symbol, range)]
-    var line = entry && entry.history ? rangeLine(entry.history, rangeEnds(entry.history, null, quote, trades), quote) : null
-    if (line) lines.push(line)
-  })
-  return lines
 }
 
 // A moment that isn't one of the range's bars (`rangeEnds`) is dated by
@@ -552,7 +520,7 @@ function historyRowModel(history, quote, scrubT) {
   // A listing yet to trade shows its IPO price, named under it as on 1D
   // (`Figures.heroLines`), with no move.
   var untraded = !!quote && !!quote.untraded
-  var chg = Quote.change({ prevClose: untraded ? null : history.baseline, points: [] }, price, "pct", quote ? quote.priceDigits : undefined)
+  var chg = Quote.change({ prevClose: untraded ? null : history.baseline, points: [] }, price, quote ? quote.priceDigits : undefined)
   return {
     symbol: history.symbol || (quote ? quote.symbol : ""),
     name: quote ? quote.name : (history.symbol || ""),

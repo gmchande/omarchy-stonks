@@ -8,7 +8,7 @@ import "Cells.js" as Cells
 import "Motion.js" as Motion
 
 // PanelHero's two lines, with a separately elided company name and
-// room for the four actions even when the status needs its shortest form.
+// room for the two buttons even when the status needs its shortest form.
 Item {
   id: root
 
@@ -20,16 +20,15 @@ Item {
   // On a short screen the symbol leads the single status line.
   property bool titled: true
   property Look look
-  property bool soundsOn: false
   // The animal's day and rest, and whether a surface shows it (`HeaderAnimal`).
   property var animal: ({ kind: "", chart: "", asleep: false, bell: false })
   property bool seen: false
   property bool live: false
   // In full ink, standing out without colour, since red says down.
   property bool trouble: false
-  // Closing: the look icon's step and the animal's turn stop where they are.
+  // Closing: the animal holds still.
   property bool still: false
-  property bool helpShown: false
+  property bool moreOpen: false
   // Lit from a screenshot until the surface closes.
   property bool cameraLit: false
   // Another stock's name and status change at once, where they stand; the
@@ -38,38 +37,18 @@ Item {
   property real arrival: 1
   property real crossing: 1
 
-  signal styleRequested(string style)
-  signal soundsRequested()
   signal screenshotRequested()
-  signal helpRequested()
+  signal moreRequested()
   signal replayRequested()
   // The market's bell rang (`HeaderAnimal.rang`).
   signal rang(bool woke)
 
   function settle() {
-    lookIcon.settle()
     slot.settle()
-    soundAnim.stop()
-    soundStep = soundsOn ? 1 : 0
     lensAnim.stop()
     lensBloom = cameraLit ? 1 : 0
     if (wordSwap.running) endSwap()
   }
-
-  // Speaker arcs emerge outward on unmute and cross to × on mute; camera
-  // lens blooms when a screenshot lands.
-  property real soundStep: soundsOn ? 1 : 0
-  onSoundsOnChanged: {
-    var target = soundsOn ? 1 : 0
-    if (seen && !still && Motion.duration(Style, 160) > 0) {
-      soundAnim.to = target
-      soundAnim.restart()
-    } else {
-      soundAnim.stop()
-      soundStep = target
-    }
-  }
-  NumberAnimation { id: soundAnim; target: root; property: "soundStep"; duration: Motion.duration(Style, 160); easing.type: Easing.Linear }
 
   property real lensBloom: cameraLit ? 1 : 0
   onCameraLitChanged: {
@@ -92,8 +71,6 @@ Item {
     ignoreUnknownSignals: true
     function onReduceMotionChanged() {
       if (!Style.reduceMotion) return
-      soundAnim.stop()
-      root.soundStep = root.soundsOn ? 1 : 0
       lensAnim.stop()
       root.lensBloom = root.cameraLit ? 1 : 0
     }
@@ -109,9 +86,6 @@ Item {
     id: press
     property string tip: ""
     property bool selected: false
-    // The fill's height past the icon's, and the target's least width.
-    property real fillPad: Style.space(6)
-    property real leastWidth: 0
     readonly property alias containsMouse: area.containsMouse
     signal clicked()
     readonly property Item icon: parent
@@ -121,7 +95,7 @@ Item {
     Rectangle {
       anchors.centerIn: parent
       width: parent.width + Style.space(12)
-      height: parent.height + press.fillPad
+      height: parent.height + Style.space(12)
       radius: root.look.retro ? 0 : Style.cornerRadius
       color: area.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
         : press.selected ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
@@ -133,14 +107,14 @@ Item {
       id: area
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.verticalCenter: parent.verticalCenter
-      width: Math.max(press.leastWidth, parent.width + Style.space(12))
+      width: parent.width + Style.space(12)
       height: root.contentHeight
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       onClicked: press.clicked()
 
       PanelToolTip {
-        visible: area.containsMouse
+        visible: area.containsMouse && !press.selected
         text: press.tip
         fontFamily: root.look.fontFamily
         y: parent.height + 3
@@ -197,7 +171,7 @@ Item {
   // mark before them would push them over at every range change and scrub.
   // Leave the sleep Z clear, and reserve the actions before fitting text.
   readonly property int textStart: slot.x + slot.width + Style.space(14)
-  readonly property int textEnd: soundIcon.x - Style.space(10)
+  readonly property int textEnd: camera.x - Style.space(10)
   readonly property real lineWidth: Math.max(0, textEnd - textStart)
   readonly property real wordsRoom: Math.max(0, textEnd - statusWords.x)
   // Try a tighter setting before shortening the status.
@@ -309,12 +283,10 @@ Item {
   onSeenChanged: if (!seen) Qt.callLater(function() {
     if (root.seen || root.still) return
     if (wordSwap.running) root.endSwap()
-    if (soundAnim.running) { soundAnim.stop(); root.soundStep = root.soundsOn ? 1 : 0 }
     if (lensAnim.running) { lensAnim.stop(); root.lensBloom = root.cameraLit ? 1 : 0 }
   })
   onStillChanged: if (still) {
     if (wordSwap.running) wordSwap.pause()
-    if (soundAnim.running) soundAnim.pause()
     if (lensAnim.running) lensAnim.pause()
   }
 
@@ -335,37 +307,13 @@ Item {
     elide: Text.ElideRight
   }
 
-  // The speaker, the camera and the look icon share a grid whose cell grows
-  // with the text (`Cells.iconCell`), so they keep their weight beside the
-  // words at every size.
   readonly property int cell: Cells.iconCell(Style.fontScale)
-
-  // One width on or off, so the toggle moves nothing. Each icon's target is the
-  // height of the header's two lines.
-  GridIcon {
-    id: soundIcon
-    readonly property bool on: root.soundsOn
-    anchors.right: camera.left
-    anchors.rightMargin: Style.space(14)
-    anchors.verticalCenter: parent.verticalCenter
-    cell: root.cell
-    shape: Cells.soundShape(root.soundStep)
-    color: soundPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
-
-    HeaderPress {
-      id: soundPress
-      objectName: "soundToggle"
-      tip: root.soundsOn ? "Turn sounds off" : "Turn sounds on"
-      onClicked: root.soundsRequested()
-    }
-  }
 
   GridIcon {
     id: camera
     objectName: "camera"
     readonly property bool lit: root.cameraLit
-    anchors.right: lookIcon.left
+    anchors.right: more.left
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
     cell: root.cell
@@ -381,53 +329,21 @@ Item {
     }
   }
 
-  // The look a click switches to: the chart already shows the current one.
-  LookIcon {
-    id: lookIcon
-    objectName: "lookIcon"
-    anchors.right: helpMark.left
-    anchors.rightMargin: Style.space(14)
-    anchors.verticalCenter: parent.verticalCenter
-    retro: root.look.retro
-    seen: root.seen
-    still: root.still
-    pixel: root.cell - 1
-    color: lookPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
-
-    HeaderPress {
-      id: lookPress
-      objectName: "lookToggle"
-      tip: root.look.retro ? "Switch to smooth" : "Switch to retro"
-      onClicked: root.styleRequested(root.look.retro ? "smooth" : "retro")
-    }
-  }
-
-  // Inset by its fill's margin, so the pressed fill ends on the header's
-  // edge: the panel clips anything past it.
-  Text {
-    id: helpMark
-    objectName: "helpMark"
+  GridIcon {
+    id: more
     anchors.right: parent.right
     anchors.rightMargin: Style.space(6)
     anchors.verticalCenter: parent.verticalCenter
-    textFormat: Text.PlainText
-    text: "?"
-    color: root.helpShown || helpPress.containsMouse ? root.look.foreground : root.look.dim
+    cell: root.cell
+    shape: Cells.MORE
+    color: root.moreOpen || morePress.containsMouse ? root.look.foreground : root.look.dim
     Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.caption
-    font.bold: true
     HeaderPress {
-      id: helpPress
-      objectName: "helpToggle"
-      selected: root.helpShown
-      // A narrower fill, as the glyph is shorter than an icon, and a target
-      // at least 24 wide.
-      fillPad: Style.space(4)
-      leastWidth: Style.space(24)
-      tip: root.helpShown ? "Hide the keys" : "Show the keys"
-      onClicked: root.helpRequested()
+      id: morePress
+      objectName: "moreButton"
+      selected: root.moreOpen
+      tip: "More"
+      onClicked: root.moreRequested()
     }
   }
 }

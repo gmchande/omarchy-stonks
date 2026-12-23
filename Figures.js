@@ -27,9 +27,7 @@ function currencyLabel(code) {
 
 // An exchange with no extended session echoes its close as a pre- or
 // post-market price, so one that reads as the close is left out; an
-// overnight one is a trade, and stays. Since the open the move still
-// counts from the close: one from the open would count the regular session
-// again under an AFTER HOURS label.
+// overnight one is a trade, and stays.
 function extendedStack(quote, latest, now, day, changeMode, calendars) {
   var ext = Quote.extendedTrade(quote, latest)
   var close = Quote.regularClose(quote)
@@ -37,7 +35,7 @@ function extendedStack(quote, latest, now, day, changeMode, calendars) {
   var digits = quote.priceDigits
   if (!ext || !Format.isFiniteNumber(close) || (!overnight && Quote.priceText(quote, ext.p) === Quote.priceText(quote, close))) return null
   var unit = changeMode === "abs" ? "abs" : "pct"
-  var chg = Quote.change({ prevClose: close }, ext.p, unit, digits)
+  var chg = Quote.change({ prevClose: close }, ext.p, digits)
   return {
     price: Quote.priceText(quote, ext.p),
     changeText: moveText(quote, chg, unit),
@@ -78,71 +76,27 @@ function exchangeDay(quote, t) {
   return quote && Format.isFiniteNumber(t) ? Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) : null
 }
 
-// Titled against the later of today and the day drawn, so Monday's figures
-// under Tuesday's chart, while Yahoo's are still Monday's, say MON. Its low
-// and high are Yahoo's for the session, widened by the day's trades around
-// it from its night's open, drawn or before the chart's start (`figuresTrades`).
-// An end at the 52-week mark takes that direction's tone, as
-// `Fundamentals.yearLine`'s. The open keeps its slot before the first bar,
-// so the line keeps its shape.
-function dayLine(quote, today, day, newest) {
-  if (!quote) return null
-  // While the chart holds the day just closed, its figures are that day's.
-  var q = day && day.held ? day : quote
-  var drawn = day && day.session && day.session.regular ? exchangeDay(q, day.session.regular.start) : null
-  var figures = exchangeDay(q, q.figuresDay)
-  var head = Quote.headlineQuote(q)
-  var low = q.dayLow
-  var high = q.dayHigh
-  var trades = figuresTrades(q, day)
-  for (var i = 0; i < trades.length; i++) {
-    if (low === null || trades[i].p < low) low = trades[i].p
-    if (high === null || trades[i].p > high) high = trades[i].p
+// Only trades on the drawn line can have a time and a position on it.
+function dayMarks(day, quote, geometry, calendars) {
+  if (!day || !quote || !geometry || !geometry.day) return null
+  var points = day.points
+  if (points.length < 2 || geometry.points.length !== points.length) return null
+  var high = 0, low = 0
+  for (var i = 1; i < points.length; i++) {
+    if (points[i].p > points[high].p) high = i
+    if (points[i].p < points[low].p) low = i
   }
-  var sameDayNewest = !!newest && Format.isFiniteNumber(newest.p)
-    && (!newest.stepped || (drawn !== null && figures !== null && drawn < figures))
-  if (sameDayNewest) {
-    if (low === null || newest.p < low) low = newest.p
-    if (high === null || newest.p > high) high = newest.p
+  if (points[high].p <= points[low].p) return null
+  function mark(index) {
+    var pt = points[index]
+    return { x: geometry.points[index].x, price: Quote.priceText(quote, pt.p), date: Market.tradeTime(day, pt.t, calendars) }
   }
-  var range = Quote.infoRange(q, low, high, sameDayNewest ? newest.p : (head ? head.price : null))
-  if (range.high !== null && Format.isFiniteNumber(q.fiftyTwoWeekHigh) && range.high >= q.fiftyTwoWeekHigh) range.highTone = "up"
-  if (range.low !== null && Format.isFiniteNumber(q.fiftyTwoWeekLow) && range.low <= q.fiftyTwoWeekLow) range.lowTone = "down"
-  return {
-    title: dayTitle(q, drawn !== null && drawn > today ? drawn : today),
-    range: range,
-    facts: [
-      { label: "OPEN", value: Format.isFiniteNumber(q.dayOpen) ? Quote.priceText(q, q.dayOpen) : "", widest: range.widest },
-      // Yahoo sends an index or a currency pair no volume, as a 0.
-      { label: "VOL", value: Format.isFiniteNumber(q.volume) && q.volume > 0 ? Format.compactNumber(q.volume) : "", widest: Format.widest("999.9M") }
-    ]
-  }
+  return { high: mark(high), low: mark(low) }
 }
 
-// The trades the chart draws outside the session, for the day the quote's
-// figures are of: its night, pre-market and after hours, but not tonight's,
-// joined after it, nor the coming day's; or where the figures are of the
-// day those joined trades belong to, as while the chart holds the day
-// before (`CarriedClose.heldDay`), those. None when the chart is another
-// day's. Inside the session Yahoo's figures are the trades', and a bar
-// there can be Yahoo echoing its quote, as Tokyo's at the bell.
-function figuresTrades(quote, day) {
-  if (!day || !day.session || !day.session.regular) return []
-  var drawn = exchangeDay(quote, day.session.regular.start)
-  var figures = exchangeDay(quote, quote.figuresDay)
-  var until = day.tonight || Quote.tailStart(day) || Infinity
-  var outside = function(p) { return Quote.pointSession(day, p) !== "reg" }
-  var pts = day.trades || day.points
-  if (drawn === figures) return pts.filter(function(p) { return p.t < until && outside(p) })
-  return day.tonight && drawn < figures ? pts.filter(function(p) { return p.t >= day.tonight && outside(p) }) : []
-}
-
-// Three letters at most, as a range's token is, so a day a week old or more,
-// whose name is its date, is 1D: the line under the price names it.
-function dayTitle(quote, today) {
-  if (quote.rolling) return "24H"
-  var day = exchangeDay(quote, quote.figuresDay)
-  return day !== null && today - day > 0 && today - day < 7 ? dayName(quote, quote.figuresDay, today) : "1D"
+function dayVolume(quote, day) {
+  var source = day && day.held ? day : quote
+  return source && source.volume > 0 ? Format.compactNumber(source.volume) : ""
 }
 
 function pastDayName(quote, t, today) {
@@ -160,8 +114,12 @@ function dayName(quote, t, today) {
   return today - day < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
 }
 
-function dayTitles() {
-  return ["1D", "24H"].concat(Format.WEEKDAYS.map(function(w) { return w.toUpperCase() }))
+// Keep the range, IPO and the exchange's clock intact in a sentence.
+function stripLabel(text) {
+  if (text.indexOf("┄ ") === 0) return "┄ " + stripLabel(text.slice(2))
+  var range = /^(24H|[0-9]+[DWMY]|YTD|ALL|IPO)\b/.exec(text)
+  if (range) return range[0] + text.slice(range[0].length).toLowerCase()
+  return Format.sentenceCase(text).replace("Since ipo", "Since IPO")
 }
 
 // Keep the session boundary separate from the scrub clock. A scrub must
@@ -226,7 +184,7 @@ function listRow(quote, mode, newest, line, scrubT) {
   if (scrubT < line.points[0].t) {
     // The whole line still shows its colours. Only the figures go blank.
     var rest = Quote.restingRead(quote, newest)
-    var direction = Quote.change(rest.base, rest.price, "pct")
+    var direction = Quote.change(rest.base, rest.price)
     return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat",
       dayUp: direction.pct === null ? null : direction.up, beforeFirst: true }
   }
@@ -267,9 +225,8 @@ function moveText(quote, change, mode) {
 function rowModel(quote, scrubT, mode, newest) {
   var since = !scrubT && newest ? newest : null
   var read = reading(quote, scrubT, newest || null)
-  var chg = Quote.change(read.base, read.price, mode, quote.priceDigits)
+  var chg = Quote.change(read.base, read.price, quote.priceDigits)
   var move = moveText(quote, chg, mode)
-  var direction = Quote.change(read.base, read.price, "pct")
   return {
     symbol: quote.symbol,
     name: quote.name,
@@ -281,38 +238,26 @@ function rowModel(quote, scrubT, mode, newest) {
     pct: chg.pct,
     abs: chg.abs,
     tone: Format.changeTone(chg, mode, quote.priceDigits),
-    dayUp: direction.pct === null ? null : direction.up,
-    dayTone: Format.changeTone(direction, "pct", quote.priceDigits),
+    dayUp: chg.pct === null ? null : chg.up,
+    dayTone: Format.changeTone(chg, "pct", quote.priceDigits),
     changeText: move,
     // The unit `changeText` says the move in.
     unit: mode === "abs" ? "abs" : "pct",
-    changeLine: move + (mode === "open" && chg.pct !== null ? " open" : ""),
-    periodLabel: since && mode !== "open" ? "" : quote.rolling && mode !== "open" ? "24H" : Format.changeCaption(mode),
+    changeLine: move,
+    periodLabel: !since && quote.rolling ? "24H" : "",
     newest: since
   }
 }
 
-// A moment of the coming day that a two-day answer holds, once that day has
-// a trade, counts from the quote's own close with no open yet, as the 1D
-// chart draws it (`Quote.tailDay`), so a row scrubbed into the pre-market
-// reads what the hero does. Once a trade has joined the day that closed,
-// tonight's or the pre-market's, a moment past the bell counts from the
-// close just gone, the panel's dashed line: the day drawn says so
-// (`Day.nightBell`), and a row's quote by its newest price
-// (`newest.stepped`). A day abroad just opened, joined to the day before
-// it, has its own open already (`CarriedClose.heldDay`). A moment of a US
-// day's pre-market comes before its open, so it counts only from the close.
+// A scrub after the bell counts from the close just gone when the chart
+// joins the following session to the day that closed.
 function scrubbedBase(quote, t, newest) {
-  var reg = quote.session.regular
   var bell = Day.nightBell(quote)
-  var nextOpenAt = Format.isFiniteNumber(quote.nextOpenAt) ? quote.nextOpenAt
-    : quote.next && quote.next.regular ? quote.next.regular.start : null
-  var nextOpen = Format.isFiniteNumber(quote.nextOpen) && (nextOpenAt === null || t >= nextOpenAt) ? quote.nextOpen : null
-  if (bell === null && newest && newest.stepped && reg) bell = reg.end
-  if (bell !== null && t >= bell) return { prevClose: Quote.regularClose(quote), dayOpen: nextOpen }
+  if (bell === null && newest && newest.stepped && quote.session.regular) bell = quote.session.regular.end
   var tail = Quote.tailStart(quote)
-  if (tail !== null && t >= tail && Quote.lastTradeTime(quote) >= tail) return { prevClose: Quote.regularClose(quote), dayOpen: nextOpen }
-  return { prevClose: Quote.dayBase(quote), dayOpen: reg && t < reg.start ? null : quote.dayOpen }
+  if ((bell !== null && t >= bell) || (tail !== null && t >= tail && Quote.lastTradeTime(quote) >= tail))
+    return { prevClose: Quote.regularClose(quote) }
+  return { prevClose: Quote.dayBase(quote) }
 }
 
 // The chart's dashed line in words: the close before the day on the chart,
@@ -335,13 +280,8 @@ function scrubBaselineText(day, t, today, calendars) {
   return named.label + (named.time ? " " + named.time : "") + " " + Quote.priceText(day, Quote.regularClose(day))
 }
 
-// What a scrubbed moment's move counts from, said under the price by the
-// panel and the screenshot alike: since the open, the day's open, which no
-// line on the chart marks; else the dashed line under the pointer.
-function scrubLegend(day, t, today, calendars, changeMode, newest) {
-  var base = changeMode === "open" ? scrubbedBase(day, t, newest) : null
-  return base && Format.isFiniteNumber(base.dayOpen) ? "OPEN " + Quote.priceText(day, base.dayOpen)
-    : "┄ " + scrubBaselineText(day, t, today, calendars)
+function scrubLegend(day, t, today, calendars) {
+  return "┄ " + scrubBaselineText(day, t, today, calendars)
 }
 
 // The headline's close, named by its day once that day is past. Where Yahoo
@@ -370,7 +310,7 @@ function closeLine(quote, today, changeMode, shown, calendars) {
 // trade after its bell: AFTER HOURS +1.35%. None where it rounds to nothing.
 function sinceClose(quote, newest, changeMode) {
   var unit = changeMode === "abs" ? "abs" : "pct"
-  var since = Quote.change({ prevClose: Quote.regularClose(quote) }, newest.p, unit, quote.priceDigits)
+  var since = Quote.change({ prevClose: Quote.regularClose(quote) }, newest.p, quote.priceDigits)
   var tone = Format.changeTone(since, unit, quote.priceDigits)
   return tone === "flat" ? null
     : { label: Market.phaseLabel(newest.phase).toUpperCase(), changeText: moveText(quote, since, unit), tone: tone }
@@ -430,7 +370,7 @@ function closeCountedFrom(quote, view, today, calendars) {
 // (`extendedStack`). Under the move, its name and the same move in the
 // other unit (`view.unit`): TODAY +4.57 USD, OVERNIGHT −1.83 USD,
 // PRE-MARKET −5.74 USD, FRI −0.43 USD, 24H −795.72 USD, 1M −90.97 USD,
-// SINCE OPEN +9.34 USD. A scrubbed moment keeps its amount and a range's
+// A scrubbed moment keeps its amount and a range's
 // name, and the legend of what it counts from takes the first line's place.
 // Where the move isn't known, the first is the close it would count from, if
 // known, and the second a mode's or a range's name alone, or at an open
@@ -447,7 +387,10 @@ function heroLines(quote, view, latest, now, day, calendars, changeMode, scrubbi
   else if (!scrubbing) close = extendedStack(quote, latest, now, day, changeMode, calendars) || closeOnly(from, quote.untraded)
   var whole = !!close && !!newest && newest.closed && !newest.joined
   if (whole && close.price === "") close = closeOnly(from) || close
-  else if (whole && period === "") close.since = sinceClose(quote, newest, changeMode)
+  else if (whole && period === "") {
+    close.since = sinceClose(quote, newest, changeMode)
+    if (close.since) close.changeText = ""
+  }
   var rangeName = period === "24H" ? "" : period
   if (view.pct === null) return { close: close, caption: { label: !scrubbing && period === "" && moveAwaited(quote, view) ? "FIRST TRADES · MOVE SOON" : rangeName, changeText: "", tone: "flat" }, move: view.changeText }
   var label = scrubbing ? rangeName : period || moveName(quote, newest, from, today)
@@ -486,14 +429,14 @@ function pillPrice(quote, row) {
 
 // The pill's hover on a listing's first day: before its first trade, that
 // there is none yet, with the IPO price the pill shows; after it, the IPO
-// price, while the pill's move (`row`) counts from it: not since the open,
-// nor from the close just gone once tonight or the next day's pre-market
+// price, while the pill's move (`row`) counts from it rather than
+// from the close just gone once tonight or the next day's pre-market
 // trades.
-function listingNote(quote, row, mode) {
+function listingNote(quote, row) {
   if (!Quote.listingDay(quote) || !Format.isFiniteNumber(quote.prevClose)) return ""
   var price = Quote.priceText(quote, quote.prevClose)
   if (quote.untraded) return "Not traded yet · IPO price " + price
-  return mode !== "open" && !!row && row.close === quote.prevClose ? "From its IPO price, " + price : ""
+  return !!row && row.close === quote.prevClose ? "From its IPO price, " + price : ""
 }
 
 // The pill's hover past its symbol and move: only what the pill can't

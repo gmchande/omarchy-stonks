@@ -65,10 +65,9 @@ function sparkResults(json) {
 // Spark has no opens, so the stray filter can't judge it: the last chart
 // answer's verdict stands in for its strays and its open. `unjudged` when
 // spark shows what that verdict didn't see: a jump past its settled bars once
-// a new bar is whole, a bar changed or filled in, an IPO's first-day offer
-// bars, or (when `needOpen` isn't false) the session opened since.
-// Only a chart answer can say whether that is a stray, or what the open was.
-function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf, needOpen) {
+// a new bar is whole, a bar changed or filled in, or an IPO's first-day
+// offer bars.
+function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf) {
   var quote = parseChart({ chart: { result: [day] } }, centExchanges, receivedAt, nightOf)
   if (!quote) return null
   var pts = quote.points
@@ -84,7 +83,6 @@ function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf, needOpen) 
   if (day.meta && day.meta.firstTradeDate === null && !quote.untraded && !verdict) unjudged = true
   if (quote.openSession !== null) {
     if (verdict && verdict.openSession === quote.openSession) quote.dayOpen = verdict.open
-    else if (needOpen !== false) unjudged = true
   }
   var dropped = verdict ? verdict.dropped : []
   quote.points = pts.filter(function(p) { return dropped.indexOf(p.t) < 0 })
@@ -896,14 +894,14 @@ function readingAt(quote, t) {
   return { price: pts[k].p, t: t, close: false, at: pts[k].t }
 }
 
-// `digits`, the price's, makes the move the price shown less the close or
-// open shown, so the two add up to the price on top. Each rounding its own
+// `digits`, the price's, makes the move the price shown less the close
+// shown, so the two add up to the price on top. Each rounding its own
 // half-cent away from zero, 348.22 and −0.50 sat under 347.73 (Yahoo's
 // 347.725). A price shown with fewer digits than the move, whole from
 // 10,000, can't add up, so its move is the difference itself. The percent
 // is always the difference's.
-function change(quote, priceNow, mode, digits) {
-  var base = mode === "open" ? quote.dayOpen : quote.prevClose
+function change(quote, priceNow, digits) {
+  var base = quote.prevClose
   if (!Format.isFiniteNumber(priceNow) || !Format.isFiniteNumber(base)) return { abs: null, pct: null, up: true }
   var abs = priceNow - base
   var shown = Format.isFiniteNumber(digits) && digits >= 0 ? Number(Format.fixed(priceNow, digits)) - Number(Format.fixed(base, digits)) : abs

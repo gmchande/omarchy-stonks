@@ -285,12 +285,11 @@ Item {
     Text {
       id: extendedLabel
       textFormat: Text.PlainText
-      text: root.extended ? root.extended.label : ""
+      text: root.extended ? Figures.stripLabel(root.extended.label) : ""
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
+      font.letterSpacing: 0
     }
     Text {
       id: extendedTime
@@ -300,8 +299,7 @@ Item {
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
+      font.letterSpacing: 0
     }
     Text {
       id: extendedPrice
@@ -323,17 +321,16 @@ Item {
       font.pixelSize: Style.font.caption
       font.bold: true
     }
-    // The part since the close: · AFTER HOURS +1.35%.
+    // The part since the close: · After hours +1.35%.
     Text {
       id: sinceLabel
       visible: root.sinceShown
       textFormat: Text.PlainText
-      text: root.since ? "· " + root.since.label : ""
+      text: root.since ? "· " + Figures.stripLabel(root.since.label) : ""
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
+      font.letterSpacing: 0
     }
     Text {
       id: sinceMove
@@ -356,8 +353,7 @@ Item {
     color: root.look.dim
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
-    font.bold: true
-    font.letterSpacing: 1
+    font.letterSpacing: 0
   }
 
   Row {
@@ -371,12 +367,11 @@ Item {
       id: captionLabel
       visible: text !== ""
       textFormat: Text.PlainText
-      text: root.caption.label
+      text: Figures.stripLabel(root.caption.label)
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
+      font.letterSpacing: 0
     }
     // The move dims with an old night's price, and rolls with the price.
     RollingText {

@@ -280,10 +280,6 @@ function changeText(chg, mode, digits) {
   return pct(chg.pct)
 }
 
-function changeCaption(mode) {
-  return mode === "open" ? "SINCE OPEN" : ""
-}
-
 function changeTone(chg, mode, digits) {
   if (!chg || chg.pct === null) return "flat"
   var sign = mode === "abs" ? shownSign(chg.abs, moveDigits(Math.abs(chg.abs), digits))

@@ -58,11 +58,8 @@ Rectangle {
   readonly property real px: 1 / dpr
   readonly property real margin: 64 * u
   readonly property var words: quote && day ? Share.words({ quote: quote, day: day, history: history,
-    newest: view ? view.newest : null, scrubT: scrubT, changeMode: changeMode, calendars: calendars }) : null
+    newest: view ? view.newest : null, scrubT: scrubT, calendars: calendars }) : null
   readonly property var lines: Figures.heroLines(quote, view, latest, now, day, calendars, changeMode, scrubT !== 0)
-  // At rest since the open, the open the move counts from takes the line
-  // under the price (`Share.words`).
-  readonly property var open: words && words.open ? words.open : null
   // A scrub's legend, as the panel says it (`StonksBody.baselineText`).
   property string legend: ""
   readonly property var shownDay: Share.pictureDay(day)
@@ -224,8 +221,6 @@ Rectangle {
     color: root.look.dim
     font.family: root.fontFamily
     font.pixelSize: 18 * root.u
-    font.bold: true
-    font.letterSpacing: 2 * root.u
   }
   component Figure: Text {
     textFormat: Text.PlainText
@@ -235,14 +230,14 @@ Rectangle {
     font.pixelSize: 18 * root.u
     font.bold: true
   }
-  readonly property var close: open ? { label: open.label, time: "", price: open.price, changeText: "", tone: "flat", stale: false } : lines.close
+  readonly property var close: lines.close
   Row {
     x: root.margin
     y: 266 * root.u - closeLabel.baselineOffset
     spacing: 10 * root.u
     Caption {
       id: closeLabel
-      text: root.legend !== "" ? root.legend : root.close ? root.close.label : ""
+      text: root.legend !== "" ? root.legend : root.close ? Figures.stripLabel(root.close.label) : ""
     }
     Caption { text: root.close ? root.close.time : "" }
     Figure {
@@ -253,7 +248,7 @@ Rectangle {
       text: root.close ? Format.lookSigns(root.close.changeText, root.retro) : ""
       color: root.close && root.close.stale ? root.look.dim : root.toneColor(root.close ? root.close.tone : "flat")
     }
-    Caption { text: root.close && root.close.since ? "· " + root.close.since.label : "" }
+    Caption { text: root.close && root.close.since ? "· " + Figures.stripLabel(root.close.since.label) : "" }
     Figure {
       text: root.close && root.close.since ? Format.lookSigns(root.close.since.changeText, root.retro) : ""
       color: root.toneColor(root.close && root.close.since ? root.close.since.tone : "flat")
@@ -263,7 +258,7 @@ Rectangle {
     x: root.width - root.margin - width
     y: 266 * root.u - captionLabel.baselineOffset
     spacing: 10 * root.u
-    Caption { id: captionLabel; text: root.lines.caption.label }
+    Caption { id: captionLabel; text: Figures.stripLabel(root.lines.caption.label) }
     Figure {
       text: Format.lookSigns(root.lines.caption.changeText, root.retro)
       color: root.toneColor(root.lines.caption.tone)
@@ -321,7 +316,8 @@ Rectangle {
       id: rangeMarks
       parent: rangeMarks.chart.underScrub
       anchors.fill: parent
-      marks: root.marks
+      // A day in a screenshot ends at its newest trade, stretching the axis.
+      marks: root.history ? root.marks : Figures.dayMarks(root.shownDay, root.quote, root.geometry, root.calendars)
       chart: root.retro ? retroChart : smoothChart
       look: root.look
       fontSize: 18 * root.u

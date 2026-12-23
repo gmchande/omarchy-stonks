@@ -768,26 +768,26 @@ Harness {
       var arrowDimmed = !!arrowText && Qt.colorEqual(arrowText.color, pill.dimColor)
       pill.settings = ({ id: "grvc.stonks", barStyle: "sparkline" })
       var wasMode = service.changeMode
-      service.persist({ changeMode: "open" })
+      service.persist({ changeMode: "abs" })
       var sparkItem = null
       within(1500, function() {
         sparkItem = findPillItem(pill, function(item) { return item.geometry !== undefined && (item.lineColor !== undefined || item.upColor !== undefined) })
-        return service.changeMode === "open" && !!sparkItem
+        return service.changeMode === "abs" && !!sparkItem
       })
       var sparkColor = sparkItem ? (sparkItem.lineColor !== undefined ? sparkItem.lineColor : sparkItem.upColor) : "transparent"
-      var sparkColoredInOpen = !!sparkItem && !Qt.colorEqual(sparkColor, pill.dimColor)
+      var sparkColoredInAmounts = !!sparkItem && !Qt.colorEqual(sparkColor, pill.dimColor)
       service.persist({ changeMode: wasMode })
       within(1500, function() { return service.changeMode === wasMode })
       pill.settings = wasPillSettings
       closeWindow()
-      harness.check("the overnight clock wakes to show AS OF after two minutes and dim the pill after fifteen, keeping the sparkline colored in open mode",
+      harness.check("the overnight clock wakes to show AS OF after two minutes and dim the pill after fifteen, keeping the sparkline colored in amounts",
         stampWake === 2005 && staleWake === 2005 && !freshOld && !stampedOld && staleOld
           && freshNote === "" && staleNote === "AS OF 01:19"
           && freshHover === "Overnight · Wed \u22125.82%" && staleHover === "Overnight as of 01:19 · Wed \u22125.82%"
-          && arrowBright && arrowDimmed && sparkColoredInOpen,
+          && arrowBright && arrowDimmed && sparkColoredInAmounts,
         ["wake=" + stampWake + "/" + staleWake, "old=" + freshOld + "->" + stampedOld + "->" + staleOld,
           "arrowBright=" + arrowBright, "header=" + freshNote + "->" + staleNote,
-          "fresh=" + freshHover, "stale=" + staleHover, "arrowDimmed=" + arrowDimmed, "sparkOpen=" + sparkColoredInOpen].join(" | "))
+          "fresh=" + freshHover, "stale=" + staleHover, "arrowDimmed=" + arrowDimmed, "sparkAmount=" + sparkColoredInAmounts].join(" | "))
 
       // Thursday 11:15, nothing open, every screen off: nothing is asked
       // for, the pill's stock and a refresh included. The key press that
@@ -1163,18 +1163,18 @@ Harness {
       body.selectRange("1D")
       closeWindow()
 
-      // Switching changeMode to "open" judges open spark rows that deferred
-      // dayOpen while in pct mode, filling in their open prices.
+      // Both units use the same closes. Switching needs no extra charts.
       startAt(at(harness.wed7, 14, 30))()
       openWindow()
-      service.persist({ changeMode: "open" })
-      var openFilled = within(10000, function() {
-        var qs = service.quotes
-        return ["NEST", "KILN", "SPY"].every(function(s) { return !!qs[s] && qs[s].dayOpen !== null })
-      })
+      var unitFrom = harness.requests().length
+      service.persist({ changeMode: "abs" })
+      settle()
+      var changedUnit = service.changeMode === "abs"
       service.persist({ changeMode: "pct" })
-      harness.check("switching changeMode to open judges deferred spark rows and fills in dayOpen",
-        openFilled, ["openFilled=" + openFilled].join(" "))
+      settle()
+      var extraCharts = harness.requests().slice(unitFrom).filter(function(l) { return /^chart /.test(l) })
+      harness.check("switching between amounts and percentages needs no new charts",
+        changedUnit && service.changeMode === "pct" && extraCharts.length === 0, extraCharts.join(", "))
       closeWindow()
 
       // Fault 1: a single Robinhood blip (502 or 1st offline timeout) never

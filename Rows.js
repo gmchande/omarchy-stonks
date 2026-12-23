@@ -6,30 +6,33 @@
 // order, and where each sits while one is dragged. The order itself is the
 // list's, kept by `Settings.js`.
 
-var ORDER_LABELS = { manual: "Order", symbol: "Symbol", name: "Name", pct: "Change" }
+var SORTS = [
+  { label: "Manual", order: "manual", reversed: false },
+  { label: "Gainers first", order: "pct", reversed: false },
+  { label: "Losers first", order: "pct", reversed: true },
+  { label: "A to Z", order: "symbol", reversed: false }
+]
 
-function sortsAscending(order, reversed) {
-  order = Settings.normalizeOrder(order)
-  return (order === "pct") === Settings.normalizeReversed(order, reversed)
+function sortIndex(order, reversed) {
+  return order === "pct" ? (reversed ? 2 : 1) : order === "symbol" ? 3 : 0
 }
 
 function orderLabel(order, reversed) {
-  order = Settings.normalizeOrder(order)
-  if (order === "manual") return "Order"
-  return (sortsAscending(order, reversed) ? "↑ " : "↓ ") + ORDER_LABELS[order]
+  var index = sortIndex(order, reversed)
+  return index ? SORTS[index].label : "Sort"
 }
 
 // `newest`: each symbol's newest trade since the close
 // (`Overnight.newestTrade`), read as the rows read it at rest.
-function sortedSymbols(symbols, quotes, order, reversed, changeMode, newest) {
+function sortedSymbols(symbols, quotes, order, reversed, newest) {
   order = Settings.normalizeOrder(order)
   if (order === "manual") return symbols.slice()
   var keyed = []
   for (var i = 0; i < symbols.length; i++) {
     var q = quotes[symbols[i]]
-    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, changeMode, newest ? newest[symbols[i]] : null) : null })
+    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null) : null })
   }
-  var first = sortsAscending(order, reversed) ? -1 : 1
+  var first = order === "pct" && !reversed ? 1 : -1
   keyed.sort(function(a, b) {
     if (a.key === null && b.key === null) return a.index - b.index
     if (a.key === null) return 1
@@ -49,11 +52,10 @@ function shownOrder(held, sorted) {
   return held
 }
 
-function sortKey(quote, order, changeMode, newest) {
+function sortKey(quote, order, newest) {
   if (order === "symbol") return quote.symbol.toUpperCase()
-  if (order === "name") return String(quote.name || quote.symbol).toUpperCase()
   var read = Quote.restingRead(quote, newest)
-  return Quote.change(read.base, read.price, changeMode === "open" ? "open" : "pct").pct
+  return Quote.change(read.base, read.price).pct
 }
 
 // The slot a dragged row takes when its top is `rows` rows down the list,

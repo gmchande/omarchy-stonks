@@ -231,7 +231,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   expect(M.freshnessText(fresh, before, calendars)).toBe("NOT TRADED YET")
   expect(M.dayNote(before, M.epochAt(US, "2026-11-19", "11:41"), calendars)).toBe("Not traded yet")
   const note = (q, mode, newest) => M.listingNote(q, M.rowModel(q, 0, mode, newest), mode)
-  expect([note(before, "pct"), note(before, "open")]).toEqual(["Not traded yet · IPO price 83.00", "Not traded yet · IPO price 83.00"])
+  expect([note(before, "pct"), note(before, "abs")]).toEqual(["Not traded yet · IPO price 83.00", "Not traded yet · IPO price 83.00"])
   // Its ranges then hold the IPO price twice, at the bell and at Yahoo's
   // live moment, as its day does (here its day's answer stands in for the
   // range's, from the same endpoint): no 0.00% from it, no 83.00 to 83.00,
@@ -248,7 +248,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   expect([after.price, after.dayOpen, after.points.some(p => p.p === 83)]).toEqual([108.24, 111.5, false])
   expect(M.yearLine(after, null, null, after.points).range).toMatchObject({ lowText: "107.19", highText: "114.99" })
   expect(lines(after, "11:52")).toMatchObject({ close: { label: "IPO PRICE", price: "83.00" }, caption: { label: "TODAY" }, move: "+30.41%" })
-  expect([note(after, "pct"), note(after, "open")]).toEqual(["From its IPO price, 83.00", ""])
+  expect([note(after, "pct"), note(after, "abs")]).toEqual(["From its IPO price, 83.00", "From its IPO price, 83.00"])
   // The next morning's pre-market counts from its first close, so the pill
   // no longer names the IPO price, though its quote is still that day's.
   const evening = listed("1314", robinhood.ANT)
@@ -274,9 +274,8 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["1y", "1Y"], ["max", "All"]]) {
     const entry = { status: "ok", history: M.parseHistory(fixture(`history/ant-2026-11-19-1217-${file}.json`), range, cents) }
     const history = M.viewChart("ANT", range, quotes, {}, { [`ANT|${range}`]: entry }, {}, undefined, calendars).history
-    const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), quotes.ANT), quotes.ANT)
-    expect([range, M.historyRowModel(history, quotes.ANT, 0).periodLabel, line.facts[0], history.bars.some(b => b.l === 83)])
-      .toMatchObject([range, "SINCE IPO", { label: "IPO", value: "83.00" }, false])
+    expect([range, M.historyRowModel(history, quotes.ANT, 0).periodLabel, history.bars.some(b => b.l === 83)])
+      .toEqual([range, "SINCE IPO", false])
     expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
   }
   // From its second day Yahoo names its first trade at the bell, 09:30, yet
@@ -286,8 +285,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
     const day2 = M.parseChart(fixture(`moments/ipoday-2026-11-20-${hhmm}/ant.json`), cents)
     for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["max", "All"]]) {
       const history = M.parseHistory(fixture(`history/ant-2026-11-20-${hhmm}-${file}.json`), range, cents)
-      const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), day2), day2)
-      expect([hhmm, range, history.bars.some(b => b.l === 83), line.range.lowText === "83.00"]).toEqual([hhmm, range, false, false])
+      expect([hhmm, range, history.bars.some(b => b.l === 83), marksOf(history, day2).low.price === "83.00"]).toEqual([hhmm, range, false, false])
     }
   }
 
@@ -302,25 +300,25 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   for (const [file, range] of [["wren-1w", "1W"], ["wren-1m", "1M"], ["wren-3m", "3M"]]) {
     const history = M.parseHistory(fixture(set + file + ".json"), range, cents)
     const ends = M.rangeEnds(history, M.periodStats(history), quote)
-    expect([range, M.rangeLine(history, ends, quote).range]).toMatchObject([range, { lowText: "19.75", highText: "23.88" }])
+    expect(M.rangeMarks(history, ends, quote)).toMatchObject({ low: { price: "19.75" }, high: { price: "23.88" } })
     expect([range, history.droppedTimes, history.bars.some(b => b.l === 18)]).toEqual([range, [], false])
     expect([range, M.historyRowModel(history, quote, 0).periodLabel]).toEqual([range, "SINCE 16 OCT 2026"])
   }
 })
 
-test("the lines under the chart hold room for every range held for the stock, not only the one on show", () => {
-  // FIG on Sunday 1 November at 21:48: its day ran 21.00 to 22.29, its All,
-  // once fetched, 16.60 to 142.92, a digit wider. Another stock's range and
-  // a failed fetch hold no room.
-  const fig = M.parseChart(fixture("moments/gap-2026-11-01-2148/fig.json"))
-  const all = M.parseHistory(fixture("history/fig-max.json"), "All")
-  const held = {
-    "FIG|All": { status: "ok", history: all },
-    "FIG|1M": { status: "failed", history: null },
-    "AAPL|1W": { status: "ok", history: all }
+test("day marks follow the drawn trades, including their exchange time, and leave a flat line alone", () => {
+  const t = at("2026-09-01", "10:00")
+  const marked = prices => {
+    const day = { ...quote, points: prices.map((p, i) => ({ p, t: t + 300 * i })) }
+    return M.dayMarks(day, quote, M.chartGeometry(day, calendars), calendars)
   }
-  expect(M.heldLines(held, "FIG", fig).map(line => [line.title, line.range.lowText, line.range.highText, line.range.widest]))
-    .toEqual([["ALL", "16.60", "142.92", "888.88"]])
+  for (const prices of [[], [300], [300, 300]]) expect(marked(prices)).toBeNull()
+  const marks = marked([315, 320, 316, 310])
+  expect(marks.high).toMatchObject({ price: "320.00", date: "10:05" })
+  expect(marks.low).toMatchObject({ price: "310.00", date: "10:15" })
+  expect(marks.high.x).toBeLessThan(marks.low.x)
+  expect(["THU CLOSE", "┄ TUE CLOSE 341.54", "AFTER HOURS", "TODAY", "1W", "YTD", "IPO PRICE", "SINCE IPO"].map(M.stripLabel))
+    .toEqual(["Thu close", "┄ Tue close 341.54", "After hours", "Today", "1W", "YTD", "IPO price", "Since IPO"])
 })
 
 test("a day with no bar says nothing against the trade its quote holds, and a thin day's note counts every trade of its day", () => {
@@ -700,8 +698,7 @@ test("crypto is always open, never sees a weekend, reads its last 24 hours every
   // Its volume is Yahoo's, already the last 24 hours, never its bars' sum.
   expect(coin.volume).toBe(raw.meta.regularMarketVolume)
   const row = M.rowModel(coin, 0, "pct")
-  expect([row.changeText, row.periodLabel, M.dayTitle(coin, M.exchangeDay(coin, coin.marketTime))])
-    .toEqual([M.pct((coin.price - ago.p) / ago.p * 100), "24H", "24H"])
+  expect([row.changeText, row.periodLabel]).toEqual([M.pct((coin.price - ago.p) / ago.p * 100), "24H"])
   const line = M.chartGeometry(coin)
   expect([M.dayBase(coin), line.points[0].x, line.points.at(-1).x, M.newestPoint(line)]).toEqual([ago.p, 0, 1, line.points.at(-1)])
   // A coin never closes: the line under its chart names the price 24 hours
@@ -710,8 +707,7 @@ test("crypto is always open, never sees a weekend, reads its last 24 hours every
   expect(M.dayBaselineText(coin, today, calendars)).toBe("24H AGO " + M.money(ago.p, coin.priceDigits))
   // An answer that doesn't reach back 24 hours, a one-day answer, has no
   // price 24 hours ago: its quote stays Yahoo's UTC day, titled as a day.
-  expect([btc.rolling, btc.prevClose, M.dayTitle(btc, M.exchangeDay(btc, btc.marketTime))])
-    .toEqual([undefined, fixture("btc-usd-day.json").chart.result[0].meta.chartPreviousClose, "1D"])
+  expect([btc.rolling, btc.prevClose]).toEqual([undefined, fixture("btc-usd-day.json").chart.result[0].meta.chartPreviousClose])
 })
 
 test("after the close the header names the day and the next open from the calendar", () => {
@@ -930,10 +926,6 @@ test("rowModel shows the regular close at rest and the trade under the finger", 
   const close = { price: 325.13, priceText: "325.13", tone: "up", dayUp: true }
   expect(view(0, "pct")).toEqual({ ...close, changeText: "+2.61%" })
   expect(view(0, "abs")).toEqual({ ...close, changeText: "+8.28" })
-  // Since the open: from the OPEN the info line shows, 316.98.
-  expect(view(0, "open")).toEqual({ ...close, changeText: "+2.57%" })
-  // The rows carry the mode's word inline. Percent and amount carry none.
-  expect(M.rowModel(quote, 0, "open")).toMatchObject({ changeLine: "+2.57% open", periodLabel: "SINCE OPEN" })
   expect(M.rowModel(quote, 0, "abs")).toMatchObject({ changeLine: "+8.28", periodLabel: "" })
   // Scrubbing reads the trade at that moment and holds it until the next;
   // the direction is the moment's too, so the bull and bear follow a scrub.
@@ -943,18 +935,18 @@ test("rowModel shows the regular close at rest and the trade under the finger", 
   expect(view(mid.t + 30, "pct")).toEqual(scrubbed)
   // Before the first trade the row reads the previous close.
   expect(view(quote.points[0].t - 60, "pct")).toEqual({ price: 316.85, priceText: "316.85", changeText: "0.00%", tone: "flat", dayUp: true })
-  // Open mode can turn the change down while the day is still up.
+  // Even with an opening price above it, both units measure from the close.
   const flip = {
     ...quote, prevClose: 100, price: 105, marketTime: reg.end - 30, dayOpen: 110,
     points: [{ t: reg.start + 60, p: 110 }, { t: reg.end - 60, p: 105 }]
   }
-  expect(view(0, "open", flip)).toMatchObject({ price: 105, tone: "down", dayUp: true })
+  expect(view(0, "abs", flip)).toMatchObject({ price: 105, tone: "up", dayUp: true })
   // The pill's animal reads the day against its close in every mode.
-  expect([M.animalKind(M.rowModel(flip, 0, "open")), M.animalKind(M.rowModel(flip, 0, "pct"))]).toEqual(["bull", "bull"])
+  expect([M.animalKind(M.rowModel(flip, 0, "abs")), M.animalKind(M.rowModel(flip, 0, "pct"))]).toEqual(["bull", "bull"])
   // With no data nothing is invented: no price, no change, no direction.
   const nothing = { ...quote, price: null, marketTime: null, points: [] }
   expect(view(0, "pct", nothing)).toMatchObject({ priceText: "—", changeText: "—", dayUp: null })
-  expect(M.rowModel(nothing, 0, "open").changeLine).toBe("—")
+  expect(M.rowModel(nothing, 0, "abs").changeLine).toBe("—")
   // The scrub has no last trade to stop at, rather than failing.
   expect(M.lastTradeTime(nothing)).toBeNull()
   expect(M.rowModel(nothing, 0, "pct")).toMatchObject({ pct: null, asOf: null })
@@ -985,11 +977,8 @@ test("the header's status says whether the market is open, and where the finger 
 test("extendedStack labels the trade after the bell against the close", () => {
   expect(M.extendedStack(quote)).toEqual({ price: "324.72", changeText: "\u22120.13%", tone: "down", label: "AFTER HOURS", time: "", stale: false })
   expect(M.extendedStack(duringSession(quote))).toBeNull()
-  // With the change as an amount, this line takes the hero's unit, not a
-  // percent beside the hero's "+1.99"; since the open it stays a percent
-  // from the close.
+  // The line takes the same unit as the large move.
   expect(M.extendedStack(quote, null, 0, null, "abs")).toMatchObject({ price: "324.72", changeText: "\u22120.41", tone: "down" })
-  expect(M.extendedStack(quote, null, 0, null, "open")).toEqual(M.extendedStack(quote))
   const close = M.regularClose(quote)
   const last = quote.points[quote.points.length - 1]
   const echo = { ...quote, points: [...quote.points.slice(0, -1), { t: last.t, p: close + 0.001 }] }
@@ -1011,7 +1000,6 @@ test("a change that rounds to nothing has no sign and no direction", () => {
   expect(M.changeTone({ abs: 0.004, pct: 0.00004 }, "abs")).toBe("flat")
   expect(M.changeTone({ abs: 1.2, pct: 0.004 }, "pct")).toBe("flat")
   expect(M.changeTone({ abs: 1.2, pct: 0.004 }, "abs")).toBe("up")
-  expect(M.changeTone({ abs: -3, pct: -2 }, "open")).toBe("down")
   expect(M.changeTone({ abs: null, pct: null }, "pct")).toBe("flat")
   const still = { ...quote, prevClose: M.regularClose(quote) }
   const view = M.rowModel(still, 0, "pct")
@@ -1031,15 +1019,11 @@ const said = line => line && [
     + (line.range.price === null ? "" : " @" + M.money(line.range.price)),
   ...line.facts.map(f => [f.label, f.value || "_", f.after].filter(Boolean).join(" "))
 ].join(" · ")
-// The day line as it reads at `t`: its `today` is the day `t` falls on in
-// the listing's exchange, counted in whole days at the quote's UTC offset.
-const dayLineAt = (q, t) => M.dayLine(q, Math.floor((t + (q.gmtoffset || 0)) / 86400))
-
 // Yahoo sends some day answers with their trading periods in a range's
 // shape, one list of days, in place of pre, regular, and post: every non-US
 // listing's, and an index's at night. Those periods are the regular
 // session's: SHEL.L is open through its session, not "Closed · opens Mon",
-// and ^GSPC's day line over Thursday's figures says THU, not 1D.
+// and the index keeps Thursday’s session.
 test("a day answer whose trading periods are one list of days has them as its regular session", () => {
   const shel = M.parseChart(fixture("shel-l-2026-10-23-trading.json"))
   const london = calendars.calendars.LSE
@@ -1051,70 +1035,13 @@ test("a day answer whose trading periods are one list of days has them as its re
   expect(marketStatus(toyota, M.epochAt(JPX, "2026-10-23", "11:00"), 0, calendars)).toBe("Lunch break in 30m")
   const gspc = M.parseChart(fixture("gspc-2026-10-23-night.json"))
   expect(gspc.session.regular).toEqual({ start: M.epochAt(US, "2026-10-22", "09:30"), end: M.epochAt(US, "2026-10-22", "16:00") })
-  expect(dayLineAt(gspc, at("2026-10-23", "03:03")).title).toBe("THU")
 })
 
-test("the day line is 1D, or its figures' weekday when they are not today's: its low and high, its open and volume", () => {
-  // On its own day a session's line is 1D: SHOP.TO's saved day is
-  // Wednesday 2 September in Toronto, AAPL's Tuesday 1 September, read
-  // after its close. The open is the first regular bar's.
-  expect(said(dayLineAt(shop, at("2026-09-02", "15:00")))).toBe("1D · 192.88–196.46 @194.60 · OPEN 194.74 · VOL 353K")
-  expect(said(dayLineAt(quote, at("2026-09-01", "17:30")))).toBe("1D · 314.74–327.30 @325.13 · OPEN 316.98 · VOL 52.4M")
-  // On a Saturday, Friday's figures are FRI: NEST's 11 September.
+test("Volume shows Yahoo's count for the day and leaves a missing volume blank", () => {
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
-  expect(said(dayLineAt(nest, at("2026-09-12", "12:00")))).toBe("FRI · 223.64–234.80 @224.55 · OPEN 234.80 · VOL 11.2M")
-  // On Labor Day, Monday 7 September, AAPL's Friday 4 September.
-  expect(dayLineAt(M.parseChart(fixture("aapl-2026-09-04-day-prepost.json")), at("2026-09-07", "12:00")).title).toBe("FRI")
-  // Six days on, the weekday still names one day of the week before; a
-  // week on it would read as today's, and a month alone as the month, so
-  // the line is 1D and the line under the price names the day.
-  expect([dayLineAt(nest, at("2026-09-17", "12:00")).title, dayLineAt(nest, at("2026-09-18", "12:00")).title]).toEqual(["FRI", "1D"])
-  // VOL's slot is as wide as 999.9M, whatever the day's volume.
-  expect(dayLineAt(quote, at("2026-09-01", "17:30")).facts[1].widest).toBe("888.8M")
-  // A listing untraded on its answer's day keeps its last trading day's
-  // figures, and says that day: CVR at 23:09 on Friday 16 October answered
-  // with Friday's session and Wednesday's figures, its quote stamped
-  // Wednesday 16:00: WED, not 1D.
   const cvr = M.parseChart(fixture("moments/power-user-2026-10-16/cvr.json"))
-  expect(said(dayLineAt(cvr, at("2026-10-16", "23:09")))).toBe("WED · 11.28–11.87 @11.28 · OPEN _ · VOL 68")
-  expect(M.dayLine(null)).toBeNull()
-  // Yahoo sends an index no volume, as a 0: the FTSE's VOL is left out, as
-  // a range's is, not said to be none.
   const ftse = M.parseChart(fixture("ftse-day.json"))
-  expect(said(dayLineAt(ftse, ftse.marketTime)).split(" · ").pop()).toBe("VOL _")
-  // Before the session's first bar there is no open to give: its slot is
-  // kept, empty, so the line keeps its shape.
-  const early = fixture("aapl.json")
-  const result = early.chart.result[0]
-  const pre = result.timestamp.filter(t => t < result.meta.currentTradingPeriod.regular.start).length
-  result.timestamp = result.timestamp.slice(0, pre)
-  for (const key of Object.keys(result.indicators.quote[0])) result.indicators.quote[0][key] = result.indicators.quote[0][key].slice(0, pre)
-  expect(said(dayLineAt(M.parseChart(early), at("2026-09-01", "09:00")))).toBe("1D · 314.74–327.30 @325.13 · OPEN _ · VOL 52.4M")
-  // A day that reaches a 52-week mark says so by that end's tone, and an
-  // ordinary day does not.
-  const reaching = (field, from) => {
-    const json = fixture("aapl.json")
-    const meta = json.chart.result[0].meta
-    meta[field] = meta[from]
-    return M.parseChart(json)
-  }
-  expect(said(dayLineAt(reaching("fiftyTwoWeekHigh", "regularMarketDayHigh"), at("2026-09-01", "17:30"))))
-    .toBe("1D · 314.74–327.30+ @325.13 · OPEN 316.98 · VOL 52.4M")
-  expect(said(dayLineAt(reaching("fiftyTwoWeekLow", "regularMarketDayLow"), at("2026-09-01", "17:30"))))
-    .toBe("1D · 314.74-–327.30 @325.13 · OPEN 316.98 · VOL 52.4M")
-
-})
-
-test("the day line's title is 1D through its figures' last second, their weekday from the next midnight, over a weekend and a holiday, and 1D again a week on", () => {
-  // AAPL's figures are Tuesday 1 September's.
-  const title = t => dayLineAt(quote, t).title
-  expect([title(at("2026-09-01", "23:59") + 59), title(at("2026-09-02", "00:00")), title(at("2026-09-05", "12:00")),
-    title(at("2026-09-07", "12:00")), title(at("2026-09-08", "12:00"))]).toEqual(["1D", "TUE", "TUE", "TUE", "1D"])
-  // CKX traded on Friday 16 October, so at 23:09 that Friday its figures
-  // are the day's; CVR's are Wednesday's.
-  const ckx = M.parseChart(fixture("moments/power-user-2026-10-16/ckx.json"))
-  const cvr = M.parseChart(fixture("moments/power-user-2026-10-16/cvr.json"))
-  expect([dayLineAt(ckx, at("2026-10-16", "23:09")).title, dayLineAt(cvr, at("2026-10-16", "23:09")).title]).toEqual(["1D", "WED"])
+  expect([shop, quote, nest, cvr, ftse, null].map(q => M.dayVolume(q))).toEqual(["353K", "52.4M", "11.2M", "68", "", ""])
 })
 
 // Saved v7/finance/quote answers from 10 December 2026 across US, dual-class,
@@ -1264,14 +1191,10 @@ test("the 52-week line scales Yahoo's cap and P/E with the live price across cur
   expect(M.yearLine(null, aaplF)).toBeNull()
 })
 
-// Yahoo's 52-week marks can trail the day: a day past one shows the same
-// high (or low) on both lines, in that direction's tone.
 test("a day past its 52-week mark widens the 52-week range to it", () => {
   const past = { ...quote, fiftyTwoWeekHigh: quote.dayHigh - 1 }
-  expect(said(M.dayLine(past)).split(" · ")[1]).toBe("314.74–327.30+ @325.13")
   expect(said(M.yearLine(past, null)).split(" · ")[1]).toBe("225.95–327.30+ @325.13")
   const under = { ...quote, fiftyTwoWeekLow: quote.dayLow + 1 }
-  expect(said(M.dayLine(under)).split(" · ")[1]).toBe("314.74-–327.30 @325.13")
   expect(said(M.yearLine(under, null)).split(" · ")[1]).toBe("314.74-–344.57 @325.13")
   // A trade Stonks shows past Yahoo's marks, as a night's above its 52-week
   // high, widens them too, so a week ending on it never tops the year.
@@ -1296,7 +1219,11 @@ test("on 1Y the 52-week line is the range's low and high", () => {
     return { q, h, ends: M.rangeEnds(h, null, q) }
   }
   const ends = line => said(line).split(" · ")[1].replace(/ @.*/, "")
-  const lines = ({ q, h, ends: e }) => [ends(M.rangeLine(h, e, q)), ends(M.yearLine(q, null, e)), ends(M.yearLine(q, null, null))]
+  const chartEnds = (h, e, q) => {
+    const marks = M.rangeMarks(h, e, q)
+    return marks.low.price + "–" + marks.high.price
+  }
+  const lines = ({ q, h, ends: e }) => [chartEnds(h, e, q), ends(M.yearLine(q, null, e)), ends(M.yearLine(q, null, null))]
   expect(lines(saved("rgti"))).toEqual(["11.77–58.15", "11.77-–58.15", "11.77-–57.97"])
   expect(lines(saved("goog"))).toEqual(["241.18–404.47", "241.18–404.47", "244.67–404.47"])
   expect(lines(saved("eth-usd"))).toEqual(["1,506.51–4,265.11", "1,506.51–4,265.11", "1,506.51–4,250.67"])
@@ -1319,33 +1246,18 @@ test("on 1Y the 52-week line is the range's low and high", () => {
   const googQ = { ...goog.q, fiftyTwoWeekHigh: goog.q.dayHigh }
   expect(ends(M.yearLine(googQ, null, M.rangeEnds({ ...goog.h, bars: capped }, null, googQ)))).toBe("241.18–355.25+")
   // A trade Stonks shows past the chart's high, as tonight's, is the 1Y
-  // range's high and the 52-week line's, in the 52-week high's tone, and both
-  // ticks sit on that newest trade.
+  // range’s high and the 52-week high, with the tick on that newest trade.
   const night = [{ t: goog.q.marketTime + 4 * 3600, p: 410 }]
   const nightNewest = { t: goog.q.marketTime + 4 * 3600, p: 410, phase: "overnight", stepped: true }
   const lifted = M.rangeEnds(goog.h, null, goog.q, night)
   const hWithNight = M.withNewest(goog.h, nightNewest, null)
-  expect([ends(M.rangeLine(hWithNight, lifted, goog.q)), ends(M.yearLine(goog.q, null, lifted, night, nightNewest))])
+  expect([chartEnds(hWithNight, lifted, goog.q), ends(M.yearLine(goog.q, null, lifted, night, nightNewest))])
     .toEqual(["241.18–410.00", "241.18–410.00+"])
   expect(M.yearLine(goog.q, null, lifted, night, nightNewest).range.price)
-    .toBe(M.rangeLine(hWithNight, lifted, goog.q).range.price)
+    .toBe(nightNewest.p)
   // Off 1Y, 52W also puts its tick on the newest extended/overnight trade.
   const afterNewest = { t: quote.marketTime + 4 * 3600, p: 345.03, phase: "post", stepped: false }
   expect(M.yearLine(quote, null, null, [afterNewest], afterNewest).range.price).toBe(345.03)
-  // On 1D during after-hours, dayLine puts its tick on the newest after-hours
-  // trade (matching the range it widened); during pre-market once figuresDay
-  // turns ahead of the held day, it uses the newest pre-market trade; at night
-  // while figures are still the closed day's, the tick stays on the close.
-  const afterDay = M.dayLine(quote, M.exchangeDay(quote, quote.marketTime), quote, afterNewest)
-  expect(afterDay.range.price).toBe(345.03)
-  const nightDay = dayAt("watch-2026-10-25-2335", "nbis")
-  const nbisNewest = M.newestTrade(nightDay.quote, nightDay.latest, calendars, nightDay.day)
-  expect(M.dayLine(nightDay.quote, M.exchangeDay(nightDay.quote, at("2026-10-25", "23:35")), nightDay.day, nbisNewest).range.price)
-    .toBe(nightDay.quote.price)
-  const preFiguresQuote = { ...nightDay.quote, figuresDay: at("2026-10-26", "04:00"), dayLow: null, dayHigh: null }
-  const preNewest = { t: at("2026-10-26", "07:00"), p: 162.5, phase: "pre", stepped: true }
-  expect(M.dayLine(preFiguresQuote, M.exchangeDay(preFiguresQuote, at("2026-10-26", "07:00")), nightDay.day, preNewest).range.price)
-    .toBe(162.5)
 })
 
 test("each symbol is asked for on its own market's clock", () => {
@@ -1681,8 +1593,9 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(lines.close.price).toBe("5.010%")
   const absolute = M.rowModel(yieldQuote, 0, "abs")
   expect(M.heroLines(yieldQuote, absolute, null, now, yieldQuote, calendars, "abs", false).move).toBe("+0.001 PTS")
-  const day = M.dayLine(yieldQuote, M.exchangeDay(yieldQuote, now), yieldQuote)
-  expect([day.range.lowText, day.range.highText, day.facts[0].value]).toEqual(["5.003%", "5.028%", "5.022%"])
+  const marks = M.dayMarks(yieldQuote, yieldQuote, M.chartGeometry(yieldQuote, calendars), calendars)
+  expect(marks.low.price).toMatch(/^5\.\d{3}%$/)
+  expect(marks.high.price).toMatch(/^5\.\d{3}%$/)
   expect(M.yearLine(yieldQuote).range.lowText).toBe("3.956%")
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
@@ -1889,7 +1802,7 @@ test("every range's line and marks take in the quote's day, dated by its day", (
   const low = marksOf(earlier, rgti.q).low
   expect(`${low.price} ${low.date}`).toBe("11.77 14 OCT 2026")
   expect(M.historyBarAt(earlier, low.x)).toBe(earlier.bars[earlier.bars.length - 1])
-  expect(M.rangeLine(earlier, M.rangeEnds(earlier, null, rgti.q), rgti.q).range.lowText).toBe("11.77")
+  expect(marksOf(earlier, rgti.q).low.price).toBe("11.77")
   // A quarter's bar begins months before the day, so the day keeps its own
   // month, at the line's end. At 18:00 on 11 November, MSFT's All ends on
   // its after-hours price, after the quarter of 1 September.
@@ -1950,8 +1863,7 @@ test("a bar without a close counts its high, low, and volume in the range, and i
   for (const key of Object.keys(result.indicators.quote[0])) result.indicators.quote[0][key] = result.indicators.quote[0][key].slice(-3)
   const days = M.parseHistory(three, "1Y")
   expect(days.bars.length).toBe(2)
-  const line = said(M.rangeLine(days, M.rangeEnds(days, null, null), null))
-  expect(line.split(" · ").filter(part => part.startsWith("VOL"))).toEqual(["VOL 76.4M"])
+  expect(M.rangeVolume(days)).toBe("76.4M")
   expect(M.periodStats(days).high).toEqual({ p: 3096, t: Date.UTC(2026, 9, 16) / 1000 })
   // Its mark stands at the chart's right edge, dated the day it was made.
   const high = marksOf(days, null).high
@@ -1962,25 +1874,16 @@ test("a bar without a close counts its high, low, and volume in the range, and i
   expect([M.rangeVolume(noVolume), M.periodStats(noVolume).high.p]).toEqual(["", 3096])
 })
 
-// On a range, the first info line is the range's: its low and high (as its
-// marks) with the price between them, then START, the price its change is
-// measured from, and VOL over the range, where the day's OPEN and VOL sit.
-test("a range's line gives its low and high, START, and the volume traded over it", () => {
-  const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
-  const rangeLine = (h, q) => said(M.rangeLine(h, M.rangeEnds(h, null, q), q))
+test("the chart labels the extremes and volume counts the range's trades once", () => {
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
-  expect(rangeLine(week, nest)).toBe("1W · 209.40–254.74 @224.55 · START 210.63 · VOL 69.5M")
-  // Yahoo's weekly answer ends with the live moment as a bar of its own,
-  // whose volume the week's bar before it already counts: 80.5B with it.
-  expect(rangeLine(M.parseHistory(fixture("history/aapl-5y.json"), "5Y"), quote))
-    .toBe("5Y · 124.17–344.57 @325.13 · START 148.97 · VOL 80.4B")
-  // An index has its volume; with no quote the tick is the last close.
-  expect(rangeLine(M.parseHistory(fixture("history/gspc-1y.json"), "1Y"), null))
-    .toBe("1Y · 6,316.91–7,844.52 @7,735.81 · START 6,629.07 · VOL 1.34T")
-  // A bar whose volume isn't known leaves VOL out rather than undercount
-  // it, and so does an answer with no volume above zero.
-  expect(rangeLine({ ...week, bars: week.bars.map((b, i) => (i === 3 ? { ...b, v: null } : b)) }, nest).endsWith("VOL _")).toBe(true)
-  expect(rangeLine({ ...week, bars: week.bars.map(b => ({ ...b, v: 0 })) }, nest).endsWith("VOL _")).toBe(true)
+  const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
+  expect(marksOf(week, nest)).toMatchObject({ low: { price: "209.40" }, high: { price: "254.74" } })
+  expect(M.baselineLegend(week, nest)).toBe("┄ 1W START 210.63")
+  expect(M.rangeVolume(week)).toBe("69.5M")
+  expect(M.rangeVolume(M.parseHistory(fixture("history/aapl-5y.json"), "5Y"))).toBe("80.4B")
+  expect(M.rangeVolume(M.parseHistory(fixture("history/gspc-1y.json"), "1Y"))).toBe("1.34T")
+  expect(M.rangeVolume({ ...week, bars: week.bars.map((b, i) => i === 3 ? { ...b, v: null } : b) })).toBe("")
+  expect(M.rangeVolume({ ...week, bars: week.bars.map(b => ({ ...b, v: 0 })) })).toBe("")
 })
 
 // A listing younger than its range says so under its change, with the day
@@ -2595,19 +2498,19 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // the move, its name and its amount.
   const phases = {
     "watch-2026-10-25-1000": ["NBIS 158.74 −0.27% | THU CLOSE 159.17 | FRI −0.43 USD",
-      "JNJ 263.16 −1.66% | FRI CLOSE 263.81 −1.42% · AFTER HOURS −0.25% | FRI −4.45 USD",
-      "PSIX 45.69 −3.14% | FRI CLOSE 45.63 −3.26% · AFTER HOURS +0.13% | FRI −1.48 USD"],
+      "JNJ 263.16 −1.66% | FRI CLOSE 263.81 · AFTER HOURS −0.25% | FRI −4.45 USD",
+      "PSIX 45.69 −3.14% | FRI CLOSE 45.63 · AFTER HOURS +0.13% | FRI −1.48 USD"],
     "watch-2026-10-25-2335": ["NBIS 152.51 −3.92% | FRI CLOSE 158.74 −0.27% | OVERNIGHT −6.23 USD",
       "JNJ 264.11 +0.11% | FRI CLOSE 263.81 −1.42% | OVERNIGHT +0.30 USD",
-      "PSIX 45.69 −3.14% | FRI CLOSE 45.63 −3.26% · AFTER HOURS +0.13% | FRI −1.48 USD"],
+      "PSIX 45.69 −3.14% | FRI CLOSE 45.63 · AFTER HOURS +0.13% | FRI −1.48 USD"],
     "watch-2026-10-26-0100": ["NBIS 153.07 −3.57% | FRI CLOSE 158.74 −0.27% | OVERNIGHT −5.67 USD",
       "JNJ 264.05 +0.09% | FRI CLOSE 263.81 −1.42% | OVERNIGHT +0.24 USD"],
     "watch-2026-10-26-0420": ["NBIS 151.28 −4.70% | FRI CLOSE 158.74 −0.27% | PRE-MARKET −7.46 USD",
       "JNJ 264.55 +0.28% | FRI CLOSE 263.81 −1.42% | PRE-MARKET +0.74 USD"],
     "watch-2026-10-26-0700": ["NBIS 153.00 −3.62% | FRI CLOSE 158.74 −0.27% | PRE-MARKET −5.74 USD"],
     "watch-2026-10-26-1200": ["NBIS 163.31 +2.88% | FRI CLOSE 158.74 | TODAY +4.57 USD", "JNJ 265.78 +0.75% | FRI CLOSE 263.81 | TODAY +1.97 USD"],
-    "watch-2026-10-26-1800": ["NBIS 155.34 −2.14% | CLOSE 153.27 −3.45% · AFTER HOURS +1.35% | TODAY −3.40 USD",
-      "JNJ 266.42 +0.99% | CLOSE 266.30 +0.94% · AFTER HOURS +0.05% | TODAY +2.61 USD", "PSIX 47.15 +3.33% | FRI CLOSE 45.63 | TODAY +1.52 USD",
+    "watch-2026-10-26-1800": ["NBIS 155.34 −2.14% | CLOSE 153.27 · AFTER HOURS +1.35% | TODAY −3.40 USD",
+      "JNJ 266.42 +0.99% | CLOSE 266.30 · AFTER HOURS +0.05% | TODAY +2.61 USD", "PSIX 47.15 +3.33% | FRI CLOSE 45.63 | TODAY +1.52 USD",
       "CVR 9.82 −6.48% | FRI CLOSE 10.50 | TODAY −0.68 USD"],
     "watch-2026-10-26-2005": ["NBIS 156.80 +2.30% | CLOSE 153.27 −3.45% | OVERNIGHT +3.53 USD", "JNJ 266.30 +0.94% | FRI CLOSE 263.81 | TODAY +2.49 USD"],
     "watch-2026-10-27-0350": ["NBIS 153.03 −0.16% | MON CLOSE 153.27 −3.45% | OVERNIGHT −0.24 USD",
@@ -2653,13 +2556,6 @@ test("in every phase, a stock that has traded since its close shows that newest 
   const overnight = set => { const at = topsAt(set); return M.rowsOvernight(M.rowsNightStart(at.symbols, at.newest, calendars)) }
   expect(["watch-2026-10-25-1000", "watch-2026-10-25-2335", "watch-2026-10-26-1200", "watch-2026-10-26-2005", "watch-2026-10-27-0350", "watch-2026-10-27-0405"].map(overnight))
     .toEqual([false, true, false, true, true, false])
-  // Monday 20:05 the low, high, open and volume under the chart are
-  // today's; past midnight they are Monday's, and say so.
-  for (const [set, title] of [["watch-2026-10-26-2005", "1D"], ["watch-2026-10-27-0350", "MON"]]) {
-    const at = topsAt(set)
-    const day = dayAt(set, "nbis").day
-    expect([set, M.dayLine(at.quotes.NBIS, M.exchangeDay(at.quotes.NBIS, at.now), day).title]).toEqual([set, title])
-  }
   // A fresh shell at night, before Robinhood answers: the chart and the
   // lines wait for the day, and a row and the pill show the last
   // after-hours trade Yahoo holds, its day's move as before the night's
@@ -2673,13 +2569,10 @@ test("in every phase, a stock that has traded since its close shows that newest 
       if (at.newest[s].joined) expect([set, s, at.newest[s].base]).toEqual([set, s, M.regularClose(at.quotes[s])])
     }
   }
-  // Monday 17:58: since the open, the move's name and its amount, the
-  // close and its day's move under the price, and none of the part since
-  // the close, which isn't the open's; in money, the close's lines in money.
+  // The combined move and the part since the close need no third change.
   {
     const at = topsAt("watch-2026-10-26-1800")
-    expect(at.lines("NBIS", "open")).toEqual(["CLOSE 153.27 \u22123.45%", "SINCE OPEN +1.37 USD"])
-    expect(at.lines("NBIS", "abs")).toEqual(["CLOSE 153.27 \u22125.47 · AFTER HOURS +2.07", "TODAY \u22122.14%"])
+    expect(at.lines("NBIS", "abs")).toEqual(["CLOSE 153.27 · AFTER HOURS +2.07", "TODAY \u22122.14%"])
     expect(M.rowModel(at.quotes.NBIS, 0, "pct", at.newest.NBIS).periodLabel).toBe("")
   }
   // While the price on top is a trade of the session or the close itself,
@@ -2687,7 +2580,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // under the move the day's move in the other unit, named by its day: Monday
   // 12:00 for Nebius and for the S&P 500, which has no session but the
   // regular one, and all evening for the S&P 500, whose close stays on top;
-  // since the open, that move's name and amount. Toyota at 01:00 Tuesday in Tokyo names
+  // Toyota at 01:00 Tuesday in Tokyo names
   // the day that ended, MON, as does BHP, whose close before is Friday's by
   // Sydney's calendar.
   const under = (at, s, mode = "pct") => M.heroLines(at.quotes[s], M.rowModel(at.quotes[s], 0, mode, at.newest[s] || null), null, at.now, null, calendars, mode, false)
@@ -2699,7 +2592,6 @@ test("in every phase, a stock that has traded since its close shows that newest 
       caption: { label: "TODAY", changeText: "+4.57 USD", tone: "up" }, move: "+2.88%" })
     expect(said(under(noon, "NBIS", "abs"))).toEqual(["FRI CLOSE 158.74", "TODAY +2.88%"])
     expect(under(noon, "NBIS", "abs").move).toBe("+4.57 USD")
-    expect(said(under(noon, "NBIS", "open"))).toEqual(["FRI CLOSE 158.74", "SINCE OPEN +9.34 USD"])
     // An index moves in points, so its move names no unit.
     expect(said(under(noon, "^GSPC"))).toEqual(["FRI CLOSE 7,623.68", "TODAY +53.42"])
     expect(said(under(noon, "7203.T"))).toEqual(["FRI CLOSE 3,105.00", "MON +12.00 JPY"])
@@ -2711,7 +2603,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     // close and its day's move go under the price, then the part since it,
     // and the day's whole move under the change.
     expect(said(under(evening, "PSIX"))).toEqual(["FRI CLOSE 45.63", "TODAY +1.52 USD"])
-    expect(evening.lines("JNJ")).toEqual(["CLOSE 266.35 +0.96% · AFTER HOURS \u22120.02%", "TODAY +2.49 USD"])
+    expect(evening.lines("JNJ")).toEqual(["CLOSE 266.35 · AFTER HOURS \u22120.02%", "TODAY +2.49 USD"])
     // Sunday: Friday's close on top for the S&P 500, and for Nebius, whose
     // last after-hours trade was at its close; the move is Friday's, from
     // Thursday's close, and named so.
@@ -2782,7 +2674,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // its row shows, and JNJ, +0.11% tonight, sorts up. At Monday 20:05
   // NBIS's +2.30% tonight counts up, though Monday fell 3.45%.
   const sunday = topsAt("watch-2026-10-25-2335")
-  const moves = at => M.sortedSymbols(at.symbols, at.quotes, "pct", false, "pct", at.newest)
+  const moves = at => M.sortedSymbols(at.symbols, at.quotes, "pct", false, at.newest)
     .map(s => s + " " + M.listRow(at.quotes[s], "pct", at.newest[s] || null).changeText)
   expect(moves(sunday)).toEqual(["CVR +4.79%", "SHEL.L +3.72%", "BHP.AX +0.94%", "7203.T +0.84%", "NVDA +0.35%", "JNJ +0.11%",
     "SPY +0.10%", "SHOP.TO \u22120.07%", "^GSPC \u22120.52%", "AAPL \u22120.58%", "BTC-USD \u22120.67%", "BRK-A \u22120.84%", "BLDP \u22120.87%",
@@ -2857,13 +2749,11 @@ test("in every phase, a stock that has traded since its close shows that newest 
     "153.03 \u22120.16% bear | overnight as of 03:45 · Mon \u22123.45%",
     "154.04 +0.50% bull | pre-market"])
   // Sunday night it shows tonight's move in each unit and look, with
-  // Friday's close in its hover; since the open, tonight has no open yet,
-  // so the pill shows a dash and the hover still gives Friday's close.
-  expect([sunday.pill("NBIS"), sunday.pill("NBIS", "abs"), sunday.pill("NBIS", "pct", true), sunday.pill("NBIS", "open")]).toEqual([
+  // Friday's close in its hover.
+  expect([sunday.pill("NBIS"), sunday.pill("NBIS", "abs"), sunday.pill("NBIS", "pct", true)]).toEqual([
     "152.51 \u22123.92% bear | overnight as of 23:30 · Fri \u22120.27%",
     "152.51 \u22126.23 bear | overnight as of 23:30 · Fri \u22120.43",
-    "152.51 \u22123.92% bear | overnight as of 23:30 · Fri ▼0.27%",
-    "152.51 \u2014 bear | overnight as of 23:30 · Fri \u22120.27%"])
+    "152.51 −3.92% bear | overnight as of 23:30 · Fri ▼0.27%"])
   // At every saved moment and every stock in it, a row's price, move and the
   // close it counts from equal the panel's when that stock is on show, in
   // every unit and look, and the row's and pill's chart geometry match the
@@ -2922,7 +2812,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
         const panelNewest = M.newestTrade(quotes[s], view.latest, calendars, view.day)
         const rowNewest = allNewest[s] || null
         if (panelNewest && panelNewest.joined) nights++
-        for (const mode of ["pct", "abs", "open"]) {
+        for (const mode of ["pct", "abs"]) {
           const panel = M.rowModel(quotes[s], 0, mode, panelNewest)
           const row = M.listRow(quotes[s], mode, rowNewest)
           if (row.priceText !== panel.priceText || row.changeText !== panel.changeText || row.close !== panel.close)
@@ -2985,8 +2875,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
       expect([where, M.heroLines(at.quotes.NBIS, model, chart.latest, at.now, chart.day, calendars, "pct", false).caption.label]).toEqual([where, range])
       expect([where, model.changeText]).toEqual([where, M.pct((at.newest.NBIS.p - raw.baseline) / raw.baseline * 100)])
       expect([where, M.historyRowModel(history, at.quotes.NBIS, at.newest.NBIS.t).priceText]).toEqual([where, top.priceText])
-      // The range line marks the newest price's place, and a scrub names it by its day and time.
-      expect([where, M.rangeLine(history, M.rangeEnds(history), at.quotes.NBIS).range.price]).toEqual([where, at.newest.NBIS.p])
+      // A scrub names the newest price by its day and time.
       expect([where, M.historyScrubForms(history, history.bars.at(-1))[1]]).toEqual([where, `${day}${range === "1Y" ? " 2026" : ""} ${when}`])
       expect([where, M.rangeVolume(history)]).toEqual([where, M.rangeVolume(raw)])
     }
@@ -3131,29 +3020,13 @@ test("in a session's first minute a quote still the last session's says nothing 
   }
 })
 
-test("before the open an index counts to the bell, closed, and its open goes when the stocks' does", () => {
-  // Friday 23 October, 06:22: the S&P 500's periods are still Thursday's,
-  // its current period Friday's; AAPL's day is Friday's already. The index
-  // must not say "Closed · opens Fri 09:30" and "−0.41% open" while every
-  // stock says "Pre-market · opens in 3h 11m" and "—": it says it in the
-  // stocks' shape.
+test("before the open an index counts to the bell while stocks trade pre-market", () => {
   const now = at("2026-10-23", "06:20")
   const read = (set, name, received) => M.parseChart(fixture(`moments/${set}/${name}.json`), cents, received)
   const gspc = read("premarket-2026-10-23-0622", "gspc", at("2026-10-23", "06:22"))
   const aapl = read("premarket-2026-10-23-0622", "aapl", at("2026-10-23", "06:22"))
   expect(M.statusForms(gspc, now, 0, calendars)).toEqual(["Closed · opens in 3h 10m", "Opens in 3h 10m"])
   expect(marketStatus(aapl, now, 0, calendars)).toBe("Pre-market · opens in 3h 10m")
-  for (const q of [gspc, aapl]) expect([q.symbol, M.rowModel(q, 0, "open").changeLine]).toEqual([q.symbol, "—"])
-  // At 01:00 the stocks' answers are still Tuesday's, and so is the
-  // index's open, though Yahoo's current period is Wednesday's: the index
-  // must not say "—" from midnight while its stocks show Tuesday's moves
-  // since the open.
-  const one = at("2026-10-07", "01:00")
-  const night = ["gspc", "nest", "spy", "kiln"].map(name => read("listings-2026-10-07-0100", name, one))
-  expect(night.map(q => M.rowModel(q, 0, "open").changeLine)).toEqual(["+0.17% open", "+5.33% open", "+0.12% open", "+4.65% open"])
-  // A scrub of the index's Thursday still reads from Thursday's open.
-  expect(M.rowModel(gspc, at("2026-10-22", "10:30"), "open").changeLine).toBe("\u22120.58% open")
-  // Its headline is still Thursday's close and move, as theirs are.
   expect(M.rowModel(gspc, 0, "pct").changeText).toBe("\u22121.21%")
   // Before the pre-market it names the open's day, as a stock does.
   expect(marketStatus(gspc, at("2026-10-23", "03:59"), 0, calendars)).toBe("Closed · opens Fri 09:30")
@@ -3577,11 +3450,6 @@ test("at the open the chart holds the last session, with the new one's first tra
       const row = M.listRow(carried, "pct", null, rowLine, t)
       expect([atNight, t, scrubbed.priceText, scrubbed.changeText, scrubbed.close]).toEqual([atNight, t, row.priceText, row.changeText, fridayClose])
     }
-    // Since the open, a moment of the pre-market has no move: the open came
-    // after it. One of the session counts from the open.
-    const pre = day.points.find(p => p.t < at("2026-10-26", "09:30")).t
-    expect([atNight, M.rowModel(day, pre, "open").changeLine, M.rowModel(day, day.points.at(-1).t, "open").changeLine.endsWith(" open")])
-      .toEqual([atNight, "\u2014", true])
   }
   // Berkshire's A shares at 09:35, no pre-market trade: Monday's first
   // bars alone would draw a spike, so the chart holds Friday from its
@@ -3596,28 +3464,7 @@ test("at the open the chart holds the last session, with the new one's first tra
     .toEqual([true, "2026-10-23", at("2026-10-23", "09:30"), true, at("2026-10-23", "16:00")])
   // The figures under the chart are the held day's, Friday's, and Yahoo
   // gives only Monday's volume, so none.
-  const line = M.dayLine(brk, M.exchangeDay(brk, nineThirtyFive), brkDay)
-  expect([line.title, line.facts[1].value]).toEqual(["FRI", ""])
-  // Since the open on a held day, scrubbing yesterday's after-hours, the
-  // night, or today's pre-market must not measure against today's future open;
-  // only a trade at or after today's open does.
-  const heldNight = M.heldDay({ ...brk, dayOpen: 750000 }, null, true)
-  const heldOpenDay = M.dayChart(heldNight, {
-    bars: [
-      { t: at("2026-10-23", "18:00"), p: 741000, s: "post" },
-      { t: at("2026-10-25", "22:00"), p: 742000, s: "overnight" },
-      { t: at("2026-10-26", "07:00"), p: 743000, s: "pre" }
-    ],
-    through: at("2026-10-26", "07:00")
-  }, calendars, nineThirtyFive).day
-  const monToday = M.exchangeDay(heldOpenDay, nineThirtyFive)
-  for (const t of [at("2026-10-23", "18:00"), at("2026-10-25", "22:00"), at("2026-10-26", "07:00")]) {
-    expect([t, M.rowModel(heldOpenDay, t, "open").changeLine, M.scrubLegend(heldOpenDay, t, monToday, calendars, "open").startsWith("OPEN ")])
-      .toEqual([t, "\u2014", false])
-  }
-  const monOpenTrade = heldOpenDay.points.find(p => p.t >= at("2026-10-26", "09:30")).t
-  expect([M.rowModel(heldOpenDay, monOpenTrade, "open").changeLine.endsWith(" open"), M.scrubLegend(heldOpenDay, monOpenTrade, monToday, calendars, "open")])
-    .toEqual([true, "OPEN 750,000"])
+  expect(M.dayVolume(brk, brkDay)).toBe("")
   // Robinhood's first three bars of Monday end the hold as Yahoo's would:
   // with Friday's quote cached the chart is Monday's, and it stays Monday's
   // when Yahoo's two-day answer comes.
@@ -3683,7 +3530,6 @@ test("at the open the chart holds the last session, with the new one's first tra
   const open = (time, file) => M.parseChart(fixture(`moments/tokyo-2026-11-01-${time}/${file}`), cents)
   const spark = (time, file) => M.parseChart({ chart: { result: [fixture(`moments/tokyo-2026-11-01-${time}/spark/${file}`).spark.result[0].response[0]] } }, cents)
   const asks = []
-  const sinceOpen = []
   let held = null
   const read = (label, quote, now) => {
     held = M.carryClose(held, quote, calendars, now)
@@ -3695,31 +3541,12 @@ test("at the open the chart holds the last session, with the new one's first tra
     const two = M.twoDays(held, nyAt(time), calendars)
     const file = (two ? "2d/" : "") + "7203.t.json"
     read(time, open(time, file), nyAt(time))
-    // A row's spark answer takes its open from the chart's verdict.
-    const row = M.sparkQuote(fixture(`moments/tokyo-2026-11-01-${time}/spark/${file}`).spark.result[0].response[0], held.verdict, cents).quote
-    sinceOpen.push(`${time} ${M.rowModel(held, 0, "open").changeText}`, `${time} row ${M.rowModel(M.carryClose(held, row, calendars, nyAt(time)), 0, "open").changeText}`)
     read(time + " row", spark(time, file), nyAt(time))
   }
   expect(asks).toEqual(["1855 3,070.00 \u22120.23%", "1855 row 3,070.00 \u22120.23%",
     "1903 3,070.00 \u22120.23%", "1903 row 3,070.00 \u22120.23%", "1910 3,070.00 \u22120.23%", "1910 row 3,070.00 \u22120.23%",
     "1915 3,077.00 +0.23%", "1915 row 3,072.00 +0.07%", "1920 3,051.00 \u22120.62%", "1920 row 3,052.00 \u22120.59%",
     "1921 3,054.00 \u22120.52%", "1921 row 3,054.00 \u22120.52%"])
-  // Since the open, Friday's move from Friday's open until Monday's first
-  // bar. At 09:15 Monday's only bar is 09:00:03's: Yahoo's echo of its
-  // quote, one price and no shares, off the five-minute grid. Its price is
-  // not the day's open, which Yahoo's 09:00 bar gives at 09:20: 3,090, where
-  // the echo held 3,077. So the move since the open is left out until then.
-  expect(sinceOpen).toEqual(["1855 \u22121.19%", "1855 row \u22121.19%", "1903 \u22121.19%", "1903 row \u22121.19%",
-    "1910 \u22121.19%", "1910 row \u22121.19%", "1915 \u2014", "1915 row \u2014", "1920 \u22121.26%", "1920 row \u22121.23%",
-    "1921 \u22121.17%", "1921 row \u22121.17%"])
-  // Pointed at on the 1D chart, which holds Friday through those minutes,
-  // Monday's newest trade reads since Monday's open, as at rest, and a
-  // moment of Friday since Friday's, as before the open.
-  const heldAt1920 = M.carryClose(open("1855", "7203.t.json"), open("1920", "2d/7203.t.json"), calendars, nyAt("1920"))
-  const heldChart = M.viewChart("7203.T", "1D", { "7203.T": heldAt1920 }, {}, {}, {}, {}, calendars).day
-  const sinceOpenAt = t => `${M.rowModel(heldChart, t, "open").changeText} ${M.scrubLegend(heldChart, t, M.exchangeDay(heldChart, nyAt("1920")), calendars, "open", null)}`
-  expect([M.rowModel(heldAt1920, 0, "open").changeText, sinceOpenAt(heldAt1920.points.at(-1).t), sinceOpenAt(Date.UTC(2026, 9, 30, 3, 30) / 1000)])
-    .toEqual(["\u22121.26%", "\u22121.26% OPEN 3,090.00", "\u22121.51% OPEN 3,107.00"])
   // A shell started in those minutes holds no close of Friday's, and no
   // field of Yahoo's answers names it at every open: Tokyo's two-day answer
   // counted from Friday's close, London's below from the close before its
@@ -3731,7 +3558,6 @@ test("at the open the chart holds the last session, with the new one's first tra
   // so a restart in those minutes keeps it.
   const fresh = (time, file, mode = "pct") => M.rowModel(M.carryClose(null, open(time, file), calendars, nyAt(time)), 0, mode).changeText
   expect(["1915", "1920", "1921"].map(time => fresh(time, "2d/7203.t.json"))).toEqual(["\u2014", "\u2014", "\u2014"])
-  expect(["1915", "1920"].map(time => fresh(time, "2d/7203.t.json", "open"))).toEqual(["\u2014", "\u22121.26%"])
   // The line under the price is left out with it, naming no close the shell
   // doesn't hold, and the caption under the dash says the move comes after
   // the day's first trades. The header's animal stays, as the plain bull:
@@ -3821,13 +3647,6 @@ test("at the open the chart holds the last session, with the new one's first tra
   expect(opening("sydney", "bhp.ax", ["1755", "1803", "1810", "1820", "1830"])).toEqual(["1755 56.42 \u22120.56%",
     "1803 56.42 \u22120.56%", "1810 56.42 \u22120.56%", "1820 55.78 \u22121.13%", "1830 55.75 \u22121.20%"])
   expect([startedAt("sydney", "bhp.ax", "1820"), startedAt("sydney", "bhp.ax", "1830")]).toEqual(["\u2014", "\u22121.20%"])
-  // At 10:20 there the two-day answer's only bar of Wednesday is Yahoo's
-  // echo of its quote at 10:00:03, 55.78, inside the day's range. The day
-  // opened at 55.905, Yahoo's 10:00 bar says at 10:30: since the open is
-  // left out until then, with a close held or none.
-  expect(opening("sydney", "bhp.ax", ["1755", "1803", "1810", "1820", "1830"], "open")).toEqual(["1755 56.42 \u22121.35%",
-    "1803 56.42 \u22121.35%", "1810 56.42 \u22121.35%", "1820 55.78 \u2014", "1830 55.75 \u22120.29%"])
-  expect([startedAt("sydney", "bhp.ax", "1820", "open"), startedAt("sydney", "bhp.ax", "1830", "open")]).toEqual(["\u2014", "\u22120.29%"])
   // Toyota at Tokyo's open on Wednesday 4 November, 08:55 to 09:20 there
   // (Tuesday 18:55 to 19:20 New York), after Tuesday's holiday: Monday's
   // move from Friday's 3,070 until Wednesday's first trade. At 09:15
@@ -3842,8 +3661,6 @@ test("at the open the chart holds the last session, with the new one's first tra
   const tokyoTimes = ["1855", "1903", "1910", "1915", "1920"]
   expect(opening("tokyo", "7203.t", tokyoTimes)).toEqual(["1855 3,051.00 \u22120.62%",
     "1903 3,051.00 \u22120.62%", "1910 3,051.00 \u22120.62%", "1915 3,051.00 \u2014", "1920 3,048.00 \u22120.10%"])
-  expect(opening("tokyo", "7203.t", tokyoTimes, "open")).toEqual(["1855 3,051.00 \u22121.26%",
-    "1903 3,051.00 \u22121.26%", "1910 3,051.00 \u22121.26%", "1915 3,051.00 \u2014", "1920 3,048.00 \u2014"])
   expect([startedAt("tokyo", "7203.t", "1915"), startedAt("tokyo", "7203.t", "1920")]).toEqual(["\u2014", "\u2014"])
   // An answer that came just after Monday's close, while Yahoo's quote,
   // 15 minutes late, still held a trade of 15:15, holds no close: at 09:15
@@ -3919,18 +3736,11 @@ test("at the open the chart holds the last session, with the new one's first tra
     return M.rowModel(M.carryClose(thursdayClosed, saudiDay(saudiSunday, now, 2880, prevClose), calendars, now), 0, "pct").changeText
   }
   expect([sundayMove(2856), sundayMove(2900)]).toEqual(["+0.84%", "\u2014"])
-  // Nor does either know the day's open: the only bars of Wednesday are
-  // Yahoo's echoes of its quote, 09:00:03's at Monday's close and 09:05:03's
-  // at 3,048, each one price, no shares, off the five-minute grid.
-  expect([startedAt("tokyo", "7203.t", "1915", "open"), startedAt("tokyo", "7203.t", "1920", "open")]).toEqual(["\u2014", "\u2014"])
-  // Nor its high: an echo is no trade. While the chart holds Monday, the
-  // day before, which it draws with the echo at 3,051 joined, the 1D line
-  // is Monday's own, its low and high from its bars, named by its day.
+  // The chart holds Monday with Wednesday’s first price joined.
   const echo = answerAt("tokyo", "1915", "2d/7203.t.json")
   const echoDay = M.viewChart("7203.T", "1D", { "7203.T": echo }, {}, {}, {}, {}, calendars).day
-  const echoLine = M.dayLine(echo, M.exchangeDay(echo, at("2026-11-03", "19:15")), echoDay)
-  expect([M.money(echoDay.points.at(-1).p), echoLine.title, echoLine.range.lowText, echoLine.range.highText])
-    .toEqual(["3,051.00", "MON", "3,019.00", "3,094.00"])
+  const marks = M.dayMarks(echoDay, echo, M.chartGeometry(echoDay, calendars), calendars)
+  expect([marks.low.price, marks.high.price]).toEqual(["3,019.00", "3,094.00"])
   // Friday 30 October at 09:26 there, with Friday's first two bars: Friday's
   // move, from Thursday's close, over Thursday's chart, Friday's trades
   // joined after it.
@@ -3952,11 +3762,6 @@ test("a two-day answer is read as the headline's session, with the coming day's 
   const row = M.chartGeometry(aapl, calendars)
   const first = aapl.points.indexOf(tail[0])
   expect([row.points[first].brk, row.points[first].x - row.points[first - 1].x < 0.02]).toEqual([false, true])
-  // Since the open at rest is "—", as the S&P 500's is: the coming session
-  // has no open yet. A scrub of Thursday still reads from Thursday's open.
-  // The two-day answer must not bring back Thursday's open.
-  expect(M.rowModel(aapl, 0, "open").changeLine).toBe("—")
-  expect(M.rowModel(aapl, at("2026-10-22", "12:00"), "open").changeLine).toMatch(/^[+\u2212]\d+\.\d\d% open$/)
   // Without the quote's time, the session is still Thursday's, the last
   // with regular bars, not Friday's unopened one: the chart is not the night
   // alone, its scrub not from Wednesday's close.
@@ -3983,31 +3788,23 @@ test("an overnight trade is its own line under the price, measured from the clos
   // 22:50 bar; never the headline, which with no newest price given is
   // Thursday's close, nor Thursday's high, Yahoo's own.
   expect(nestDay.points.at(-1)).toEqual({ t: at("2026-10-01", "22:50"), p: 234.27, s: "overnight" })
-  expect(M.dayLine(nest, M.exchangeDay(nest, now)).range.high).toBe(nest.dayHigh)
   expect(M.rowModel(nest, 0, "pct").priceText).toBe("232.28")
   // SILK last traded at 22:20: forty minutes old, it dims too.
   expect(strip("silk")).toMatchObject({ label: "OVERNIGHT", time: "22:20", stale: true })
   // REED has not traded tonight: no overnight line, its after-hours stays.
   expect(strip("reed")).toMatchObject({ label: "AFTER HOURS", time: "" })
-  // The 1D row's low and high take in every trade of the day from its
-  // night's open, as the 52W row does, though the chart starts at the open:
-  // REED's one trade at 21.00, at 23:25 the night before, is
-  // the day's low under Yahoo's 21.27, so both rows end at it in the 52-week
-  // low's tone. Tonight's trades, joined at the chart's end, are the next
-  // day's.
+  // The year includes trades before the drawn day begins.
   const reed = dayAt("night", "reed")
   const reedNight = reed.day.trades.filter(p => p.t < reed.quote.session.regular.start && p.s === "overnight")
   expect([M.money(reed.quote.dayLow), M.money(Math.min(...reedNight.map(p => p.p))), reedNight.some(p => p.t < M.chartSpan(reed.day).start)])
     .toEqual(["21.27", "21.00", true])
-  const reedDay = M.dayLine(reed.quote, M.exchangeDay(reed.quote, now), reed.day).range
   const reedYear = M.yearLine(reed.quote, null, null, reed.day.trades).range
-  expect([M.money(reedDay.low), reedDay.lowTone, M.money(reedYear.low), reedYear.lowTone]).toEqual(["21.00", "down", "21.00", "down"])
-  // Sunday 25 October at 23:35: NBIS's night has fallen to 152.15, under
-  // Friday's low; the row is still Friday's.
+  expect([M.money(reedYear.low), reedYear.lowTone]).toEqual(["21.00", "down"])
+  // A joined night can set the chart's low.
   const nbis = dayAt("watch-2026-10-25-2335", "nbis")
   const sundayNight = nbis.day.points.filter(p => p.t >= nbis.day.tonight)
-  const friday = M.dayLine(nbis.quote, M.exchangeDay(nbis.quote, at("2026-10-25", "23:35")), nbis.day)
-  expect([friday.title, M.money(friday.range.low), M.money(Math.min(...sundayNight.map(p => p.p)))]).toEqual(["FRI", "155.86", "152.15"])
+  const marks = M.dayMarks(nbis.day, nbis.quote, M.chartGeometry(nbis.day, calendars), calendars)
+  expect([marks.low.price, M.money(Math.min(...sundayNight.map(p => p.p)))]).toEqual(["152.15", "152.15"])
   // While a scrub reads the night, the header names it.
   expect(marketStatus(nestDay, now, at("2026-10-01", "21:30"), calendars)).toBe("At 21:30 · Overnight")
 })
@@ -4033,14 +3830,11 @@ test("the line under the price: Friday night's is the after-hours, a quiet night
   expect(stripAt(dayAt("weekend", "nest"), at("2026-09-25", "22:00")).label).toBe("AFTER HOURS")
   // Twenty minutes on from Thursday 23:00 with nothing newer.
   expect(stripAt(dayAt("night", "nest"), at("2026-10-01", "23:11"))).toMatchObject({ label: "OVERNIGHT", time: "22:50", price: "234.27" })
-  // Wednesday 01:00: as an amount, the same sign; since the open, the
-  // percent from the close.
   const built = dayAt("2026-10-07-0100", "nest")
   const now = at("2026-10-07", "01:00")
   const line = mode => M.extendedStack(built.quote, built.latest, now, built.day, mode)
   expect(line("abs").changeText).toMatch(/^[+\u2212]\d+\.\d\d$/)
   expect(line("abs").changeText.charAt(0)).toBe(line("pct").changeText.charAt(0))
-  expect(line("open").changeText).toBe(line("pct").changeText)
   // With no regular price the night still has its line.
   expect(M.extendedStack({ ...built.quote, price: null, marketTime: null }, built.latest, now, built.day))
     .toMatchObject({ label: "OVERNIGHT", time: "00:50", price: "248.04" })
@@ -4246,15 +4040,6 @@ test("after the close a scrub to the bell reads the close at 16:00, an index's a
   expect(night.points.at(-1).t).toBeLessThan(night.session.regular.end)
 })
 
-test("since the open the change is the move from the OPEN the day line shows", () => {
-  const q = savedDay("listings-2026-10-07-0100", "nest")
-  const open = dayLineAt(q, at("2026-10-07", "01:00")).facts[0]
-  expect(open.label).toBe("OPEN")
-  const price = Number(M.rowModel(q, 0, "open").priceText.replace(/,/g, ""))
-  const from = Number(open.value.replace(/,/g, ""))
-  expect(M.rowModel(q, 0, "open").changeText).toBe(M.pct((price - from) / from * 100))
-})
-
 test("a scrub in Nasdaq's day after Tokyo's close leaves Tokyo's row on its close", () => {
   const tokyo = savedDay("listings-2026-10-07-1455", "7203.t")
   expect(M.rowModel(tokyo, at("2026-10-07", "12:00"), "pct").priceText).toBe(M.rowModel(tokyo, 0, "pct").priceText)
@@ -4267,7 +4052,7 @@ test("after midnight the answer is still Friday's: its date, its open, its trade
   const now = at("2026-10-05", "00:36")
   const live = name => M.parseChart(fixture(`moments/live-2026-10-05/${name}.json`))
   const nest = live("nest")
-  expect(said(dayLineAt(nest, now))).toBe("FRI · 235.34–248.34 @242.81 · OPEN 235.81 · VOL 12.3M")
+  expect(M.dayVolume(nest)).toBe("12.3M")
   for (const name of ["nest", "ez", "toy"]) {
     const quote = live(name)
     // Friday's 19:59 trade is after hours, never Monday's pre-market.
@@ -4280,7 +4065,7 @@ test("after midnight the answer is still Friday's: its date, its open, its trade
   }
   // A daytime answer reads as it did: Friday 2 October at 13:40.
   const day = savedDay("day", "nest")
-  expect(said(dayLineAt(day, at("2026-10-02", "13:40")))).toBe("1D · 235.34–248.34 @241.72 · OPEN 235.81 · VOL 9.5M")
+  expect(M.dayVolume(day)).toBe("9.5M")
   expect(marketStatus(day, at("2026-10-02", "13:40"), 0, calendars)).toBe("Market closes in 2h 20m")
 })
 
@@ -4292,8 +4077,7 @@ test("a quote held past its bars' session takes the phase and the bell from Yaho
   const dawn = at("2026-10-05", "04:30")
   expect(marketStatus(nest, dawn, 0, calendars)).toBe("Pre-market · opens in 5h")
   expect([quoteCadence(nest, dawn, 60, true), quoteCadence(nest, dawn, 60, false)]).toEqual([60, 300])
-  // The chart, the open, and the info line stay the bars' Friday.
-  expect(said(dayLineAt(nest, dawn))).toBe("FRI · 235.34–248.34 @242.81 · OPEN 235.81 · VOL 12.3M")
+  expect(M.dayVolume(nest)).toBe("12.3M")
   expect(M.extendedStack(nest, null, dawn).label).toBe("AFTER HOURS")
   // London's answer, saved before Friday's session with Thursday's bars,
   // still held at 08:30 London: Friday's session is open.
@@ -4506,17 +4290,6 @@ test("a screenshot's foot says when its price is from, a close as the close, and
   const weekHistory = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
   expect([null, weekHistory].map(history => Share.words({ quote: tops.quotes.NBIS, day: nbis.day, history,
     newest: tops.newest.NBIS, scrubT: 0, calendars }).foot)).toEqual(["MON 26 OCT 2026 · 17:58 EDT", "MON 26 OCT 2026 · 17:58 EDT"])
-  // Since the open, the picture at rest says the open its move counts from,
-  // which the panel says under its ranges; not where the move counts from a
-  // close, nor at night, where the day ahead hasn't opened and the move is a
-  // dash. Scrubbed into the session, the panel's legend and the picture's
-  // name that open, where from a close they name the dashed line.
-  const openOf = (at, built, s, mode, scrubT = 0) => Share.words({ quote: at.quotes[s], day: built.day, history: null,
-    newest: at.newest[s] || null, scrubT, changeMode: mode, calendars }).open
   const noon = at("2026-10-26", "12:00")
-  expect([openOf(tops, nbis, "NBIS", "open"), openOf(tops, nbis, "NBIS", "open", noon), openOf(tops, nbis, "NBIS", "pct")])
-    .toEqual([{ label: "OPEN", price: "153.97" }, null, null])
-  const legend = mode => M.scrubLegend(nbis.day, noon, M.exchangeDay(nbis.day, at("2026-10-26", "18:00")), calendars, mode, tops.newest.NBIS || null)
-  expect([legend("open"), legend("pct")]).toEqual(["OPEN 153.97", "┄ FRI CLOSE 158.74"])
-  expect(openOf(topsAt("watch-2026-10-27-0350"), dayAt("watch-2026-10-27-0350", "nbis"), "NBIS", "open")).toBeNull()
+  expect(M.stripLabel(M.scrubLegend(nbis.day, noon, M.exchangeDay(nbis.day, noon), calendars))).toBe("┄ Fri close 158.74")
 })

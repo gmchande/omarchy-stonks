@@ -35,13 +35,10 @@ BarWidget {
   // of a late price.
   readonly property string pillNote: featuredQuote && freshness
     ? Figures.pillNote(featuredQuote, newest, freshness, service.changeMode, service.calendars, retro) : ""
-  // A side bar's stacked move has no room for the "open" a top bar's pill
-  // ends with; the hover says where it counts from.
-  readonly property string openNote: vertical && !iconOnly && featured && service.changeMode === "open" ? "Since the open" : ""
   // Before the first trade the hover price already names the IPO offer.
   readonly property string hoverPrice: hasPrice ? "" : Figures.pillPrice(featuredQuote, featured)
   readonly property string listingNote: !featured ? "" : featuredQuote.untraded && !hasPrice
-    ? (warns ? "" : "Not traded yet") : Figures.listingNote(featuredQuote, featured, service.changeMode)
+    ? (warns ? "" : "Not traded yet") : Figures.listingNote(featuredQuote, featured)
   readonly property bool barHidden: !!bar && !!bar.shell && !!bar.shell.bar && bar.shell.bar.barHidden === true
   // The day the 1D chart draws, once Robinhood has said which. Only the
   // day's five-minute clock redraws it, never the second; kept as the same
@@ -226,10 +223,9 @@ BarWidget {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
 
+  readonly property var barStyles: vertical ? ["stacked", "icon"] : ["sparkline", "full", "arrow", "text", "icon"]
   function cycleBarStyle() {
-    var ring = ["sparkline", "full", "arrow", "text", "icon"]
-    root.persistBarStyle(root.vertical ? (root.iconOnly ? "stacked" : "icon")
-      : ring[(ring.indexOf(barStyle) + 1) % ring.length])
+    root.persistBarStyle(barStyles[(barStyles.indexOf(barStyle) + 1) % barStyles.length])
   }
 
   // Bar.findPanelWidget routes summon, hide and toggle to a widget with open,
@@ -348,7 +344,7 @@ BarWidget {
     fixedHeight: root.vertical ? (root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(iconForm.implicitHeight) + 2)
       : root.stackedHeight) : -1
     // Only what the pill can't say, on one line: the icon form's symbol and
-    // change, that the stacked form's move counts from the open, or on a
+    // change, or on a
     // listing's first day from its IPO price, the pill's note ("overnight ·
     // Fri −1.42%", "after hours", "as of 23:12"), and what a "!" means. Its
     // first word takes a capital: "Overnight · Fri −1.42%", "After hours" alone.
@@ -357,7 +353,7 @@ BarWidget {
       ? [root.featuredSymbol || "STONKS", root.hoverPrice, !root.featured && root.warns ? "!" : root.changeText]
         .filter(function(part) { return part !== "" }).join(" ")
       : root.hoverPrice
-    readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText, root.pinned ? "pinned" : ""]
+    readonly property string hoverLine: [hoverQuote, root.listingNote, root.pillNote, root.warningText, root.pinned ? "pinned" : ""]
       .filter(function(part) { return part !== "" }).join(" · ")
     tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1) + root.retryText
 

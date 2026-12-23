@@ -8,7 +8,7 @@
 // each list four to nine times.
 
 function nextChangeMode(mode) {
-  return mode === "pct" ? "abs" : mode === "abs" ? "open" : "pct"
+  return mode === "pct" ? "abs" : "pct"
 }
 
 // Caps far past real use so a hand edit can't freeze sorting, overflow
@@ -43,9 +43,10 @@ function canRemove(symbols) {
   return !!symbols && symbols.length > 1
 }
 
-var ORDERS = ["manual", "symbol", "name", "pct"]
+var ORDERS = ["manual", "symbol", "pct"]
 
 function normalizeOrder(value) {
+  if (value === "name") return "symbol"
   if (value === "abs") return "pct"
   return ORDERS.indexOf(value) >= 0 ? value : "manual"
 }
@@ -57,7 +58,7 @@ function normalizeRange(value) {
 }
 
 function normalizeReversed(order, value) {
-  return normalizeOrder(order) !== "manual" && value === true
+  return normalizeOrder(order) === "pct" && value === true
 }
 
 // A hand edit can give a section as an object with a length, as for the
@@ -133,7 +134,7 @@ function fileSettings(src) {
     featured: Format.validSymbol(from.featured, MOST_SYMBOL) ? from.featured : "",
     order: normalizeOrder(from.order || "manual"),
     reversed: normalizeReversed(from.order, from.reversed),
-    changeMode: from.changeMode === "abs" || from.changeMode === "open" ? from.changeMode : "pct",
+    changeMode: from.changeMode === "abs" ? "abs" : "pct",
     style: from.style === "retro" ? "retro" : "smooth",
     refreshIntervalSec: normalizeRefreshInterval(from.refreshIntervalSec),
     lists: lists,
@@ -174,7 +175,7 @@ function withValues(settings, values) {
       v = idx >= 0 ? settings.lists[idx].name : ""
     } else if (k === "range") v = normalizeRange(raw)
     else if (k === "style") v = raw === "retro" ? "retro" : "smooth"
-    else if (k === "changeMode") v = raw === "abs" || raw === "open" ? raw : "pct"
+    else if (k === "changeMode") v = raw === "abs" ? "abs" : "pct"
     else if (k === "refreshIntervalSec") v = normalizeRefreshInterval(raw)
     else if (k === "hinted") v = raw === true
     else if (k === "sounds") v = raw === true
@@ -359,14 +360,6 @@ function withListOrder(settings, order, name, reversed) {
   if (target !== "" && listIndex(settings.lists, target) < 0) return settings
   return withList(settings, target, function(list) {
     return copyWith(list, { order: normalizeOrder(order), reversed: normalizeReversed(order, reversed) })
-  })
-}
-
-function withListReversed(settings, name) {
-  var target = name !== undefined ? name : settings.list
-  if (target !== "" && listIndex(settings.lists, target) < 0) return settings
-  return withList(settings, target, function(list) {
-    return copyWith(list, { reversed: normalizeReversed(list.order, !list.reversed) })
   })
 }
 

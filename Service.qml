@@ -32,8 +32,6 @@ Item {
   readonly property string order: Settings.listOrder(fileSettings)
   readonly property bool reversed: Settings.listReversed(fileSettings)
   readonly property string range: fileSettings.range
-  // The panel's first-run hint has shown.
-  readonly property bool hinted: fileSettings.hinted
   readonly property string changeMode: fileSettings.changeMode
   readonly property bool retro: fileSettings.style === "retro"
   readonly property bool soundsOn: fileSettings.sounds
@@ -127,7 +125,7 @@ Item {
       reversed: reversed,
       rows: rows,
       shown: Rows.shownOrder(root.heldOrder, Rows.sortedSymbols(rows, feed.quotes, order, reversed,
-        fileSettings.changeMode, order === "manual" ? null : root.newestTrades)),
+        order === "pct" ? root.newestTrades : null)),
       allSymbols: all,
       // Null while on its way: each surface keeps the chart it has on screen.
       chart: chart
@@ -303,7 +301,6 @@ Item {
   }
   onOrderChanged: root.heldOrder = null
   onReversedChanged: root.heldOrder = null
-  onChangeModeChanged: root.heldOrder = null
   onListNameChanged: {
     root.heldOrder = null
     Qt.callLater(root.askOvernight)
@@ -720,7 +717,6 @@ Item {
     centExchanges: root.centExchanges
     calendars: root.calendars
     listDates: listDateFeed.entries
-    needOpen: root.changeMode === "open"
   }
   readonly property var quotes: withLeaving(feed.quotes, "quote")
   readonly property var entries: withLeaving(feed.entries, "entry")

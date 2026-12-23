@@ -232,6 +232,9 @@ Harness {
       var lit = body.cameraLit
       // The after-hours trade on top, at 17:31.
       var problems = landed(rest, "aapl", /^AAPL at .+$/).concat(ofChart(rest, "AAPL", "1D", /^TUE 1 SEP 2026 · 17:31 EDT$/, rows))
+      check("the day chart and its picture mark the same trades",
+        !!body.rangeMarks && rest.card.marks === harness.marksSaid(body) && !/none/.test(rest.card.marks),
+        rest.card.marks + " versus " + harness.marksSaid(body))
       check("a click on the panel's camera saves one picture of AAPL's day in the pictures folder, copies it as a PNG, and sends Omarchy's notification with it",
         problems.length === 0 && still === 0 && rest.card.scrubX === -1 && !rest.card.retro, problems.join("; "))
       // The day's line starts 6 of the picture's pixels in from the chart's
@@ -259,18 +262,18 @@ Harness {
             && scrubbed.name !== rest.name,
           problems.join("; ") + " | " + scrubbed.card.foot + " | " + scrubbed.footer)
 
-        // Since the open, still scrubbed: the picture says what the move
+        // In amounts, still scrubbed: the picture says what the move
         // counts from in the words the panel's legend says it.
         var mode = service.changeMode
-        service.persist({ changeMode: "open" })
+        service.persist({ changeMode: "abs" })
         panel.refocusKeys()
         tryVerify(function() { return harness.find(panel.keyboardPanel.card, "bodyKeys").activeFocus }, 2000)
         keyClick(Qt.Key_Left)
-        tryVerify(function() { return body.changeMode === "open" && body.scrubT !== 0 }, 2000)
+        tryVerify(function() { return body.changeMode === "abs" && body.scrubT !== 0 }, 2000)
         var legend = body.baselineText
         var opened = shoot(body, function() { snap(body) })
         var said = opened.card.texts || []
-        check("since the open, a scrubbed picture names what its move counts from as the panel's legend does",
+        check("In amounts, a scrubbed picture names what its move counts from as the panel's legend does",
           opened.card.scrubT === body.scrubShown && legend !== "" && said.indexOf(legend) >= 0, legend + " against " + said.join(" | "))
         service.persist({ changeMode: mode })
 

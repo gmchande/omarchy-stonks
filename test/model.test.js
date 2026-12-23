@@ -514,8 +514,7 @@ test("futures skip equity phases, keep the evening open across midnight and paus
   expect(q.points.map(p => p.t)).toEqual([start, midnight, midnight + 900])
   const now = midnight + 960
   expect(M.heroLines(q, M.rowModel(q, 0, "pct"), null, now, q, calendars, "pct", false).caption.label).toBe("TODAY")
-  expect(M.dayLine(q, M.exchangeDay(q, now), q, null).title).toBe("1D")
-  expect(M.dayLine(q, M.exchangeDay(q, now + DAY), q, null).title).toBe("TUE")
+  expect(M.stripLabel(M.heroLines(q, M.rowModel(q, 0, "pct"), null, now + DAY, q, calendars, "pct", false).caption.label)).toBe("Tue")
   expect(M.bellBetween(q, midnight - 1, midnight, calendars)).toBe("")
   for (const t of [midnight, at("2026-12-22", "12:30"), end - 1800]) {
     expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell/i)
@@ -601,7 +600,7 @@ test("formatting", () => {
   const shown = [[20, 21.99], [20, 18.01], [100, 109.95], [100, 90.05], [20, 21.988], [20, 20.01], [20, 19.99],
     [100, 100.05], [100, 99.95], [20, 39.99], [100, 199.95], [20, 0.01], [100, 0.05]]
     .map(([prevClose, price]) => {
-      const move = M.change({ prevClose }, price, "pct").pct
+      const move = M.change({ prevClose }, price).pct
       return M.pct(move) + " " + M.stackedPct(move).lines[0]
     })
   expect(shown).toEqual(["+9.95% +10", "\u22129.95% \u221210", "+9.95% +10", "\u22129.95% \u221210", "+9.94% +9.9",
@@ -618,7 +617,7 @@ test("formatting", () => {
   expect([M.stackedMoney(0.004, 2).sign, M.stackedMoney(-0.67, 2).sign, M.stackedMoney(0.4, 0).sign, M.stackedPct(0.04).sign]).toEqual([0, -1, 0, 0])
   expect([M.signedMoney(1254, 0), M.signedMoney(-2105.766, 0), M.signedMoney(0.4, 0), M.changeTone({ abs: 0.4, pct: 0.001 }, "abs", 0)])
     .toEqual(["+1,254", "\u22122,106", "0", "flat"])
-  expect(M.change({ prevClose: 60429.6 }, 61684.31, "abs", 0).abs).toBe(1254)
+  expect(M.change({ prevClose: 60429.6 }, 61684.31, 0).abs).toBe(1254)
   // A symbol: an index without its ^, a longer one split at its dot or
   // dash, and what is still longer broken after its fourth character.
   expect(["AAPL", "^GSPC", "^DJI", "SHEL.L", "BTC-USD", "SHIB-USD", "BRK-B", "GOOGL", "RELIANCE.NS", "^STOXX50E"]
@@ -627,7 +626,7 @@ test("formatting", () => {
   expect(M.changeText({ abs: 0.91, pct: 0.52 }, "abs")).toBe("+0.91")
   expect(M.changeText({ abs: -1234.5, pct: -2 }, "abs")).toBe("\u22121,234.50")
   expect(M.nextChangeMode("pct")).toBe("abs")
-  expect(M.nextChangeMode("open")).toBe("pct")
+  expect(M.nextChangeMode("abs")).toBe("pct")
   expect(M.compactNumber(52432411)).toBe("52.4M")
   expect(M.compactNumber(1234)).toBe("1K")
   expect(M.compactNumber(2.5e9)).toBe("2.5B")
@@ -813,21 +812,16 @@ test("a spark day takes its open from the chart of the same session, and waits f
   }
   const monday = 1791386400
   const chart = M.parseChart({ chart: { result: [day(monday, [100, 100.1, 100.2], true)] } }, [])
-  // The chart's open is its first regular bar's, and the change since the
-  // open is measured from it, not from that bar's close.
   expect(chart.dayOpen).toBe(99)
-  expect(M.change(chart, 110, "open").abs).toBe(11)
   // Spark, no opens: the same session's day keeps the chart's open.
   const same = M.sparkQuote(day(monday, [100, 100.1, 100.2, 100.1], false), chart.verdict, [])
   expect([same.unjudged, same.quote.dayOpen]).toEqual([false, 99])
-  // The next session has opened: no open is known, so none is shown, and the
-  // day waits for a chart when `needOpen` is on, but not when rows don't show
-  // moves since the open.
+  // A new session alone needs no extra request for the opening price.
   const tuesday = M.sparkQuote(day(monday + 86400, [104, 105], false), chart.verdict, [])
-  expect([tuesday.unjudged, tuesday.quote.dayOpen, M.change(tuesday.quote, 105, "open").pct]).toEqual([true, null, null])
+  expect([tuesday.unjudged, tuesday.quote.dayOpen]).toEqual([false, null])
   const quiet = M.sparkQuote(day(monday + 86400, [104, 104.1, 104.2], false), chart.verdict, [], undefined, undefined, false)
   expect([quiet.unjudged, quiet.quote.dayOpen]).toEqual([false, null])
-  // A >0.5% jump still waits for a chart even with `needOpen` off.
+  // A jump still waits for a chart.
   const jumped = M.sparkQuote(day(monday + 86400, [104, 106, 106.1], false), chart.verdict, [], undefined, undefined, false)
   expect(jumped.unjudged).toBe(true)
   // A real >0.5% move with volume settles immediately on the chart's verdict,
@@ -1173,6 +1167,8 @@ test("the data file reads as written and repairs hand edits", () => {
   expect(M.settingsFromBar(hostileBar, "grvc.stonks").refreshIntervalSec).toBe(60)
   // An order an older build saved by the amount reads as % change, on All
   // and on a list, each keeping its direction and members.
+  expect(M.fileSettings({ symbols: ["SPY"], changeMode: "open", order: "name", reversed: true }))
+    .toMatchObject({ changeMode: "pct", order: "symbol", reversed: false })
   const byAmount = M.fileSettings({ symbols: ["AAPL", "MSFT"], order: "abs", reversed: true,
     lists: [{ name: "Yen", symbols: ["MSFT"], order: "abs" }] })
   expect([byAmount.order, byAmount.reversed]).toEqual(["pct", true])
@@ -1182,7 +1178,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // moves none.
   const fromBar = entry => M.settingsFromBar({ bar: { layout: { right: [{ id: "grvc.stonks", ...entry }] } } }, "grvc.stonks")
   const moved = fromBar({ symbols: ["nvda", "spy"], order: "name", barStyle: "icon" })
-  expect([moved.symbols, moved.order, "barStyle" in moved]).toEqual([["NVDA", "SPY"], "name", false])
+  expect([moved.symbols, moved.order, "barStyle" in moved]).toEqual([["NVDA", "SPY"], "symbol", false])
   expect(fromBar({ barStyle: "icon" })).toBeNull()
   const tray = { tray: [{ id: "grvc.stonks", symbols: ["SPY"] }] }
   expect(M.settingsFromBar({ bar: { layout: tray } }, "grvc.stonks").symbols).toEqual(["SPY"])
@@ -1207,7 +1203,7 @@ for (const file of readdirSync(dataFiles).filter(name => name.endsWith(".json"))
     lists: [
       { name: "", symbols: ["SPY", "AAPL", "7203.T", "BTC-USD", "^GSPC", "SHEL.L", "JNJ"], order: "manual", reversed: false },
       { name: "US", symbols: ["SPY", "JNJ", "AAPL", "^GSPC"], order: "manual", reversed: false },
-      { name: "World", symbols: ["SHEL.L", "7203.T", "AAPL"], order: "name", reversed: false },
+      { name: "World", symbols: ["SHEL.L", "7203.T", "AAPL"], order: "symbol", reversed: false },
       { name: "Movers", symbols: ["BTC-USD", "JNJ", "7203.T"], order: "pct", reversed: true },
       { name: "Later", symbols: [], order: "manual", reversed: false }
     ],
@@ -1230,7 +1226,7 @@ for (const file of readdirSync(dataFiles).filter(name => name.endsWith(".json"))
   test("in " + made.style, () => expect(read.style).toBe(made.style))
   test("the change as " + made.changeMode, () => expect(read.changeMode).toBe(made.changeMode))
   test("refreshed every " + made.refreshIntervalSec + " s", () => expect(read.refreshIntervalSec).toBe(made.refreshIntervalSec))
-  test("the first-run hint not shown again", () => expect(read.hinted).toBe(made.hinted))
+  test("the old first-run flag survives", () => expect(read.hinted).toBe(made.hinted))
   test("sounds " + (made.sounds ? "on" : "off"), () => expect(read.sounds).toBe(made.sounds))
   test("the version check " + (made.updateCheck ? "on" : "off"), () => expect(read.updateCheck).toBe(made.updateCheck))
   for (const list of made.lists) test(label(list), () => expect(label(shown(switched(read, list.name)))).toBe(label(list)))
@@ -1245,9 +1241,9 @@ for (const file of readdirSync(dataFiles).filter(name => name.endsWith(".json"))
     const proto = { value: { mine: true }, enumerable: true, writable: true, configurable: true }
     Object.defineProperty(later, "__proto__", proto)
     Object.defineProperty(later.lists[1], "__proto__", proto)
-    const written = JSON.parse(JSON.stringify(M.withListOrder(switched(M.fileSettings(later), made.list), "symbol")))
+    const written = JSON.parse(JSON.stringify(M.withListOrder(switched(M.fileSettings(later), made.list), "pct")))
     const own = object => Object.getOwnPropertyDescriptor(object, "__proto__")?.value
-    expect([written.list, written.lists[1].name, written.lists[1].order]).toEqual([made.list, "World", "symbol"])
+    expect([written.list, written.lists[1].name, written.lists[1].order]).toEqual([made.list, "World", "pct"])
     expect([written.alerts, written.lists[1].pinned, own(written), own(written.lists[1])]).toEqual([later.alerts, true, { mine: true }, { mine: true }])
   })
 })
@@ -1285,7 +1281,7 @@ test("membership across several lists", () => {
   const growth = M.withListOrder(library({ list: "Growth" }), "symbol")
   expect([M.listOrder(growth), growth.order, growth.lists[0].order]).toEqual(["symbol", "pct", "manual"])
   const all = M.withListOrder(library(), "symbol")
-  expect([all.order, all.lists[1].order]).toEqual(["symbol", "name"])
+  expect([all.order, all.lists[1].order]).toEqual(["symbol", "symbol"])
   const moved = M.withManualOrder(library({ list: "Growth" }), ["IRIS", "BO"])
   expect([M.listSymbols(moved), M.listOrder(moved), moved.symbols])
     .toEqual([["IRIS", "BO"], "manual", ["NEST", "BO", "IRIS", "SPY"]])
@@ -1293,20 +1289,18 @@ test("membership across several lists", () => {
   expect(M.listSymbols(M.withManualOrder(library({ list: "Growth" }), ["IRIS"]))).toEqual(["BO", "IRIS"])
   // A list's direction is its own, survives a change of its members, and
   // goes with a new order or a hand arrangement.
-  const losers = M.withListReversed(library({ list: "Growth" }))
+  const losers = M.withListOrder(library({ list: "Growth" }), "pct", "Growth", true)
   expect([M.listReversed(losers), losers.reversed, losers.lists[0].reversed]).toEqual([true, false, false])
   expect(M.listReversed(M.withSymbolAdded(losers, "FSLR"))).toBe(true)
   expect(M.listReversed(M.withMembership(losers, "BO", "Growth", false, ["IRIS", "BO"]))).toBe(true)
   expect(M.listReversed(M.withListOrder(losers, "pct"))).toBe(false)
   expect(M.listReversed(M.withManualOrder(losers, ["IRIS", "BO"]))).toBe(false)
-  expect(M.listReversed(M.withListReversed(library({ list: "My Watchlist" })))).toBe(false)
 })
 
 test("the order label names the sort and its direction, including percent change in either direction", () => {
-  expect(["manual", "symbol", "name", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["Order", "↑ Symbol", "↑ Name", "↓ Change"])
-  expect(["manual", "symbol", "name", "pct"].map(order => M.orderLabel(order, true)))
-    .toEqual(["Order", "↓ Symbol", "↓ Name", "↑ Change"])
+  expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, false)))
+    .toEqual(["Sort", "A to Z", "Gainers first"])
+  expect(M.orderLabel("pct", true)).toBe("Losers first")
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1502,11 +1496,9 @@ test("sorting ranks the rows as a view over the manual list", () => {
   const manual = ["FL", "DN", "UP", "NEW"]
   expect(M.sortedSymbols(manual, quotes, "manual")).toEqual(manual)
   expect(M.sortedSymbols(manual, quotes, "symbol")).toEqual(["DN", "FL", "UP", "NEW"])
-  expect(M.sortedSymbols(manual, quotes, "name")).toEqual(["UP", "DN", "FL", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "pct")).toEqual(["UP", "FL", "DN", "NEW"])
-  // Reversed, each sorted order runs the other way; a symbol with no quote
-  // stays at the bottom, and manual has no direction.
-  expect(M.sortedSymbols(manual, quotes, "symbol", true)).toEqual(["UP", "FL", "DN", "NEW"])
+  // Only the change sort reverses. A symbol without a quote stays last.
+  expect(M.sortedSymbols(manual, quotes, "symbol", true)).toEqual(["DN", "FL", "UP", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "pct", true)).toEqual(["DN", "FL", "UP", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "manual", true)).toEqual(manual)
   // A tie keeps the manual order, whichever way the sort runs.
@@ -1518,13 +1510,6 @@ test("sorting ranks the rows as a view over the manual list", () => {
   // be ranked across currencies.
   const pair = { LUMA: q("LUMA", "Lumen", 10, 11), NVDA: q("NVDA", "NVIDIA", 180, 183.6) }
   expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct")).toEqual(["LUMA", "NVDA"])
-  expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct", false, "abs")).toEqual(["LUMA", "NVDA"])
-  // Showing since the open, the rows rank by the move from the open they
-  // show: UP is up 10% on the close but 0.9% on the open, DN down 5% on the
-  // close but up 5.6% on the open.
-  const opened = { UP: { ...quotes.UP, dayOpen: 109 }, DN: { ...quotes.DN, dayOpen: 90 } }
-  expect(M.sortedSymbols(["UP", "DN"], opened, "pct", false, "pct")).toEqual(["UP", "DN"])
-  expect(M.sortedSymbols(["UP", "DN"], opened, "pct", false, "open")).toEqual(["DN", "UP"])
   // While an open's prices come in, the rows keep the order they opened in,
   // then move once; a row added or gone meanwhile ends the wait.
   const sorted = M.sortedSymbols(manual, quotes, "pct")
@@ -1826,7 +1811,7 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
   expect(M.exchangeDay(fx, fridayStart)).toBe(M.exchangeDay(fx, fridayStart + 3600))
   const londonMonday = fridayStart + 3 * DAY + 3600
   expect(M.nextSession(fx, fridayStart, londonMonday, null)).toBe(true)
-  expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
+  expect(M.pastDayName(fx, fridayStart, M.exchangeDay(fx, londonMonday))).toBe("FRI")
   expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
@@ -3149,19 +3134,19 @@ test("the header says trouble first, then a chart loading, a refresh asked for, 
 // What the pieces measure at text size 12 and on a short screen at 16,
 // and in the window at 20. The band contributes its four fixed blocks.
 const panelSizes = { screenRoom: 0, margins: 0, groupGap: 8, bandGap: 12, listMenuGap: 4, rowHeight: 40, rowGap: 2, chartHeight: 172, minChartHeight: 0,
-  headerTitledHeight: 57, headerBareHeight: 28, bandBlocks: 123, footerBarHeight: 36, hintRoom: 0, named: false, symbolCount: 20 }
+  headerTitledHeight: 57, headerBareHeight: 28, bandBlocks: 123, footerBarHeight: 36, named: false, symbolCount: 20 }
 const windowSizes20 = { screenRoom: 0, margins: 27, groupGap: 13, bandGap: 20, listMenuGap: 7, rowHeight: 67, rowGap: 3, chartHeight: 367, minChartHeight: 227,
-  headerTitledHeight: 92, headerBareHeight: 47, bandBlocks: 213, footerBarHeight: 57, hintRoom: 0, named: false, symbolCount: 7 }
+  headerTitledHeight: 92, headerBareHeight: 47, bandBlocks: 213, footerBarHeight: 57, named: false, symbolCount: 7 }
 const placed = (sizes, windowHeight) => {
   const m = M.measure(sizes)
   return M.place(m, windowHeight, m.bandBesideChart + M.chartHeight(m, windowHeight))
 }
 
-test("on a short screen the hint gives way, then the chart shrinks and the header takes one line to keep three rows", () => {
-  const panel = screenRoom => placed({ ...panelSizes, screenRoom, hintRoom: 30 }, 0)
-  expect(panel(614)).toMatchObject({ headerTitled: true, hintShown: true, drawnChartHeight: 172 })
-  expect(panel(584)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 172 })
-  expect(panel(564)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 152 })
+test("on a short screen the chart shrinks and the header takes one line to keep three rows", () => {
+  const panel = screenRoom => placed({ ...panelSizes, screenRoom }, 0)
+  expect(panel(614)).toMatchObject({ headerTitled: true, drawnChartHeight: 172 })
+  expect(panel(584)).toMatchObject({ headerTitled: true, drawnChartHeight: 172 })
+  expect(panel(564)).toMatchObject({ headerTitled: true, drawnChartHeight: 152 })
   expect(panel(446)).toMatchObject({ headerTitled: true, drawnChartHeight: 34 })
   expect(panel(445)).toMatchObject({ headerTitled: false, headerHeight: 28 })
   for (const room of [614, 584, 564, 446, 445, 404]) expect(M.rows(panel(room), room, room).listHeight).toBe(124)

@@ -93,7 +93,7 @@ Harness {
   readonly property var anchorState: /^popup-anchor-(left|center|right)-(open|held|next)-(smooth|retro)$/.exec(stateName)
   FileView { id: anchorPoses; path: Quickshell.env("STONKS_ANCHOR_POSES"); blockLoading: true }
   readonly property var anchorPose: anchorState ? JSON.parse(anchorPoses.text())[anchorState[1] + "-" + anchorState[2]] : null
-  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|look|neutral)-(smooth|retro)$/.exec(stateName)
+  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|neutral)-(smooth|retro)$/.exec(stateName)
   readonly property var refusedList: /^min-window-lists-refused-(menu|manage)-(smooth|retro)$/.exec(stateName)
   readonly property bool interactivePicture: !!controlState || !!anchorState || !!motionPose || !!refusedList
     || !!(overnight && overnight.held)
@@ -145,7 +145,7 @@ Harness {
     || stateName.indexOf("popup-price") === 0 || /^(popup|window)-rowstates-/.test(stateName)
     || stateName.indexOf("popup-note-") === 0 || stateName.indexOf("window-note-") === 0 || stateName.indexOf("popup-lists-") === 0
     || stateName.indexOf("popup-rowlines-") === 0 || stateName.indexOf("popup-52w-") === 0
-    || stateName.indexOf("window-lists-") === 0 || orderState || stateName.indexOf("popup-order-menu-") === 0
+    || stateName.indexOf("window-lists-") === 0 || orderState || stateName.indexOf("popup-more-") === 0 || stateName.indexOf("popup-order-menu-") === 0
     || /^(popup|window|min-window)-update-offer-/.test(stateName)
   readonly property bool sheet: stateName === "sprite-candidates"
   // pill-sheet-large: the same at a larger text size (render.sh);
@@ -949,7 +949,7 @@ Harness {
       if (root.orderState) {
         stub.order = "pct"
         stub.reversed = root.stateName.indexOf("-rises-") > 0
-        stub.shown = Rows.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed, stub.changeMode)
+        stub.shown = Rows.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed)
       }
       if (root.w22 && root.w22.range === "5y") {
         root.shownRange = "5Y"
@@ -1208,10 +1208,11 @@ Harness {
       // -named-: in a named list, the add's words the longer.
       if (root.stateName.indexOf("-named-") > 0) stub.listName = "My Watchlist"
       body.undoOffered = { symbol: "SHOP.TO" }
-    } else if (root.stateName.indexOf("popup-hint-") === 0) {
-      // The first open's footer: the hint's lines have to fit the panel's
-      // width, above "+ Find or add a symbol".
-      body.showFirstRunHint()
+    } else if (root.stateName.indexOf("popup-more-") === 0) {
+      body.windowHost = stub
+      body.barPill = { barStyles: ["sparkline", "full", "arrow", "text", "icon"], barStyle: "sparkline" }
+      body.moreOpen = true
+      root.find(body, "moreMenu").choosingBar = true
     } else if (/^(popup|window)-notice-file-/.test(root.stateName)) {
       // The footer's notices whole, in the panel's width and the window's;
       // -update-: beside a newer Stonks offered at the bar's right end.
@@ -1465,9 +1466,7 @@ Harness {
             var retro = root.find(body, "retroChart")
             if (smooth) smooth.still = true
             if (retro) retro.still = true
-            var period = root.find(body, "periodRule")
             var year = root.find(body, "yearRule")
-            if (period) period.seen = false
             if (year) year.seen = false
           }
           headerWhenMissing: root.coldState === "loading" ? "Loading" : "No data"
@@ -1528,12 +1527,12 @@ Harness {
               })
               return troubled
             }
-            // pill-sheet-open: counted since the open, the text form (the
+            // pill-sheet-amount: in amounts, the text form (the
             // stacked one on the side bar) and the icon form in each look,
             // each with the side bar pill's hover words beside it.
-            if (root.stateName === "pill-sheet-open")
+            if (root.stateName === "pill-sheet-amount")
               return [false, true].reduce(function(all, retro) {
-                return all.concat(["text", "icon"].map(function(style) { return { style: style, retro: retro, day: "down", open: true } }))
+                return all.concat(["text", "icon"].map(function(style) { return { style: style, retro: retro, day: "down", amount: true } }))
               }, [])
             // pill-sheet-day: in the session, every horizontal form in
             // each look, with a fresh price and a late one, each with its
@@ -1570,7 +1569,7 @@ Harness {
               width: pillRow.modelData.compact ? 80 : 170
               anchors.verticalCenter: parent.verticalCenter
               text: (pillRow.modelData.compact ? "" : (pillRow.modelData.retro ? "RETRO" : "SMOOTH") + " · ") + (pillRow.modelData.right ? "RIGHT SECTION" : pillRow.modelData.style.toUpperCase())
-                + (pillRow.modelData.trouble ? " · " + pillRow.modelData.trouble.toUpperCase() : pillRow.modelData.open ? " · SINCE OPEN"
+                + (pillRow.modelData.trouble ? " · " + pillRow.modelData.trouble.toUpperCase() : pillRow.modelData.amount ? " · AMOUNT"
                   : pillRow.modelData.style === "icon" || pillRow.modelData.right || pillRow.modelData.day !== "down" ? " · " + pillRow.modelData.day.toUpperCase() : "")
               color: Commons.Color.muted
               font.family: Style.font.family
@@ -1602,7 +1601,7 @@ Harness {
                 property var entries: ({ [featuredSymbol]: { status: pillRow.modelData.day === "failed" || pillRow.modelData.day === "refresh failed"
                   || pillRow.modelData.trouble === "failed" ? "failed"
                   : pillRow.modelData.day === "waiting" ? "pending" : "ok", receivedAt: root.now } })
-                property string changeMode: pillRow.modelData.open ? "open" : "pct"
+                property string changeMode: pillRow.modelData.amount ? "abs" : "pct"
                 property bool retro: pillRow.modelData.retro
                 property int now: root.now
                 property var owed: pillRow.modelData.trouble && pillRow.modelData.trouble !== "failed" ? { NEST: root.now - 91 } : ({})
@@ -1689,7 +1688,7 @@ Harness {
             // none without words, as the bar shows none.
             Rectangle {
               readonly property bool night: pillRow.modelData.day === "night" || pillRow.modelData.day === "ipo"
-              visible: (!!pillRow.modelData.trouble || !!pillRow.modelData.open || !!pillRow.modelData.hover || night) && hoverWords.text !== ""
+              visible: (!!pillRow.modelData.trouble || !!pillRow.modelData.amount || !!pillRow.modelData.hover || night) && hoverWords.text !== ""
               anchors.verticalCenter: parent.verticalCenter
               width: hoverWords.implicitWidth + 20
               height: hoverWords.implicitHeight + 14
@@ -1701,7 +1700,7 @@ Harness {
                 id: hoverWords
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
-                text: (pillRow.modelData.open ? verticalPill : horizontalPill).children.filter(function(c) { return c.tooltipText !== undefined })[0].tooltipText
+                text: (pillRow.modelData.amount ? verticalPill : horizontalPill).children.filter(function(c) { return c.tooltipText !== undefined })[0].tooltipText
                 color: Commons.Color.tooltip.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
@@ -1818,9 +1817,6 @@ Harness {
             root.failures++
           }
           one("noteTime").shown = 0.5
-        } else if (pose === "look") {
-          one("lookIcon").still = true
-          one("lookIcon").cells = 0.5
         } else if (pose === "neutral") {
           var unknown = Object.assign({}, stub.quotes[stub.featuredSymbol], {prevClose: null})
           stub.quotes = Object.assign({}, stub.quotes, {[stub.featuredSymbol]: unknown})
@@ -1892,10 +1888,10 @@ Harness {
       else if (control === "list") target = one("listLabel")
       else if (control === "orderword") target = one("orderLabel")
       else if (control === "orderarrow") target = one("orderChevron")
-      else if (control === "unit") target = one("unit-abs")
+      else if (control === "unit") { body.openOrderMenu(); waitForRendering(body); target = one("unit-abs") }
       else if (control === "manualorder") { stub.order = "manual"; target = one("orderLabel") }
-      else if (control === "look") target = one("lookIcon")
-      else if (control === "help") target = one("helpMark")
+      else if (control === "more") target = one("moreButton")
+      else if (control === "camera") target = one("cameraButton")
       else if (control === "footer") target = one("footerText")
       else if (control === "remove") {
         body.watchlist.cursorSymbol = stub.shown[1]

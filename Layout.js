@@ -24,8 +24,7 @@ function rowsHeight(count, space, rowPitch, rowGap) {
 //   chart, 0 in the panel.
 // - `headerTitledHeight`, `headerBareHeight`: the header with its title and
 //   without. `bandBlocks`: the four blocks around the chart, spaced by `bandGap`.
-//   `footerBarHeight`, `hintRoom`: the footer's bar, and the room its hint
-//   takes, 0 with no hint.
+//   `footerBarHeight`: the footer’s bar.
 // - `named`: a named list, which keeps room for a row while empty;
 //   `symbolCount`: its rows.
 function measure(s) {
@@ -33,7 +32,7 @@ function measure(s) {
   var threeRows = 3 * rowPitch - s.rowGap
 
   // Fit the fixed blocks first, tightening the section gaps before the
-  // hint, chart and finally the company name give way.
+  // chart and finally the company name give way.
   var room = s.screenRoom > 0 ? s.screenRoom : Infinity
   var barRoom = (s.footerGap || s.groupGap) + s.footerBarHeight
   var fixed = 2 * s.margins + s.bandBlocks + barRoom + s.groupGap
@@ -47,7 +46,7 @@ function measure(s) {
       aboveQuote = aboveList = sectionGap * 2 + 1
       bandGap = Math.min(s.bandGap, sectionGap)
       if (fixed + aboveQuote + aboveList + bandGap * 3 + s.headerTitledHeight
-          + s.chartHeight + threeRows + s.hintRoom <= room) break
+          + s.chartHeight + threeRows <= room) break
     }
   }
   var least = Math.round(s.chartHeight / 5)
@@ -58,9 +57,6 @@ function measure(s) {
     if (!s.sectionGaps) aboveList = bandGap
   }
   var besideChart = fixed + aboveQuote + aboveList + headerHeight + 3 * bandGap
-  var hintShown = s.hintRoom > 0 && besideChart + s.chartHeight + s.hintRoom + threeRows <= room
-  var hintRoom = hintShown ? s.hintRoom : 0
-  besideChart += hintRoom
   var screenChart = Math.max(1, Math.min(s.chartHeight, room - besideChart - threeRows))
   var chartFitsSurface = s.minChartHeight > 0 && s.minChartHeight < s.chartHeight
 
@@ -74,8 +70,7 @@ function measure(s) {
     listMenuGap: s.listMenuGap,
     headerTitled: titled,
     headerHeight: headerHeight,
-    hintShown: hintShown,
-    footerRoom: barRoom + hintRoom,
+    footerRoom: barRoom,
     bandGap: bandGap,
     sectionGap: sectionGap,
     aboveQuote: aboveQuote,

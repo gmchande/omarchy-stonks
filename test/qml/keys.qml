@@ -128,7 +128,7 @@ Harness {
         order: service.order, reversed: service.reversed, list: service.listName,
         symbols: service.symbols.join(","), retro: service.retro, mode: service.changeMode,
         cursor: b.watchlist.cursorRow, scrub: b.scrubT, replay: b.motion.replayRunning,
-        adding: b.adding, menu: b.listMenuOpen, orderMenu: b.orderMenuOpen, managing: b.managingLists, listsSymbol: b.listsSymbol,
+        adding: b.adding, menu: b.listMenuOpen, orderMenu: b.orderMenuOpen, more: b.moreOpen, managing: b.managingLists, listsSymbol: b.listsSymbol,
         help: b.showingHelp, open: b.surfaceOpen, refreshes: harness.sparks(), tabs: harness.tabs, direction: harness.tabDirection,
         rowMenu: b.rowMenu ? b.rowMenu.symbol : "" }
     }
@@ -240,6 +240,9 @@ Harness {
         var reordered = rows.slice(), at = rows.indexOf(selected), to = at + (token === "Ctrl+↓" ? 1 : -1)
         reordered.splice(at, 1); reordered.splice(to, 0, selected)
         effect = function() { return service.symbols.join(",") === reordered.join(",") && b.watchlist.cursorRow === selected }
+      } else if (token === "m") {
+        changed = ["more"]
+        effect = function() { return b.moreOpen }
       } else if (token === "o") {
         changed = ["orderMenu"]
         effect = function() { return b.orderMenuOpen }
@@ -283,32 +286,52 @@ Harness {
         + " do their documented action (" + (listed || []).length + " README keys)",
         listed !== null && dead.length === 0, listed === null ? "no key table in the README" : "wrong: " + dead.join(" "))
       base(s)
+      press("m")
+      wait(0)
+      // The window starts on Chart style. The panel here has a pill, no window host.
+      var oldStyle = service.retro
+      press("Space")
+      var styled = within(1500, function() { return service.retro !== oldStyle && s.body.moreOpen })
+      press("Space")
+      press("j")
+      press("↓")
+      if (s.name === "popup") {
+        press("⏎")
+        wait(0)
+        press("j")
+        press("Space")
+        harness.check("the bar flyout saves a choice and returns to More",
+          within(1500, function() { return pill.barStyle === "full" && s.body.moreOpen }), pill.barStyle)
+        press("↓")
+      }
+      press("⏎")
+      harness.check(s.name + " More switches style in place and opens shortcuts",
+        styled && service.retro === oldStyle && s.body.showingHelp && !s.body.moreOpen, service.retro)
+      base(s)
       press("o")
       tryVerify(function() { return s.body.orderMenuOpen }, 1500)
       wait(0)
       press("j")
-      press("l")
+      press("j")
       press("Space")
       var low = within(1000, function() { return !s.body.orderMenuOpen && service.order === "pct" && service.reversed })
       wait(0)
       press("o")
       wait(0)
       press("↓")
-      press("h")
       press("⏎")
       var alphabetical = within(1000, function() { return service.order === "symbol" && !service.reversed })
       wait(0)
       press("o")
       wait(0)
       press("k")
-      press("→")
       press("Esc")
       var cancelled = !s.body.orderMenuOpen && service.order === "symbol" && !service.reversed
       wait(0)
       press("o")
       wait(0)
       press("o")
-      harness.check(s.name + " Order accepts both key sets and dismisses without sorting",
+      harness.check(s.name + " Sort accepts both key sets and dismisses without sorting",
         low && alphabetical && cancelled && !s.body.orderMenuOpen, [low, alphabetical, cancelled, service.order].join(" "))
       base(s)
       s.body.watchlist.cursorSymbol = "LONG1"

@@ -634,21 +634,23 @@ Harness {
         tryVerify(function() { return body.orderMenuOpen && !!harness.find(body, "order-" + name) }, 1500)
         click("order-" + name)
       }
-      chooseOrder("symbol-0")
+      chooseOrder("symbol")
       var ordered = within(1500, function() { return shown() === aToZ.join(",") })
       rest()
       if (trackedRow) trackedRow.yChanged.disconnect(trackGlide)
       if (!glided || !rode) fillOff.push("a sort (" + [glided, rode, off].join(" ") + ")")
       fillFollows("a sort")
-      chooseOrder("symbol-1")
-      var reversed = within(1500, function() { return shown() === aToZ.slice().reverse().join(",") })
+      chooseOrder("pct-reversed")
+      var losers = within(1500, function() { return service.order === "pct" && service.reversed })
       rest()
-      fillFollows("reversing the order")
-      // A percent, then an amount, then since the open.
-      var next = ({ pct: "abs", abs: "open", open: "pct" })[service.changeMode]
+      fillFollows("sorting by change")
+      var next = service.changeMode === "pct" ? "abs" : "pct"
+      var byChange = shown()
+      click("orderControl")
       click("unit-" + next)
-      harness.check("Order sorts both ways and the unit switch changes the rows",
-        ordered && reversed && within(1500, function() { return service.changeMode === next }), [ordered, reversed, shown(), service.changeMode, "wanted " + next].join(" "))
+      harness.check("Sort changes units without changing the order of the rows",
+        ordered && losers && within(1500, function() { return service.changeMode === next && !body.orderMenuOpen })
+        && shown() === byChange, [ordered, losers, shown(), service.changeMode, "wanted " + next].join(" "))
       service.setOrder("manual")
       rest()
       fillFollows("returning to manual order")
@@ -662,9 +664,9 @@ Harness {
       var listChevron = at("listChevron")
       var chevronXs = [listChevron.x]
       for (var ord = 0; ord < 4; ord++) {
-        var wasOrd = service.order
-        chooseOrder(["pct-1", "name-0", "symbol-0", "manual"][ord])
-        tryVerify(function() { return service.order !== wasOrd }, 1500)
+        var wasOrd = service.order + service.reversed
+        chooseOrder(["pct-reversed", "pct", "symbol", "manual"][ord])
+        tryVerify(function() { return service.order + service.reversed !== wasOrd }, 1500)
         chevronXs.push(listChevron.x)
       }
       var steadyChevron = chevronXs.every(function(x) { return Math.abs(x - chevronXs[0]) < 0.5 })
@@ -724,17 +726,23 @@ Harness {
       service.setRange("1D")
 
       var retro = service.retro, sounds = service.soundsOn
-      click("lookToggle")
+      click("moreButton")
+      var standalone = !at("openWindow").visible && !at("inTheBar").visible
+      click(retro ? "style-Smooth" : "style-Retro")
       var looked = within(1500, function() { return service.retro === !retro })
       click("soundToggle")
       var sounded = within(1500, function() { return service.soundsOn === !sounds })
+      click("moreButton")
       click("cameraButton")
       var shot = within(3000, function() { return body.cameraLit })
-      click("helpToggle")
-      var sheet = within(1500, function() { return body.showingHelp })
-      click("helpToggle")
-      harness.check("the header's look, sound, camera and ? each act, and ? again closes the sheet",
-        looked && sounded && shot && sheet && within(1500, function() { return !body.showingHelp }), [looked, sounded, shot, sheet, body.showingHelp].join(" "))
+      click("moreButton")
+      click("shortcuts")
+      var sheet = within(1500, function() { return body.showingHelp && !body.moreOpen })
+      click("moreButton")
+      click("shortcuts")
+      harness.check("More in the window keeps style and sound together, opens shortcuts and leaves the camera one click away",
+        standalone && looked && sounded && shot && sheet && within(1500, function() { return !body.showingHelp }),
+        [standalone, looked, sounded, shot, sheet, body.showingHelp].join(" "))
 
       // In smooth, a click on another row changes the price and the stock's
       // name at once, where they stand: only the chart and the animal travel.
@@ -1075,20 +1083,6 @@ Harness {
       list.wheelEvent(Qt.ScrollUpdate, -10, 0)
       harness.check("a touchpad swipe moves the rows three times its pixels, as Omarchy's menu does",
         Math.abs(list.contentY - swipeFrom - 30) < 0.5, swipeFrom + " " + list.contentY)
-
-      // Fault 19c: the open-mode tooltip says "since the open", not "today's open".
-      var savedUnit = service.changeMode
-      service.persist({ changeMode: "open" })
-      within(1500, function() { return service.changeMode === "open" })
-      var unitArea = at("unit-open")
-      var unitTip = ""
-      for (var ut = 0; unitArea && ut < unitArea.data.length; ut++) {
-        if (unitArea.data[ut].delay !== undefined && typeof unitArea.data[ut].text === "string" && unitArea.data[ut].text !== "") unitTip = unitArea.data[ut].text
-      }
-      harness.check("the open-mode unit tooltip says since the open, not today's open",
-        unitTip === "% change since the open", unitTip)
-      service.persist({ changeMode: savedUnit })
-      within(1500, function() { return service.changeMode === savedUnit })
 
       // Fault 18: wide row figures stay inside priceWidth without crossing onto
       // the sparkline, and long unmapped exchange names in the header stay inside

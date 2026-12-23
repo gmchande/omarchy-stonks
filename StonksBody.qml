@@ -33,6 +33,8 @@ Item {
   property var updates: null
   property var sounds: null
   property var camera: null
+  property var windowHost: null
+  property var barPill: null
   property bool surfaceOpen: false
   // False for the window on a workspace no screen shows, or the panel on a
   // screen that's off: it stays open, as it was left, but asks for nothing.
@@ -104,8 +106,6 @@ Item {
   property var previewEntries: ({})
   // Each symbol's cap and P/E.
   property var fundamentalEntries: ({})
-  // Every range the service holds, by `History.historyKey`.
-  property var histories: ({})
   property var lists: []
   // The current list's members, those still arriving included.
   property var members: []
@@ -143,7 +143,6 @@ Item {
   Binding on dayClock { when: root.showing; value: root.service?.viewDayClock ?? 0; restoreMode: Binding.RestoreNone }
   Binding on previewEntries { when: root.reading; value: root.service?.previewEntries; restoreMode: Binding.RestoreNone }
   Binding on fundamentalEntries { when: root.reading; value: root.service?.fundamentals; restoreMode: Binding.RestoreNone }
-  Binding on histories { when: root.reading; value: root.service?.histories; restoreMode: Binding.RestoreNone }
   Binding on lists { when: root.reading; value: root.service?.lists; restoreMode: Binding.RestoreNone }
   // Each list's identity (`Service.listKey`), by which the rows keep their
   // place in each list.
@@ -306,88 +305,21 @@ Item {
 
   // Changes only at the exchange's midnight, unlike `now`.
   readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now) : 0
-  // The table holds room for both first lines' facts, and their lows and
-  // highs, on every range held for the stock, and for every stock in All, so
-  // neither a range change nor another stock moves its rules. A range first
-  // fetched with more digits than any held widens it once.
-  readonly property var dayLine: chart ? Figures.dayLine(featuredQuote, featuredToday, featuredDay, featuredNewest) : null
   // The trades Stonks shows for the stock, beyond Yahoo's bars and figures:
   // the 1D chart's, tonight's too, and the newest. The ranges and the 52W
   // line take them in, so none reads under the day.
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
-  readonly property var periodLine: !chart ? null : historyShown ? History.rangeLine(history, rangeEnds, featuredQuote) : dayLine
-  readonly property var heldLines: chart ? History.heldLines(histories, chartSymbol, featuredQuote, shownTrades) : []
-  readonly property var ownInfoNow: {
-    if (!surfaceOpen) return null
-    if (!dayLine) return { key: "", factLists: [], ranges: [] }
-    var fl = [dayLine.facts, History.rangeFacts(dayLine.range.widest)]
-    if (yearLine) fl.push(History.rangeFacts(yearLine.range.widest))
-    for (var i = 0; i < heldLines.length; i++) fl.push(heldLines[i].facts)
-    var rl = [dayLine.range]
-    for (var j = 0; j < heldLines.length; j++) rl.push(heldLines[j].range)
-    var fKey = fl.map(function(list) {
-      return list.map(function(f) { return f.label + " " + (f.widest || "") + " " + (f.value || "") }).join("|")
-    }).join("/")
-    var rKey = rl.map(function(r) { return (r.widest || "") + "|" + (r.lowText || "") + "|" + (r.highText || "") }).join("/")
-    return { key: fKey + "#" + rKey, factLists: fl, ranges: rl }
-  }
-  property var ownInfo: ({ key: "", factLists: [], ranges: [] })
-  onOwnInfoNowChanged: if (ownInfoNow && ownInfoNow.key !== ownInfo.key) ownInfo = ownInfoNow
-  readonly property var infoFactLists: ownInfo.factLists
-  readonly property var infoRanges: ownInfo.ranges
-  // Every stock in All as the table holds it: its day's and its 52 weeks'
-  // facts and prices, by the shape of their widest, so a refresh that keeps
-  // every shape lays nothing out again. Per-symbol results are cached by quote
-  // reference so a batch only recomputes symbols that changed.
-  readonly property var listInfoCache: ({ by: {} })
-  readonly property var listInfoNow: {
-    if (!surfaceOpen) return null
-    var all = lists.length ? lists[0].symbols : []
-    var cache = listInfoCache
-    var facts = {}
-    var ranges = {}
-    var nextBy = {}
-    for (var i = 0; i < all.length; i++) {
-      var sym = all[i]
-      var q = quotes[sym]
-      if (!q) continue
-      var had = cache.by[sym]
-      if (!had || had.quote !== q) {
-        var day = Figures.dayLine(q, 0, null)
-        var year = Fundamentals.yearLine(q, null, null, [])
-        var fList = [day.facts, History.rangeFacts(day.range.widest), year.facts, History.rangeFacts(year.range.widest)]
-        var fKeys = fList.map(function(list) {
-          return list.map(function(f) { return f.label + " " + f.widest }).join("|")
-        })
-        var rKeys = []
-        if (day.range.widest) rKeys.push(day.range.widest)
-        if (year.range.widest) rKeys.push(year.range.widest)
-        had = { quote: q, fList: fList, fKeys: fKeys, rKeys: rKeys }
-      }
-      nextBy[sym] = had
-      for (var j = 0; j < had.fKeys.length; j++) facts[had.fKeys[j]] = had.fList[j]
-      for (var k = 0; k < had.rKeys.length; k++) {
-        var w = had.rKeys[k]
-        if (!ranges[w]) ranges[w] = { widest: w, lowText: "", highText: "" }
-      }
-    }
-    cache.by = nextBy
-    var factKeys = Object.keys(facts).sort()
-    var rangeKeys = Object.keys(ranges).sort()
-    return { key: factKeys.join("/") + "#" + rangeKeys.join("/"),
-      factLists: factKeys.map(function(k) { return facts[k] }), ranges: rangeKeys.map(function(k) { return ranges[k] }) }
-  }
-  property var listInfo: ({ key: "", factLists: [], ranges: [] })
-  onListInfoNowChanged: if (listInfoNow && listInfoNow.key !== listInfo.key) listInfo = listInfoNow
+  readonly property string volume: historyShown ? History.rangeVolume(history) : Figures.dayVolume(featuredQuote, featuredDay)
   readonly property var yearLine: chart ? Fundamentals.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
     historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
-    function(t) { return Market.tradeClock(featuredQuote, t, calendars) }) : null
+    function(t) { return Market.tradeClock(featuredQuote, t, calendars) })
+    : Figures.dayMarks(featuredDay, featuredQuote, featuredGeometry, calendars)
   // Said under the price: what a scrub's move counts from, the dashed line
-  // under the pointer, or since the open the day's open.
-  readonly property string baselineText: historyShown ? History.baselineLegend(history, featuredQuote)
-    : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars, changeMode, featuredNewest) : "")
+  // under the pointer, on every range.
+  readonly property string baselineText: Figures.stripLabel(historyShown ? History.baselineLegend(history, featuredQuote)
+    : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))
 
   // The animal, like the market clock, always reads the live day.
   readonly property string animalKind: Figures.headerAnimal(featuredQuote
@@ -439,8 +371,6 @@ Item {
   onMarketFormsNowChanged: if (!sameStrings(marketForms, marketFormsNow)) marketForms = marketFormsNow
   Component.onCompleted: {
     if (!sameRows(stableRows, view.rows)) stableRows = view.rows
-    if (listInfoNow && listInfoNow.key !== listInfo.key) listInfo = listInfoNow
-    if (ownInfoNow && ownInfoNow.key !== ownInfo.key) ownInfo = ownInfoNow
     marketForms = marketFormsNow
   }
   readonly property var headerLine: Figures.headerLine({
@@ -524,7 +454,6 @@ Item {
     bandBlocks: heroBand.blockHeight + listHeader.height,
     bandGap: Style.space(12),
     footerBarHeight: footer.barHeight,
-    hintRoom: footer.hintRoom,
     named: listName !== "",
     symbolCount: symbols.length
   })
@@ -570,6 +499,14 @@ Item {
   property bool showingHelp: false
   onShowingHelpChanged: if (showingHelp) helpSheetLoaded = true
   property bool orderMenuOpen: false
+  property bool moreOpen: false
+  // The header is also available over search and list editors.
+  onMoreOpenChanged: if (!moreOpen) Qt.callLater(function() {
+    if (!root.surfaceOpen || root.moreOpen) return
+    if (root.adding) root.search.forceActiveFocus()
+    else if (root.managingLists) root.manageLists.forceActiveFocus()
+    else if (root.listsSymbol !== "") root.symbolLists.forceActiveFocus()
+  })
   property bool listMenuOpen: false
   onListMenuOpenChanged: if (listMenuOpen) listMenuLoaded = true
   property bool managingLists: false
@@ -583,7 +520,7 @@ Item {
   onRowMenuChanged: if (rowMenu !== null) { heldRowMenu = rowMenu; rowMenuLoaded = true }
   readonly property bool listViewOpen: managingLists || listsSymbol !== ""
   readonly property bool rowsShown: !showingHelp && !adding && !listViewOpen
-  readonly property bool ownsKeys: adding || orderMenuOpen || listMenuOpen || listViewOpen || rowMenu !== null
+  readonly property bool ownsKeys: moreOpen || adding || orderMenuOpen || listMenuOpen || listViewOpen || rowMenu !== null
 
   // A turn later, so a view closing as another opens hands the keys across.
   onOwnsKeysChanged: if (!ownsKeys) Qt.callLater(function() { if (!root.ownsKeys) root.keysReleased() })
@@ -594,6 +531,7 @@ Item {
     cancelAdding()
     showingHelp = false
     listMenuOpen = false
+    moreOpen = false
     orderMenuOpen = false
     managingLists = false
     listsSymbol = ""
@@ -900,6 +838,7 @@ Item {
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
     else if (t === "s") { if (!repeat) toggleStyle() }
+    else if (t === "m") { if (!repeat) moreOpen = true }
     else if (t === "o") { if (!repeat) openOrderMenu() }
     else if (t === "w") { if (!repeat) openListMenu() }
     else return false
@@ -1133,7 +1072,7 @@ Item {
     }
   }
 
-  // ---- The footer's notes, hint and notices
+  // ---- The footer's notes and notices
 
   // Why an action did nothing, or what a screenshot did, said in the
   // footer's place for 2.5 s (`TimedNote`). It waits while the pointer is
@@ -1164,13 +1103,7 @@ Item {
     }
   }
 
-  // The panel's first-run hint above the footer, cleared at the next open.
-  property string hint: ""
-  function showFirstRunHint() {
-    hint = "Drag the pill in your bar to move it\nRight-click changes its look · middle-click opens the window"
-  }
-
-  readonly property string listsFile: "~/" + Settings.listsFile(service ? service.pluginId : "")
+    readonly property string listsFile: "~/" + Settings.listsFile(service ? service.pluginId : "")
 
   readonly property string stillUnsaved: "Still not saved · your disk may be full"
   property bool savingAgain: false
@@ -1262,7 +1195,6 @@ Item {
     endUndo()
     cameraLit = false
     footer.settle()
-    hint = ""
     resumeTyped()
   }
 
@@ -1279,7 +1211,6 @@ Item {
     title: root.featuredQuote ? root.featuredQuote.name || "" : ""
     titled: root.fit.headerTitled
     look: root.look
-    soundsOn: root.soundsOn
     cameraLit: root.cameraLit
     animal: root.animal
     seen: root.seen
@@ -1288,11 +1219,9 @@ Item {
     still: !root.surfaceOpen
     arrival: motion.arrival
     crossing: motion.stockSwitch ? motion.crossing : 1
-    helpShown: root.showingHelp
-    onStyleRequested: function(v) { root.setStyle(v) }
-    onSoundsRequested: root.toggleSounds()
+    moreOpen: root.moreOpen
+    onMoreRequested: root.moreOpen = true
     onScreenshotRequested: root.takeScreenshot()
-    onHelpRequested: root.toggleHelp()
     onReplayRequested: root.replay()
     onRang: function(woke) { if (woke) heroBand.opened() }
   }
@@ -1349,10 +1278,7 @@ Item {
     replayRunning: motion.replayRunning
     rangeOptions: root.rangeOptions
     range: root.range
-    periodLine: root.periodLine
-    factLists: root.infoFactLists
-    infoRanges: root.infoRanges
-    listInfo: root.listInfo
+    volume: root.volume
     rangeMarks: root.rangeMarks
     baselineText: root.baselineText
     yearLine: root.yearLine
@@ -1391,11 +1317,9 @@ Item {
     orderMenuOpen: root.orderMenuOpen
     order: root.order
     reversed: root.reversed
-    changeMode: root.changeMode
     seen: root.seen
     onListClicked: root.openListMenu()
     onOrderClicked: root.openOrderMenu()
-    onUnitClicked: function(mode) { if (root.service) root.service.persist({ changeMode: mode }) }
   }
 
   Watchlist {
@@ -1593,8 +1517,6 @@ Item {
     notice: root.footerSays.restartable && root.footerSays.updatedTo ? "Updated to " + root.footerSays.updatedTo : root.footerSays.text
     detail: root.footerSays.unreadable ? "Fix or remove " + root.listsFile : ""
     action: root.footerSays.unreadable ? "" : root.saveFailed ? "Try again" : root.footerSays.updatedTo ? "Restart shell" : ""
-    hint: root.hint
-    showsHint: root.fit.hintShown
     // The same on every list: the list's name is already at its top.
     label: "+  Find or add a symbol"
     undoLabel: root.undoOffered ? "Undo " + root.undoOffered.symbol : ""
@@ -1646,12 +1568,13 @@ Item {
 
   MouseArea {
     anchors.fill: parent
-    visible: root.listMenuOpen || root.orderMenuOpen
+    visible: root.moreOpen || root.listMenuOpen || root.orderMenuOpen
     hoverEnabled: true
     acceptedButtons: Qt.AllButtons
     z: 9
     onClicked: {
-      if (root.orderMenuOpen) root.orderMenuOpen = false
+      if (root.moreOpen) root.moreOpen = false
+      else if (root.orderMenuOpen) root.orderMenuOpen = false
       else if (root.listMenu && root.listMenu.typedName.trim()) root.createList(root.listMenu.typedName)
       else root.closeListMenu()
     }
@@ -1722,7 +1645,7 @@ Item {
   Loader {
     active: root.orderMenuOpen
     z: 10
-    sourceComponent: OrderMenu {
+    sourceComponent: SortMenu {
       objectName: "orderMenu"
       x: root.width - root.margins - width
       y: root.fit.listMenuTop + height <= root.edge - root.margins
@@ -1732,11 +1655,45 @@ Item {
       active: root.orderMenuOpen && root.surfaceOpen
       order: root.order
       reversed: root.reversed
+      changeMode: root.changeMode
+      quote: root.featuredQuote
+      newest: root.featuredNewest
+      onUnitChosen: function(mode) {
+        root.orderMenuOpen = false
+        if (root.service) root.service.persist({ changeMode: mode })
+      }
       onChosen: function(order, reversed) {
         root.orderMenuOpen = false
         if (root.service) root.service.setOrder(order, reversed)
       }
       onDismissed: root.orderMenuOpen = false
+    }
+  }
+
+  Loader {
+    active: root.moreOpen
+    z: 10
+    sourceComponent: MoreMenu {
+      objectName: "moreMenu"
+      x: root.width - root.margins - width
+      y: header.y + header.height + Style.space(6)
+      room: header.width
+      look: root.look
+      open: root.moreOpen
+      active: root.moreOpen && root.surfaceOpen
+      windowHost: root.windowHost
+      barPill: root.barPill
+      soundsOn: root.soundsOn
+      symbol: header.symbol
+      quote: root.featuredQuote
+      day: root.featuredDay
+      newest: root.featuredNewest
+      changeMode: root.changeMode
+      calendars: root.calendars
+      onStyleRequested: function(style) { root.setStyle(style) }
+      onSoundsRequested: root.toggleSounds()
+      onHelpRequested: root.toggleHelp()
+      onDismissed: root.moreOpen = false
     }
   }
 

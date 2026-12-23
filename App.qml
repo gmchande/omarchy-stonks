@@ -92,7 +92,7 @@ Item {
     implicitHeight: 760
     // The smallest height shows three whole rows, the chart giving way first.
     // The width scales with the text size: at a fixed 560, size 16 cuts
-    // Tokyo's holiday header and leaves VOL and P/E off the info lines.
+    // Tokyo's holiday header and crowds the figures.
     minimumSize: Qt.size(Style.space(560), root.body ? root.body.smallestHeight : 0)
     visible: false
 
@@ -119,7 +119,7 @@ Item {
 
       MouseArea {
         anchors.fill: parent
-        visible: !!root.body && (root.body.rowMenu !== null || root.body.listMenuOpen || root.body.orderMenuOpen)
+        visible: !!root.body && (root.body.moreOpen || root.body.rowMenu !== null || root.body.listMenuOpen || root.body.orderMenuOpen)
         acceptedButtons: Qt.AllButtons
         onClicked: root.body.closeViews()
         onWheel: function(wheel) { wheel.accepted = true }

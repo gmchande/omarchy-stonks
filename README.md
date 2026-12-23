@@ -40,7 +40,7 @@ presses in like the bar's icons and saves screenshots where Omasnap does.
 Stonks starts with NVDA, AAPL, MSFT, SPY, TSLA and BTC-USD.
 
 - **Add a stock.** Click the ticker, choose **+ Find or add a symbol** and
-  type a name or symbol. Click **ADD** beside a result. Click the × beside any
+  type a name or symbol. Click **Add** beside a result. Click the × beside any
   starter stock to remove it.
 - **Read a move.** Point along the day's chart to see what the stock and
   the rest of your list were doing at that moment. A dash means the stock
@@ -54,7 +54,7 @@ shows overnight trades. The dashed line marks the close.
 
 ## Guide
 
-Press `?` in Stonks to see the keys. You can do everything with the mouse.
+Press `?` or choose **⋯ → Keyboard shortcuts** to see the keys. You can do everything with the mouse.
 Stonks doesn't track holdings, send price alerts or show news.
 
 <details>
@@ -67,8 +67,8 @@ stock there, right-click its row and choose **Pin to bar**. Scrolling
 over the pill leaves it pinned. Click the pin beside the symbol to
 unpin it, or press `p` on a row to pin or unpin it.
 
-Right-click the pill to cycle through a sparkline, a sparkline with the
-price, an arrow, text with the price, and an icon. The right section and
+Choose **⋯ → In the bar** to preview the five looks, or right-click the
+pill to cycle through them. The right section and
 the tray start with the icon. A bull means up and a bear means down.
 On a side bar, choose the icon or the symbol above its change.
 
@@ -92,8 +92,9 @@ Stonks knows the holidays and early closes for New York, US over-the-counter
 stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
 Pick one of nine ranges, from 1D to ALL. Stonks keeps that range as
-you switch stocks. The rows show the day. Choose **%**, **±** or **Open** above
-them for the change in percent, in money or in percent since the open.
+you switch stocks. The rows always show the day. Choose **Sort** to
+show the change as **Percent** or **Amount**. On 1D, click the change
+beside the price to switch between them.
 
 **Price.** US stocks include the latest trades outside regular hours.
 Elsewhere the price comes from the regular session. A saved price waiting
@@ -108,11 +109,13 @@ unit. Indexes move in points. A coin's day is the last 24 hours. Longer
 ranges measure from their start.
 
 On a US stock's first day, every range measures from the IPO price and
-says SINCE IPO. Until the first trade, you'll see the IPO price, with
+says "Since IPO". Until the first trade, you'll see the IPO price, with
 no change and an empty chart.
 
-**Figures.** Below the chart are the range's low, high, open and volume.
-For a longer range the open is its first price. The 52-week low and high
+**Figures.** The chart marks the low and high where they happened.
+On 1D these are the lowest and highest points on the line. Below the
+chart, **Volume** covers the selected range. The **52 weeks** bar shows
+where the price sits between the year's low and high. Both ends
 include trades outside regular hours that go beyond Yahoo's figures.
 
 Stonks updates Yahoo's market cap and P/E as the price moves. It leaves
@@ -172,7 +175,7 @@ Treasury yields show a percent. Their change in points (PTS) is the
 difference between the two rates.
 
 Click a result to preview its chart. You can change ranges while you
-look. Click **ADD** to add it or **SHOW** to open a stock already in
+look. Click **Add** to add it or **Show** to open a stock already in
 your list. Enter takes the highlighted result.
 In a new list, matches from All come first and search
 stays open until you click **Done** or press Esc.
@@ -181,9 +184,9 @@ Removing a stock from All removes it everywhere. Stonks asks first if
 another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
 until you change a list again.
 
-Click **Order** to sort by symbol, name or change in either direction.
-Change ranks by percent even when the rows show amounts. **Open** ranks by
-percent since the open. Choose **Manual** to drag rows yourself. Hold one
+Click **Sort** to put **Gainers first**, **Losers first** or sort **A to Z**
+by symbol. Gainers and losers rank by percent, even when the rows show
+amounts. Choose **Manual** to drag rows yourself. Hold one
 at either edge to scroll. Drag lists in Manage lists to reorder them.
 All stays first.
 
@@ -194,7 +197,7 @@ All stays first.
 
 <img src="media/window.png" width="720" alt="Stonks' window: the panel's chart and rows, at the window's width">
 
-Stonks also opens as a tiled window with the panel's chart and rows.
+Choose **⋯ → Open in a window** for a tiled window with the same chart and rows.
 Middle-click the pill, or run `omarchy-shell grvc.stonks toggleWindow`. To
 float it, add a window rule for class `org.quickshell` and title `Stonks`.
 
@@ -229,8 +232,7 @@ cp ~/.config/omarchy/plugins/grvc.stonks/share/grvc.stonks.svg ~/.local/share/ic
 
 Stonks opens in smooth, with plain digits and a line chart. Retro draws
 the price in block digits and the chart in pixel columns, the way Omarchy
-draws its logo. Press `s`, or click the small chart icon at the top right,
-to switch.
+draws its logo. Press `s` or choose **⋯ → Chart style** to switch.
 
 <img src="media/light.png" width="480" alt="The panel on Catppuccin Latte, a light theme, in Stonks' own green and red, made for a light background">
 
@@ -244,7 +246,7 @@ a light wallpaper, the pill's green and red darken with the bar's text.
 <details>
 <summary>Sounds</summary>
 
-Sounds are off until you click the speaker at the top right. Then adding,
+Turn on **Sounds** under **⋯** to hear a sample. Then adding,
 removing or undoing a row makes a short sound, a screenshot clicks like a
 shutter, a replay plays the line as it draws, and the chart chimes as you
 run the pointer along it. A soft bell rings as the market of the stock you
@@ -288,13 +290,13 @@ clipboard, with a notification that opens it in your screenshot editor.
 | `[` `]` | Change the range |
 | `s` | Switch between smooth and retro |
 | `w` | Open the list menu |
-| `o` | Open the order menu |
+| `o` | Open Sort |
+| `m` | Open More (⋯) |
 | `Ctrl+↑` `Ctrl+↓` | Move a row in Manual, or a list in Manage lists |
 | `Esc` | Close |
 
-In the order menu, ↑ ↓ or `j` `k` choose a row, and ← → or `h` `l`
-choose a direction. Enter or Space applies it. Esc or `o` closes the
-menu without changing the order.
+In **Sort** and **More**, ↑ ↓ or `j` `k` move between choices. Enter or
+Space picks one. Esc goes back. Press the menu's key again to close it.
 
 In Manage lists, Page Up, Page Down, Home and End move the selection.
 Enter renames a list. Delete or Backspace asks to delete it. Enter
@@ -345,14 +347,12 @@ has asked Stonks to wait.
   £35.80. For a US stock, the large price may be a trade after the close.
   Stonks leaves out prices of zero or less, and stray points in Yahoo's
   charts.
-- **A dash for the move, with FIRST TRADES · MOVE SOON.** For a few
+- **A dash for the move, with "First trades · move soon".** For a few
   minutes after a stock in London, Frankfurt, Tokyo, Hong Kong, Sydney or
   Toronto first trades, Yahoo can still count its day from the close
   before last, so Stonks counts from the last close it saw itself. If it
   hasn't seen one, the move shows a dash until the stock has traded for
-  ten minutes. Since the open, the move and the open stay blank until
-  Yahoo sends the day's first five-minute bar, a few minutes into any
-  market's day.
+  ten minutes.
 - **"No trades today", "No trades on" a day, or "Traded only at" a time.**
   The listing traded too little that day to draw a line.
 - **"Not traded yet".** A new listing hasn't had its first trade. Its IPO

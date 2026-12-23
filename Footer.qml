@@ -19,8 +19,6 @@ Item {
   property string notice: ""
   property string action: ""
   property string detail: ""
-  property string hint: ""
-  property bool showsHint: true
   property string label: "+  Find or add a symbol"
   // "Undo NVDA", or "" for none.
   property string undoLabel: ""
@@ -188,26 +186,8 @@ Item {
     }
   }
 
-  // Measured even while the hint is hidden, so the surface can judge whether
-  // it fits.
-  readonly property int hintRoom: hint !== "" ? hintText.implicitHeight + Style.space(6) : 0
-  readonly property int hintHeight: showsHint ? hintRoom : 0
-  // Two actions joined by " · " that don't fit go on a line each, never one
-  // word wrapped alone. Reading the font measures again at a new text size.
-  readonly property string hintLines: {
-    var room = width
-    var font = hintMetrics.font
-    return hint.split("\n").map(function(line) {
-      if (line.indexOf(" · ") < 0 || hintMetrics.advanceWidth(line) <= room) return line
-      return line.split(" · ").map(function(part) { return part.charAt(0).toUpperCase() + part.slice(1) }).join("\n")
-    }).join("\n")
-  }
-  FontMetrics {
-    id: hintMetrics
-    font: hintText.font
-  }
   readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight + Style.space(4))
-  implicitHeight: hintHeight + barHeight
+  implicitHeight: barHeight
   height: implicitHeight
 
   Rectangle {
@@ -215,27 +195,9 @@ Item {
     color: root.look.ground
   }
 
-  // The hint takes no click.
-  Text {
-    id: hintText
-    visible: root.hint !== "" && root.showsHint
-    anchors.top: parent.top
-    anchors.left: parent.left
-    anchors.right: parent.right
-    // At a theme's own spacing a line can be wider than the card.
-    wrapMode: Text.WordWrap
-    horizontalAlignment: Text.AlignHCenter
-    textFormat: Text.PlainText
-    text: root.hintLines
-    color: root.look.dim
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.bodySmall
-  }
-
   FooterButton {
     z: 1
     anchors.fill: parent
-    anchors.topMargin: root.hintHeight
     anchors.rightMargin: root.wordsRoom
     mouse: addMouse
     acts: !root.note && !root.notice
@@ -293,7 +255,6 @@ Item {
     visible: root.sideLabel !== ""
     anchors.top: parent.top
     anchors.bottom: parent.bottom
-    anchors.topMargin: root.hintHeight
     anchors.right: parent.right
     width: root.undoRoom - Style.space(4)
     opacity: Math.min(1, root.wordsRoom / Math.max(1, root.undoRoom)) * (root.undoing ? root.undoOpacity : 1) * root.sideIn
