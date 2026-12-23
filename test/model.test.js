@@ -3895,3 +3895,50 @@ test("one corrupt saved quote leaves the other prices and their carried closes i
     expect(kept.X.quote.closeSeen).toEqual(closeSeen)
   }
 })
+
+test("a damaged cache entry cannot interrupt the next refresh or the pill's session label", () => {
+  const quote = M.parseChart(chartAnswer())
+  const bad = { toString: null }
+  const entry = (fields, receivedAt = T0) => ({ quote: { ...quote, ...fields }, receivedAt })
+  const saved = {
+    good: entry({ points: ["pre", "reg", "post"].map((s, i) => ({ ...quote.points[i], s })) }),
+    receipt: entry({}, bad),
+    phase: entry({ points: [{ t: T0, p: 10, s: "toString" }] }),
+    exchange: entry({ exchange: bad }),
+    figure: entry({ dayHigh: bad }),
+    time: entry({ marketTime: 1e300 }),
+    flag: entry({ crypto: "false" }),
+    before: entry({ before: { session: quote.session, points: quote.points, dayOpen: bad } }),
+    axis: entry({ axis: true }),
+    lit: entry({ litFrom: bad }),
+    trades: entry({ trades: POSING }),
+    night: entry({ tonight: bad })
+  }
+  expect(Object.keys(M.keptQuotes(saved))).toEqual(["good"])
+})
+
+test("a damaged chart verdict cannot poison the next spark refresh", () => {
+  const quote = M.parseChart(chartAnswer())
+  const invalid = [
+    { newest: { toString: null } }, { settled: 1e300 }, { times: POSING }, { times: [T0, null] },
+    { closes: [10] }, { closes: [10, "10"] }, { dropped: null }, { dropped: [1e300] },
+    { open: {} }, { openSession: "0" }
+  ]
+  for (const fields of invalid) {
+    const verdict = { ...quote.verdict, ...fields }
+    expect(M.keptQuotes({ X: { quote: { ...quote, verdict }, receivedAt: T0 } }), JSON.stringify(fields)).toEqual({})
+  }
+})
+
+test("older quotes without clocks, dropped times or a recorded open still seed a spark refresh", () => {
+  const answer = chartAnswer()
+  const quote = M.parseChart(answer)
+  delete quote.clocks
+  delete quote.droppedTimes
+  delete quote.openSession
+  delete quote.verdict.open
+  delete quote.verdict.openSession
+  const kept = M.keptQuotes({ X: { quote, receivedAt: 0 } })
+  expect(kept.X).toBeDefined()
+  expect(M.sparkQuote(answer.chart.result[0], kept.X.quote.verdict).quote.points).toEqual(quote.points)
+})

@@ -716,31 +716,74 @@ function isCachedClock(clock) {
     && isOffset(clock.offset) && typeof clock.zone === "string"
 }
 
-// The chart can hold the day before, so check both days' trades and
-// sessions. Older quotes can lack clocks or have periods spanning centuries.
+function isCachedPoint(p) {
+  return !!p && Format.isMoment(p.t) && knownPrice(p.p) !== null
+    && (p.s === undefined || p.s === "pre" || p.s === "reg" || p.s === "post")
+}
+
+// An unknown figure can be null or absent, depending on the release.
+function optionalNumber(v) {
+  return v === undefined || v === null || Format.isFiniteNumber(v)
+}
+
+function optionalMoment(v) {
+  return v === undefined || v === null || Format.isMoment(v)
+}
+
+// The chart can hold the day before. Check both days, rejecting periods
+// spanning centuries even in older quotes that lack clocks.
 function isCachedDay(day) {
   var clocks = day.clocks
   return !!day.session && !!day.session.regular && currentPeriods(day.session)
-    && Format.fetchedList(day.points, MOST_BARS)
-    && day.points.every(function(p) { return !!p && Format.isMoment(p.t) && knownPrice(p.p) !== null })
+    && Format.fetchedList(day.points, MOST_BARS) && day.points.every(isCachedPoint)
+    && optionalNumber(day.dayOpen) && optionalNumber(day.dayHigh) && optionalNumber(day.dayLow)
+    && optionalMoment(day.openSession)
     && (clocks === undefined || (Format.fetchedList(clocks, 3 * MOST_DAYS * MOST_PERIODS) && clocks.every(isCachedClock)))
+}
+
+function areCachedTimes(times) {
+  return Format.fetchedList(times, MOST_BARS) && times.every(Format.isMoment)
+}
+
+// Spark compares each close with the chart's at the same index. Older
+// verdicts kept those pairs and the strays without the opening price.
+function isCachedVerdict(v) {
+  return Format.isMoment(v.newest) && Format.isMoment(v.settled)
+    && areCachedTimes(v.times) && areCachedTimes(v.dropped)
+    && Array.isArray(v.closes) && v.closes.length === v.times.length && v.closes.every(knownPrice)
+    && optionalNumber(v.open) && optionalMoment(v.openSession)
+}
+
+function isCachedListing(q) {
+  return [q.symbol, q.name, q.currency, q.exchange, q.timezoneName, q.zoneName, q.instrumentType]
+      .every(function(v) { return typeof v === "string" })
+    && (q.listDate === undefined || typeof q.listDate === "string")
+    && isOffset(q.gmtoffset) && Number.isInteger(q.priceDigits) && q.priceDigits >= 0 && q.priceDigits <= 20
+    && [q.price, q.prevClose, q.volume, q.fiftyTwoWeekHigh, q.fiftyTwoWeekLow, q.yearHigh, q.yearLow].every(optionalNumber)
+    && [q.marketTime, q.figuresDay, q.dayHighAt, q.dayLowAt, q.firstTradeDate].every(optionalMoment)
+    && [q.crypto, q.rolling, q.untraded, q.nextDayBegun, q.wholeDay, q.settled, q.closesOnly]
+      .every(function(v) { return v === undefined || v === null || typeof v === "boolean" })
 }
 
 // A saved quote has to be safe to draw and to compare with the next answer.
 function keptQuotes(saved) {
   var out = {}
   for (var symbol in saved) {
-    var quote = saved[symbol] && saved[symbol].quote
-    if (!quote || !isOffset(quote.gmtoffset)) continue
-    var digits = quote.priceDigits
-    if (!Number.isInteger(digits) || digits < 0 || digits > 20) continue
-    if (!isCachedDay(quote) || (quote.before && !isCachedDay(quote.before))) continue
+    var entry = saved[symbol]
+    if (!entry || !Format.isMoment(entry.receivedAt)) continue
+    var quote = entry.quote
+    if (!quote || !isCachedListing(quote) || !isCachedDay(quote)) continue
+    // Chart state and computed fields belong only in memory.
+    if (quote.axis !== undefined || quote.litFrom !== undefined || quote.trades !== undefined || quote.tonight !== undefined
+        || quote.held !== undefined || quote.calendar !== undefined || quote._yahooHole !== undefined) continue
+    if (quote.before && (!isCachedDay(quote.before) || !optionalNumber(quote.before.base))) continue
     if ((quote.next && !currentPeriods(quote.next)) || (quote.current && !currentPeriods(quote.current))) continue
-    if (!Format.fetchedList(quote.droppedTimes, MOST_BARS) || !quote.droppedTimes.every(Format.isMoment)) continue
+    if (quote.droppedTimes !== undefined && !areCachedTimes(quote.droppedTimes)) continue
+    if (quote.verdict !== undefined && quote.verdict !== null && !isCachedVerdict(quote.verdict)) continue
     var seen = quote.closeSeen
-    if (seen !== undefined && (!seen || !Format.isMoment(seen.day)
+    if (seen !== undefined && seen !== null && (!Format.isMoment(seen.day)
         || knownPrice(seen.close) === null || knownPrice(seen.before) === null)) continue
-    out[symbol] = saved[symbol]
+    out[symbol] = entry
   }
   return out
 }
