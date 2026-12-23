@@ -92,6 +92,15 @@ var BEAR_SPRITE = [
   ".....##########....."
 ]
 
+var PIN_SPRITE = [
+  "#####",
+  ".#.#.",
+  ".#.#.",
+  "#####",
+  "..#..",
+  "..#.."
+]
+
 // A row's remove × in retro, as tall as the symbol's capitals beside it.
 var REMOVE_SPRITE = [
   "#...#",

@@ -28,6 +28,7 @@ Flickable {
   property int dayClock: 0
   property var entries: ({})
   property string featuredSymbol: ""
+  property string pinned: ""
   property int scrubShown: 0
   property string changeMode: "pct"
   property int now: 0
@@ -132,6 +133,7 @@ Flickable {
   readonly property bool manualOrder: view.order === "manual"
 
   signal featureRequested(string symbol)
+  signal unpinRequested()
   signal removeRequested(string symbol)
   // x, y in the scene.
   signal menuRequested(string symbol, real x, real y)
@@ -896,6 +898,7 @@ Flickable {
         overnightList: root.overnightList
         minuteNow: rowDelegate.inSight && root.overnightList ? root.minuteNow : 0
         sourceDown: root.sourceDown
+        pinned: symbol !== "" && symbol === root.pinned
         featuredRow: symbol !== "" && symbol === root.featuredSymbol
         cursor: symbol !== "" && symbol === root.cursorRow
         // Only a cursor of your own shows the remove button, not the resting one.
@@ -904,6 +907,12 @@ Flickable {
         lifted: symbol !== "" && symbol === root.reorder.lifted
         scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
         onFeatureRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.featureRequested(symbol) }
+        onUnpinRequested: function(x, y, second) {
+          if (!root.clickRow(symbol, x, y, second)) return
+          // Don't arm the × that takes the pin's place under the pointer.
+          root.scrolledUnder = symbol
+          root.unpinRequested()
+        }
         onMenuRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.menuRequested(symbol, x, y) }
         onRemovePressed: function(x, y, second) { root.removeArmed = root.clickCounts(x, y, second) ? symbol : "" }
         onRemoveReleased: function(x, y) {

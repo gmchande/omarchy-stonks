@@ -62,7 +62,7 @@ function normalizeReversed(order, value) {
 // symbols.
 function barEntryFor(config, id) {
   if (!config || !config.bar || !config.bar.layout) return null
-  var sections = ["left", "center", "right"]
+  var sections = ["left", "center", "right", "tray"]
   for (var s = 0; s < sections.length; s++) {
     var arr = config.bar.layout[sections[s]]
     if (!Array.isArray(arr)) continue
@@ -100,6 +100,11 @@ function readListsFile(text) {
   }
 }
 
+function pinnedSymbol(value, symbols) {
+  var symbol = typeof value === "string" ? value.trim().toUpperCase() : ""
+  return symbols.indexOf(symbol) >= 0 ? symbol : ""
+}
+
 // `symbols`, `order` and `reversed` are All's, as version 1 wrote them; a
 // named list is a subset of All.
 function fileSettings(src) {
@@ -122,6 +127,7 @@ function fileSettings(src) {
   return copyWith(from, {
     version: 1,
     symbols: symbols,
+    pinned: pinnedSymbol(from.pinned, symbols),
     featured: Format.validSymbol(from.featured, MOST_SYMBOL) ? from.featured : "",
     order: normalizeOrder(from.order || "manual"),
     reversed: normalizeReversed(from.order, from.reversed),
@@ -140,7 +146,7 @@ function fileSettings(src) {
 // Scalar view/preference keys that never alter `symbols` or `lists`, so
 // persisting them skips re-normalizing every list and symbol.
 var SCALAR_KEYS = {
-  featured: true, list: true, range: true, style: true,
+  pinned: true, featured: true, list: true, range: true, style: true,
   changeMode: true, refreshIntervalSec: true, hinted: true, sounds: true, updateCheck: true
 }
 
@@ -160,6 +166,7 @@ function withValues(settings, values) {
     var raw = values[k]
     var v
     if (k === "featured") v = Format.validSymbol(raw, MOST_SYMBOL) ? raw : ""
+    else if (k === "pinned") v = pinnedSymbol(raw, settings.symbols)
     else if (k === "list") {
       var idx = listIndex(settings.lists, raw)
       v = idx >= 0 ? settings.lists[idx].name : ""
@@ -341,6 +348,7 @@ function withRemovalUndone(settings, before, symbol, left) {
   var upper = function(value) { return String(value || "").toUpperCase() }
   var back = upper(before.featured) === symbol && upper(left) !== symbol && upper(settings.featured) === upper(left)
   return fileSettings(copyWith(settings, { symbols: restore(settings.symbols, before.symbols), lists: lists,
+    pinned: !settings.pinned && before.pinned === symbol && settings.symbols.indexOf(symbol) < 0 ? symbol : settings.pinned,
     featured: back ? symbol : settings.featured }))
 }
 

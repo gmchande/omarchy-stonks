@@ -119,6 +119,7 @@ Item {
     var chart = root.chartOf(featured, range, feed)
     return {
       featured: featured,
+      barSymbol: fileSettings.pinned || featured,
       range: range,
       list: fileSettings.list,
       listKey: root.listKey(fileSettings.list),
@@ -148,6 +149,8 @@ Item {
       range === "1D" ? ({}) : historyFeed.entries, root.nights, calendars, root.viewDayClock, lastTrades), root.nights, lastTrades)
   }
   readonly property string featuredSymbol: view.featured
+  readonly property string pinned: fileSettings.pinned
+  readonly property string barSymbol: view.barSymbol
   readonly property var shown: view.shown
   // The chart to show: `chart`, with the day built for it before while that
   // was built from the same objects, its quote and, where it trades at
@@ -227,10 +230,10 @@ Item {
     root.newestFrom = from
     if (!same || count !== Object.keys(root.newestTrades).length) root.newestTrades = out
   }
-  // Computes only the featured stock's newest trade during closed-surface cache
+  // Computes only the bar stock's newest trade during closed-surface cache
   // seeding so shell boot paints the pill without scanning off-pill symbols.
-  function workOutNewestFeatured() {
-    var sym = root.view.featured
+  function workOutNewestBar() {
+    var sym = root.barSymbol
     var quote = sym ? feed.quotes[sym] : null
     if (!quote) return
     var entry = root.newestEntry(sym, quote, root.nights, lastTradeFeed.entries)
@@ -280,7 +283,7 @@ Item {
   }
   onNightsChanged: {
     if (root.seedPending && root.openSurfaces.length === 0) {
-      workOutNewestFeatured()
+      workOutNewestBar()
       root.seedIndex = 0
     } else {
       workOutNewest()
@@ -709,9 +712,9 @@ Item {
     id: feed
     symbols: root.ready ? root.allSymbols : []
     watched: root.watched
-    featured: root.view.featured
-    charted: [root.view.featured].concat(root.previewShown && root.allSymbols.indexOf(root.previewSymbol) >= 0 ? [root.previewSymbol] : [])
-    reading: function() { return Asks.readingOrder(root.view.featured, root.sights, root.view.shown, root.allSymbols) }
+    featured: root.openSurfaces.length ? root.view.featured : root.barSymbol
+    charted: root.withPill(root.chartedOnShow().filter(function(s) { return root.allSymbols.indexOf(s) >= 0 }))
+    reading: function() { return Asks.readingOrder(feed.featured, root.sights, root.view.shown, root.allSymbols) }
     holding: root.drawing.length > 0
     onBusyChanged: Qt.callLater(root.releaseOrder)
     onLandingChanged: Qt.callLater(root.releaseOrder)
@@ -803,7 +806,7 @@ Item {
     holding: root.drawing.length > 0
     onEntriesChanged: {
       if (root.seedPending && root.openSurfaces.length === 0)
-        root.updateOvernightSets(root.view.featured ? [root.view.featured] : [])
+        root.updateOvernightSets([root.barSymbol])
       else
         root.updateOvernightSets()
       root.joinNights()
@@ -819,7 +822,7 @@ Item {
       var before = root.nights
       root.joinNights()
       if (root.nights === before) {
-        if (root.seedPending && root.openSurfaces.length === 0) root.workOutNewestFeatured()
+        if (root.seedPending && root.openSurfaces.length === 0) root.workOutNewestBar()
         else root.workOutNewest()
       }
       Qt.callLater(root.askOvernight)
@@ -838,7 +841,7 @@ Item {
   }
   onCalendarsChanged: {
     if (root.seedPending && root.openSurfaces.length === 0) {
-      updateOvernightSets(root.view.featured ? [root.view.featured] : [])
+      updateOvernightSets([root.barSymbol])
       root.seedIndex = 0
     } else {
       updateOvernightSets()
@@ -943,14 +946,28 @@ Item {
 
   // ---- What is asked, and when
 
-  // The pills in the bars (`BarWidget`). With none, the stock you last
-  // looked at is asked for only while a surface is open.
+  // A pin can be outside the list on show. Count the pill on any number
+  // of screens once, and never as a reason to ask for history or fundamentals.
+  function withPill(symbols) {
+    return root.pillInBar && symbols.indexOf(root.barSymbol) < 0 ? symbols.concat([root.barSymbol]) : symbols
+  }
   property var pills: []
   function pillShown(pill, shown) {
     var others = root.pills.filter(function(p) { return p !== pill })
     root.pills = shown ? others.concat([pill]) : others
   }
   readonly property bool pillInBar: pills.length > 0
+  onBarSymbolChanged: {
+    if (root.seedPending && root.openSurfaces.length === 0) {
+      updateOvernightSets([barSymbol])
+      workOutNewestBar()
+    }
+    if (pillInBar) {
+      askDue()
+      askOvernight()
+      armClockSoon()
+    }
+  }
   onPillInBarChanged: {
     askDue()
     askOvernight()
@@ -967,7 +984,7 @@ Item {
     var now = root.wallSecond()
     root.askedMinute = Math.floor(now / 60)
     var open = root.openSurfaces.length > 0
-    var featured = root.view.featured
+    var featured = root.pillInBar ? root.barSymbol : root.view.featured
     var calNow = Asks.calendarsAt(root.calendars, now)
     var watched = Asks.watchedSymbols(root.allSymbols, root.pillInBar ? featured : "", open)
     if (watched.join(",") !== root.watched.join(",")) root.watched = watched
@@ -1016,15 +1033,15 @@ Item {
     return {
       open: root.openSurfaces.length > 0,
       pill: root.pillInBar,
-      featured: root.view.featured,
+      featured: root.openSurfaces.length ? root.view.featured : root.barSymbol,
       quoteEntries: feed.entries,
       quotes: feed.quotes,
       yahooHole: root.rawYahooHole,
       rawYahooHole: root.rawYahooHole,
       overnightSymbols: root.overnightSymbols,
-      listSymbols: root.view.rows,
+      listSymbols: root.withPill(root.view.rows),
       allSymbols: root.allSymbols,
-      inSight: root.rowsInSight(),
+      inSight: root.withPill(root.rowsInSight()),
       preview: previewed,
       previewShown: root.previewShown,
       // By search's result before its quote, so Robinhood is asked as Yahoo is.
@@ -1056,11 +1073,7 @@ Item {
     // again on a return; charts fetched ahead stay, for the cache to let go.
     if (rangeLeft) root.aheadMissed = ({})
     showHistory(false)
-    if (featuredChanged) {
-      if (root.seedPending && root.openSurfaces.length === 0) {
-        updateOvernightSets(view.featured ? [view.featured] : [])
-        workOutNewestFeatured()
-      }
+    if (featuredChanged && root.openSurfaces.length) {
       askDue()
       askOvernight()
     }
@@ -1070,16 +1083,14 @@ Item {
   // takes the symbol back, and a write between them left it out.
   onQuotesChanged: {
     if (root.openSurfaces.length === 0 && !root.seeded && root.allSymbols.length > 1) {
-      var featured = root.view.featured
-      updateOvernightSets(featured ? [featured] : [])
-      workOutNewestFeatured()
+      updateOvernightSets([root.barSymbol])
+      workOutNewestBar()
       root.seedPending = true
       root.seedIndex = 0
       seedSliceTimer.restart()
     } else if (root.seedPending && root.openSurfaces.length === 0) {
-      var cur = root.view.featured
-      updateOvernightSets(cur ? [cur] : [])
-      workOutNewestFeatured()
+      updateOvernightSets([root.barSymbol])
+      workOutNewestBar()
       root.seedIndex = 0
     } else {
       updateOvernightSets()
@@ -1103,8 +1114,8 @@ Item {
   }
   onAllSymbolsChanged: {
     if (root.seedPending && root.openSurfaces.length === 0) {
-      updateOvernightSets(root.view.featured ? [root.view.featured] : [])
-      workOutNewestFeatured()
+      updateOvernightSets([root.barSymbol])
+      workOutNewestBar()
       root.seedIndex = 0
     } else {
       updateOvernightSets()
@@ -1175,7 +1186,7 @@ Item {
   function refreshRest() {
     var now = root.wallSecond()
     root.showHistory(true)
-    var trades = Asks.refreshTrades(root.chartsOnShow(), root.overnightSymbols, overnightFeed.askedAt, now,
+    var trades = Asks.refreshTrades(root.withPill(root.chartsOnShow()), root.overnightSymbols, overnightFeed.askedAt, now,
       root.rowsInSight(), overnightFeed.entries)
     if (trades.length > 0 && !robinhoodGate.loneOut) overnightFeed.fetch(trades, now)
     if (robinhoodGate.loneOut) return
@@ -1410,8 +1421,7 @@ Item {
       clock.stop()
       return
     }
-    var charted = root.openSurfaces.length > 0 ? root.chartsOnShow() : root.pillInBar ? [root.view.featured] : []
-    var visible = root.openSurfaces.length > 0 ? charted.concat(root.rowsInSight()) : charted
+    var visible = root.withPill(root.chartsOnShow().concat(root.rowsInSight()))
     var nowMs = root.wallClock ? root.wallSecond() * 1000 : Date.now()
     clock.interval = Asks.clockWait(root.openSurfaces.length > 0, nowMs, root.now,
       [root.dueAt, root.lastTradeDueAt, root.overnightDueAt,

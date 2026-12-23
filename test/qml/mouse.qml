@@ -345,6 +345,24 @@ Harness {
         liftedEdge && unlocked, [edgeSym, liftedEdge, unlocked, list.contentY.toFixed(1)].join(" "))
 
       click(row(rows[0]), Qt.RightButton)
+      var pinLine = null
+      tryVerify(function() {
+        var choices = harness.findAll(body, "rowMenuLine")
+        pinLine = choices.find(function(c) { return c.modelData === "Pin to bar" })
+        return !!pinLine && harness.inPlace(choices)
+      }, 1500)
+      click(pinLine)
+      click(row(rows[1]))
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      var pin = harness.find(row(rows[0]), "rowPin")
+      harness.check("pinning a row keeps it on the bar through a chart change and a wheel notch", pin && pin.visible
+        && pill.featuredSymbol === rows[0] && service.featuredSymbol === rows[1], [pill.featuredSymbol, service.featuredSymbol].join(" "))
+      click(pin)
+      harness.check("clicking the pin gives the bar back to the chart", !pin.visible && pill.featuredSymbol === rows[1], pill.featuredSymbol)
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      harness.check("the wheel walks the list again", pill.featuredSymbol === rows[2], pill.featuredSymbol)
+
+      click(row(rows[0]), Qt.RightButton)
       var menu = within(1500, function() { return harness.findAll(body, "rowMenuLine").length > 0 && harness.inPlace(harness.findAll(body, "rowMenuLine")) })
       var lines = harness.findAll(body, "rowMenuLine")
       click(lines[lines.length - 1])
@@ -924,11 +942,22 @@ Harness {
         offered && within(2000, function() { return runs() === ran + 1 }), [offered, runs() - ran].join(" "))
       updates.mainVersion = ""
 
-      var form = ({ sparkline: "arrow", arrow: "text", text: "icon", icon: "sparkline" })[pill.barStyle]
+      barApi.layoutConfig = { tray: [pill.moduleName] }
+      harness.check("a tray entry starts as an icon", pill.iconOnly, pill.barStyle)
+      barApi.layoutConfig = {}
+      if ("inTraySection" in pill) {
+        pill.inTraySection = true
+        click(pill, Qt.RightButton)
+        harness.check("a right-click in the tray saves the right section's style", pill.settings.barStyleRight === "sparkline", pill.styleKey)
+        pill.inTraySection = false
+      }
       var saves = harness.entrySaves
-      click(pill, Qt.RightButton)
-      harness.check("a right-click on the pill changes its look and saves it, as on Omarchy's clock",
-        within(1500, function() { return pill.barStyle === form && harness.entrySaves === saves + 1 }), pill.barStyle + " " + harness.entrySaves)
+      ;["full", "arrow", "text", "icon", "sparkline"].forEach(function(form) {
+        click(pill, Qt.RightButton)
+        saves++
+        harness.check("a right-click on the pill picks and saves " + form,
+          within(1500, function() { return pill.barStyle === form && harness.entrySaves === saves }), pill.barStyle + " " + harness.entrySaves)
+      })
 
       // The words are typed; the rest is the pointer's.
       click("footerText")

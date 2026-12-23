@@ -4,9 +4,8 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// A row's removals, each line naming the lists it reaches ("Remove from all
-// 3 lists"), and from a right-click, "Choose lists…". It looks and moves as
-// the list menu does.
+// A row's removals, plus its bar pin and lists on right-click.
+// It looks and moves as the list menu does.
 OverRows {
   id: root
   fades: true

@@ -61,15 +61,20 @@ Stonks doesn't track holdings, send price alerts or show news.
 
 <img src="media/pill.png" width="200" alt="The pill four ways: a sparkline, an arrow, the price as text, and an icon for the day">
 
-The ticker, or pill, follows the last stock you looked at. Right-click
-to switch between a sparkline, an arrow, the price and an icon. A bull
-means up and a bear means down. On a side bar, choose the icon or the
-symbol above its change.
+The ticker, or pill, follows the last stock you looked at. To keep one
+stock there, right-click its row and choose **Pin to bar**. Scrolling
+over the pill leaves it pinned. Click the pin beside the symbol to
+unpin it, or press `p` on a row to pin or unpin it.
 
-Drag the pill to move it. Point at it for the symbol and move behind the
-icon, the time of a late price or the name of the trading session. At
-night it shows the overnight move, with the previous day in grey. Point
-at it to see how the day ended.
+Right-click the pill to cycle through a sparkline, a sparkline with the
+price, an arrow, text with the price, and an icon. The right section and
+the tray start with the icon. A bull means up and a bear means down.
+On a side bar, choose the icon or the symbol above its change.
+
+Drag the pill to move it. Point at it for the price if it's hidden,
+the symbol and move behind the icon, the time of a late price or the
+name of the trading session. At night it shows the overnight move, with
+the previous day in grey. Point at it to see how the day ended.
 
 </details>
 
@@ -264,6 +269,7 @@ clipboard, with a notification that opens it in your screenshot editor.
 | Home or End | First or last row |
 | `⏎` | Show the selected row's chart |
 | `a` or `/` | Find or add a symbol |
+| `p` | Pin the selected stock to the bar or unpin it |
 | Delete or Backspace | Remove the selected row |
 | `Ctrl+Z` | Undo a removal |
 | `r` | Refresh the prices |
@@ -450,7 +456,7 @@ of both and gives no investment advice.
   the panel or the window open, the stock on show and the rows in sight,
   with one past each edge, for the trades each one's chart draws every 5
   minutes, which say whether it trades at night; and for the last trade
-  of the pill's stock or, while the panel or the window is open, the list
+  of the pill's stock and, while the panel or the window is open, the list
   on show, every minute, as often as `"refreshIntervalSec"` sets for
   Yahoo. It asks once more on a morning Yahoo has no prices for half an
   hour or more of the pre-market, and the same for a US stock or ETF you
