@@ -459,13 +459,13 @@ Item {
   })
   // During a font change the compositor applies the new window minimum
   // a turn later. Keep the cursor on its row throughout the resize.
-  readonly property int layoutHeight: minChartHeight > 0 ? Math.max(height, measured.smallestHeight) : height
-  function windowHeight() { return minChartHeight > 0 ? layoutHeight : 0 }
+  function layoutHeight() { return minChartHeight > 0 ? Math.max(height, measured.smallestHeight) : height }
+  function windowHeight() { return minChartHeight > 0 ? layoutHeight() : 0 }
   readonly property int sectionsHeight: heroBand.implicitHeight + measured.aboveList + listHeader.height
   readonly property var fit: Layout.place(measured, windowHeight(), sectionsHeight)
   // Placed afresh, not read from `fit`, which a new height reaches after it
   // reaches this: the rows never count a height against stale chrome.
-  readonly property var rowsFit: Layout.rows(Layout.place(measured, windowHeight(), sectionsHeight), layoutHeight, rowsRoom)
+  readonly property var rowsFit: Layout.rows(Layout.place(measured, windowHeight(), sectionsHeight), layoutHeight(), rowsRoom)
   readonly property int rowPitch: fit.rowPitch
   readonly property int chromeHeight: fit.chromeHeight
   readonly property int smallestHeight: measured.smallestHeight

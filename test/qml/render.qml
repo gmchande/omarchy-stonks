@@ -352,8 +352,6 @@ Harness {
     readonly property bool editsUnsaved: /^(popup|window)-notice-file-edited-/.test(root.stateName)
     // A refresh the reader asked for, out (popup-refreshing-*).
     readonly property bool refreshing: root.stateName.indexOf("popup-refreshing-") === 0
-    // Sounds on, their default, so the header's speaker shows its waves;
-    // off for quiet-.
     property bool soundsOn: !root.quiet
     property var shown: ["AAPL", "SHOP.TO"]
     property var allSymbols: symbols

@@ -20,7 +20,7 @@ Item {
   readonly property int volumeEnd: Math.round(width * 262 / 448)
   readonly property int capEnd: Math.round(width * 372 / 448)
   readonly property int valueTop: label.height + Style.space(4)
-  FontMetrics { id: metrics; font: low.font }
+  FontMetrics { id: metrics; font: lowPrice.font }
   implicitHeight: valueTop + Math.ceil(metrics.ascent) + Math.ceil(metrics.descent)
 
   function settle() { rule.settle() }
@@ -46,7 +46,7 @@ Item {
     height: root.height
     Label { id: label; text: "52 weeks" }
     Value {
-      id: low
+      id: lowPrice
       text: root.range ? root.range.lowText : ""
       color: root.range?.lowTone === "down" ? root.look.downColor : root.look.foreground
       width: Math.min(implicitWidth, (root.yearWidth - 4 * root.gap) / 2)
@@ -54,10 +54,10 @@ Item {
     InfoRule {
       id: rule
       objectName: "yearRule"
-      anchors.left: low.right
-      anchors.right: high.left
+      anchors.left: lowPrice.right
+      anchors.right: highPrice.left
       anchors.margins: root.gap
-      anchors.verticalCenter: low.verticalCenter
+      anchors.verticalCenter: lowPrice.verticalCenter
       low: root.range ? root.range.low : null
       high: root.range ? root.range.high : null
       price: root.range ? root.range.price : null
@@ -66,7 +66,7 @@ Item {
       still: root.still
     }
     Value {
-      id: high
+      id: highPrice
       anchors.right: parent.right
       text: root.range ? root.range.highText : ""
       color: root.range?.highTone === "up" ? root.look.upColor : root.look.foreground

@@ -117,11 +117,9 @@ function firstTrade(quote, head) {
 // pre-market joins a day (`Quote.tailDay`); a US stock's then draws from the
 // held day's open, with its night and pre-market (`Day.dayChart`,
 // `Day.sessionDay`). The close before it is the one Stonks drew before the
-// open (`heldBase`), and its open its own; the new day's trades count from
-// its close, the one the move counts from and the panel's dashed line, as
-// for tonight's trades (`Day.nightBell`), or since the new
-// day's open (`nextOpen`). Its figures are its own: its open, its low and
-// high from its bars, and no volume, which Yahoo gives only the new day's.
+// open (`heldBase`). The new day's trades count from its close, the
+// panel's dashed line, as for tonight's trades (`Day.nightBell`).
+// Yahoo gives volume only for the new day.
 // Each is left out where unknown (`held`). Robinhood's trades of the new
 // session (`bars`, where the stock trades at night) count toward its
 // first bars too, so a chart that has them doesn't hold the day again once
@@ -147,8 +145,6 @@ function heldDay(quote, bars, pre) {
     marketTime: known ? quote.before.session.regular.end : null,
     dayOpen: quote.before.dayOpen,
     openSession: quote.before.openSession,
-    nextOpen: quote.dayOpen,
-    nextOpenAt: quote.session && quote.session.regular ? quote.session.regular.start : null,
     figuresDay: quote.before.session.regular ? quote.before.session.regular.start : null,
     dayLow: Format.isFiniteNumber(quote.before.dayLow) ? quote.before.dayLow : null,
     dayHigh: Format.isFiniteNumber(quote.before.dayHigh) ? quote.before.dayHigh : null,

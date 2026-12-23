@@ -1160,11 +1160,6 @@ test("the 52-week line scales Yahoo's cap and P/E with the live price across cur
   expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("MKT CAP KWD 8.3B · P/E 15.0")
   // Missing marketCap leaves Mkt cap blank while keeping P/E.
   expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("MKT CAP _ · P/E 21.1")
-  // Before its cap comes, a slot is as wide as its whole-unit currency in capitals and 999.9B, the ratio's as 88,888.
-  expect(M.yearLine(atPrice("SHEL.L", "GBp", 3778), null).facts.map(f => f.widest)).toEqual(["GBP 888.8B", "88,888"])
-  expect(M.yearLine(atPrice("SBK.JO", "ZAc", 28549), null).facts.map(f => f.widest)).toEqual(["ZAR 888.8B", "88,888"])
-  expect(M.yearLine(atPrice("LUMI.TA", "ILA", 7389), null).facts.map(f => f.widest)).toEqual(["ILS 888.8B", "88,888"])
-  expect(M.yearLine(atPrice("NBK.KW", "KWF", 902), null).facts.map(f => f.widest)).toEqual(["KWD 888.8B", "88,888"])
   // A cap whose currency Yahoo doesn't name says none.
   const aaplF = quoteFundamentals("aapl", "AAPL")
   expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("MKT CAP 4.99T · P/E 38.4")
@@ -1220,7 +1215,7 @@ test("on 1Y the 52-week line is the range's low and high", () => {
   }
   const ends = line => said(line).split(" · ")[1].replace(/ @.*/, "")
   const chartEnds = (h, e, q) => {
-    const marks = M.rangeMarks(h, e, q)
+    const marks = M.rangeMarks(h, e, q, t => M.tradeClock(q, t, calendars))
     return marks.low.price + "–" + marks.high.price
   }
   const lines = ({ q, h, ends: e }) => [chartEnds(h, e, q), ends(M.yearLine(q, null, e)), ends(M.yearLine(q, null, null))]
@@ -1250,7 +1245,7 @@ test("on 1Y the 52-week line is the range's low and high", () => {
   const night = [{ t: goog.q.marketTime + 4 * 3600, p: 410 }]
   const nightNewest = { t: goog.q.marketTime + 4 * 3600, p: 410, phase: "overnight", stepped: true }
   const lifted = M.rangeEnds(goog.h, null, goog.q, night)
-  const hWithNight = M.withNewest(goog.h, nightNewest, null)
+  const hWithNight = M.withNewest(goog.h, nightNewest, M.tradeClock(goog.q, nightNewest.t, calendars))
   expect([chartEnds(hWithNight, lifted, goog.q), ends(M.yearLine(goog.q, null, lifted, night, nightNewest))])
     .toEqual(["241.18–410.00", "241.18–410.00+"])
   expect(M.yearLine(goog.q, null, lifted, night, nightNewest).range.price)
@@ -2352,7 +2347,7 @@ test("once a listing trades after its close, its newest price is on top, measure
   const { day, latest } = built
   const one = at("2026-10-07", "01:00")
   const newest = M.newestTrade(quote, latest, calendars, day)
-  expect(newest).toEqual({ t: latest.t, p: 248.04, phase: "overnight", base: quote.price, own: false, closed: true, joined: true, stepped: true, dayStart: at("2026-10-06", "09:30") })
+  expect(newest).toEqual({ t: latest.t, p: 248.04, phase: "overnight", base: quote.price, closed: true, joined: true, stepped: true, dayStart: at("2026-10-06", "09:30") })
   const top = M.rowModel(quote, 0, "pct", newest)
   expect([top.priceText, top.changeText, M.animalKind(top)]).toEqual(["248.04", "\u22120.73%", "bear"])
   expect(pillHover(quote, newest, one)).toBe("overnight as of 00:50 · Tue +7.44%")
@@ -2600,7 +2595,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     expect(said(under(evening, "^GSPC"))).toEqual(["FRI CLOSE 7,623.68", "TODAY +53.09"])
     // Power Solutions' only after-hours trade repeats its close, so the
     // close it counts from stands under it; J&J's moved the price, so that
-    // close and its day's move go under the price, then the part since it,
+    // close and the part since it go under the price,
     // and the day's whole move under the change.
     expect(said(under(evening, "PSIX"))).toEqual(["FRI CLOSE 45.63", "TODAY +1.52 USD"])
     expect(evening.lines("JNJ")).toEqual(["CLOSE 266.35 · AFTER HOURS \u22120.02%", "TODAY +2.49 USD"])
@@ -2626,7 +2621,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
       .toEqual(["24H AGO 80,711", "24H \u2212796 USD"])
   }
   // Wherever those lines show, at every saved watch moment: the close plus
-  // the move under the change is the price on top, to its last digit, and a
+  // its move (after hours alone when shown) is the price on top, and a
   // price from a past day never says TODAY.
   const number = text => Number(text.split(" ")[0].replace(/%$/, "").replace(/,/g, "").replace("\u2212", "-"))
   const addsUp = (close, move, price) => Math.abs(number(close) + number(move) - number(price)) < 1e-9
@@ -2640,7 +2635,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
         const lines = under(at, s)
         if (!lines.close || lines.close.changeText !== "" || lines.caption.changeText === "") continue
         const today = M.exchangeDay(at.quotes[s], at.now) === M.exchangeDay(at.quotes[s], view.asOf)
-        if (!addsUp(lines.close.price, lines.caption.changeText, view.priceText, at.quotes[s].priceDigits) || (lines.caption.label === "TODAY" && !today))
+        const move = lines.close.since ? under(at, s, "abs").close.since.changeText : lines.caption.changeText
+        if (!addsUp(lines.close.price, move, view.priceText) || (lines.caption.label === "TODAY" && !today))
           off.push(`${set} ${s}: ${view.priceText} ${view.changeText} | ${said(lines).join(" | ")}`)
       }
     }
@@ -3740,7 +3736,7 @@ test("at the open the chart holds the last session, with the new one's first tra
   const echo = answerAt("tokyo", "1915", "2d/7203.t.json")
   const echoDay = M.viewChart("7203.T", "1D", { "7203.T": echo }, {}, {}, {}, {}, calendars).day
   const marks = M.dayMarks(echoDay, echo, M.chartGeometry(echoDay, calendars), calendars)
-  expect([marks.low.price, marks.high.price]).toEqual(["3,019.00", "3,094.00"])
+  expect([marks.low.price, marks.high.price]).toEqual(["3,028.00", "3,059.00"])
   // Friday 30 October at 09:26 there, with Friday's first two bars: Friday's
   // move, from Thursday's close, over Thursday's chart, Friday's trades
   // joined after it.

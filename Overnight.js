@@ -529,16 +529,14 @@ function beside(quote, t) {
 // pre-market's (`Day.dayChart`). Such trades belong to the day ahead, so
 // they count from the close just gone, with no open yet, and so does a
 // scrub past that day's bell (`Figures.scrubbedBase`). `joined`: tonight's.
-// `own`: the day drawn is Yahoo's quote's, whose open the move may count
-// from. `dayStart` names the day the move is of: the day drawn, or the
-// pre-market's own.
+// `dayStart` names the day drawn or the pre-market's day.
 function newestTrade(quote, latest, calendars, day) {
   var trade = quote && hasOvernight(quote, calendars) ? Quote.extendedTrade(quote, latest) : null
   if (!trade) return null
   var own = day.session.regular.start === quote.session.regular.start
   var stepped = !!day.tonight && trade.t >= day.tonight
   var joined = stepped && trade.phase === "overnight"
-  return { t: trade.t, p: trade.p, phase: trade.phase, base: stepped ? Quote.regularClose(day) : Quote.dayBase(day), own: own && !stepped,
+  return { t: trade.t, p: trade.p, phase: trade.phase, base: stepped ? Quote.regularClose(day) : Quote.dayBase(day),
     closed: own && trade.phase !== "pre" && trade.t >= quote.session.regular.end, joined: joined, stepped: stepped,
     dayStart: stepped && !joined ? trade.t : day.session.regular.start }
 }

@@ -299,18 +299,11 @@ function compactNumber(n) {
   return String(n)
 }
 
-// A column sized to this holds any value of the same shape, so a refresh
-// moves nothing beside it.
-function widest(text) {
-  return String(text).replace(/\d/g, "8")
-}
-
 function infoRange(low, high, price, text) {
   var known = function(v) { return isFiniteNumber(v) ? v : null }
   low = known(low)
   high = known(high)
   price = known(price)
-  var largest = [low, high, price].reduce(function(m, v) { return v === null ? m : Math.max(m, Math.abs(v)) }, -1)
   return {
     low: low,
     high: high,
@@ -318,8 +311,7 @@ function infoRange(low, high, price, text) {
     lowText: low === null ? "" : text(low),
     highText: high === null ? "" : text(high),
     lowTone: "",
-    highTone: "",
-    widest: largest < 0 ? "" : widest(text(largest))
+    highTone: ""
   }
 }
 

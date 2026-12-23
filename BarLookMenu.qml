@@ -52,7 +52,7 @@ Item {
         required property string modelData
         objectName: "bar-" + modelData
         width: contents.width
-        height: Style.space(28)
+        height: modelData === "stacked" ? stacked.implicitHeight + root.inset * 2 : Style.space(28)
         look: root.look
         isCursor: root.cursor === index
         onTaken: root.chosen(modelData)
@@ -77,8 +77,29 @@ Item {
             color: root.look.dim
           }
         }
+        Column {
+          id: stacked
+          visible: line.modelData === "stacked"
+          x: Style.space(24)
+          y: root.inset
+          Text {
+            text: stacked.visible ? Format.stackedSymbol(root.symbol).join("\n") : ""
+            color: root.look.foreground
+            font.family: root.look.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+          Text {
+            text: !stacked.visible || !root.stock ? "…" : (root.changeMode === "abs"
+              ? Format.stackedMoney(root.stock.abs, root.quote.priceDigits)
+              : Format.stackedPct(root.stock.pct)).lines.join("\n")
+            color: root.ink
+            font.family: root.look.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
         Row {
-          visible: line.modelData !== "icon"
+          visible: line.modelData !== "icon" && !stacked.visible
           x: Style.space(24)
           height: line.height
           spacing: Style.space(5)

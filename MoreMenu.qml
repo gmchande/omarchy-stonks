@@ -46,8 +46,8 @@ OverRows {
     if (event.isAutoRepeat && !step) return
     if (t === "m") root.dismissed()
     else if (choosingBar) {
-      if (step) flyout.item.move(step)
-      else if (take) flyout.item.choose()
+      if (step) (flyout.item as BarLookMenu).move(step)
+      else if (take) (flyout.item as BarLookMenu).choose()
       else if (k === Qt.Key_Escape || left || right) choosingBar = false
     } else if (k === Qt.Key_Escape) root.dismissed()
     else if (step) cursor = Math.max(0, Math.min(actions.length - 1, cursor + step))

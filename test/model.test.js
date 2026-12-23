@@ -1722,7 +1722,7 @@ test("the close the day's move counts from is named by the trading day before, a
   // A week on, every line names the day by its date: SEP alone reads as the
   // month. The day's move, the close above a night's price, and the rows.
   expect(lines(at("2026-09-15", "12:00"))).toMatchObject({ close: { label: "4 SEP CLOSE" }, caption: { label: "8 SEP" } })
-  const night = { t: at("2026-09-08", "20:30"), p: 103, phase: "overnight", base: 100, own: true, closed: true, dayStart: at("2026-09-08", "09:30") }
+  const night = { t: at("2026-09-08", "20:30"), p: 103, phase: "overnight", base: 100, closed: true, dayStart: at("2026-09-08", "09:30") }
   expect(M.heroLines(quote, M.rowModel(quote, 0, "pct", night), null, at("2026-09-15", "12:00"), null, calendars, "pct", false).close.label).toBe("8 SEP CLOSE")
   // A scrub rests the line under the price, whose place the dashed line's
   // legend takes; the moment's move keeps its amount.
@@ -1755,7 +1755,7 @@ test("when one row trades overnight the other rows name their own day until scru
     O: { ...quote("TCEHY", "2026-09-08"), exchange: "PNK" },
     K: { ...quote("BTC-USD", "2026-09-08"), instrumentType: "CRYPTOCURRENCY", exchange: "CCC", rolling: true, crypto: true, gmtoffset: 0 }
   }
-  const tonight = { t: at("2026-09-08", "21:00"), p: 102, phase: "overnight", base: 101, own: false, closed: true, joined: true, dayStart: at("2026-09-08", "09:30") }
+  const tonight = { t: at("2026-09-08", "21:00"), p: 102, phase: "overnight", base: 101, closed: true, joined: true, dayStart: at("2026-09-08", "09:30") }
   const start = M.rowsNightStart(["A", "L", "I", "K"], { A: tonight }, calendars)
   expect([0, at("2026-09-08", "15:00"), at("2026-09-08", "20:00"), at("2026-09-08", "21:30")]
     .map(t => M.rowsOvernight(start, t))).toEqual([true, false, true, true])
@@ -1865,7 +1865,7 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
   expect(M.chartGeometry(monday).ticks).toEqual([6.5, 10.5, 14.5].map(h => h / 18.5))
   expect(M.chartGeometry(monday).points.map(p => p.dim)).toEqual([true, true, true, false])
   expect([M.nightBell(monday), M.newestTrade(quote, premarket, calendars, monday)])
-    .toEqual([at("2026-10-30", "16:00"), expect.objectContaining({ base: 100, joined: false, closed: false, own: false })])
+    .toEqual([at("2026-10-30", "16:00"), expect.objectContaining({ base: 100, joined: false, closed: false })])
   // Monday's first trade of the session alone, with Yahoo still on Friday,
   // joins Friday, held as it will be once Yahoo's answer turns; with its
   // third bar, the chart is Monday's, from 04:00 to its 16:00, the hours to
@@ -2520,10 +2520,9 @@ test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", ()
     symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796900000, points: [], session: {}
   })
   const factMap = line => Object.fromEntries(line.facts.map(f => [f.label, f]))
-  // GBp -> GBP, ZAc -> ZAR, ILA/ILa -> ILS, KWF -> KWD: widest slot before load matches whole code.
+  // GBp -> GBP, ZAc -> ZAR, ILA/ILa -> ILS, KWF -> KWD.
   for (const [sub, whole] of [["GBp", "GBP"], ["ZAc", "ZAR"], ["ILA", "ILS"], ["ILa", "ILS"], ["KWF", "KWD"]]) {
     expect(M.wholeCurrency(sub)).toBe(whole)
-    expect(factMap(M.yearLine(equity("X", sub, 3000), null))["MKT CAP"].widest).toBe(whole + " 888.8B")
   }
   // Trailing P/E anchored at regularMarketPrice scales cleanly in sub-units (never off by 100x or 1000x).
   const shelParsed = M.parseFundamentals({ quoteResponse: { result: [{
@@ -3171,6 +3170,9 @@ test("at text size 20 the smallest window shows three whole rows beside the leas
   const sizes = M.measure(windowSizes20)
   const pitch = 67 + 3
   expect(sizes.smallestHeight).toBe(969)
+  const resizing = { ...windowSizes20, chartHeight: 220 }
+  const during = M.measure(resizing).smallestHeight
+  expect(M.rows(placed(resizing, during), during, 0).sightHeight).toBe(3 * pitch - 3)
   const smallest = placed(windowSizes20, 969)
   expect(smallest.drawnChartHeight).toBe(227)
   expect(M.rows(smallest, 969, 0).listHeight).toBe(3 * pitch - 3)

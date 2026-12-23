@@ -226,19 +226,15 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
     var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
     var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
     var ps = pe === null && head ? psRatio(fundamentals, head.price, q.currency) : null
-    // Until the cap comes, the listing's whole-unit code sizes its slot.
-    var named = cap ? cap.currency : wholeCurrency(q.currency).toUpperCase()
-    var code = named ? named + " " : ""
+    var code = cap && cap.currency ? cap.currency + " " : ""
     facts.push({
       label: "MKT CAP",
-      value: capNum !== null ? code + Format.compactNumber(capNum) : "",
-      widest: code + Format.widest("999.9B")
+      value: capNum !== null ? code + Format.compactNumber(capNum) : ""
     })
     var showPs = pe === null && ps !== null
     facts.push({
       label: showPs ? "P/S" : "P/E",
-      value: pe !== null ? peText(pe) : showPs ? psText(ps) : "",
-      widest: Format.widest("88,888")
+      value: pe !== null ? peText(pe) : showPs ? psText(ps) : ""
     })
   }
   return { title: "52W", range: line, facts: facts }

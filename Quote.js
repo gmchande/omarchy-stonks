@@ -387,7 +387,6 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     untraded: unpriced,
     // The session the day's open, high, low and volume belong to.
     figuresDay: ahead ? current.regular.start : sessionDate(regular, quoted),
-    nextDayBegun: nextDayHasBegun(index, next, regular, current, receivedAt),
     // Its trades are all the day will have, so the chart ends at the last
     // (`Day.tradedAxis`).
     wholeDay: !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end,
@@ -531,16 +530,6 @@ function sessionDate(regular, quoted) {
   return regular.start
 }
 
-// A stock's next day has begun once Yahoo sends it, from its pre-market on.
-// An index's bars stay the last session's until its open, so its next day
-// begins with the pre-market, else the open, of Yahoo's later current period.
-function nextDayHasBegun(index, next, regular, current, receivedAt) {
-  if (!index) return !!next
-  if (!regular || !current.regular || current.regular.start <= regular.start) return false
-  var nextDay = current.pre || current.regular
-  return Format.isFiniteNumber(receivedAt) && receivedAt >= nextDay.start
-}
-
 // For a later spark answer (`sparkQuote`), which leaves out the bars this
 // answer did: its strays and a new listing's bars before its first shares
 // (`offered`). Null without opens, when the filter judged nothing. A stray
@@ -595,7 +584,6 @@ function coinDay(points, bars) {
     dayHighAt: high ? high.t : null,
     dayLowAt: low ? low.t : null,
     figuresDay: day[0].t,
-    nextDayBegun: false,
     session: { pre: null, regular: { start: day[0].t, end: newest.t }, post: null }
   }
 }
@@ -843,17 +831,13 @@ function dayBase(quote) {
   return reg && head && head.source === "quote" && head.t !== null && head.t < reg.start ? head.price : quote.prevClose
 }
 
-function headlineBase(quote) {
-  return { prevClose: quote.prevClose, dayOpen: quote.nextDayBegun ? null : quote.dayOpen }
-}
-
 // Every place a price shows at rest reads this, so none disagree: the newest
 // trade since the close (`Overnight.newestTrade`), else the headline.
 function restingRead(quote, newest) {
   if (newest)
-    return { price: newest.p, t: newest.t, base: { prevClose: newest.base, dayOpen: newest.own ? headlineBase(quote).dayOpen : null } }
+    return { price: newest.p, t: newest.t, base: { prevClose: newest.base } }
   var head = headlineQuote(quote)
-  return { price: head ? head.price : null, t: head ? head.t : null, base: headlineBase(quote) }
+  return { price: head ? head.price : null, t: head ? head.t : null, base: quote }
 }
 
 function extendedTrade(quote, latest) {

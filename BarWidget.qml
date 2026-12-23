@@ -162,8 +162,7 @@ BarWidget {
   // A side bar's stacked form: the symbol over the move, four characters a
   // line at most, in the rows' unit. The "!" takes a short line of its own
   // before the move, kept empty without one, and a percent's dash keeps the
-  // "%"'s line empty, so the pill never changes height as the move since the
-  // open comes and goes.
+  // "%"'s line empty, so a missing move never changes the pill's height.
   readonly property var stackedMove: !featured ? { lines: warns ? [] : ["…"], sign: 0 }
     : service.changeMode === "abs" ? Format.stackedMoney(featured.abs, featuredQuote.priceDigits)
     : featured.pct === null ? { lines: ["—", ""], sign: 0 } : Format.stackedPct(featured.pct)
