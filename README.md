@@ -5,7 +5,7 @@ to switch stocks. Click it for the chart and your lists.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66%. NVIDIA sits between Apple and SPY on the watchlist. Its chart shows the climb to 216.57 after hours.">
 
-Follow stocks, ETFs, indexes and crypto around the world. US stocks and
+Follow stocks, ETFs, indexes, currencies, futures and crypto. US stocks and
 ETFs show pre-market, after-hours and overnight trades when available.
 Stonks is free. You don't need an account or API key.
 
@@ -37,7 +37,7 @@ presses in like the bar's icons and saves screenshots where Omasnap does.
 
 ## Your first watchlist
 
-Stonks starts with NVDA, AAPL, MSFT, SPY and TSLA.
+Stonks starts with NVDA, AAPL, MSFT, SPY, TSLA and BTC-USD.
 
 - **Add a stock.** Click the ticker, choose **+ Find or add a symbol** and
   type a name or symbol. Click a result to add it. Click the × beside any
@@ -156,8 +156,12 @@ open.
 create or manage lists. Right-click a stock and pick **Choose lists…**
 or Ctrl-click it. Pick **New list…** to start one with that stock.
 
-Press `/` to search. Matches in the current list come first, then Yahoo's
-results. The chart previews the highlighted result. Click it or press
+Press `/` to search. Try `gold` for gold futures, `10y` for the US Treasury
+yield or `euro` for EUR/USD. These benchmarks lead the results, followed
+by matches in your list and then Yahoo's other results. Futures follow
+the front contract as it changes. You can't pick an expiry date.
+
+The chart previews the highlighted result. Click it or press
 Enter to add it. In a new list, matches from All come first and search
 stays open until you click DONE or press Esc.
 
@@ -315,10 +319,9 @@ has asked Stonks to wait.
   Mexico 20, while Nasdaq, NYSE, Toronto and crypto came within a minute.
   [Yahoo's table](https://help.yahoo.com/kb/SLN2310.html) lists the rest.
   An overnight price is Robinhood's last trade, which Stonks asks for
-  every minute. Once that trade is more than two minutes old, as a thinly
-  traded stock's often is at night, it dims and the panel says "As of" and
-  its time beside the symbol. By day, a thinly traded stock says "As of" when
-  it last traded more than two minutes ago.
+  every minute. After two minutes the panel shows “As of” and the trade
+  time beside the symbol, just as it does by day. After 15 minutes the
+  overnight price and move turn grey.
 - **A price looks wrong.** Check the currency, since Stonks never converts.
   PENCE means pence, as Yahoo quotes many London listings, so 3,580.00 is
   £35.80. For a US stock, the large price may be a trade after the close.

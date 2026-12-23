@@ -61,7 +61,7 @@ var ASKED_GRACE = 2
 function freshness(entry, quote, now, owedSince, inGrace, newest, nightFailed, calendars) {
   var head = quote ? Quote.headlineQuote(quote) : null
   var trading = quote ? Market.tradingNow(quote, now, calendars) : false
-  var phase = quote ? Market.sessionPhase(quote, now) : "closed"
+  var phase = quote ? Market.sessionPhase(quote, now, null, calendars) : "closed"
   var asOf = head ? head.t : null
   var shownAt = head && newest ? newest.t : asOf
   var overdue = owedSince > 0 && now - owedSince >= OVERDUE_AFTER

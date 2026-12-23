@@ -88,7 +88,7 @@ function nextSession(quote, from, to, cal) {
     var open = Calendar.nextOpen(cal, Calendar.epochAt(cal, Calendar.nextDateString(date(from)), "00:00"))
     return !!open && open.dateString === date(to)
   }
-  var day = function(t) { return Math.floor((t + (quote.gmtoffset || 0)) / 86400) }
+  var day = function(t) { return Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) }
   var weekday = new Date(day(from) * 86400000).getUTCDay()
   return day(to) - day(from) === (weekday === 5 ? 3 : weekday === 6 ? 2 : 1)
 }

@@ -18,6 +18,7 @@ function arrowAngle(pctChange) {
 // Yahoo names a pair with its currency ("Bitcoin USD"), so a name shown
 // whole that ends with the code already says it.
 function listingMeta(quote, nameCut) {
+  if (quote.instrumentType === "INDEX") return quote.exchange
   var code = quote.currency || ""
   var name = String(quote.name || "")
   var said = !nameCut && name.slice(-code.length - 1) === " " + code
@@ -74,11 +75,11 @@ function dayNote(day, now, calendars) {
   var tradedToday = !!head && head.t !== null && head.t >= regular.start
   if (now < regular.start || tradedToday) return ""
   return exchangeDay(day, regular.start) === exchangeDay(day, now) ? "No trades today"
-    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, day.gmtoffset).weekday]
+    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, Quote.clockAt(day, regular.start).offset).weekday]
 }
 
 function exchangeDay(quote, t) {
-  return quote && Format.isFiniteNumber(t) ? Math.floor((t + (quote.gmtoffset || 0)) / 86400) : null
+  return quote && Format.isFiniteNumber(t) ? Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) : null
 }
 
 // Titled against the later of today and the day drawn, so Monday's figures
@@ -158,8 +159,9 @@ function pastDayName(quote, t, today) {
 // its date, 4 SEP: a weekday would read as this week's, a month alone as
 // the month.
 function dayName(quote, t, today) {
-  var d = new Date((t + (quote.gmtoffset || 0)) * 1000)
-  return today - exchangeDay(quote, t) < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
+  var day = exchangeDay(quote, t)
+  var d = new Date(day * 86400000)
+  return today - day < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
 }
 
 function dayTitles() {
@@ -213,13 +215,11 @@ function rowsSharedDay(symbols, quotes, newest, calendars) {
     var t = head ? head.t : null
     if (t === null) continue
     var day = exchangeDay(q, t)
-    var offset = q.gmtoffset || 0
-    if (!otherShared) otherShared = { quote: q, t: t, day: day, minOffset: offset, maxOffset: offset }
-    else if (otherShared.day !== day) otherMixed = true
-    else {
-      if (offset < otherShared.minOffset) otherShared.minOffset = offset
-      if (offset > otherShared.maxOffset) otherShared.maxOffset = offset
-    }
+    if (!otherShared) otherShared = { quote: q, t: t, day: day, zones: Object.create(null) }
+    if (otherShared.day !== day) otherMixed = true
+    // Keep one clock per zone. Its offset today can differ from the
+    // trade's, especially on the Monday after a change of clocks.
+    else otherShared.zones[q.timezoneName || Quote.clockAt(q, t).offset] = q
   }
   var out = hasUs ? (usMixed || !usShared ? { today: true } : usShared)
     : otherMixed ? null : otherShared ? otherShared : (rolling ? { rolling: true } : null)
@@ -236,9 +236,13 @@ function rowsDayName(shared, now, scrubT) {
   if (shared.today) return "TODAY"
   if (shared.rolling) return "24H"
   if (!shared.quote) return ""
-  var off = shared.quote.gmtoffset || 0
-  var minToday = Math.floor((now + (shared.minOffset !== undefined ? shared.minOffset : off)) / 86400)
-  var maxToday = Math.floor((now + (shared.maxOffset !== undefined ? shared.maxOffset : off)) / 86400)
+  var minToday = exchangeDay(shared.quote, now)
+  var maxToday = minToday
+  for (var zone in shared.zones) {
+    var today = exchangeDay(shared.zones[zone], now)
+    minToday = Math.min(minToday, today)
+    maxToday = Math.max(maxToday, today)
+  }
   if (shared.day >= maxToday) return "TODAY"
   if (shared.day < minToday) {
     var near = maxToday - shared.day < 7
@@ -491,7 +495,7 @@ function closeName(quote, t, today, calendars) {
 function closeCountedFrom(quote, view, today, calendars) {
   var reg = quote.session.regular
   if (!reg || !Format.isFiniteNumber(view.close)) return null
-  var dayT = Format.isFiniteNumber(view.asOf) && view.asOf < reg.start ? view.asOf : reg.start
+  var dayT = Quote.sessionDate(reg, view.asOf)
   return { label: quote.rolling ? "24H AGO" : closeName(quote, dayT, today, calendars),
     price: Format.money(view.close, quote.priceDigits), dayT: dayT }
 }
@@ -572,13 +576,13 @@ function listingNote(quote, row, mode) {
 // closed day ended, "today −3.45%" or "Fri −1.42%". Else the session of a
 // price from outside the regular one, "after hours", with "as of 23:12"
 // once late, by the rules the rows and the panel go by: a row's "As of"
-// (`Freshness.freshnessText`) and the panel's dimmed night price
-// (`newestStale`). Nothing while a warning names both itself. `fresh` is
+// (`Freshness.freshnessText`) and the panel's night trade time
+// (`nightTimeShown`). Nothing while a warning names both itself. `fresh` is
 // the pill's own (`Freshness.freshness`).
 function pillNote(quote, newest, fresh, mode, calendars, retro) {
   if (Freshness.freshnessWarns(fresh)) return ""
   var now = fresh.now
-  var late = fresh.state === "aged" || fresh.state === "saved" || newestStale(newest, now)
+  var late = fresh.state === "aged" || fresh.state === "saved" || nightTimeShown(newest, now)
   var session = [newest ? Market.phaseLabel(newest.phase).toLowerCase() : "", late ? asOfNote(quote, fresh.asOf, now, calendars) : ""]
     .filter(function(part) { return part !== "" }).join(" ")
   if (!newest || !newest.joined) return session
@@ -597,12 +601,16 @@ function asOfNote(quote, t, now, calendars) {
   return "as of " + Market.tradeDay(quote, t, now, calendars) + Market.tradeTime(quote, t, calendars)
 }
 
+function nightTimeShown(newest, now) {
+  return !!newest && newest.phase === "overnight" && now - newest.t > Overnight.OVERNIGHT_AS_OF
+}
+
 function newestStale(newest, now) {
   return !!newest && newest.phase === "overnight" && now - newest.t > Overnight.OVERNIGHT_STALE
 }
 
 function staleNightNote(quote, newest, now, calendars) {
-  return quote && newestStale(newest, now) ? asOfNote(quote, newest.t, now, calendars).toUpperCase() : ""
+  return quote && nightTimeShown(newest, now) ? asOfNote(quote, newest.t, now, calendars).toUpperCase() : ""
 }
 
 // The bull or bear for a stock's day move, shared by the header and the pill.

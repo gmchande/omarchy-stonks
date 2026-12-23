@@ -15,9 +15,10 @@ var INSTRUMENTS_URL = "https://api.robinhood.com/instruments/"
 // Robinhood's newest bar arrives five to ten minutes after it starts.
 var OVERNIGHT_LAG = 10 * 60
 
-// A night's price says "As of" past two minutes, as a day's does
-// (`Freshness.LIVE_QUOTE_MAX_AGE`): Robinhood's quote is asked every minute.
-var OVERNIGHT_STALE = 2 * 60
+// A night trade can stand for several minutes between prints. Name its
+// time as soon as a day's, but let it keep its colour longer.
+var OVERNIGHT_AS_OF = 2 * 60
+var OVERNIGHT_STALE = 15 * 60
 
 // Robinhood's bars are five minutes each.
 var SLOT = 5 * 60

@@ -90,7 +90,7 @@ test("the listing line names a pair's currency once, and pence as pence", () => 
 test("a listing Yahoo names no currency for says its exchange alone, never USD", () => {
   const day = fixture("ftse-day.json")
   day.chart.result[0].meta.currency = null
-  expect(M.listingMeta(M.parseChart(day))).toBe("FTSE INDEX")
+  expect(M.listingMeta(M.parseChart(day))).toBe("FTSE")
 })
 
 test("parseChart drops a null close, even on the newest bar the stray filter never judges", () => {
@@ -1630,25 +1630,58 @@ test("parseSearch keeps tradable results with names and readable exchanges", () 
   expect(note).toBe("")
 })
 
-// "vfiax", a Vanguard fund Yahoo has, must not read "No matches", and
-// "eurusd" must not show two Zurich indexes with the currency itself hidden
-// without a word.
+// "vfiax" still explains the missing fund. "eurusd" leads with the pair.
 test("search names the kinds it leaves out, beside what it shows or alone", () => {
   const vfiax = fixture("search-vfiax.json")
   const eurusd = fixture("search-eurusd.json")
   expect(M.parseSearch(vfiax)).toEqual({ results: [], note: "Stonks doesn't show mutual funds", topLeftOut: true })
   const pair = M.parseSearch(eurusd)
-  expect(pair.results.map(r => r.symbol)).toEqual(["18QQ.Z", "Q0SF.Z"])
-  expect(pair.note).toBe("Stonks doesn't show currencies or futures")
-  // Yahoo's top answer is the currency, so search takes neither index for
-  // it (render.qml's popup-search-eurusd states).
-  expect([pair.topLeftOut, M.parseSearch(search).topLeftOut]).toEqual([true, false])
-  // Three kinds, in the answer's order; a kind with no name of Stonks' own
-  // goes by Yahoo's word for it.
+  expect(pair.results.map(r => r.symbol)).toEqual(["EURUSD=X", "M6E=F", "18QQ.Z", "Q0SF.Z"])
+  expect(pair.note).toBe("Stonks doesn't show dated futures")
+  expect([pair.topLeftOut, M.parseSearch(search).topLeftOut]).toEqual([false, false])
   expect(M.parseSearch({ quotes: vfiax.quotes.concat(eurusd.quotes) }).note)
-    .toBe("Stonks doesn't show mutual funds, currencies, or futures")
+    .toBe("Stonks doesn't show mutual funds or dated futures")
   expect(M.parseSearch({ quotes: [{ symbol: "W", quoteType: "WARRANT", typeDisp: "Warrant" }] }).note)
     .toBe("Stonks doesn't show warrants")
+})
+
+test("a search result opens the same listing, venue and price in the chart and row", () => {
+  for (const [name, symbol, exchange] of [["gc", "GC=F", "COMEX"], ["cl", "CL=F", "NYMEX"], ["es", "ES=F", "CME"],
+    ["tnx", "^TNX", "CBOE"], ["eurusd", "EURUSD=X", "FX"]]) {
+    const hit = M.parseSearch(fixture("assets/" + name + "-search.json")).results[0]
+    const chart = fixture("assets/" + name + "-chart.json")
+    const meta = chart.chart.result[0].meta
+    const q = M.parseChart(chart, cents, meta.regularMarketTime)
+    expect([hit.symbol, hit.exchange, hit.instrumentType]).toEqual([symbol, exchange, q.instrumentType])
+    expect([q.symbol, q.exchange, M.rowModel(q, 0, "pct").price]).toEqual([symbol, exchange, meta.regularMarketPrice])
+    expect(q.points.length).toBeGreaterThan(1)
+    expect(M.hasOvernight(q, calendars)).toBe(false)
+  }
+})
+
+test("Globex opens at the evening bar, FX stays open through midnight and the yield keeps Chicago time", () => {
+  const now = at("2026-12-22", "18:52")
+  const read = name => M.parseChart(fixture("assets/" + name + "-chart.json"), cents, now)
+  for (const name of ["gc", "cl", "es"]) {
+    const q = read(name)
+    expect(M.twoDays(q, now, calendars)).toBe(true)
+    expect(q.points[0].t).toBe(at("2026-12-22", "18:00"))
+    expect(M.lastTradeTime(q)).toBe(q.marketTime)
+    expect(quoteCadence(q, now, 60, false)).toBe(60)
+    expect(M.freshness({ status: "ok" }, q, now, 0, false, null, false, calendars).state).toBe("aged")
+  }
+  const fx = read("eurusd")
+  expect(marketStatus(fx, now, 0, calendars)).toBe("Market open")
+  // The first poll after London midnight still has yesterday's periods.
+  expect(M.twoDays(fx, fx.current.regular.end + 75, calendars)).toBe(true)
+  expect(M.twoDays(fx, at("2026-12-26", "12:00"), calendars)).toBe(false)
+  expect(M.freshness({ status: "ok" }, fx, now, 0, false, null, false, calendars).live).toBe(true)
+  const yieldQuote = read("tnx")
+  expect(M.listingMeta(yieldQuote)).toBe("CBOE")
+  const view = M.rowModel(yieldQuote, 0, "pct")
+  const lines = M.heroLines(yieldQuote, view, null, now, yieldQuote, calendars, "pct", false)
+  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011", "+0.02%", "+0.001"])
+  expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
 
 test("request URLs are the exact strings Yahoo is sent, and history never takes the 1D path", () => {
@@ -2823,10 +2856,9 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // Monday 04:20 JNJ's pre-market price, up on Friday's close though Friday fell, counts up.
   const early = topsAt("watch-2026-10-26-0420")
   expect(M.listBreadth(["JNJ"], early.quotes, null, 0, "pct", early.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
-  // A night's price dims once its trade is more than two minutes old, and
-  // says "AS OF" with its time beside the symbol, as a late day price does.
+  // Name the time after two minutes, keep the colour through fifteen.
   const nbis = sunday.newest.NBIS
-  expect([M.newestStale(nbis, nbis.t + 120), M.newestStale(nbis, nbis.t + 121)]).toEqual([false, true])
+  expect([121, 900, 901].map(age => M.newestStale(nbis, nbis.t + age))).toEqual([false, false, true])
   expect([M.staleNightNote(sunday.quotes.NBIS, nbis, nbis.t + 120, calendars),
     M.staleNightNote(sunday.quotes.NBIS, nbis, nbis.t + 121, calendars),
     M.staleNightNote(sunday.quotes.NBIS, nbis, at("2026-10-26", "00:05"), calendars)])
@@ -2834,7 +2866,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // An after-hours price never dims.
   expect([M.newestStale(sunday.newest.PSIX, sunday.newest.PSIX.t + DAY),
     M.staleNightNote(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.newest.PSIX.t + DAY, calendars)]).toEqual([false, ""])
-  // The pill's hover gives a night's price's time once it dims, and names
+  // The pill's hover gives a night's price's time after two minutes, and names
   // a session outside the regular one, with its time only where a row
   // says "As of": a price saved before a refresh, a week on with its date,
   // since a weekday would read as this week's. A failed refresh's warning
@@ -3971,9 +4003,8 @@ test("an overnight trade is its own line under the price, measured from the clos
   const strip = name => stripAt(dayAt("night", name), now)
   const nest = savedDay("night", "nest")
   const nestDay = dayAt("night", "nest").day
-  // NEST traded to 22:50, ten minutes ago: Robinhood's newest bar, past two
-  // minutes old, so it dims.
-  expect(strip("nest")).toEqual({ price: "234.27", changeText: "+0.86%", tone: "up", label: "OVERNIGHT", time: "22:50", stale: true })
+  // NEST traded ten minutes ago. Its time shows and the move keeps its ink.
+  expect(strip("nest")).toEqual({ price: "234.27", changeText: "+0.86%", tone: "up", label: "OVERNIGHT", time: "22:50", stale: false })
   expect(stripAt(dayAt("night", "nest"), at("2026-10-01", "22:52")).stale).toBe(false)
   expect(M.money(M.regularClose(nest))).toBe("232.28")
   // The night's trades are the line of the day they open, its newest the

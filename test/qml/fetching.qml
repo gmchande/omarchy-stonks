@@ -689,10 +689,8 @@ Harness {
         pillQuoted === "+2.94%" && quoted === "Overnight · Wed \u22125.82%" && !!pill.newest && pill.newest.t === at(harness.wed7 + 86400, 1, 19) + 30,
         [pillQuoted, quoted, pill.newest ? pill.newest.p + " " + pill.newest.t : "no newest"].join(" | "))
 
-      // Without a 1 Hz open clock, that overnight trade still wakes the clock
-      // on the exact second it turns stale (01:21:31, 2 minutes + 1 s on).
-      // While stale, the arrow dims with the move; in "open" mode at night,
-      // the pill sparkline stays colored by the day's move against the close.
+      // Wake once to name the trade after two minutes and again to dim
+      // it after fifteen. The sparkline still measures the day's move.
       var findPillItem = function(rootItem, match) {
         if (!rootItem) return null
         if (match(rootItem)) return rootItem
@@ -706,7 +704,7 @@ Harness {
       openWindow()
       var nightHero = harness.find(app.body, "hero")
       harness.clockTo(at(harness.wed7 + 86400, 1, 21) + 29)
-      var staleWake = service.clockInterval
+      var stampWake = service.clockInterval
       var freshOld = pill.newestOld
       var freshHeroLead = nightHero ? nightHero.listingLead : "missing"
       var freshHover = ""
@@ -715,7 +713,7 @@ Harness {
       freshHover = harness.copiedHover
       mouseMove(pillWindow.contentItem, 1, 100)
       harness.clockTo(at(harness.wed7 + 86400, 1, 21) + 31)
-      var staleOld = pill.newestOld
+      var stampedOld = pill.newestOld
       var staleHeroLead = nightHero ? nightHero.listingLead : "missing"
       mouseMove(pill, pill.width / 2, pill.height / 2)
       staleHover = harness.copiedHover
@@ -723,6 +721,12 @@ Harness {
       var wasPillSettings = pill.settings
       pill.settings = ({ id: "grvc.stonks", barStyle: "arrow" })
       var arrowText = findPillItem(pill, function(item) { return item.text === "➜" })
+      harness.clockTo(at(harness.wed7 + 86400, 1, 34) + 29)
+      var staleWake = service.clockInterval
+      harness.clockTo(at(harness.wed7 + 86400, 1, 34) + 30)
+      var arrowBright = !!arrowText && !Qt.colorEqual(arrowText.color, pill.dimColor)
+      harness.clockTo(at(harness.wed7 + 86400, 1, 34) + 31)
+      var staleOld = pill.newestOld
       var arrowDimmed = !!arrowText && Qt.colorEqual(arrowText.color, pill.dimColor)
       pill.settings = ({ id: "grvc.stonks", barStyle: "sparkline" })
       var wasMode = service.changeMode
@@ -738,12 +742,13 @@ Harness {
       within(1500, function() { return service.changeMode === wasMode })
       pill.settings = wasPillSettings
       closeWindow()
-      harness.check("without a 1 Hz open clock, an overnight trade's stale turn wakes the clock on its exact second, shows AS OF on the hero, dims the pill arrow, and keeps the pill sparkline colored in open mode",
-        staleWake === 2005 && !freshOld && staleOld
+      harness.check("the overnight clock wakes to show AS OF after two minutes and dim the pill after fifteen, keeping the sparkline colored in open mode",
+        stampWake === 2005 && staleWake === 2005 && !freshOld && !stampedOld && staleOld
           && freshHeroLead === "" && staleHeroLead === "AS OF 01:19"
           && freshHover === "Overnight · Wed \u22125.82%" && staleHover === "Overnight as of 01:19 · Wed \u22125.82%"
-          && arrowDimmed && sparkColoredInOpen,
-        ["staleWake=" + staleWake, "old=" + freshOld + "->" + staleOld, "hero=" + freshHeroLead + "->" + staleHeroLead,
+          && arrowBright && arrowDimmed && sparkColoredInOpen,
+        ["wake=" + stampWake + "/" + staleWake, "old=" + freshOld + "->" + stampedOld + "->" + staleOld,
+          "arrowBright=" + arrowBright, "hero=" + freshHeroLead + "->" + staleHeroLead,
           "fresh=" + freshHover, "stale=" + staleHover, "arrowDimmed=" + arrowDimmed, "sparkOpen=" + sparkColoredInOpen].join(" | "))
 
       // Thursday 11:15, nothing open, every screen off: nothing is asked

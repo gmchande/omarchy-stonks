@@ -427,6 +427,135 @@ test("a Texas Stock Exchange listing reads TXSE, uses the US calendar and cent r
   expect(M.calendarFor(calendars, { symbol: "^VIX", exchange: "CBOE INDICES", instrumentType: "INDEX" })).toBeNull()
 })
 
+test("benchmarks lead on their own words, keeping a matching stock and appearing once", () => {
+  const words = {
+    "GC=F": ["gold"], "CL=F": ["oil", "wti"], "SI=F": ["silver"],
+    "^TNX": ["us 10y", "10y", "10y yield", "treasury"], "^GSPC": ["s&p", "S&P 500"],
+    "^NDX": ["nasdaq 100"], "DX-Y.NYB": ["dxy"],
+    "EURUSD=X": ["eur/usd", "eurusd", "euro"], "USDJPY=X": ["usd/jpy", "usdjpy", "yen"]
+  }
+  for (const [symbol, names] of Object.entries(words)) {
+    for (const name of names) expect(M.localMatches(name, [], {})).toEqual([symbol])
+  }
+  expect(M.localMatches(" Gold ", ["GOLD", "GC=F"], {})).toEqual(["GC=F", "GOLD"])
+  expect(M.localMatches("gold mining", ["GOLD"], { GOLD: { name: "Gold Mining" } })).toEqual(["GOLD"])
+})
+
+test("search keeps currency pairs and continuous futures and explains dated contracts", () => {
+  const found = M.parseSearch({ quotes: [
+    { symbol: "GCZ27.CMX", quoteType: "FUTURE" }, { symbol: "GC=F", quoteType: "FUTURE", exchange: "CMX" },
+    { symbol: "M6EH27.CME", quoteType: "FUTURE" }, { symbol: "USDJPY=X", quoteType: "CURRENCY", exchange: "CCY" },
+    { symbol: "ZB=F", quoteType: "FUTURE", exchange: "CBT" }, { symbol: "DX-Y.NYB", quoteType: "INDEX", exchange: "NYB" },
+    { symbol: "GC270115C00001000", quoteType: "OPTION" }, { symbol: "VFIAX", quoteType: "MUTUALFUND" }
+  ] })
+  expect(found.results.map(r => [r.symbol, r.exchange])).toEqual([["GC=F", "COMEX"], ["USDJPY=X", "FX"], ["ZB=F", "CBOT"], ["DX-Y.NYB", "ICE"]])
+  expect(found.topLeftOut).toBe(true)
+  expect(found.note).toBe("Stonks doesn't show dated futures, options, or mutual funds")
+})
+
+test("indexes have no currency and keep the hours of the market they track", () => {
+  for (const [symbol, exchange, currency, cal] of [
+    ["^GSPC", "S&P", "USD", US], ["^FTSE", "FTSE", "GBP", calendars.calendars.LSE],
+    ["^HSI", "HANG SENG", "HKD", calendars.calendars.HKEX], ["^GDAXI", "DAX", "EUR", calendars.calendars.XETRA],
+    ["^VIX", "CBOE", "USD", null], ["^TNX", "CBOE", "USD", null]
+  ]) {
+    const q = { symbol, exchange, currency, instrumentType: "INDEX" }
+    expect(M.listingMeta(q, true)).toBe(exchange)
+    expect(M.calendarFor(calendars, q)).toBe(cal)
+    expect(M.calendarLookup(calendars)(q)).toBe(cal)
+  }
+})
+
+test("Treasury yields keep thousandths even when Yahoo hints at two or four decimals", () => {
+  for (const [symbol, priceHint, price, text] of [["^IRX", 4, 4.33, "4.330"], ["^FVX", 4, 4.853, "4.853"],
+    ["^TNX", 2, 5.011, "5.011"], ["^TYX", 2, 5.41, "5.410"], ["^VIX", 2, 14.32, "14.32"]]) {
+    const answer = chartAnswer(r => Object.assign(r.meta, { symbol, priceHint, regularMarketPrice: price,
+      exchangeName: symbol === "^VIX" ? "CXI" : "CGI", instrumentType: "INDEX" }))
+    expect(M.rowModel(M.parseChart(answer, M.centExchanges(calendars)), 0, "pct").priceText).toBe(text)
+  }
+})
+
+test("FX trades across London midnight without a bell and rests over the New York weekend", () => {
+  const start = Date.parse("2026-12-22T00:00:00Z") / 1000
+  const end = start + DAY - 60
+  const pair = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX", gmtoffset: 0,
+    session: { regular: { start, end } }, price: 1.07, marketTime: end - 60, points: [] }
+  for (const t of [end - 1800, end - 1, end, end + 60, end + 600]) {
+    expect(marketStatus(pair, t, 0, calendars)).toBe("Market open")
+    expect(M.bellBetween(pair, t - 1, t, calendars)).toBe("")
+    expect(quoteCadence(pair, t, 60, true)).toBe(60)
+  }
+  expect(M.freshness({ status: "ok" }, pair, end + 61, 0, false, null, false, calendars).state).toBe("aged")
+  for (const [date, clock, trading] of [["2026-12-18", "17:01", false], ["2026-12-19", "12:00", false],
+    ["2026-12-20", "17:01", true], ["2026-03-15", "17:01", true]]) {
+    const t = at(date, clock)
+    expect(M.tradingNow(pair, t, calendars)).toBe(trading)
+    expect(M.quoteCadence(pair, t, 60, false, M.calendarsAt(calendars, t)(pair))).toBe(trading ? 60 : 900)
+  }
+})
+
+test("futures skip equity phases, keep the evening open across midnight and pause between sessions", () => {
+  const start = at("2026-12-21", "18:00")
+  const end = at("2026-12-22", "17:00")
+  const midnight = at("2026-12-22", "00:00")
+  const data = chartAnswer(r => {
+    Object.assign(r.meta, { symbol: "ES=F", instrumentType: "FUTURE", exchangeName: "CME", exchangeTimezoneName: "America/New_York",
+      gmtoffset: -18000, range: "2d", previousClose: 9, regularMarketTime: midnight + 900 })
+    r.timestamp = [start, midnight, midnight + 900]
+  }, [midnight - DAY, midnight].map(t => [{ start: t, end: t + DAY - 60, gmtoffset: -18000 }]))
+  const q = M.parseChart(data)
+  expect(M.twoDays(q, midnight + 900, calendars)).toBe(true)
+  expect(q.points.map(p => p.t)).toEqual([start, midnight, midnight + 900])
+  const now = midnight + 960
+  expect(M.heroLines(q, M.rowModel(q, 0, "pct"), null, now, q, calendars, "pct", false).caption.label).toBe("TODAY")
+  expect(M.dayLine(q, M.exchangeDay(q, now), q, null).title).toBe("1D")
+  expect(M.dayLine(q, M.exchangeDay(q, now + DAY), q, null).title).toBe("TUE")
+  expect(M.bellBetween(q, midnight - 1, midnight, calendars)).toBe("")
+  for (const t of [midnight, at("2026-12-22", "12:30"), end - 1800]) {
+    expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell/i)
+    expect(quoteCadence(q, t, 60, true)).toBe(60)
+  }
+  expect(quoteCadence(q, end + 60, 60, true)).toBe(900)
+  expect(quoteCadence(q, end + 3600, 60, true)).toBe(60)
+  for (const symbol of ["YM=F", "M6E=F"]) {
+    data.chart.result[0].meta.symbol = symbol
+    const micro = M.parseChart(data)
+    expect(micro.points[0].t).toBe(start)
+    expect(quoteCadence(micro, end + 60, 60, true)).toBe(900)
+  }
+})
+
+test("a full calendar day from Yahoo gives neither an opening price nor a bell", () => {
+  const start = at("2026-12-22", "00:00")
+  const end = start + DAY - 60
+  for (const [symbol, instrumentType] of [["DX-Y.NYB", "INDEX"], ["ZC=F", "FUTURE"]]) {
+    const q = M.parseChart(chartAnswer(r => {
+      Object.assign(r.meta, { symbol, instrumentType, exchangeTimezoneName: "America/New_York",
+        gmtoffset: -18000, regularMarketTime: start + 600, regularMarketDayHigh: 11, regularMarketDayLow: 9 })
+      r.timestamp = [start, start + 300, start + 600]
+    }, [[{ start, end, gmtoffset: -18000 }]]))
+    expect(q.dayOpen).toBeNull()
+    for (const t of [start + 60, start + 45000, end - 1800, end - 60]) {
+      expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell|closes in/i)
+    }
+    expect(M.bellBetween(q, end - 1, end, calendars)).toBe("")
+    expect(quoteCadence(q, at("2026-12-25", "19:00"), 60, false)).toBe(900)
+  }
+})
+
+test("log charts leave nonpositive oil prices out of the scale", () => {
+  const oil = rangeAnswer(r => {
+    Object.assign(r.meta, { symbol: "CL=F", instrumentType: "FUTURE", chartPreviousClose: -1 })
+    r.timestamp = times(4)
+    bars(r).close = [0, -2, 15, 30]
+  })
+  for (const range of ["5Y", "10Y", "All"]) {
+    const g = M.historyGeometry(M.parseHistory(oil, range))
+    expect(g.points.map(p => p.p)).toEqual([15, 30])
+    expect(g.points.every(p => Number.isFinite(p.y))).toBe(true)
+  }
+})
+
 test("formatting", () => {
   expect(M.duration(4200)).toBe("1h 10m")
   expect(M.duration(300)).toBe("5m")
@@ -948,7 +1077,11 @@ test("the data file reads as written and repairs hand edits", () => {
   // No file: the default library and cadence, in smooth; a file that chose
   // retro keeps it, as does every file a release before 1.2.0 wrote, since
   // each wrote its look.
-  expect(M.fileSettings(null).symbols).toEqual(["NVDA", "AAPL", "MSFT", "SPY", "TSLA"])
+  const original = ["NVDA", "AAPL", "MSFT", "SPY", "TSLA"]
+  const starter = original.concat("BTC-USD")
+  expect(M.fileSettings(null).symbols).toEqual(starter)
+  expect(M.fileSettings({ symbols: [] }).symbols).toEqual(starter)
+  expect(M.readListsFile(JSON.stringify({ symbols: original })).symbols).toEqual(original)
   expect(M.fileSettings(null).refreshIntervalSec).toBe(60)
   expect([M.fileSettings(null).style, M.fileSettings({ style: "retro" }).style, M.fileSettings({ style: "smooth" }).style]).toEqual(["smooth", "retro", "smooth"])
   // A saved range comes back; one Stonks doesn't draw is the day.
@@ -959,7 +1092,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // Only a list is read as one: a hand edit's object with a length, as
   // {"length": 1e12}, would hold the shell's thread for each index it names.
   const posing = M.fileSettings({ symbols: { length: 2, 0: "NEST", 1: "SILK" }, lists: { length: 1, 0: { name: "Growth", symbols: ["BO"] } } })
-  expect([posing.symbols, posing.lists]).toEqual([["NVDA", "AAPL", "MSFT", "SPY", "TSLA"], []])
+  expect([posing.symbols, posing.lists]).toEqual([starter, []])
   // A symbol holding half a UTF-16 pair can't go in a URL, so it is left
   // out, in All and in a list.
   const halved = M.fileSettings({ symbols: ["NEST", "\ud800X"], lists: [{ name: "Growth", symbols: ["BO", "Y\udc00"] }] })
@@ -1015,7 +1148,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // Asks.quoteRequests stays fast even on a large watchlist (O(N log N)).
   const askMap = Object.fromEntries(hugeSyms.map(s => [s, 1]))
   const sortStart = performance.now()
-  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, [])
+  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, {})
   expect(performance.now() - sortStart).toBeLessThan(200)
   expect(reqs.length).toBeGreaterThan(0)
   // Search URL bounds long queries.
@@ -1716,6 +1849,21 @@ test("US 1D keeps the regular session and makes room for extended hours when the
 })
 
 test("each trade says its own time across a change of clocks, the 1D's day keeps its hours across it, and the day marks an early close", () => {
+  // Friday's first London trade was still Thursday in UTC. By Monday
+  // Yahoo's current offset no longer includes the hour of summer time.
+  const fridayStart = Date.parse("2026-10-22T23:00:00Z") / 1000
+  const fx = { gmtoffset: 0, clocks: [{ start: fridayStart, until: fridayStart + DAY, offset: 3600 }],
+    instrumentType: "CURRENCY", exchange: "FX", price: 1.07, marketTime: fridayStart, figuresDay: fridayStart, points: [] }
+  expect(M.exchangeDay(fx, fridayStart)).toBe(M.exchangeDay(fx, fridayStart + 3600))
+  const londonMonday = fridayStart + 3 * DAY + 3600
+  expect(M.nextSession(fx, fridayStart, londonMonday, null)).toBe(true)
+  expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
+  expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
+  const shared = M.rowsSharedDay(["FX"], { FX: fx }, {}, calendars)
+  expect([fridayStart, londonMonday, fridayStart + 7 * DAY, fridayStart + 7 * DAY + 3600].map(t => M.rowsDayName(shared, t)))
+    .toEqual(["TODAY", "FRI", "FRI", "23 OCT"])
+  const thursday = { ...fx, marketTime: fridayStart - 60 }
+  expect(M.rowsDayName(M.rowsSharedDay(["FX"], { FX: thursday }, {}, calendars), fridayStart)).toBe("THU")
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
   const quote = {
@@ -1729,6 +1877,11 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
     points: [{ t: at("2026-10-30", "19:55"), p: 100 }]
   }
   const sundayTrade = { t: at("2026-11-01", "21:00"), p: 100.5, s: "overnight" }
+  const newest = { ...sundayTrade, phase: "overnight" }
+  for (const [age, note, dim] of [[120, "", false], [121, "AS OF 21:00", false], [900, "AS OF 21:00", false], [901, "AS OF 21:00", true]]) {
+    const now = newest.t + age
+    expect([M.staleNightNote(quote, newest, now, calendars), M.newestStale(newest, now)]).toEqual([note, dim])
+  }
   const sunday = M.dayChart(quote, { bars: [sundayTrade], through: sundayTrade.t }, calendars)
   expect(M.extendedStack(quote, sunday.latest, at("2026-11-01", "21:05"), sunday.day)).toMatchObject({ label: "OVERNIGHT", time: "21:00" })
   // Before the chart has its day, the trade's time is read on the
@@ -2057,10 +2210,13 @@ test("a quote run charts the featured stock's quote first and the other charted 
   // A coin, asked for two days, goes in a spark request of its own, alone
   // too, so the stocks' batch stays one day; asked before them, the budget
   // having held it, it goes first.
-  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 1, "BTC-USD": 1, B: 1, C: 1 }, ["A", "BTC-USD", "B", "C"], "", [], true, ["BTC-USD"]))
+  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 1, "BTC-USD": 1, B: 1, C: 1 }, ["A", "BTC-USD", "B", "C"], "", [], true, { "BTC-USD": coin("BTC-USD") }))
     .toEqual([{ symbols: ["A", "B", "C"], spark: true }, { symbols: ["BTC-USD"], spark: true }])
-  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 2, "BTC-USD": 1, B: 2, C: 2 }, ["A", "BTC-USD", "B", "C"], "", [], true, ["BTC-USD"]))
+  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 2, "BTC-USD": 1, B: 2, C: 2 }, ["A", "BTC-USD", "B", "C"], "", [], true, { "BTC-USD": coin("BTC-USD") }))
     .toEqual([{ symbols: ["BTC-USD"], spark: true }, { symbols: ["A", "B", "C"], spark: true }])
+  const mixed = ["A", "GC=F", "B"]
+  expect(M.quoteRequests(mixed, { A: 1, "GC=F": 1, B: 1 }, mixed, "", [], true, { "GC=F": { instrumentType: "FUTURE" } }))
+    .toEqual([{ symbols: ["A", "B"], spark: true }, { symbols: ["GC=F"], spark: false }])
   // Each run asks its own kind, a first answer (none yet, or a quote kept
   // from an earlier session) or a refresh, never one waiting after a bad
   // answer or out on a run; a day waiting to be judged goes only when its
@@ -2668,6 +2824,13 @@ test("a hostile chart or spark answer reads as no answer, at once", async () => 
   }
   const cases = [
     { name: "a day answer, as sent", call: read, answer: chartAnswer(), want: "read" },
+    { name: "a futures symbol sent as an object", call: "M.parseChart(json, []).symbol",
+      answer: chartAnswer(r => { r.meta.instrumentType = "FUTURE"; r.meta.symbol = { toString: null } }), want: "" },
+    { name: "a future without a usable clock", call: read, answer: chartAnswer(r => {
+      delete r.meta.tradingPeriods
+      Object.assign(r.meta, { symbol: "GC=F", instrumentType: "FUTURE", gmtoffset: { toString: null },
+        exchangeTimezoneName: "America/New_York", currentTradingPeriod: { regular: period(T0, T0 + DAY - 60) } })
+    }) },
     { name: "bar times posing", call: read, answer: chartAnswer(r => { r.timestamp = POSING }) },
     { name: "closes posing", call: read, answer: chartAnswer(r => { bars(r).close = POSING }) },
     { name: "opens posing", call: read, answer: chartAnswer(r => { bars(r).open = POSING }) },
@@ -3213,17 +3376,17 @@ test("search finds the list's own stocks by symbol or by a word of their name, t
   const quotes = { "^GSPC": { name: "S&P 500" }, SPY: { name: "SPDR S&P 500 ETF Trust" }, VOO: { name: "Vanguard S&P 500 ETF" },
     GOOG: { name: "Alphabet Inc." }, S: { name: "SentinelOne, Inc." }, "SHOP.TO": { name: "Shopify Inc." } }
   const list = ["^GSPC", "SPY", "VOO", "GOOG", "SHOP.TO", "S", "SNOW"]
-  expect(M.ownMatches("s&p", list, quotes)).toEqual(["^GSPC", "SPY", "VOO"])
-  expect(M.ownMatches("alph", list, quotes)).toEqual(["GOOG"])
+  expect(M.localMatches("s&p", list, quotes)).toEqual(["^GSPC", "SPY", "VOO"])
+  expect(M.localMatches("alph", list, quotes)).toEqual(["GOOG"])
   // An exact symbol before those it starts, those before names; SNOW,
   // still loading, by its symbol alone.
-  expect(M.ownMatches("S ", list, quotes)).toEqual(["S", "SPY", "SHOP.TO", "SNOW", "^GSPC", "VOO"])
+  expect(M.localMatches("S ", list, quotes)).toEqual(["S", "SPY", "SHOP.TO", "SNOW", "^GSPC", "VOO"])
   // "ph" starts no word: Alphabet isn't found inside one.
-  expect(M.ownMatches("ph", list, quotes)).toEqual([])
-  expect(M.ownMatches(" ", list, quotes)).toEqual([])
+  expect(M.localMatches("ph", list, quotes)).toEqual([])
+  expect(M.localMatches(" ", list, quotes)).toEqual([])
   // No more than Yahoo is asked for, so its answers stay in reach below.
   const long = Array.from({ length: 20 }, (_, i) => "A" + i)
-  expect(M.ownMatches("a", long, {}).length).toBe(8)
+  expect(M.localMatches("a", long, {}).length).toBe(8)
 })
 
 test("Fidget greets each open once the panel has faded in, then fidgets ever more rarely, down to once a minute", () => {

@@ -31,6 +31,7 @@ var EXCHANGE_NAMES = Object.assign(Object.create(null), {
   ASE: "NYSE AMERICAN", BTS: "CBOE", TEX: "TXSE", TOR: "TSX", VAN: "TSXV", NEO: "NEO", CNQ: "CSE", LSE: "LSE",
   IOB: "LSE", TYO: "TSE", JPX: "TSE", FRA: "FRA", GER: "XETRA", PAR: "PARIS", AMS: "AMSTERDAM",
   HKG: "HKEX", ASX: "ASX", NZE: "NZX", SES: "SGX", BSE: "BSE", NSI: "NSE", CCC: "CRYPTO", CCY: "FX",
+  CXI: "CBOE", CGI: "CBOE", FGI: "FTSE", NYB: "ICE", CMX: "COMEX", NYM: "NYMEX", CME: "CME", CBT: "CBOT",
   SNP: "S&P", DJI: "DOW", NIM: "NASDAQ", PNK: "OTC", OQB: "OTC", OQX: "OTC", OEM: "OTC", OID: "OTC", JNB: "JSE"
 })
 
@@ -244,13 +245,37 @@ function exchangeOf(meta) {
 // `centExchanges`: the exchanges that trade in whole cents from $1
 // (`Calendar.centExchanges`).
 function inCents(meta, centExchanges) {
-  return !!centExchanges && centExchanges.indexOf(exchangeOf(meta)) >= 0
+  return meta.instrumentType !== "INDEX" && !!centExchanges && centExchanges.indexOf(exchangeOf(meta)) >= 0
+}
+
+// Yahoo hints at two or four decimals on Cboe's Treasury indexes, but
+// quotes the yields in thousandths. Rounding to cents hides a 0.001 move.
+function priceHint(meta) {
+  return meta.instrumentType === "INDEX" && ["^IRX", "^FVX", "^TNX", "^TYX"].indexOf(meta.symbol) >= 0 ? 3 : meta.priceHint
 }
 
 function answerTick(meta, bars, centExchanges) {
   var price = knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
     : (bars.length ? bars[bars.length - 1].c : null)
-  return Format.priceTick(price, meta.priceHint, inCents(meta, centExchanges))
+  return Format.priceTick(price, priceHint(meta), inCents(meta, centExchanges))
+}
+
+// These Globex contracts trade from 18:00 to 17:00 New York time.
+// Yahoo splits the bars at midnight, six hours into the session. Other
+// futures, including agricultural contracts, have different hours.
+function globex(quote) {
+  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "ES=F", "NQ=F", "YM=F", "M6E=F"].indexOf(quote.symbol) >= 0
+}
+
+// Yahoo's 00:00–23:59 buckets give the bars a date, not market hours.
+function calendarDay(regular) {
+  return !!regular && regular.end - regular.start === 86400 - 60
+}
+
+function globexSession(t, offset) {
+  var evening = 18 * 3600 - offset
+  var start = Math.floor((t - evening) / 86400) * 86400 + evening
+  return { regular: { start: start, end: start + 23 * 3600 } }
 }
 
 // Null for a malformed answer. Yahoo never sends bars out of time order,
@@ -283,12 +308,20 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var days = meta.tradingPeriods ? answerDays(meta.tradingPeriods) : [current]
   var chosen = headlineDay(days, quoted, timestamps, closes)
   var periods = days[chosen]
-  var next = !coin && chosen + 1 < days.length ? days[chosen + 1] : null
-  var from = !coin && chosen > 0 ? periodsStart(periods) : null
+  var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
+    && calendarDay(periods.regular)
+  if (evening) {
+    if (!isOffset(meta.gmtoffset)) return null
+    var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
+    periods = current = globexSession(quoted, clock.offset)
+  }
+  var next = !coin && !evening && chosen + 1 < days.length ? days[chosen + 1] : null
+  var before = !coin && !evening && chosen > 0
+  var from = before || evening ? periodsStart(periods) : null
   // Every day Yahoo sends has its session. One without, the headline's or the
   // day before it the chart holds, is no answer: every reader of the day
   // counts from its session.
-  if (!periods.regular || (from !== null && !days[chosen - 1].regular)) return null
+  if (!periods.regular || (before && !days[chosen - 1].regular)) return null
   var series = { o: opens, c: closes, v: volumes, h: highs, l: lows }
   var symbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
   var instrumentType = Format.fetchedText(meta.instrumentType, Format.MOST_CODE)
@@ -307,7 +340,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // Before a session, Yahoo already sends the coming day's high and low, as 0
   // in London's case: the figures are then that day's, and the bars' open
   // isn't.
-  var ahead = !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
+  var ahead = !evening && !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
   var firstRegular = regular && !ahead ? firstRegularBar(kept, regular) : null
   var out = {
     symbol: symbol,
@@ -325,7 +358,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     crypto: instrumentType === "CRYPTOCURRENCY",
     price: unpriced ? null : knownPrice(meta.regularMarketPrice),
     priceDigits: Format.priceDigits(knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
-      : (points.length ? points[points.length - 1].p : null), meta.priceHint, inCents(meta, centExchanges)),
+      : (points.length ? points[points.length - 1].p : null), priceHint(meta), inCents(meta, centExchanges)),
     prevClose: answerPrevClose(meta, days, chosen, quoted, regular),
     marketTime: !unpriced && Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null,
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,
@@ -340,7 +373,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     // price (`listingDay`).
     untraded: unpriced,
     // The session the day's open, high, low and volume belong to.
-    figuresDay: figuresDayOf(ahead, current, regular, quoted),
+    figuresDay: ahead ? current.regular.start : sessionDate(regular, quoted),
     nextDayBegun: nextDayHasBegun(index, next, regular, current, receivedAt),
     // Its trades are all the day will have, so the chart ends at the last
     // (`Day.tradedAxis`).
@@ -359,7 +392,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
       post: index ? null : periodOf(current.post)
     },
     next: next && !index ? { pre: periodOf(next.pre), regular: periodOf(next.regular), post: periodOf(next.post) } : null,
-    before: from !== null ? dayBefore(timestamps, series, days[chosen - 1], from, tick, index, night) : null,
+    before: before ? dayBefore(timestamps, series, days[chosen - 1], from, tick, index, night) : null,
     points: points,
     droppedTimes: filtered.droppedTimes,
     verdict: chartVerdict(bars, opens, filtered, offered, firstRegular, regular)
@@ -457,6 +490,7 @@ function dayPoints(kept, next, regular, index) {
 // held Monday's close, 3,051, with the day already traded 3,030 to 3,040.
 // So the day's open waits for Yahoo's first bar of the day.
 function firstRegularBar(kept, regular) {
+  if (calendarDay(regular)) return null
   for (var k = 0; k < kept.length; k++) {
     var t = kept[k].t
     if (t >= regular.start && t < regular.end && (t - regular.start) % BAR === 0) return kept[k]
@@ -476,13 +510,11 @@ function answerPrevClose(meta, days, chosen, quoted, regular) {
   return knownPrice(meta.previousClose)
 }
 
-// The session the day's figures belong to: the coming day's once Yahoo sends
-// its high and low (`ahead`). An untraded listing's figures and quote stay
-// its last trading day's.
-function figuresDayOf(ahead, current, regular, quoted) {
-  if (ahead) return current.regular.start
+// Date a session by its trade. The open can be the evening before, or
+// Yahoo can still be quoting the previous day before today's first trade.
+function sessionDate(regular, quoted) {
   if (!regular) return null
-  if (quoted !== null && quoted < regular.start) return quoted
+  if (Format.isFiniteNumber(quoted) && quoted <= regular.end) return quoted
   return regular.start
 }
 
@@ -790,7 +822,7 @@ function readingAt(quote, t) {
   var reg = quote.session.regular
   var tail = tailStart(quote) !== null ? tailStart(quote) : quote.tonight || null
   var inSession = function(p) { return pointSession(quote, p) === "reg" && (tail === null || p.t < tail) }
-  if (!quote.crypto && head && head.source === "quote" && reg && head.t >= reg.end
+  if (!quote.crypto && quote.instrumentType !== "CURRENCY" && head && head.source === "quote" && reg && head.t >= reg.end
       && inSession(pts[k]) && (k + 1 === pts.length || !inSession(pts[k + 1])))
     return { price: head.price, t: reg.end, close: true, at: k + 1 === pts.length ? pts[k].t : reg.end }
   return { price: pts[k].p, t: t, close: false, at: pts[k].t }

@@ -66,15 +66,36 @@ function clockSession(quote, t, cal) {
   return t >= (c.pre || c.regular).start && t < (c.post || c.regular).end ? c : s
 }
 
-// The chart endpoint carries no market state: the periods are all there is.
+// A calendar-day boundary isn't a bell. Use the trading week for polling,
+// and name a session only where we know its hours.
+function weekly(quote) {
+  return quote.instrumentType === "CURRENCY" || Quote.globex(quote)
+    || (!quote.crypto && Quote.calendarDay(quote.session && quote.session.regular))
+}
+
+function weekPhase(quote, t, calendars) {
+  var map = Calendar.calendarMap(calendars)
+  var local = map && map.US ? Calendar.localDate(t, map.US) : Format.localClock(t, Quote.clockAt(quote, t).offset)
+  // Without New York's clock, London alone can't date the weekend
+  // boundaries when the two change clocks on different Sundays.
+  if (quote.instrumentType === "CURRENCY" && !(map && map.US)) return local.weekday === 6 ? "weekend" : "open"
+  var open = Quote.globex(quote) ? 18 : 17
+  if (local.weekday === 6 || (local.weekday === 5 && local.hour >= 17)
+      || (local.weekday === 0 && local.hour < open)) return "weekend"
+  return local.hour >= 17 && local.hour < open ? "closed" : "open"
+}
+
+// The chart endpoint carries no market state.
 // The hour is by the clock of `t`'s own period, across a change of clocks too.
-function sessionPhase(quote, t, cal) {
+function sessionPhase(quote, t, cal, calendars) {
+  if (weekly(quote)) return weekPhase(quote, t, calendars || (cal && cal.calendars))
   var s = clockSession(quote, t, cal)
   if (quote.crypto) return "always"
   if (!s.regular) return "closed"
   var local = Format.localClock(t, Quote.clockAt(quote, t).offset)
   if (s.pre && t >= s.pre.start && t < s.regular.start) return "pre"
   if (t >= s.regular.start && t < s.regular.end) {
+    if (quote.instrumentType === "FUTURE") return "open"
     if (t < s.regular.start + 30 * 60) return "opening"
     if (t >= s.regular.end - 5 * 60) return "closing"
     if (t >= s.regular.end - 60 * 60) return "power"
@@ -100,7 +121,7 @@ function isTrading(phase) {
 // count to: adding days would land the next open on a holiday.
 function secondsToBell(quote, now, cal) {
   var reg = clockSession(quote, now, cal).regular
-  if (!reg || quote.crypto) return null
+  if (!reg || quote.crypto || weekly(quote)) return null
   if (now >= reg.start && now < reg.end) return { seconds: reg.end - now, bell: "close" }
   if (now < reg.start) return { seconds: reg.start - now, bell: "open" }
   return null
@@ -159,8 +180,16 @@ function statusForms(quote, now, scrubT, calendars, overnight) {
   if (scrubT) {
     var read = Quote.readingAt(quote, scrubT)
     var at = "At " + tradeDay(quote, read.t, now, calendars) + tradeTime(quote, read.t, calendars)
+    if (weekly(quote)) return [at]
     var lunch = !read.close && Calendar.breakUntil(Calendar.calendarFor(calendars, quote), scrubT)
     return [at + " · " + (lunch ? "Lunch break" : phaseLabel(read.close ? "closing" : scrubPhase(quote, scrubT))), at]
+  }
+  if (weekly(quote)) {
+    var week = weekPhase(quote, now, calendars)
+    var map = Calendar.calendarMap(calendars)
+    var fx = quote.instrumentType === "CURRENCY" && map && map.US
+    if (week === "open" && !fx && !Quote.globex(quote)) return ["Market hours unknown"]
+    return [phaseLabel(week)]
   }
   var cal = Calendar.calendarFor(calendars, quote)
   var brk = cal ? Calendar.breakUntil(cal, now) : null
@@ -227,7 +256,7 @@ function indexBell(quote, cal, now) {
 }
 
 function inRegularSession(quote, now, calendars) {
-  return regularNow(quote, now, Calendar.calendarNow(Calendar.calendarFor(calendars, quote), now))
+  return regularNow(quote, now, Calendar.calendarNow(Calendar.calendarFor(calendars, quote), now, calendars))
 }
 
 function regularNow(quote, now, calNow) {
@@ -248,7 +277,7 @@ function tradingNow(quote, now, calendars) {
 // A step over 90 s is Stonks starting or the machine waking: a bell is
 // never late.
 function bellBetween(quote, before, now, calendars) {
-  if (!quote || now <= before || now - before > 90) return ""
+  if (!quote || weekly(quote) || now <= before || now - before > 90) return ""
   var cal = Calendar.calendarFor(calendars, quote)
   var then = Calendar.calendarNow(cal, before)
   var at = Calendar.calendarNow(cal, now)
@@ -284,7 +313,7 @@ function inExtendedHours(quote, now, calendars) {
 var OPENING_WAIT = 60
 
 function awaitingOpen(quote, now, calendars) {
-  if (!quote || quote.crypto) return false
+  if (!quote || quote.crypto || weekly(quote)) return false
   var cal = calendarOf(calendars, quote)
   var reg = clockSession(quote, now, cal).regular
   if (!reg || now < reg.start || now >= reg.end) reg = cal && cal.cal !== undefined ? cal.regular : Calendar.calendarRegular(cal, now)
