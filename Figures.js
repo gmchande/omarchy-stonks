@@ -15,14 +15,10 @@ function arrowAngle(pctChange) {
   return Format.clamp(pctChange / 5, -1, 1) * 45
 }
 
-// Yahoo names a pair with its currency ("Bitcoin USD"), so a name shown
-// whole that ends with the code already says it.
-function listingMeta(quote, nameCut) {
-  if (quote.instrumentType === "INDEX") return quote.exchange
-  var code = quote.currency || ""
-  var name = String(quote.name || "")
-  var said = !nameCut && name.slice(-code.length - 1) === " " + code
-  return quote.exchange + (code === "" || said ? "" : " · " + currencyLabel(code))
+// The exchange and unit share their own line, even if the name above is cut.
+function listingMeta(quote) {
+  return quote.instrumentType === "INDEX" || !quote.currency ? quote.exchange
+    : quote.exchange + " · " + currencyLabel(quote.currency)
 }
 
 function currencyLabel(code) {
@@ -295,8 +291,13 @@ function headerLine(s) {
 // never a later price before that line begins.
 function listRow(quote, mode, newest, line, scrubT) {
   if (!scrubT || !line || !line.points.length) return rowModel(quote, 0, mode, newest)
-  if (scrubT < line.points[0].t)
-    return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat", dayUp: null, beforeFirst: true }
+  if (scrubT < line.points[0].t) {
+    // The whole line still shows its colours. Only the figures go blank.
+    var rest = Quote.restingRead(quote, newest)
+    var direction = Quote.change(rest.base, rest.price, "pct")
+    return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat",
+      dayUp: direction.pct === null ? null : direction.up, beforeFirst: true }
+  }
   return rowModel(line, scrubT, mode, newest)
 }
 

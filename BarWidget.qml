@@ -101,8 +101,9 @@ BarWidget {
     ? Freshness.hostPause(service.yahooGate.pause, service.yahooGate.pausedUntil, service.now) : null
   readonly property string warningText: !warns ? ""
     : Format.sentenceCase(Freshness.freshnessText(freshness, featuredQuote, service.calendars))
-      + (hostPause ? "\n" + hostPause.why + "\n" + hostPause.when
-        : freshness.state === "failed" && featured ? "\nRetrying" : "")
+  readonly property string retryText: !warns ? ""
+    : hostPause ? "\n" + hostPause.why + "\n" + hostPause.when
+    : freshness.state === "failed" && featured ? "\nRetrying" : ""
   // The shell copies the words on entry. Send just the changes while the
   // pointer rests, once per turn even when several figures land together.
   function reshowTooltip() {
@@ -358,7 +359,7 @@ BarWidget {
       : root.hoverPrice
     readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText, root.pinned ? "pinned" : ""]
       .filter(function(part) { return part !== "" }).join(" · ")
-    tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1)
+    tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1) + root.retryText
 
     onTooltipTextChanged: Qt.callLater(root.reshowTooltip)
 

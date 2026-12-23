@@ -537,6 +537,12 @@ Harness {
         agedRow = body.watchlist.rowItem("NEST")
         return !!agedRow && !!agedRow.day && /^As of /.test(agedRow.detail)
       })
+      // A scrub before this row's first trade has no dot, but it is still
+      // a scrub. Neither the price nor the time of a later trade belongs here.
+      if (rowAged) body.motion.scrubT = agedRow.day.points[0].t - 300
+      var beforeClean = rowAged && within(1000, function() {
+        return agedRow.scrubX < 0 && agedRow.view.priceText === "—" && agedRow.detail === agedRow.view.name
+      })
       var scrubTarget = harness.find(body, "heroChart")
       mouseMove(scrubTarget, scrubTarget.width / 2, scrubTarget.height / 2)
       var scrubbedClean = within(2000, function() {
@@ -547,8 +553,8 @@ Harness {
         return body.scrubT === 0 && agedRow.scrubX < 0 && /^As of /.test(agedRow.detail)
       })
       harness.check("scrubbing an aged stock hides its resting As of subtitle on the row until scrub ends",
-        rowAged && scrubbedClean && restoredAged,
-        [rowAged, scrubbedClean, restoredAged, agedRow ? agedRow.detail : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
+        rowAged && beforeClean && scrubbedClean && restoredAged,
+        [rowAged, beforeClean, scrubbedClean, restoredAged, agedRow ? agedRow.detail : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
       closeWindow()
 
       // Fault 17: at 20:00:00 NY before the first overnight trade, Service.keptDay
@@ -623,7 +629,7 @@ Harness {
         pinnedRequests.join(", "))
       closeWindow()
       service.deleteList("Index")
-      service.persist({ pinned: "", featured: "NEST" })
+      service.persist({ featured: "NEST" })
       settle()
 
       // Robinhood gone in the night, nothing open: the pill marks its price
@@ -634,7 +640,7 @@ Harness {
       tick(600, 5, function() {
         if (!markedAt && pill.warns) {
           markedAt = service.now
-          hover = pill.warningText
+          hover = harness.find(pill, "pillButton").tooltipText
           // The pill's "!" stays in the bar's own ink in every horizontal
           // style, never the move's green or red.
           var wasStyle = pill.settings
@@ -650,6 +656,9 @@ Harness {
         }
       })
       remove("ROBINHOOD.offline")
+      service.persist({ pinned: "" })
+      harness.check("a pin ends the first line of a failed refresh tooltip, above the retry message",
+        /^Refresh failed.* · pinned\nRetrying$/.test(hover), hover)
       // r asks again at once for the pill's last trade, failed while
       // Robinhood was gone, with the clock still.
       var quoteFailed = !!service.feeds.lastTrade.entries.NEST && service.feeds.lastTrade.entries.NEST.status === "failed"

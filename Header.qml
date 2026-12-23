@@ -6,6 +6,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Cells.js" as Cells
 import "Motion.js" as Motion
+
 // The symbol and name above the listing and status. The animal keeps
 // its slot even on a flat day. The actions keep the right edge, their
 // tips hanging below since a top bar leaves no room above.
@@ -174,7 +175,6 @@ Item {
   implicitWidth: parent ? parent.width : 0
   height: implicitHeight
   width: parent ? parent.width : implicitWidth
-
 
   HeaderAnimal {
     id: slot

@@ -460,7 +460,7 @@ test("indexes have no currency and keep the hours of the market they track", () 
     ["^VIX", "CBOE", "USD", null], ["^TNX", "CBOE", "USD", null]
   ]) {
     const q = { symbol, exchange, currency, instrumentType: "INDEX" }
-    expect(M.listingMeta(q, true)).toBe(exchange)
+    expect(M.listingMeta(q)).toBe(exchange)
     expect(M.calendarFor(calendars, q)).toBe(cal)
     expect(M.calendarLookup(calendars)(q)).toBe(cal)
   }

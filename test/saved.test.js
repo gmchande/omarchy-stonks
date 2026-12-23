@@ -73,10 +73,9 @@ test("parseChart keeps the fields the panel needs", () => {
   expect(M.parseChart(fixture("nest-2026-09-11-day-prepost.json")).name).toBe("Nest Holdings Inc")
 })
 
-test("the listing line names a pair's currency once, and pence as pence", () => {
-  // Yahoo names the pair with its currency: "BITCOIN USD · CRYPTO", not "· USD" again.
+test("the listing line names a pair's currency, and pence as pence", () => {
   expect(btc.name).toBe("Bitcoin USD")
-  expect(M.listingMeta(btc)).toBe("CRYPTO")
+  expect(M.listingMeta(btc)).toBe("CRYPTO · USD")
   expect(M.listingMeta(quote)).toBe("NASDAQ · USD")
   expect(M.listingMeta(shop)).toBe("TSX · CAD")
   // London quotes in pence, which Yahoo calls GBp: in the hero's capitals,
@@ -2842,7 +2841,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
       const x = line ? M.tradeFraction(line, t) : -1
       if (x < 0) {
         if (line && line.points.length && t < line.points[0].t)
-          expect(row).toMatchObject({ price: null, priceText: "—", changeLine: "", tone: "flat" })
+          expect(row).toMatchObject({ price: null, priceText: "—", changeLine: "", tone: "flat",
+            dayUp: M.listRow(moment.quotes[s], "pct", moment.newest[s] || null).dayUp })
         else expect(row).toEqual(M.listRow(moment.quotes[s], "pct", moment.newest[s] || null))
         continue
       }

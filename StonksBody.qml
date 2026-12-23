@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import "Chart.js" as Chart
 import "ChartSound.js" as ChartSound
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
@@ -1274,7 +1273,7 @@ Item {
     statusForms: !root.featuredQuote && root.listingWarns && !root.headerLine.trouble ? [] : root.headerLine.forms
     symbol: root.chartSymbol || root.featuredSymbol
     title: root.featured && root.featuredQuote ? root.featured.name : ""
-    listing: root.featuredQuote ? Figures.listingMeta(root.featuredQuote, true) : ""
+    listing: root.featuredQuote ? Figures.listingMeta(root.featuredQuote) : ""
     note: root.listingNote
     warns: root.listingWarns
     titled: root.fit.headerTitled
