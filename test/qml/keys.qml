@@ -81,7 +81,9 @@ Harness {
   Stonks.Camera { id: camera }
   QtObject {
     id: shellApi
-    function serviceFor(id) { return { service: service, updates: updates, camera: camera } }
+    property string openedWith: ""
+    function open(payload) { openedWith = payload }
+    function serviceFor(id) { return { service: service, updates: updates, camera: camera, windowHost: shellApi } }
     function updateEntryInline(id, settings) { return true }
   }
   // The pill the panel opened from.
@@ -288,7 +290,15 @@ Harness {
       base(s)
       press("m")
       wait(0)
-      // The window starts on Chart style. The panel here has a pill, no window host.
+      if (s.name === "popup") {
+        press("⏎")
+        harness.check("More opens a window from the panel and closes itself",
+          !s.body.moreOpen && shellApi.openedWith === "{}", shellApi.openedWith)
+        wait(0)
+        press("m")
+        wait(0)
+        press("↓")
+      }
       var oldStyle = service.retro
       press("Space")
       var styled = within(1500, function() { return service.retro !== oldStyle && s.body.moreOpen })
@@ -298,6 +308,12 @@ Harness {
       if (s.name === "popup") {
         press("⏎")
         wait(0)
+        var previews = harness.find(s.body, "barLookMenu")
+        var hero = harness.find(s.body, "hero")
+        harness.check("the bar previews clear the words below the price and fit beside More",
+          previews && previews.mapToItem(hero, 0, 0).y >= hero.height
+            && previews.mapToItem(s.body, 0, 0).x >= 0
+            && previews.mapToItem(harness.find(s.body, "moreMenu"), previews.width, 0).x < 0)
         press("j")
         press("Space")
         harness.check("the bar flyout saves a choice and returns to More",

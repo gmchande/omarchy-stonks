@@ -1678,6 +1678,8 @@ Item {
       x: root.width - root.margins - width
       y: header.y + header.height + Style.space(6)
       room: header.width
+      // Leave the after-hours line intact above the bar previews.
+      previewTop: heroBand.y + heroBand.chartItem.y - Math.floor(heroBand.bandGap / 2)
       look: root.look
       open: root.moreOpen
       active: root.moreOpen && root.surfaceOpen

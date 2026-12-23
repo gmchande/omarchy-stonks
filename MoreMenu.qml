@@ -20,6 +20,7 @@ OverRows {
   property var calendars
   property string changeMode
   property int room
+  property int previewTop
   signal styleRequested(string style)
   signal soundsRequested()
   signal helpRequested()
@@ -192,7 +193,7 @@ OverRows {
     id: flyout
     active: root.choosingBar
     x: -width - root.inset
-    y: barLine.y
+    y: Math.max(barLine.y, root.previewTop - root.y)
     width: root.room - root.width - root.inset
     sourceComponent: BarLookMenu {
       objectName: "barLookMenu"
