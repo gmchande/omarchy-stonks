@@ -416,7 +416,7 @@ Harness {
         batchReads.n > 0 && batchReads.n <= 643, batchReads.n + " reads")
 
       // One stock's new trade: the service hands the surfaces a new map of
-      // newest trades, and only the rows in sight (and breadth) read it.
+      // newest trades, and only the rows in sight read it.
       var trades = service.newestTrades
       var tradeReads = { on: true, n: 0 }
       service.newestTrades = counted(trades, service.allSymbols, tradeReads)
@@ -427,7 +427,7 @@ Harness {
 
       // Night trading on the 154-stock list, sorted by % change: whole-list
       // quotes land up front while fuller overnight bars stay to rows in
-      // sight, so scrolling through all 154 rows keeps sort order and breadth
+      // sight, so scrolling through all 154 rows keeps sort order
       // unchanged and stays inside Robinhood's budget with no "!". With the
       // window closed, only the pill's stock is asked. Even when the budget
       // does pace requests, no row says "Refresh failed", while a real
@@ -463,16 +463,13 @@ Harness {
         .map(function(l) { return l.split(" ")[1].split(",") }))
       var unseenOv = openOvAsked.filter(function(s) { return openSight.indexOf(s) < 0 })
       var orderBefore = list.displayedSymbols.join(",")
-      var breadthBefore = JSON.stringify(body.breadth)
-      var upBefore = body.breadth.up
+      var quotedAtNight = Object.keys(service.newestTrades).length
       var orderDrift = 0
-      var breadthDrift = 0
       for (var stop = 1; stop <= 12; stop++) {
         list.contentY = list.clampY(stop * 6 * list.rowPitch)
         harness.clockOn(2)
         settleAll()
         if (list.displayedSymbols.join(",") !== orderBefore) orderDrift++
-        if (JSON.stringify(body.breadth) !== breadthBefore) breadthDrift++
       }
       list.contentY = 0
       harness.clockOn(36)
@@ -480,10 +477,10 @@ Harness {
       var scrollFailed = Object.keys(service.nightFailed)
       var scrollRows = list.rowItems()
       var scrollWarned = Object.keys(scrollRows).filter(function(s) { return scrollRows[s].inSight && /^!/.test(scrollRows[s].detail) })
-      harness.check("154 stocks sorted by change at night: whole-list quotes keep sort order and breadth steady while scrolling, bars stay to rows in sight, and Robinhood's budget holds",
-        upBefore >= 150 && unseenOv.length === 0 && orderDrift === 0 && breadthDrift === 0
+      harness.check("154 stocks sorted by change at night: whole-list quotes keep sort order steady while scrolling, bars stay to rows in sight, and Robinhood's budget holds",
+        quotedAtNight >= 150 && unseenOv.length === 0 && orderDrift === 0
           && !rhGate.warned && scrollFailed.length === 0 && scrollWarned.length === 0,
-        "upBefore=" + upBefore + "; unseenOv=" + unseenOv.length + "; orderDrift=" + orderDrift + "; breadthDrift=" + breadthDrift
+        "quotedAtNight=" + quotedAtNight + "; unseenOv=" + unseenOv.length + "; orderDrift=" + orderDrift
           + "; gate warned=" + rhGate.warned + "; nightFailed=" + scrollFailed.length + "; warnedInSight=" + scrollWarned.slice(0, 5).join(","))
 
       // Five steady-state minutes at night with the window open (whole-list

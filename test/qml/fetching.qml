@@ -1105,19 +1105,19 @@ Harness {
       closeWindow()
 
       // A closed market keeps its history fresh past 15 minutes once answered
-      // after its regular close: Saturday 12:15 -> 12:35 revisiting 2Y sends
+      // after its regular close: Saturday 12:15 -> 12:35 revisiting 3M sends
       // no new download.
       startAt(at(harness.sat28, 12, 15))()
       openWindow()
       service.feature("NEST")
       var satBefore = harness.calls("NEST.history")
-      body.selectRange("2Y")
-      var satFirst = within(5000, function() { return harness.calls("NEST.history") === satBefore + 1 && body.historyShown && body.chartRange === "2Y" })
+      body.selectRange("3M")
+      var satFirst = within(5000, function() { return harness.calls("NEST.history") === satBefore + 1 && body.historyShown && body.chartRange === "3M" })
       var satAskedBefore = harness.calls("NEST.history")
       body.selectRange("1D")
       tick(1200, 60)
-      body.selectRange("2Y")
-      var satShown = within(2000, function() { return body.historyShown && body.chartRange === "2Y" })
+      body.selectRange("3M")
+      var satShown = within(2000, function() { return body.historyShown && body.chartRange === "3M" })
       // Time for a download that must not go.
       var satReasked = within(500, function() { return harness.calls("NEST.history") !== satAskedBefore })
       harness.check("on a closed market, revisiting a range past 15 minutes reuses its history without re-downloading",
@@ -1252,13 +1252,13 @@ Harness {
       within(2000, function() { return !body.historyActive })
       gate.gate = Object.assign({}, gate.gate, { left: 0, filledAt: service.now, pause: "", pausedUntil: 0, warned: true })
       gate.budgetDueAt = 0
-      body.selectRange("10Y")
+      body.selectRange("YTD")
       var budgetSet = within(2000, function() { return gate.budgetDueAt > service.now })
       var noStickyFail = budgetSet && !body.historyFailed
       var refillAt = gate.budgetDueAt
       harness.clockTo(refillAt)
       answerScreens()
-      var refilledHistory = within(5000, function() { return body.historyShown && body.chartRange === "10Y" && !body.historyFailed })
+      var refilledHistory = within(5000, function() { return body.historyShown && body.chartRange === "YTD" && !body.historyFailed })
       body.selectRange("1D")
       gate.gate = Object.assign({}, gate.gate, { left: gate.capacity, filledAt: service.now, warned: false })
       gate.budgetDueAt = 0
@@ -1471,7 +1471,7 @@ Harness {
       } catch (e) { badIpcOk = false }
       closeWindow()
       var rangeBefore = service.range
-      var bigRange = rangeBefore === "5Y" ? "2Y" : "5Y"
+      var bigRange = rangeBefore === "5Y" ? "3M" : "5Y"
       try {
         app.open('{"symbol":"KILN","range":"' + bigRange + '","pad":"' + Array(5001).join("x") + '"}')
         overIpcOk = app.opened && service.range === rangeBefore

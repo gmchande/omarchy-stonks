@@ -40,10 +40,11 @@ presses in like the bar's icons and saves screenshots where Omasnap does.
 Stonks starts with NVDA, AAPL, MSFT, SPY, TSLA and BTC-USD.
 
 - **Add a stock.** Click the ticker, choose **+ Find or add a symbol** and
-  type a name or symbol. Click a result to add it. Click the × beside any
+  type a name or symbol. Click **ADD** beside a result. Click the × beside any
   starter stock to remove it.
 - **Read a move.** Point along the day's chart to see what the stock and
-  the rest of your list were doing at that moment. Click the bull or bear
+  the rest of your list were doing at that moment. A dash means the stock
+  had no trade yet on its chart. Click the bull or bear
   to replay the chart.
 - **Keep the chart open.** Middle-click the ticker for a tiled window.
   Right-click to change how the ticker looks.
@@ -174,8 +175,7 @@ Removing a stock from All removes it everywhere. Stonks asks first if
 another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
 until you change a list again.
 
-The green and red line above the rows counts stocks up and down. Click
-MANUAL to sort by symbol, name or percent change. Click the arrow to
+Click MANUAL to sort by symbol, name or percent change. Click the arrow to
 reverse the order. In manual order, drag rows to arrange them. Hold one
 at either edge to scroll. Drag lists in Manage lists to reorder them.
 All stays first.

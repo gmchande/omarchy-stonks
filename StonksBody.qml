@@ -42,7 +42,7 @@ Item {
   property bool switchesPanels: false
   property int margins: 0
 
-  property int chartHeight: Style.space(190)
+  property int chartHeight: Style.space(172)
   // Set (the window's 136 px), the chart takes the surface's spare height
   // and gives way first as it gets short, so three rows still show. The
   // panel's 0 never changes, so no chartHeight change finds it stale.
@@ -184,7 +184,7 @@ Item {
 
   readonly property var calendars: service ? service.calendars : null
   // Kept as the same array while row membership is unchanged, so switching
-  // stock or range never re-runs list-wide breadth, shared-day or scrub work.
+  // stock or range never re-runs the list-wide shared-day calculation.
   property var stableRows: []
   function sameRows(a, b) {
     if (!a || !b || a.length !== b.length) return false
@@ -211,10 +211,7 @@ Item {
   // A search held back while no screen showed it goes once one does.
   onSurfaceOpenChanged: {
     if (service) service.surfaceShown(root, surfaceOpen && onScreen)
-    if (!surfaceOpen) {
-      previewTo("")
-      rowLinesFrom = ({})
-    }
+    if (!surfaceOpen) previewTo("")
   }
   onOnScreenChanged: {
     if (service) service.surfaceShown(root, surfaceOpen && onScreen)
@@ -418,81 +415,10 @@ Item {
   // The rows follow a scrub of the day, each reading its own line
   // (`Figures.listRow`).
   readonly property int watchlistScrubShown: historyActive ? 0 : scrubShown
-  readonly property bool rowsScrubbed: watchlistScrubShown !== 0
-  // Every row's line while the rows follow a scrub, so the breadth reads
-  // what each row reads, never worked out at a step. Each is worked out
-  // again only when what it is drawn from changes, as the newest prices are
-  // (`Service.newestFrom`), and only as many a frame as fit in
-  // `rowLinesBudget` ms, so a long list's first scrub stalls no frame.
-  // Until every line is in, the rule is plain: it counts nothing rather
-  // than a count the rows don't say.
-  property var rowLines: null
-  property var rowLinesFrom: ({})
-  // The lines being worked out: what they are drawn from, the next row's
-  // place, and those done.
-  property var rowLinesWork: null
-  readonly property int rowLinesBudget: 1
-  readonly property var rowLinesAsk: rowsScrubbed && surfaceOpen ? [stableRows, quotes, nights, calendars, dayClock] : null
-  onRowLinesAskChanged: {
-    var done = rowLinesWork ? Object.assign({}, rowLinesWork.done, rowLinesWork.from) : {}
-    if (!rowLinesAsk) rowLines = null
-    rowLinesWork = rowLinesAsk ? { symbols: stableRows, quotes: quotes, nights: nights, calendars: calendars,
-      dayClock: dayClock, next: 0, from: {}, lines: {}, done: done } : null
-  }
-  function workOnRowLines() {
-    var work = rowLinesWork
-    var until = Date.now() + rowLinesBudget
-    while (work.next < work.symbols.length && Date.now() < until) {
-      var symbol = work.symbols[work.next++]
-      var quote = work.quotes[symbol]
-      if (!quote) continue
-      // Null in a harness that stubs the service (`Chart.dayDrawn`).
-      var night = work.nights ? work.nights[symbol] : null
-      var had = work.done[symbol] || rowLinesFrom[symbol]
-      var line = had && had.quote === quote && had.night === night
-        && had.calendars === work.calendars && had.dayClock === work.dayClock ? had
-        : { quote: quote, night: night, calendars: work.calendars, dayClock: work.dayClock,
-          line: Chart.lineDay(symbol, quote, work.nights, work.calendars, work.dayClock) }
-      work.from[symbol] = line
-      if (line.line) work.lines[symbol] = line.line
-    }
-    if (work.next < work.symbols.length) return
-    rowLinesFrom = work.from
-    rowLines = work.lines
-    rowLinesWork = null
-  }
-  FrameAnimation {
-    running: root.rowLinesWork !== null && root.surfaceOpen
-    onTriggered: root.workOnRowLines()
-  }
-
-  // Resting breadth and shared day read each symbol's quote and newest trade
-  // once together, never on a stock or range switch, and never during a scrub.
-  readonly property var restingRowsSummary: {
-    var rows = stableRows
-    var qMap = {}
-    var ntMap = {}
-    for (var i = 0; i < rows.length; i++) {
-      var s = rows[i]
-      var q = quotes[s]
-      if (q) qMap[s] = q
-      var nt = newestTrades[s]
-      if (nt) ntMap[s] = nt
-    }
-    return {
-      breadth: Figures.listBreadth(rows, qMap, null, 0, changeMode, ntMap),
-      shared: Figures.rowsSharedDay(rows, qMap, ntMap, calendars)
-    }
-  }
-  readonly property var breadth: Object.assign({ list: listName },
-    rowLinesWork ? { up: 0, flat: 0, down: 0, none: 0 }
-    : watchlistScrubShown ? Figures.listBreadth(stableRows, quotes, rowLines, watchlistScrubShown, changeMode, newestTrades)
-    : restingRowsSummary.breadth)
-
   // The day the rows share, worked out again only as their prices change;
   // the clock reads only its name (`Figures.rowsDayName`). Scrubbed back into
   // the closed day, the header names that day rather than OVERNIGHT.
-  readonly property var rowsShared: restingRowsSummary.shared
+  readonly property var rowsShared: Figures.rowsSharedDay(stableRows, quotes, newestTrades, calendars)
 
   // ---- The header's words
 
@@ -544,6 +470,16 @@ Item {
     scrubForms: historyShown && historyBar ? History.historyScrubForms(history, historyBar, featuredQuote ? featuredQuote.priceDigits : undefined) : null,
     marketForms: marketForms
   })
+  // The status already names a failed refresh. Beside the name, mark
+  // the time itself, unless the whole source is down.
+  readonly property bool listingWarns: !yahooDown && Freshness.freshnessWarns(featuredFreshness)
+  readonly property string listingNote: {
+    if (scrubT) return ""
+    if (!featuredQuote) return !listingWarns ? "" : featuredFreshness.state === "failed" ? "! NO DATA FOR THIS SYMBOL" : "! NO DATA"
+    var note = Freshness.freshnessText(Freshness.quietFreshness(featuredFreshness), featuredQuote, calendars)
+    if (listingWarns) return "! " + (note || "NO DATA")
+    return note || Figures.staleNightNote(featuredQuote, featuredNewest, now, calendars)
+  }
   readonly property string headerText: headerLine.forms[0] || ""
 
   // ---- What fits
@@ -553,7 +489,6 @@ Item {
   property real edge: Math.min(height, fittedHeight(Infinity))
   // A band's gap stands between the band's blocks, a group's gap between a
   // thing and what it heads, measured from words, not a control's fill.
-  readonly property int bandGap: Style.space(16)
   readonly property int groupGap: Style.space(8)
   // Every block's words stand `inset` in from the rows' fills, which leave a
   // `gutter` on the right for the scrollbar.
@@ -582,7 +517,8 @@ Item {
     minChartHeight: minChartHeight,
     headerTitledHeight: header.titledHeight,
     headerBareHeight: header.bareHeight,
-    bandBesideChart: heroBand.heightBesideChart,
+    bandBlocks: heroBand.blockHeight,
+    bandGap: Style.space(12),
     footerBarHeight: footer.barHeight,
     hintRoom: footer.hintRoom,
     named: listName !== "",
@@ -1330,8 +1266,12 @@ Item {
     anchors.right: parent.right
     anchors.top: parent.top
     anchors.margins: root.margins
-    statusForms: root.headerLine.forms
+    statusForms: !root.featuredQuote && root.listingWarns && !root.headerLine.trouble ? [] : root.headerLine.forms
+    symbol: root.chartSymbol || root.featuredSymbol
     title: root.featured && root.featuredQuote ? root.featured.name : ""
+    listing: root.featuredQuote ? Figures.listingMeta(root.featuredQuote, true) : ""
+    note: root.listingNote
+    warns: root.listingWarns
     titled: root.fit.headerTitled
     offersRetry: root.headerLine.offersRetry
     look: root.look
@@ -1365,10 +1305,9 @@ Item {
     anchors.leftMargin: root.textLeft
     anchors.rightMargin: root.textRight
     anchors.topMargin: root.groupGap
-    bandGap: root.bandGap
+    bandGap: root.measured.bandGap
     visible: !root.showingHelp
     freshness: root.featuredFreshness
-    sourceDown: root.yahooDown
     look: root.look
     changeMode: root.changeMode
     scrubbing: root.scrubT !== 0
@@ -1382,7 +1321,6 @@ Item {
       : root.yahooDown || !root.chartLoading ? "" : root.loadingText + "…"
     // Before any chart, the coming symbol, never a dash.
     symbol: root.chartSymbol || root.featuredSymbol
-    nameOnLine: !root.fit.headerTitled
     view: root.featured
     quote: root.featuredQuote
     day: root.featuredDay
@@ -1399,7 +1337,6 @@ Item {
     order: root.order
     reversed: root.reversed
     listLabel: root.listLabel
-    breadth: root.breadth
     listMenuOpen: root.listMenuOpen
     rowsCovered: root.adding || root.listViewOpen
     replayRunning: motion.replayRunning

@@ -2803,7 +2803,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     }
     expect(off).toEqual([])
   }
-  // The list sorted by change and its up and down count read the rows. At
+  // Sorting by change reads the same moves as the rows. At
   // Sunday 23:35, NBIS, −3.92% tonight from Friday's close, sorts last, as
   // its row shows, and JNJ, +0.11% tonight, sorts up. At Monday 20:05
   // NBIS's +2.30% tonight counts up, though Monday fell 3.45%.
@@ -2814,7 +2814,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     "SPY +0.10%", "SHOP.TO \u22120.07%", "^GSPC \u22120.52%", "AAPL \u22120.58%", "BTC-USD \u22120.67%", "BRK-A \u22120.84%", "BLDP \u22120.87%",
     "PSIX \u22123.14%", "NBIS \u22123.92%"])
   const monday = topsAt("watch-2026-10-26-2005")
-  expect(M.listBreadth(["NBIS"], monday.quotes, null, 0, "pct", monday.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
+  expect(M.listRow(monday.quotes.NBIS, "pct", monday.newest.NBIS).tone).toBe("up")
   // At rest, and scrubbed: Sunday 22:00 and Monday noon; Monday 18:55 seen
   // at 04:05 the next day, where SPY's last trade before it is above
   // Friday's close and its next below; Friday's open seen at 04:05 on
@@ -2822,24 +2822,20 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // before London's Friday close, seen on Sunday, where Shell's last bar is
   // 4,033.50 and its close 4,033.00. A row scrubbed reads its own line, its
   // dot on the price it says, on the side of the dashed line its move says;
-  // before its line's first trade it has no dot and rests. The count reads
-  // the rows.
+  // before its line's first trade it has no dot and shows no price.
   const scrubs = [[sunday, at("2026-10-25", "22:00")], [monday, at("2026-10-26", "12:00")],
     [topsAt("watch-2026-10-27-0405"), at("2026-10-26", "18:55")], [topsAt("watch-2026-10-26-0405"), at("2026-10-23", "09:30")],
     [topsAt("watch-2026-10-25-1000"), at("2026-10-23", "11:29") + 59]]
   for (const [moment, t] of scrubs) {
     const lines = Object.fromEntries(moment.symbols.map(s => [s, M.lineDay(s, moment.quotes[s], moment.nights, calendars, moment.now)]))
-    for (const scrubT of [0, t]) {
-      const rows = moment.symbols.map(s => M.listRow(moment.quotes[s], "pct", moment.newest[s] || null, lines[s], scrubT))
-      const breadth = M.listBreadth(moment.symbols, moment.quotes, lines, scrubT, "pct", moment.newest)
-      expect([scrubT, breadth.up, breadth.down]).toEqual([scrubT, rows.filter(r => r.tone === "up").length, rows.filter(r => r.tone === "down").length])
-    }
     for (const s of moment.symbols) {
       const line = lines[s]
       const row = M.listRow(moment.quotes[s], "pct", moment.newest[s] || null, line, t)
       const x = line ? M.tradeFraction(line, t) : -1
       if (x < 0) {
-        expect([t, s, row]).toEqual([t, s, M.listRow(moment.quotes[s], "pct", moment.newest[s] || null)])
+        if (line && line.points.length && t < line.points[0].t)
+          expect(row).toMatchObject({ price: null, priceText: "—", changeLine: "", tone: "flat" })
+        else expect(row).toEqual(M.listRow(moment.quotes[s], "pct", moment.newest[s] || null))
         continue
       }
       // A close after the line's last trade, as an index's 15:55 bar, has no
@@ -2856,7 +2852,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   expect(scrubs[3][0].symbols.includes("7203.T") && M.tradeFraction(M.lineDay("7203.T", scrubs[3][0].quotes["7203.T"], {}, {}, calendars, scrubs[3][0].now), scrubs[3][1])).toBe(-1)
   // Monday 04:20 JNJ's pre-market price, up on Friday's close though Friday fell, counts up.
   const early = topsAt("watch-2026-10-26-0420")
-  expect(M.listBreadth(["JNJ"], early.quotes, null, 0, "pct", early.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
+  expect(M.listRow(early.quotes.JNJ, "pct", early.newest.JNJ).tone).toBe("up")
   // Name the time after two minutes, keep the colour through fifteen.
   const nbis = sunday.newest.NBIS
   expect([121, 900, 901].map(age => M.newestStale(nbis, nbis.t + age))).toEqual([false, false, true])

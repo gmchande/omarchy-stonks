@@ -288,29 +288,14 @@ function headerLine(s) {
   return said([s.whenMissing])
 }
 
-// The rows' own price and tone rules, so the breadth never disagrees with
-// them (`listRow`). `lines` holds each row's line while the rows are
-// scrubbed at `scrubT`.
-function listBreadth(symbols, quotes, lines, scrubT, mode, newest) {
-  var out = { up: 0, flat: 0, down: 0, none: 0 }
-  for (var i = 0; i < symbols.length; i++) {
-    var quote = quotes[symbols[i]]
-    var line = lines ? scrubbedLine(lines[symbols[i]] || null, scrubT) : null
-    var trade = newest ? newest[symbols[i]] || null : null
-    var read = !quote ? null : line ? reading(line, scrubT, trade) : reading(quote, 0, trade)
-    var chg = read ? Quote.change(read.base, read.price, mode, quote.priceDigits) : null
-    if (!chg || chg.pct === null) out.none++
-    else out[Format.changeTone(chg, mode, quote.priceDigits)]++
-  }
-  return out
-}
-
 // A row, matching what the panel shows on 1D: at rest its newest trade,
 // overnight included; scrubbed at `scrubT`, its own line (`Chart.lineDay`),
-// once it has a trade at or before `scrubT` (`scrubbedLine`).
+// never a later price before that line begins.
 function listRow(quote, mode, newest, line, scrubT) {
-  var scrubbed = scrubbedLine(line, scrubT)
-  return scrubbed ? rowModel(scrubbed, scrubT, mode, newest) : rowModel(quote, 0, mode, newest)
+  if (!scrubT || !line || !line.points.length) return rowModel(quote, 0, mode, newest)
+  if (scrubT < line.points[0].t)
+    return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat", dayUp: null, beforeFirst: true }
+  return rowModel(line, scrubT, mode, newest)
 }
 
 // A row's note after its name: while the list's header says OVERNIGHT
@@ -326,13 +311,6 @@ function rowNote(quote, view, overnightList, now) {
   if (!Format.isFiniteNumber(t) || !Format.isFiniteNumber(now) || now <= 0) return ""
   var today = exchangeDay(quote, now)
   return today === null ? "" : Format.sentenceCase(moveDay(quote, t, today))
-}
-
-// The line a row reads a scrub at `t` from: its own, once it has a trade at
-// or before `t`, the one its dot sits on (`Chart.tradeFraction`). Before
-// its first trade, or with no line drawn yet, the row has no dot, and rests.
-function scrubbedLine(line, t) {
-  return t && line && line.points.length && line.points[0].t <= t ? line : null
 }
 
 function reading(quote, scrubT, newest) {

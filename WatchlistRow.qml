@@ -496,13 +496,14 @@ Rectangle {
 
   Text {
     x: row.width - row.gap - row.priceWidth
-    y: row.inset
+    readonly property bool beforeFirst: !!row.view && !!row.view.beforeFirst
+    y: beforeFirst ? Math.round((row.height - height) / 2) : row.inset
     width: row.priceWidth
     horizontalAlignment: Text.AlignRight
     textFormat: Text.PlainText
     text: row.view ? row.view.priceText : ""
     // An old night's price dims, as on the hero (`Hero.newestOld`).
-    color: row.newestOld ? row.look.dim : row.look.foreground
+    color: beforeFirst || row.newestOld ? row.look.dim : row.look.foreground
     font.family: row.look.fontFamily
     font.pixelSize: Style.font.body
     fontSizeMode: Text.HorizontalFit

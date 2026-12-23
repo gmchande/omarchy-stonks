@@ -394,7 +394,7 @@ function shownListings(s) {
 // trade, only while a night trades: with nothing open, the pill's stock
 // once its trades show it trading at night; with a surface open, the whole
 // list on show (plus the stock on show and a preview) so sorting by change
-// and the breadth bar agree with every row before it scrolls into sight,
+// agrees with every row before it scrolls into sight,
 // skipping any listing whose trades already show it doesn't trade at night.
 function lastTradeListings(s) {
   var cal = Overnight.overnightMarket(s.calendars)

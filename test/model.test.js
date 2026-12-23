@@ -1358,22 +1358,6 @@ test("undo puts a removed stock back at its place in All and in each list that h
   expect([growthBack.lists[1].symbols, growthBack.featured]).toEqual([["BO", "IRIS"], "BO"])
 })
 
-test("the rule under the list name counts up, flat, and down as the rows' tones read them, and a row with no quote as none", () => {
-  const q = (symbol, prevClose, dayOpen, price) => ({ symbol, name: symbol, prevClose, dayOpen, price, priceDigits: 2, marketTime: 1, points: [], session: { regular: null } })
-  // FLAT closed where it started the day, and is up since its open.
-  const quotes = { UP: q("UP", 100, 101, 110), FLAT: q("FLAT", 100, 99, 100), DOWN: q("DOWN", 100, 99, 90) }
-  const symbols = ["UP", "FLAT", "DOWN", "GONE"]
-  for (const mode of ["pct", "open"]) {
-    const rows = { up: 0, flat: 0, down: 0, none: 1 }
-    for (const symbol of symbols.slice(0, 3)) rows[M.rowModel(quotes[symbol], 0, mode).tone]++
-    expect([mode, M.listBreadth(symbols, quotes, null, 0, mode)]).toEqual([mode, rows])
-  }
-  expect(M.listBreadth(symbols, quotes, null, 0, "pct")).toEqual({ up: 1, flat: 1, down: 1, none: 1 })
-  expect(M.listBreadth(symbols, quotes, null, 0, "open")).toEqual({ up: 2, flat: 0, down: 1, none: 1 })
-  // A row whose quote has no close to count from yet counts as none, not flat.
-  expect(M.listBreadth(["NEW"], { NEW: q("NEW", null, null, 50) }, null, 0, "pct")).toEqual({ up: 0, flat: 0, down: 0, none: 1 })
-})
-
 // What ends the undo on offer: a data file, hand-edited or another
 // build's, that changes what the lists hold, and none that changes only the
 // view.
@@ -3196,42 +3180,50 @@ test("the header says trouble first, then a chart loading, a refresh asked for, 
   expect(line({ scrubbed: true, refreshing: true })).toEqual(said(market))
 })
 
-// What the pieces measured in the panel at the default text size, and in
-// the window at text size 20; and the band laid out round the chart.
-const panelSizes = { screenRoom: 0, margins: 0, groupGap: 8, listMenuGap: 4, rowHeight: 40, rowGap: 2, chartHeight: 190, minChartHeight: 0,
-  headerTitledHeight: 56, headerBareHeight: 28, bandBesideChart: 220, footerBarHeight: 36, hintRoom: 36, named: false, symbolCount: 20 }
-const windowSizes20 = { screenRoom: 0, margins: 27, groupGap: 13, listMenuGap: 7, rowHeight: 67, rowGap: 3, chartHeight: 367, minChartHeight: 227,
-  headerTitledHeight: 91, headerBareHeight: 47, bandBesideChart: 375, footerBarHeight: 60, hintRoom: 0, named: false, symbolCount: 7 }
+// What the pieces measure at text size 12 and on a short screen at 16,
+// and in the window at 20. The band contributes its four fixed blocks.
+const panelSizes = { screenRoom: 0, margins: 0, groupGap: 8, bandGap: 12, listMenuGap: 4, rowHeight: 40, rowGap: 2, chartHeight: 172, minChartHeight: 0,
+  headerTitledHeight: 57, headerBareHeight: 28, bandBlocks: 123, footerBarHeight: 36, hintRoom: 0, named: false, symbolCount: 20 }
+const windowSizes20 = { screenRoom: 0, margins: 27, groupGap: 13, bandGap: 20, listMenuGap: 7, rowHeight: 67, rowGap: 3, chartHeight: 367, minChartHeight: 227,
+  headerTitledHeight: 92, headerBareHeight: 47, bandBlocks: 213, footerBarHeight: 57, hintRoom: 0, named: false, symbolCount: 7 }
 const placed = (sizes, windowHeight) => {
   const m = M.measure(sizes)
   return M.place(m, windowHeight, m.bandBesideChart + M.chartHeight(m, windowHeight))
 }
 
-test("on a short screen the panel's hint gives way, then its chart down to a fifth, then its title, so three whole rows still show", () => {
-  const panel = screenRoom => placed({ ...panelSizes, screenRoom }, 0)
-  const threeRows = 3 * 42 - 2
-  expect(panel(1000)).toMatchObject({ headerTitled: true, hintShown: true, drawnChartHeight: 190 })
-  // The hint goes where it and the whole chart leave fewer than three rows.
-  expect(panel(650)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 190 })
-  expect(panel(520)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 60 })
-  // The title goes where three rows won't fit beside a fifth of the chart.
-  expect(panel(498)).toMatchObject({ headerTitled: true, drawnChartHeight: 38 })
-  expect(panel(497)).toMatchObject({ headerTitled: false, headerHeight: 28, drawnChartHeight: 65 })
-  for (const room of [1000, 650, 520, 498, 497, 470]) expect(panel(room).chromeHeight + threeRows).toBeLessThanOrEqual(room)
-  // Shorter still, the chart keeps its fifth and the rows give way.
-  expect(panel(400)).toMatchObject({ headerTitled: false, drawnChartHeight: 38 })
-  // The rows' sight is measured at the card's most, whatever its height.
-  expect(M.rows(panel(650), 400, 650)).toMatchObject({ sightHeight: threeRows })
+test("on a short screen the hint gives way, then the chart shrinks and the header takes one line to keep three rows", () => {
+  const panel = screenRoom => placed({ ...panelSizes, screenRoom, hintRoom: 30 }, 0)
+  expect(panel(614)).toMatchObject({ headerTitled: true, hintShown: true, drawnChartHeight: 172 })
+  expect(panel(584)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 172 })
+  expect(panel(564)).toMatchObject({ headerTitled: true, hintShown: false, drawnChartHeight: 152 })
+  expect(panel(446)).toMatchObject({ headerTitled: true, drawnChartHeight: 34 })
+  expect(panel(445)).toMatchObject({ headerTitled: false, headerHeight: 28 })
+  for (const room of [614, 584, 564, 446, 445, 404]) expect(M.rows(panel(room), room, room).listHeight).toBe(124)
+  // At 16, even a notice with an action and Undo must leave a chart and three rows.
+  for (const footerBarHeight of [45, 51]) {
+    const small = placed({ ...panelSizes, screenRoom: 530, groupGap: 11, bandGap: 16, rowHeight: 53, rowGap: 3,
+      chartHeight: 229, headerTitledHeight: 75, headerBareHeight: 37, bandBlocks: 162, footerBarHeight }, 0)
+    expect(small.headerTitled).toBe(false)
+    expect(small.drawnChartHeight).toBeGreaterThan(0)
+    expect(M.rows(small, 530, 530).listHeight).toBe(165)
+  }
+})
+
+test("the panel fits seven whole rows in 784 pixels and the menu leaves the search bar clear", () => {
+  const panel = placed(panelSizes, 0)
+  const height = 784 - 32
+  expect(M.rows(panel, height, height)).toMatchObject({ listHeight: 292, sightHeight: 292, listMenuRoom: height - panel.listMenuTop - 44 })
+  expect(M.rows(panel, height - 1, height)).toMatchObject({ listHeight: 250, sightHeight: 292 })
 })
 
 test("at text size 20 the smallest window shows three whole rows beside the least chart, and a taller one gives the chart its spare height past whole rows", () => {
   const sizes = M.measure(windowSizes20)
   const pitch = 67 + 3
-  expect(sizes.smallestHeight).toBe(1053)
-  const smallest = placed(windowSizes20, 1053)
+  expect(sizes.smallestHeight).toBe(969)
+  const smallest = placed(windowSizes20, 969)
   expect(smallest.drawnChartHeight).toBe(227)
-  expect(M.rows(smallest, 1053, 0).listHeight).toBe(3 * pitch - 3)
-  for (let height = 1053; height <= 1600; height++) {
+  expect(M.rows(smallest, 969, 0).listHeight).toBe(3 * pitch - 3)
+  for (let height = 969; height <= 1600; height++) {
     const window = placed(windowSizes20, height)
     const rows = M.rows(placed({ ...windowSizes20, symbolCount: 40 }, height), height, 0).listHeight
     expect((rows + 3) % pitch).toBe(0)

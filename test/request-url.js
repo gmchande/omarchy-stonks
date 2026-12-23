@@ -35,7 +35,7 @@ export function requestUrl(raw) {
   } else if (u.hostname === 'query1.finance.yahoo.com') {
     if (chart && symbol(decodeURIComponent(chart[1]))) {
       if (!('includePrePost' in q)) {
-        const intervals = {'5d':'15m','1mo':'1h','3mo':'1d','6mo':'1d',ytd:'1d','1y':'1d','2y':'1d','5y':'1wk','10y':'1wk',max:'1mo'}
+        const intervals = {'5d':'15m','1mo':'1h','3mo':'1d','6mo':'1d',ytd:'1d','1y':'1d','5y':'1wk',max:'1mo'}
         if (!(q.range in intervals)) throw new Error('unknown history range')
         parameters({range:q.range,interval:intervals[q.range]})
       } else parameters({interval:'5m',includePrePost:'true'}, {range:days})

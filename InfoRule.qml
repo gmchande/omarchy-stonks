@@ -5,7 +5,7 @@ import qs.Commons
 import "Cells.js" as Cells
 import "Motion.js" as Motion
 
-// A range as a thin rule in the breadth rule's ink, low at the left and high
+// A range as a thin rule, low at the left and high
 // at the right, with a tick where the price sits. Without both ends and a
 // price it is the empty track, as the 1D chart leaves hours still to come.
 Item {

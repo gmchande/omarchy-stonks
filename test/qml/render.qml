@@ -92,7 +92,7 @@ Harness {
   readonly property var anchorState: /^popup-anchor-(left|center|right)-(open|held|next)-(smooth|retro)$/.exec(stateName)
   FileView { id: anchorPoses; path: Quickshell.env("STONKS_ANCHOR_POSES"); blockLoading: true }
   readonly property var anchorPose: anchorState ? JSON.parse(anchorPoses.text())[anchorState[1] + "-" + anchorState[2]] : null
-  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|breadth|look|neutral)-(smooth|retro)$/.exec(stateName)
+  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|look|neutral)-(smooth|retro)$/.exec(stateName)
   readonly property var refusedList: /^min-window-lists-refused-(menu|manage)-(smooth|retro)$/.exec(stateName)
   readonly property bool interactivePicture: !!controlState || !!anchorState || !!motionPose || !!refusedList
     || !!(overnight && overnight.held)
@@ -144,7 +144,6 @@ Harness {
     || stateName.indexOf("popup-price") === 0 || /^(popup|window)-rowstates-/.test(stateName)
     || stateName.indexOf("popup-note-") === 0 || stateName.indexOf("window-note-") === 0 || stateName.indexOf("popup-lists-") === 0
     || stateName.indexOf("popup-rowlines-") === 0 || stateName.indexOf("popup-52w-") === 0
-    || stateName.indexOf("popup-breadth-even-") === 0
     || stateName.indexOf("window-lists-") === 0 || orderState
     || /^(popup|window|min-window)-update-offer-/.test(stateName)
   readonly property bool sheet: stateName === "sprite-candidates"
@@ -259,11 +258,11 @@ Harness {
     if (match) return { moment: match[1], symbol: match[2] === "gspc" ? "^GSPC" : match[2].toUpperCase(), month: false, scrub: false,
       dated: true, sweep: true }
     // A saved moment's listing on a range: its history saved for that
-    // moment in history/<file>-<moment>-<5d|1mo|ytd|1y|5y|10y|max>.json. With
+    // moment in history/<file>-<moment>-<5d|1mo|ytd|1y|5y|max>.json. With
     // -held-<1d|all>, its All held as the service holds it once fetched
     // (history/<file>-max.json), and shown by a click on ALL, then for 1d
     // on 1D. With -abs, its move as an amount.
-    match = /^(?:popup|window)-sweep-([a-z]+-(\d{4}-\d\d-\d\d-\d{4}))-([a-z0-9.^-]+?)(?:-(1w|1m|ytd|1y|5y|10y|all))?(?:-held-(1d|all))?(-abs)?-(smooth|retro)$/.exec(stateName)
+    match = /^(?:popup|window)-sweep-([a-z]+-(\d{4}-\d\d-\d\d-\d{4}))-([a-z0-9.^-]+?)(?:-(1w|1m|ytd|1y|5y|all))?(?:-held-(1d|all))?(-abs)?-(smooth|retro)$/.exec(stateName)
     if (match) return { moment: match[2], folder: match[1], file: match[3], month: false, scrub: false, dated: true, sweep: true,
       range: !match[4] ? "" : match[4] === "all" ? "All" : match[4].toUpperCase(), held: match[5] || "", amount: !!match[6],
       saved: String(Quickshell.env("STONKS_VISUAL_SAVED") || "").split(" ").filter(function(f) { return f !== "" }) }
@@ -822,7 +821,7 @@ Harness {
       if (root.overnight.range) {
         var kept = Qt.createQmlObject('import Quickshell.Io; FileView { blockLoading: true }', root)
         kept.path = fixtureDir + "/history/" + root.overnight.file + "-" + root.overnight.moment + "-"
-          + { "1W": "5d", "1M": "1mo", "YTD": "ytd", "1Y": "1y", "5Y": "5y", "10Y": "10y", "All": "max" }[root.overnight.range] + ".json"
+          + { "1W": "5d", "1M": "1mo", "YTD": "ytd", "1Y": "1y", "5Y": "5y", "All": "max" }[root.overnight.range] + ".json"
         root.shownRange = root.overnight.range
         root.shownHistoryEntry = { status: "ok", history: History.parseHistory(JSON.parse(kept.text()), root.overnight.range), receivedAt: root.now }
         kept.destroy()
@@ -931,14 +930,6 @@ Harness {
       // line's two colours.
       if (root.stateName.indexOf("popup-rowlines-") === 0) {
         stub.symbols = ["AAPL", "SHOP.TO", "BRK-A", "TSLA", "SPY", "MZ"]
-        stub.shown = stub.symbols.slice()
-      }
-      // popup-breadth-even-<look>: a list three up and three down, whose two
-      // ends of the rule must be the same length and never meet.
-      if (root.stateName.indexOf("popup-breadth-even-") === 0) {
-        stub.allSymbols = stub.symbols.slice()
-        stub.listName = "Even"
-        stub.symbols = ["MZ", "BRK-A", "LONG", "MSFT", "TSLA", "AMZN"]
         stub.shown = stub.symbols.slice()
       }
       // <surface>-room-*: All of one, four, or five rows, or the empty
@@ -1381,12 +1372,12 @@ Harness {
     implicitWidth: root.anchorState ? 1000 : root.pillSheet ? Math.max(520, pillColumn.implicitWidth + 48) : root.themeState ? 480 + 410 : root.sheet ? 360
       : (root.windowWidth ? root.windowWidth : root.chartHover ? 719 : (root.smallest ? Math.round(560 * root.sizeScale)
         : (root.popup ? Math.round(480 * root.sizeScale) : Math.max(720, Math.round(560 * root.sizeScale)))))
-    implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 6 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
+    implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
       : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
       : root.themeState ? Math.max(body.fittedHeight(body.chromeHeight + 3 * body.rowPitch - body.rowGap) + content.inset * 2, pillColumn.implicitHeight + 40)
       : (root.windowWidth ? 850
         : (root.smallest ? body.smallestHeight
-          : (root.popup ? body.fittedHeight(body.chromeHeight + 6 * body.rowPitch - body.rowGap) + content.inset * 2
+          : (root.popup ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2
             : (root.help && root.help.window ? 520 : 760))))
 
     Rectangle {
@@ -1476,7 +1467,7 @@ Harness {
           headerWhenMissing: root.coldState === "loading" ? "Loading" : "No data"
           switchesPanels: root.popup
           margins: root.popup ? 0 : Style.space(16)
-          chartHeight: root.popup ? Style.space(190) : Style.space(220)
+          chartHeight: root.popup ? Style.space(172) : Style.space(220)
           minChartHeight: root.popup ? 0 : Style.space(136)
           ground: root.groundColor
         }
@@ -1820,10 +1811,6 @@ Harness {
             root.failures++
           }
           one("noteTime").shown = 0.5
-        } else if (pose === "breadth") {
-          one("breadthRule").still = true
-          one("breadthRule").upShare = 0.5
-          one("breadthRule").downShare = 0.25
         } else if (pose === "look") {
           one("lookIcon").still = true
           one("lookIcon").cells = 0.5
@@ -1892,12 +1879,6 @@ Harness {
         {name: "Watching", label: "Watching", count: 2, symbols: all.slice(0, 2)},
         {name: "Growth", label: "Growth", count: 1, symbols: all.slice(2, 3)}]
       stub.order = "pct"
-      // breadthlong: the counts beside a list name long enough to leave
-      // them no room, on a list of every row, so the panel keeps its height.
-      if (control === "breadthlong") {
-        stub.lists = stub.lists.concat([{name: "Semiconductors & AI infrastructure", label: "Semiconductors & AI infrastructure", count: all.length, symbols: all}])
-        stub.listName = "Semiconductors & AI infrastructure"
-      }
       waitForRendering(body)
       var target = null
       if (control === "range") target = root.findAll(one("rangeRow"), "rangeToken")[1]
@@ -1909,7 +1890,6 @@ Harness {
       else if (control === "look") target = one("lookIcon")
       else if (control === "help") target = one("helpMark")
       else if (control === "footer") target = one("footerText")
-      else if (control === "breadth" || control === "breadthlong") target = one("breadthRule")
       else if (control === "remove") {
         body.watchlist.cursorSymbol = stub.shown[1]
         waitForRendering(body)

@@ -133,19 +133,12 @@ Harness {
       })
     }
 
-    // `body` at rest: its chart landed and drawn in whole, the rule beside
-    // the list's name on its shares, which ease when a scrub moves the rows
-    // and freeze where they are while a list view covers them, and the live
-    // mark done marking a new price (liveStill).
+    // The chart has landed and drawn in whole, and the live mark is still.
     function atRest(body) {
-      var rule = find(body, "breadthRule")
-      var share = function(n) { return rule.total ? n / rule.total : 0 }
       // The panel's card at its height, eased by the shell: closed, as for
       // the window's pictures, it holds still there too.
       return !body.chartLoading && body.motion.reveal === 1
         && panel.keyboardPanel.drawnHeight === panel.keyboardPanel.contentHeight
-        && Math.abs(rule.upShare - share(rule.breadth.up)) < 1e-6
-        && Math.abs(rule.downShare - share(rule.breadth.down)) < 1e-6
         && liveStill(body)
     }
 

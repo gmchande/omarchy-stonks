@@ -2,10 +2,9 @@ import QtQuick
 import qs.Commons
 import "Cells.js" as Cells
 import "Figures.js" as Figures
-import "Freshness.js" as Freshness
 import "Format.js" as Format
 import "Motion.js" as Motion
-// The symbol, the listing line, the price in both looks, the change, and the
+// The price in both looks, the change, and the
 // strip under them. One fitted ink height drives both digit renderers, so they
 // share a top line, a baseline and a left edge at any width. The change and
 // its caption keep to the right edge, so they never move with what else shows.
@@ -14,17 +13,12 @@ Item {
 
   property var view: null
   property var quote: null
-  // For the time an "AS OF" names.
   property var calendars: null
   // The line under the price names the newest trade of all, by the day's
   // clock, against the quote's close.
   property var day: null
   property var latest: null
   property var freshness: null
-  // Yahoo is sending nothing for any listing, which the header says once, so
-  // this line says only when the price is from, as the rows do.
-  property bool sourceDown: false
-  readonly property var shownFreshness: sourceDown ? Freshness.quietFreshness(freshness) : freshness
   property Look look
   // The line under the price takes its unit.
   property string changeMode: "pct"
@@ -32,8 +26,6 @@ Item {
   // By which an overnight trade is old.
   property int now: 0
   property string symbol: ""
-  // Where the header gives its title way (`Header.titled`).
-  property bool nameOnLine: false
   // The dashed line's legend, said in the strip while a scrub reads against
   // it, where the extended-hours trade steps aside.
   property string baselineText: ""
@@ -105,7 +97,6 @@ Item {
   // which no frame after would show.
   onRollChanged: if (rollAnim.running && (1 - roll) * price.inkHeight < 0.5) settle()
 
-  readonly property string freshnessText: quote ? Freshness.freshnessText(shownFreshness, quote, calendars) : ""
   // The newest price since the close, when it is on top. None once its quote
   // is gone, as a failed preview's is.
   readonly property var newest: quote && view && view.newest ? view.newest : null
@@ -125,46 +116,6 @@ Item {
     && coreWidth + sinceLabel.implicitWidth + sinceMove.implicitWidth + extendedLine.spacing + Style.space(12) + captionLine.implicitWidth <= width
   readonly property string priceText: view ? view.priceText
     : (freshness && freshness.state === "failed" ? "—" : "…")
-  readonly property string listingLead: {
-    if (view && quote) {
-      // Only a warning takes the mark; an aged quote or night trade is
-      // said plainly, where a late price's time already goes.
-      var fresh = root.scrubbing ? ""
-        : root.freshnessText !== "" ? (Freshness.freshnessWarns(root.shownFreshness) ? "! " : "") + root.freshnessText
-        : Figures.staleNightNote(quote, root.newest, root.now, root.calendars)
-      return !root.nameOnLine ? fresh : (fresh ? fresh + " · " : "") + view.name.toUpperCase()
-    }
-    // A first fetch that failed says what the row says.
-    return shownFreshness && shownFreshness.state === "failed" ? "! NO DATA FOR THIS SYMBOL"
-      : shownFreshness && shownFreshness.state === "overdue" ? "! NO DATA" : ""
-  }
-  // The exchange and currency stay whole, and the lead gives way to them. A
-  // name cut short, or in the header, no longer says the currency it ends with.
-  // When no room remains for the lead beside an unmapped long exchange name,
-  // drop the lead and its separator so metaText elides cleanly against the edge.
-  readonly property string metaCore: {
-    if (!view || !quote) return ""
-    var font = listingMetrics.font // read, so a new text size measures again
-    var full = Figures.listingMeta(quote, false)
-    var cut = !nameOnLine || listingMetrics.advanceWidth((listingLead !== "" ? listingLead + " · " : "") + full) > listingRoom
-    return Figures.listingMeta(quote, cut)
-  }
-  readonly property bool leadFits: {
-    if (listingLead === "") return false
-    var font = listingMetrics.font
-    var metaNeed = metaCore !== "" ? Math.ceil(listingMetrics.advanceWidth(" · " + metaCore)) : 0
-    return listingRoom - metaNeed >= Math.ceil(listingMetrics.advanceWidth("W…"))
-  }
-  readonly property string listingMeta: metaCore === "" ? "" : (leadFits ? " · " : "") + metaCore
-  readonly property real metaAdvance: {
-    var font = listingMetrics.font // read, so a new text size measures again
-    return listingMeta === "" ? 0 : Math.ceil(listingMetrics.advanceWidth(listingMeta))
-  }
-  readonly property real leadAdvance: {
-    var font = listingMetrics.font // read, so a new text size measures again
-    return listingLead === "" ? 0 : Math.ceil(listingMetrics.advanceWidth(listingLead))
-  }
-  readonly property real listingRoom: Math.max(0, listingRow.width - symbolText.implicitWidth - Style.space(8))
   readonly property var caption: lines.caption
   // Drawn only clear of the strip's left side, so the two never meet.
   readonly property real captionRoom: width - Style.space(12)
@@ -187,7 +138,7 @@ Item {
   // How far into their box the smooth digits' ink starts: pulled left by it,
   // it starts on the band's edge, as the retro cells do.
   readonly property real inkLeft: priceInk.tightBoundingRect.x * fittedSize / priceSize
-  readonly property int baselineY: listingRow.height + Style.space(14) + boxHeight
+  readonly property int baselineY: boxHeight
   // Below the retro comma's tail, one cell under the baseline, in both looks,
   // so the look moves nothing.
   readonly property int captionDrop: naturalCell + Style.space(4) + Math.ceil(captionMetrics.capitalHeight)
@@ -226,51 +177,6 @@ Item {
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
     font.bold: true
-  }
-
-  Row {
-    id: listingRow
-    width: parent.width
-    Text {
-      id: symbolText
-      textFormat: Text.PlainText
-      text: root.symbol || "—"
-      color: root.look.foreground
-      font.family: root.look.fontFamily
-      font.pixelSize: Style.font.title
-      font.bold: true
-    }
-    Text {
-      id: listingText
-      leftPadding: Style.space(8)
-      width: root.leadFits ? leftPadding + Math.min(root.leadAdvance, Math.max(0, root.listingRoom - root.metaAdvance)) : leftPadding
-      anchors.baseline: symbolText.baseline
-      textFormat: Text.PlainText
-      text: root.leadFits ? root.listingLead : ""
-      color: Freshness.freshnessWarns(root.shownFreshness) ? root.look.foreground : root.look.dim
-      font.family: root.look.fontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
-      elide: Text.ElideRight
-    }
-
-    FontMetrics { id: listingMetrics; font: listingText.font }
-  }
-
-  // Starts where the name's drawn text ends, not its box: a name cut short
-  // draws narrower, and the gap would read as a double space before the dot.
-  Text {
-    id: metaText
-    objectName: "listingMeta"
-    x: listingText.x + listingText.leftPadding + listingText.contentWidth
-    y: symbolText.baselineOffset - baselineOffset
-    width: Math.max(0, root.width - x)
-    textFormat: Text.PlainText
-    text: root.listingMeta
-    color: listingText.color
-    font: listingText.font
-    elide: Text.ElideRight
   }
 
   RollingText {
