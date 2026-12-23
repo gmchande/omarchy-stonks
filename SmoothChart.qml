@@ -70,7 +70,8 @@ Item {
   readonly property bool directionKnown: typeof up === "boolean"
   readonly property color aboveColor: directionKnown ? upColor : baselineColor
   readonly property color belowColor: directionKnown ? downColor : baselineColor
-  readonly property real pad: 3 * weight
+  property real plotInset: 3 * weight
+  readonly property real pad: Math.min(plotInset, height / 4)
   // Worked out once a change, then a frame of it at each step. A change that
   // comes mid-bend bends on from the frame on screen.
   property var bendFrom: null
@@ -427,7 +428,7 @@ Item {
       onRunningChanged: if (!running) { halo.scale = 1; halo.opacity = 0.25 }
 
       ParallelAnimation {
-        NumberAnimation { target: halo; property: "scale"; from: 1; to: 2.2; duration: Motion.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+        NumberAnimation { target: halo; property: "scale"; from: 1; to: Math.min(2.2, root.pad / halo.radius); duration: Motion.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
         NumberAnimation { target: halo; property: "opacity"; from: 0.35; to: 0; duration: Motion.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
       }
       PauseAnimation { duration: Motion.duration(Style, 600) }

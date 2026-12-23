@@ -87,7 +87,7 @@ Harness {
   readonly property string stateName: windowOf ? "popup-" + requested.slice((minWindowOf ? "min-window-of-" : "window-of-").length) : requested
   // A control under real pointer input: its hover, or its press, drawn held.
   readonly property var controlState: /^(popup|window)-controls-([a-z]+)-(hover|press)-(smooth|retro)$/.exec(stateName)
-  // window-controls-chart-hover-retro: a window 719 wide, whose chart holds
+  // window-controls-chart-hover-retro: a window 715 wide, whose chart holds
   // its columns with 5 px to spare, as a window sized by hand can.
   readonly property bool chartHover: stateName === "window-controls-chart-hover-retro"
   readonly property var anchorState: /^popup-anchor-(left|center|right)-(open|held|next)-(smooth|retro)$/.exec(stateName)
@@ -145,7 +145,7 @@ Harness {
     || stateName.indexOf("popup-price") === 0 || /^(popup|window)-rowstates-/.test(stateName)
     || stateName.indexOf("popup-note-") === 0 || stateName.indexOf("window-note-") === 0 || stateName.indexOf("popup-lists-") === 0
     || stateName.indexOf("popup-rowlines-") === 0 || stateName.indexOf("popup-52w-") === 0
-    || stateName.indexOf("window-lists-") === 0 || orderState
+    || stateName.indexOf("window-lists-") === 0 || orderState || stateName.indexOf("popup-order-menu-") === 0
     || /^(popup|window|min-window)-update-offer-/.test(stateName)
   readonly property bool sheet: stateName === "sprite-candidates"
   // pill-sheet-large: the same at a larger text size (render.sh);
@@ -1217,6 +1217,9 @@ Harness {
       // -update-: beside a newer Stonks offered at the bar's right end.
       stub.listsUnreadable = true
       if (root.stateName.indexOf("-update-") > 0) updates.releasedVersion = "1.1.0"
+    } else if (root.stateName.indexOf("popup-order-menu-") === 0) {
+      stub.order = "manual"
+      body.openOrderMenu()
     } else if (root.stateName.indexOf("popup-notice-update-") === 0) {
       updates.newVersion = "1.0.0"
     } else if (root.stateName.indexOf("popup-notice-save-again-") === 0) {
@@ -1256,6 +1259,8 @@ Harness {
       for (var n = stub.lists.length; many && n < Number(many[1]); n++) stub.lists = stub.lists.concat([choice("List " + n, all.slice(n % 9, n % 9 + 3))])
       var child = function(name) { return root.find(body, name) }
       var find = function(item, name) { return root.find(item, name) }
+      if (root.stateName.indexOf("-confirm-long-") > 0)
+        stub.lists[4] = choice("International technology and clean energy " + "A".repeat(78), all.slice(10, 14))
       if (root.stateName.indexOf("-menu-") > 0 || many) {
         // The cursor's row under the menu's left edge, which must not show
         // its bar through: a turn later, once the rows show.
@@ -1371,7 +1376,7 @@ Harness {
     // grow with the text, and the window is 720 or its smallest, whichever
     // is wider.
     implicitWidth: root.anchorState ? 1000 : root.pillSheet ? Math.max(520, pillColumn.implicitWidth + 48) : root.themeState ? 480 + 410 : root.sheet ? 360
-      : (root.windowWidth ? root.windowWidth : root.chartHover ? 719 : (root.smallest ? Math.round(560 * root.sizeScale)
+      : (root.windowWidth ? root.windowWidth : root.chartHover ? 715 : (root.smallest ? Math.round(560 * root.sizeScale)
         : (root.popup ? Math.round(480 * root.sizeScale) : Math.max(720, Math.round(560 * root.sizeScale)))))
     implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
       : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
@@ -1886,8 +1891,8 @@ Harness {
       if (control === "range") target = root.findAll(one("rangeRow"), "rangeToken")[1]
       else if (control === "list") target = one("listLabel")
       else if (control === "orderword") target = one("orderLabel")
-      else if (control === "orderarrow") target = one("orderArrow")
-      else if (control === "unit") target = one("unitTarget")
+      else if (control === "orderarrow") target = one("orderChevron")
+      else if (control === "unit") target = one("unit-abs")
       else if (control === "manualorder") { stub.order = "manual"; target = one("orderLabel") }
       else if (control === "look") target = one("lookIcon")
       else if (control === "help") target = one("helpMark")
@@ -1924,8 +1929,6 @@ Harness {
       verify(!!target, "review control exists: " + control)
       waitForRendering(body)
       var point = target.mapToItem(body, target.width / 2, target.height / 2)
-      // The word's right end is its own control; its left is the arrow.
-      if (control === "orderword") point = target.mapToItem(body, target.width - 2, target.height / 2)
       // Retro's last lit column, under the middle of it, in a window 5 px
       // wider than its columns (`chartHover`): there a pointer read across
       // the chart's whole width lit the column to its left.

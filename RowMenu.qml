@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import qs.Commons
-import qs.Commons as Commons
+import qs.Ui
 
 // A row's removals, plus its bar pin and lists on right-click.
 // It looks and moves as the list menu does.
@@ -14,12 +14,12 @@ OverRows {
   property int startLine: -1
   property int cursor: -1
   property Look look
-  property color background: Util.alpha(Commons.Color.popups.background, 1)
   property int maxWidth: 0
 
-  readonly property int itemHeight: Style.space(26)
+  readonly property int itemHeight: Style.space(32)
+  readonly property int divider: lines.length > 2 ? Style.space(9) : 0
   readonly property int inset: Style.space(4)
-  readonly property int padding: Style.space(16)
+  readonly property int padding: Style.space(10)
 
   signal taken(int index)
   signal dismissed()
@@ -27,7 +27,7 @@ OverRows {
   // Reading `metrics.font` measures again at a new font.
   width: { var font = metrics.font; return Math.min(maxWidth, Math.ceil(lines.reduce(function(widest, line) { return Math.max(widest, metrics.advanceWidth(line)) }, Style.space(120)))
     + padding * 2 + inset * 2) }
-  height: lines.length * itemHeight + inset * 2
+  height: lines.length * itemHeight + inset * 2 + divider
   FontMetrics {
     id: metrics
     font.family: root.look.fontFamily
@@ -55,29 +55,30 @@ OverRows {
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 
-  // The list menu's border (ListMenu.qml).
-  Rectangle {
-    anchors.fill: parent
-    radius: root.look.retro ? 0 : Style.cornerRadius
-    color: root.background
-    border.width: Style.normalBorderWidth
-    border.color: Qt.tint(root.background, Style.normalBorderFor(root.look.foreground, Commons.Color.accent))
-  }
+  MenuSurface { look: root.look }
 
   RowPointer {
     id: pointer
     onMoved: function(x, y) {
       if (!root.active) return
       var at = column.mapFromItem(null, x, y)
-      if (at.x >= 0 && at.x < column.width && at.y >= 0 && at.y < column.height) root.cursor = Math.floor(at.y / root.itemHeight)
+      if (at.x >= 0 && at.x < column.width && at.y >= 0 && at.y < column.height) {
+        var line = column.childAt(at.x, at.y)
+        if (line && line.objectName === "rowMenuLine") root.cursor = Math.floor(line.y / root.itemHeight)
+      }
     }
   }
 
-  Column {
+  Item {
     id: column
     anchors.fill: parent
     anchors.margins: root.inset
 
+    PanelSeparator {
+      y: 2 * root.itemHeight + Math.floor(root.divider / 2)
+      visible: root.divider > 0
+      foreground: root.look.foreground
+    }
     Repeater {
       model: root.lines
 
@@ -87,6 +88,7 @@ OverRows {
         objectName: "rowMenuLine"
         required property string modelData
         required property int index
+        y: index * root.itemHeight + (index >= 2 ? root.divider : 0)
         width: column.width
         height: root.itemHeight
 

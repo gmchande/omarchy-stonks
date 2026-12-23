@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "ChartSound.js" as ChartSound
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
@@ -388,18 +389,16 @@ Item {
   readonly property string baselineText: historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars, changeMode, featuredNewest) : "")
 
-  // The moment shown against the baseline; the pill's reads the day.
-  readonly property string animalKind: Figures.headerAnimal(featured)
-  // A change of chart, list, or look is no turn: the animal changes at once.
-  // A failed range's stand-in day is another chart than its history.
-  readonly property string animalChart: [motion.chartKeyOf(chart), view.listKey, retro].join(" ")
+  // The animal, like the market clock, always reads the live day.
+  readonly property string animalKind: Figures.headerAnimal(featuredQuote
+    ? Figures.rowModel(featuredQuote, 0, "pct", featuredNewest) : null)
+  readonly property string animalChart: [chartSymbol, view.listKey, retro].join(" ")
   // It sleeps by phase and calendar, never by the data's age. `bell`: the
   // clock alone changed its sleep in the last `bellWindow` seconds, a late
-  // or skipped tick included. One number, so sleep, bell, and scrub never
+  // or skipped tick included. One number, so sleep and bell never
   // disagree and the animal changes only when its sleep does.
   readonly property int bellWindow: 5
   readonly property int animalSleep: {
-    if (scrubT) return 3
     if (!featuredQuote) return 0
     var atNight = !!chart && chart.tradesAtNight
     var asleep = Overnight.marketAsleep(featuredQuote, atNight, now, calendars)
@@ -407,22 +406,14 @@ Item {
     return asleep ? (before ? 1 : 2) : (before ? 4 : 0)
   }
   readonly property var animal: ({ kind: animalKind, chart: animalChart, stock: chartSymbol,
-    asleep: animalSleep === 1 || animalSleep === 2, bell: animalSleep === 2 || animalSleep === 4, scrubbed: animalSleep === 3 })
+    asleep: animalSleep === 1 || animalSleep === 2, bell: animalSleep === 2 || animalSleep === 4 })
 
   // ---- The rows
 
   // The rows follow a scrub of the day, each reading its own line
   // (`Figures.listRow`).
   readonly property int watchlistScrubShown: historyActive ? 0 : scrubShown
-  // The day the rows share, worked out again only as their prices change;
-  // the clock reads only its name (`Figures.rowsDayName`). Scrubbed back into
-  // the closed day, the header names that day rather than OVERNIGHT.
-  property var rowsShared: null
-  Binding on rowsShared {
-    when: root.reading
-    value: Figures.rowsSharedDay(root.stableRows, root.service?.newestFrom || {}, root.calendars)
-    restoreMode: Binding.RestoreNone
-  }
+  readonly property var nightStart: Figures.rowsNightStart(stableRows, newestTrades, calendars)
 
   // ---- The header's words
 
@@ -437,8 +428,7 @@ Item {
     && (lists.length === 0 || lists[0].symbols.indexOf(previewSymbol) < 0)
     && Freshness.warningCount([previewSymbol], entries, previewEntries, owed, overdueClock) > 0
 
-  readonly property string loadingText: "Loading" + (featuredSymbol ? " " + featuredSymbol + (range !== "1D" ? " " + range : "") : "")
-  readonly property var marketFormsNow: featuredQuote ? Market.statusForms(dayScrubbed ? featuredDay : featuredQuote, now, scrubShown, calendars,
+  readonly property var marketFormsNow: featuredQuote ? Market.statusForms(featuredQuote, now, 0, calendars,
     Overnight.nightTrades(featuredQuote, !!chart && chart.tradesAtNight, now, calendars)) : []
   property var marketForms: []
   function sameStrings(a, b) {
@@ -456,10 +446,7 @@ Item {
   readonly property var headerLine: Figures.headerLine({
     hasService: !!service,
     whenMissing: headerWhenMissing,
-    scrubbed: scrubShown !== 0,
     refreshing: refreshing,
-    rangeFailed: historyActive && historyFailed,
-    chartRange: chartRange,
     pause: Freshness.hostPause(yahooPause.pause, yahooPause.until, now),
     warnings: warnings + (previewWarns ? 1 : 0),
     // The panel says Yahoo's pause short; the window has room for a sentence.
@@ -468,17 +455,12 @@ Item {
     quoted: !!featuredQuote,
     featuredFailed: featuredFreshness.state === "failed",
     symbol: chartSymbol || featuredSymbol,
-    loading: chartLoading,
-    hasChart: !!chart,
-    loadingText: loadingText,
-    scrubForms: historyShown && historyBar ? History.historyScrubForms(history, historyBar, featuredQuote) : null,
     marketForms: marketForms
   })
   // The status already names a failed refresh. Beside the name, mark
   // the time itself, unless the whole source is down.
   readonly property bool listingWarns: !yahooDown && Freshness.freshnessWarns(featuredFreshness)
   readonly property string listingNote: {
-    if (scrubT) return ""
     if (!featuredQuote) return !listingWarns ? "" : featuredFreshness.state === "failed" ? "! NO DATA FOR THIS SYMBOL" : "! NO DATA"
     var note = Freshness.freshnessText(Freshness.quietFreshness(featuredFreshness), featuredQuote, calendars)
     if (listingWarns) return "! " + (note || "NO DATA")
@@ -486,24 +468,39 @@ Item {
   }
   readonly property string headerText: headerLine.forms[0] || ""
 
+  readonly property bool retrying: historyFailed && !chartLoading && service?.historyRequest === History.historyKey(chartSymbol, chartRange)
+  readonly property bool offersRetry: historyFailed && !chartLoading && !retrying
+  readonly property string readout: {
+    if (scrubT) {
+      if (historyShown && historyBar) return History.historyScrubForms(history, historyBar, featuredQuote)[1].toUpperCase()
+      if (featuredDay) return Market.statusForms(featuredDay, now, scrubShown, calendars)[0].toUpperCase()
+    }
+    if (offersRetry || retrying) {
+      var date = listingWarns || !featuredFreshness.asOf ? listingNote
+        : Figures.asOfNote(featuredQuote, featuredFreshness.asOf, now, calendars).toUpperCase()
+      var status = retrying ? "LOADING " + chartRange.toUpperCase() + "…" : "COULDN'T LOAD " + chartRange.toUpperCase()
+      return (date ? "1D " + date + " · " : "") + status
+    }
+    if (!featuredQuote && (listingWarns || yahooDown)) return listingNote
+    if (chartLoading && featuredSymbol) {
+      var target = chartSymbol === featuredSymbol ? range : featuredSymbol + (range === "1D" ? "" : " " + range)
+      return (listingNote && chartSymbol === featuredSymbol ? listingNote + " · " : "") + "LOADING " + target.toUpperCase() + "…"
+    }
+    return listingNote
+  }
+
   // ---- What fits
 
   // The panel's card eases to a new height while the body lays out at once,
   // so rows past the edge are out of sight.
   property real edge: Math.min(height, fittedHeight(Infinity))
-  // A band's gap stands between the band's blocks, a group's gap between a
-  // thing and what it heads, measured from words, not a control's fill.
-  readonly property int groupGap: Style.space(8)
-  // Every block's words stand `inset` in from the rows' fills, which leave a
-  // `gutter` on the right for the scrollbar.
-  readonly property int inset: Style.space(10)
-  readonly property int gutter: Style.space(8)
-  readonly property int textLeft: margins + inset
-  readonly property int textRight: margins + gutter + inset
-
-  readonly property int rowHeight: Style.space(30)
-  readonly property int listRowHeight: Style.space(40)
-  readonly property int rowGap: Style.space(2)
+  // With less than ten row pitches on screen, take the extra
+  // padding out of the controls. Keep both lines of every row legible.
+  readonly property bool tight: screenRoom > 0 && screenRoom < Style.space(420)
+  readonly property int groupGap: tight ? 4 : Style.space(6)
+  readonly property int rowHeight: tight ? 34 : Style.space(34)
+  readonly property int listRowHeight: tight ? Math.max(40, Style.space(32)) : Style.space(40)
+  readonly property int rowGap: tight ? 2 : Style.space(2)
 
   // Every height, from what the pieces measure beside the chart and the
   // rows, and the band as laid out, never from the header's or the footer's
@@ -512,8 +509,11 @@ Item {
   // reads the body's height but the window's chart.
   readonly property var measured: Layout.measure({
     screenRoom: screenRoom,
+    compact: tight,
     margins: margins,
     groupGap: groupGap,
+    sectionGaps: [Style.space(14), Style.space(8), 4],
+    footerGap: tight ? 12 : Style.space(12),
     listMenuGap: Style.space(4),
     rowHeight: listRowHeight,
     rowGap: rowGap,
@@ -521,18 +521,22 @@ Item {
     minChartHeight: minChartHeight,
     headerTitledHeight: header.titledHeight,
     headerBareHeight: header.bareHeight,
-    bandBlocks: heroBand.blockHeight,
+    bandBlocks: heroBand.blockHeight + listHeader.height,
     bandGap: Style.space(12),
     footerBarHeight: footer.barHeight,
     hintRoom: footer.hintRoom,
     named: listName !== "",
     symbolCount: symbols.length
   })
-  function windowHeight() { return minChartHeight > 0 ? height : 0 }
-  readonly property var fit: Layout.place(measured, windowHeight(), heroBand.implicitHeight)
+  // During a font change the compositor applies the new window minimum
+  // a turn later. Keep the cursor on its row throughout the resize.
+  readonly property int layoutHeight: minChartHeight > 0 ? Math.max(height, measured.smallestHeight) : height
+  function windowHeight() { return minChartHeight > 0 ? layoutHeight : 0 }
+  readonly property int sectionsHeight: heroBand.implicitHeight + measured.aboveList + listHeader.height
+  readonly property var fit: Layout.place(measured, windowHeight(), sectionsHeight)
   // Placed afresh, not read from `fit`, which a new height reaches after it
   // reaches this: the rows never count a height against stale chrome.
-  readonly property var rowsFit: Layout.rows(Layout.place(measured, windowHeight(), heroBand.implicitHeight), height, rowsRoom)
+  readonly property var rowsFit: Layout.rows(Layout.place(measured, windowHeight(), sectionsHeight), layoutHeight, rowsRoom)
   readonly property int rowPitch: fit.rowPitch
   readonly property int chromeHeight: fit.chromeHeight
   readonly property int smallestHeight: measured.smallestHeight
@@ -545,9 +549,7 @@ Item {
       listsHeight: managingLists ? (manageLists ? manageLists.contentHeight : 0) : (listsSymbol !== "" && symbolLists ? symbolLists.contentHeight : 0),
       search: adding,
       searchHeight: adding && search ? search.desiredHeight : 0,
-      menu: listMenuOpen,
-      menuHeight: listMenuOpen && listMenu ? listMenu.contentHeight : 0,
-      menuLeast: listMenuOpen && listMenu ? listMenu.leastHeight : 0
+      listHeaderHeight: listHeader.height
     }, maxHeight)
   }
 
@@ -567,6 +569,7 @@ Item {
   property string previewSymbol: ""
   property bool showingHelp: false
   onShowingHelpChanged: if (showingHelp) helpSheetLoaded = true
+  property bool orderMenuOpen: false
   property bool listMenuOpen: false
   onListMenuOpenChanged: if (listMenuOpen) listMenuLoaded = true
   property bool managingLists: false
@@ -580,17 +583,18 @@ Item {
   onRowMenuChanged: if (rowMenu !== null) { heldRowMenu = rowMenu; rowMenuLoaded = true }
   readonly property bool listViewOpen: managingLists || listsSymbol !== ""
   readonly property bool rowsShown: !showingHelp && !adding && !listViewOpen
-  readonly property bool ownsKeys: adding || listMenuOpen || listViewOpen || rowMenu !== null
+  readonly property bool ownsKeys: adding || orderMenuOpen || listMenuOpen || listViewOpen || rowMenu !== null
 
   // A turn later, so a view closing as another opens hands the keys across.
   onOwnsKeysChanged: if (!ownsKeys) Qt.callLater(function() { if (!root.ownsKeys) root.keysReleased() })
 
-  readonly property var keySheet: KeySheet.sheet()
+  readonly property var keySheet: KeySheet.sheet(switchesPanels)
 
   function closeViews() {
     cancelAdding()
     showingHelp = false
     listMenuOpen = false
+    orderMenuOpen = false
     managingLists = false
     listsSymbol = ""
     rowMenu = null
@@ -606,7 +610,6 @@ Item {
     var shown = showingHelp
     closeViews()
     showingHelp = !shown
-    if (showingHelp && helpSheet) helpSheet.contentY = 0
   }
 
   // ---- Search, and a stock being added
@@ -759,7 +762,11 @@ Item {
   function createList(name) {
     if (!service) return
     var problem = service.createList(name)
-    if (problem !== "") { if (listMenu) listMenu.problem = problem; return }
+    if (problem !== "") {
+      var editor = managingLists ? manageLists : listMenu
+      if (editor) editor.problem = problem
+      return
+    }
     startAdding()
     filling = true
   }
@@ -824,9 +831,7 @@ Item {
   }
 
   // At the pointer, on no line; from a key, under the row's symbol, on its
-  // first line. Without room under, it opens upward. A right-click's menu
-  // also offers the row's lists, as Ctrl-click opens them, last, so its
-  // first line stays where it was.
+  // first line. Without room under, it opens upward.
   function openRowMenu(symbol, point) {
     var row = watchlist.rowItem(symbol)
     if (!service || !row || watchlist.displayedSymbols.indexOf(symbol) < 0) return
@@ -835,9 +840,11 @@ Item {
     var top = row.mapToItem(root, Style.space(28), 0)
     var at = point ? root.mapFromItem(null, point.x, point.y) : top
     var lines = rowMenuLines(symbol)
+    if (!point) lines = lines.slice(-1)
     if (point) {
-      lines.push({ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true })
-      lines.push({ label: "Choose lists…", lists: true })
+      lines.unshift({ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true },
+        { label: "Choose lists…", lists: true })
+      if (listsHolding(symbol) > 1) lines[lines.length - 1].label += "…"
     }
     rowMenu = { symbol: symbol, lines: lines, ground: rowMenuGround(symbol), startLine: point ? -1 : 0, x: at.x,
       below: point ? at.y : top.y + row.height, above: at.y }
@@ -848,6 +855,10 @@ Item {
     var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
     if (line && line.lists) openSymbolLists(menu.symbol)
     else if (line && line.pin) togglePin(menu.symbol)
+    else if (line && line.everywhere && menu.startLine < 0 && listsHolding(menu.symbol) > 1) {
+      openRowMenu(menu.symbol, null)
+      return
+    }
     else if (line) removeFrom(menu.symbol, line.everywhere)
     rowMenu = null
   }
@@ -889,7 +900,7 @@ Item {
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
     else if (t === "s") { if (!repeat) toggleStyle() }
-    else if (t === "o") { if (!repeat) cycleOrder() }
+    else if (t === "o") { if (!repeat) openOrderMenu() }
     else if (t === "w") { if (!repeat) openListMenu() }
     else return false
     return true
@@ -916,15 +927,10 @@ Item {
   function sound(name) {
     if (sounds) sounds.play(name)
   }
-  function cycleOrder() {
-    showingHelp = false
-    if (service) service.setOrder(Settings.nextOrder(order))
-  }
-  // Manual has no direction: there it does nothing at all.
-  function reverseOrder() {
-    if (order === "manual") return
-    showingHelp = false
-    if (service) service.reverseOrder()
+  function openOrderMenu() {
+    closeViews()
+    watchlist.forgetClicks()
+    orderMenuOpen = true
   }
 
   function togglePin(symbol) {
@@ -1107,8 +1113,8 @@ Item {
       now: now,
       calendars: calendars,
       retro: retro,
-      animalKind: animalKind,
-      asleep: animal.asleep,
+      animalKind: Figures.headerAnimal(featured),
+      asleep: !scrubT && animal.asleep,
       foreground: foreground,
       ground: ground,
       upColor: upColor,
@@ -1209,8 +1215,8 @@ Item {
       typed = manageLists.typedName
       problem = typed.trim() === "" ? "" : service.renameList(manageLists.pendingName, typed)
       if (problem !== "") draft = { list: manageLists.pendingName, key: service.listKey(manageLists.pendingName), text: typed, problem: problem }
-    } else if (listMenuOpen && listMenu && listMenu.typedName.trim() !== "") {
-      typed = listMenu.typedName
+    } else if ((listMenuOpen && listMenu && listMenu.typedName.trim()) || (managingLists && manageLists && manageLists.newListName.trim())) {
+      typed = managingLists ? manageLists.newListName : listMenu.typedName
       problem = service.createList(typed)
       if (problem !== "") draft = { list: "", text: typed, problem: problem }
     } else if (adding && search && search.searchText.trim() !== "") {
@@ -1262,8 +1268,6 @@ Item {
 
   // ---- The pieces
 
-  // On the margins, not the words' edges: the longest closure status (a
-  // holiday, the next open, its zone) needs the panel's whole width.
   Header {
     id: header
     anchors.left: parent.left
@@ -1272,23 +1276,18 @@ Item {
     anchors.margins: root.margins
     statusForms: !root.featuredQuote && root.listingWarns && !root.headerLine.trouble ? [] : root.headerLine.forms
     symbol: root.chartSymbol || root.featuredSymbol
-    title: root.featured && root.featuredQuote ? root.featured.name : ""
-    listing: root.featuredQuote ? Figures.listingMeta(root.featuredQuote) : ""
-    note: root.listingNote
-    warns: root.listingWarns
+    title: root.featuredQuote ? root.featuredQuote.name || "" : ""
     titled: root.fit.headerTitled
-    offersRetry: root.headerLine.offersRetry
     look: root.look
     soundsOn: root.soundsOn
     cameraLit: root.cameraLit
     animal: root.animal
     seen: root.seen
-    scrubbing: root.scrubT !== 0
-    live: root.heroLive
+    live: root.featuredFreshness.live
     trouble: root.headerLine.trouble
     still: !root.surfaceOpen
     arrival: motion.arrival
-    crossing: motion.crossing
+    crossing: motion.stockSwitch ? motion.crossing : 1
     helpShown: root.showingHelp
     onStyleRequested: function(v) { root.setStyle(v) }
     onSoundsRequested: root.toggleSounds()
@@ -1296,21 +1295,30 @@ Item {
     onHelpRequested: root.toggleHelp()
     onReplayRequested: root.replay()
     onRang: function(woke) { if (woke) heroBand.opened() }
-    onRetryRequested: root.refreshRequested()
+  }
+
+  PanelSeparator {
+    id: headerRule
+    x: root.margins
+    y: header.y + header.height + root.measured.sectionGap
+    width: header.width
+    foreground: root.foreground
+    strength: 0.12
   }
 
   HeroBand {
     id: heroBand
+    compact: root.tight
     calendars: root.calendars
-    rowsDay: Figures.rowsDayName(root.rowsShared, root.minuteNow, root.watchlistScrubShown)
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.top: header.bottom
-    anchors.leftMargin: root.textLeft
-    anchors.rightMargin: root.textRight
-    anchors.topMargin: root.groupGap
+    x: root.margins
+    y: headerRule.y + 1 + root.measured.sectionGap
+    width: header.width
+    readout: root.readout
+    bright: root.scrubT !== 0 || root.chartLoading || root.retrying || root.offersRetry || root.listingWarns
+    offersRetry: root.offersRetry
+    onRetryRequested: root.service.retryHistory(root.chartSymbol)
     bandGap: root.measured.bandGap
-    visible: !root.showingHelp
+    visible: !root.showingHelp && !root.listViewOpen
     freshness: root.featuredFreshness
     look: root.look
     changeMode: root.changeMode
@@ -1322,7 +1330,7 @@ Item {
     dimmed: motion.dimmed
     // While the header says no prices come, the empty chart says why.
     waitingText: root.yahooDown && !root.featuredQuote ? "No price for " + root.featuredSymbol + " yet · Yahoo hasn't sent one"
-      : root.yahooDown || !root.chartLoading ? "" : root.loadingText + "…"
+      : ""
     // Before any chart, the coming symbol, never a dash.
     symbol: root.chartSymbol || root.featuredSymbol
     view: root.featured
@@ -1338,11 +1346,6 @@ Item {
     beat: motion.beat
     arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight())
-    order: root.order
-    reversed: root.reversed
-    listLabel: root.listLabel
-    listMenuOpen: root.listMenuOpen
-    rowsCovered: root.adding || root.listViewOpen
     replayRunning: motion.replayRunning
     rangeOptions: root.rangeOptions
     range: root.range
@@ -1356,9 +1359,6 @@ Item {
     now: root.now
     changeCycles: !root.historyShown
     onChangeClicked: root.cycleChangeMode()
-    onOrderClicked: root.cycleOrder()
-    onOrderReverseClicked: root.reverseOrder()
-    onListClicked: root.listMenuOpen ? root.closeListMenu() : root.openListMenu()
     onScrubRequested: function(fraction) {
       motion.scrubTo(fraction)
       root.chime(false)
@@ -1368,19 +1368,46 @@ Item {
     onRangeRequested: function(value) { root.selectRange(value) }
   }
 
+  PanelSeparator {
+    id: quoteRule
+    visible: heroBand.visible
+    x: root.margins
+    y: heroBand.y + heroBand.height + root.measured.sectionGap
+    width: header.width
+    foreground: root.foreground
+    strength: 0.12
+  }
+
+  ListHeader {
+    id: listHeader
+    height: root.tight ? Math.max(28, Style.font.body + 10) : implicitHeight
+    x: root.margins
+    y: quoteRule.y + 1 + root.measured.sectionGap
+    width: header.width
+    visible: root.rowsShown
+    look: root.look
+    listLabel: root.listLabel
+    listMenuOpen: root.listMenuOpen
+    orderMenuOpen: root.orderMenuOpen
+    order: root.order
+    reversed: root.reversed
+    changeMode: root.changeMode
+    seen: root.seen
+    onListClicked: root.openListMenu()
+    onOrderClicked: root.openOrderMenu()
+    onUnitClicked: function(mode) { if (root.service) root.service.persist({ changeMode: mode }) }
+  }
+
   Watchlist {
     id: watchlist
     calendars: root.calendars
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.top: heroBand.bottom
-    anchors.leftMargin: root.margins
-    anchors.rightMargin: root.margins
-    anchors.topMargin: root.groupGap
+    x: root.margins
+    width: header.width
+    y: listHeader.y + listHeader.height + root.groupGap
     height: root.rowsFit.listHeight
     sightHeight: root.rowsFit.sightHeight
     menuCovers: root.listMenuOpen && root.listMenu ? root.listMenu.y + root.listMenu.height - watchlist.y : 0
-    held: root.rowMenu !== null
+    held: root.rowMenu !== null || root.orderMenuOpen
     visible: root.rowsShown
     view: root.view
     listKeys: root.listKeys
@@ -1395,14 +1422,13 @@ Item {
     changeMode: root.changeMode
     now: root.now
     minuteNow: root.minuteNow
-    overnightList: Figures.rowsOvernight(root.rowsShared, root.watchlistScrubShown)
+    overnightList: Figures.rowsOvernight(root.nightStart, root.watchlistScrubShown)
     owed: root.owed
     asking: root.asking
     nightFailed: root.nightFailed
     look: root.look
     rowHeight: root.listRowHeight
     rowGap: root.rowGap
-    gutter: root.gutter
     surfaceOpen: root.surfaceOpen
     seen: root.seen
     sourceDown: root.yahooDown
@@ -1437,11 +1463,11 @@ Item {
     z: 5
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: heroBand.bottom
+    anchors.top: quoteRule.bottom
     anchors.bottom: parent.bottom
     anchors.leftMargin: root.margins
     anchors.rightMargin: root.margins
-    anchors.topMargin: root.groupGap
+    anchors.topMargin: root.measured.sectionGap
     anchors.bottomMargin: root.margins
     sourceComponent: SymbolSearch {
       objectName: "symbolSearch"
@@ -1452,7 +1478,6 @@ Item {
       feed: searchFeed
       active: root.adding && root.surfaceOpen
       look: root.look
-      gutter: root.gutter
       // Short, so a list's name fits the panel's field.
       placeholder: root.listName !== "" ? "Symbol or company for " + root.listName + "…" : "Symbol or company…"
       members: root.members
@@ -1471,11 +1496,11 @@ Item {
     z: 5
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: heroBand.bottom
+    anchors.top: headerRule.bottom
     anchors.bottom: parent.bottom
     anchors.leftMargin: root.margins
     anchors.rightMargin: root.margins
-    anchors.topMargin: root.groupGap
+    anchors.topMargin: root.measured.sectionGap
     anchors.bottomMargin: root.margins
     sourceComponent: ManageLists {
       objectName: "manageLists"
@@ -1486,7 +1511,7 @@ Item {
       active: root.managingLists && root.surfaceOpen
       choices: root.lists
       look: root.look
-      gutter: root.gutter
+      onCreateRequested: function(name) { root.createList(name) }
       onRenameRequested: function(name, newName) { root.renameList(name, newName) }
       onMoveRequested: function(name, delta) { if (root.service) root.service.moveList(name, delta) }
       onDeleteRequested: function(name) { if (root.service) root.service.deleteList(name) }
@@ -1500,11 +1525,11 @@ Item {
     z: 5
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: heroBand.bottom
+    anchors.top: headerRule.bottom
     anchors.bottom: parent.bottom
     anchors.leftMargin: root.margins
     anchors.rightMargin: root.margins
-    anchors.topMargin: root.groupGap
+    anchors.topMargin: root.measured.sectionGap
     anchors.bottomMargin: root.margins
     sourceComponent: SymbolLists {
       id: symbolListsItem
@@ -1521,7 +1546,6 @@ Item {
       symbolName: shownSymbol && root.quotes[shownSymbol] ? root.quotes[shownSymbol].name : ""
       note: root.note
       look: root.look
-      gutter: root.gutter
       onToggled: function(name, member) { root.setMembership(name, member) }
       onCreateRequested: function(name) {
         var problem = root.service ? root.service.createList(name, root.listsSymbol) : ""
@@ -1537,7 +1561,7 @@ Item {
     visible: root.members.length === 0 && watchlist.displayedSymbols.length === 0 && root.rowsShown
     x: root.margins
     y: watchlist.y
-    width: root.width - root.margins * 2 - root.gutter
+    width: root.width - root.margins * 2
     height: root.listRowHeight
     horizontalAlignment: Text.AlignHCenter
     verticalAlignment: Text.AlignVCenter
@@ -1563,41 +1587,26 @@ Item {
     look: root.look
     seen: root.seen
     still: !root.surfaceOpen
-    gutter: root.gutter
     rowHeight: root.rowHeight
     note: root.note
     noteOpacity: noteTime.shown
-    notice: root.footerSays.text
-    noticeActions: root.footerSays.actions
+    notice: root.footerSays.restartable && root.footerSays.updatedTo ? "Updated to " + root.footerSays.updatedTo : root.footerSays.text
+    detail: root.footerSays.unreadable ? "Fix or remove " + root.listsFile : ""
+    action: root.footerSays.unreadable ? "" : root.saveFailed ? "Try again" : root.footerSays.updatedTo ? "Restart shell" : ""
     hint: root.hint
     showsHint: root.fit.hintShown
     // The same on every list: the list's name is already at its top.
     label: "+  Find or add a symbol"
-    acts: !root.footerSays.unreadable
     undoLabel: root.undoOffered ? "Undo " + root.undoOffered.symbol : ""
     undoOpacity: undoTime.shown
     onUndoClicked: root.undoRemoval()
-    updateLabel: root.footerSays.updateOffer !== "" ? "Update to " + root.footerSays.updateOffer : ""
+    updateLabel: root.footerSays.restartable && root.footerSays.updateOffer !== "" ? "Update to " + root.footerSays.updateOffer : ""
     onUpdateClicked: {
       if (root.service) root.service.flushSave()
       root.updates.update(root.footerSays.restartable)
     }
-    onClicked: {
-      if (root.footerSays.unreadable) return
-      else if (root.saveFailed) root.saveAgain()
-      else if (root.note === "" && root.footerSays.updatedTo !== "") root.requestRestart()
-      else root.startAdding()
-    }
-  }
-
-  // Ground backing while HelpSheet fades out so the hero and rows underneath
-  // emerge cleanly without overlapping words.
-  Rectangle {
-    anchors.fill: helpSheetLoader
-    z: 5
-    visible: !!root.helpSheet && root.helpSheet.visible && !root.showingHelp
-    opacity: root.helpSheet ? root.helpSheet.opacity : 0
-    color: root.ground
+    onClicked: root.startAdding()
+    onNoticeClicked: root.saveFailed ? root.saveAgain() : root.requestRestart()
   }
 
   Loader {
@@ -1606,20 +1615,19 @@ Item {
     z: 6
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: header.bottom
+    anchors.top: headerRule.bottom
     anchors.bottom: parent.bottom
     anchors.leftMargin: root.margins
     anchors.rightMargin: root.margins
-    anchors.topMargin: root.groupGap
+    anchors.topMargin: root.measured.sectionGap
     anchors.bottomMargin: root.margins
     sourceComponent: HelpSheet {
       objectName: "helpSheet"
       anchors.fill: parent
-      shown: root.showingHelp
+      open: root.showingHelp
+      active: root.showingHelp && root.surfaceOpen
       seen: root.seen
       still: !root.surfaceOpen
-      inset: root.inset
-      edge: root.gutter + root.inset
       sheet: root.keySheet
       version: root.updates && root.updates.runningVersion || ""
       look: root.look
@@ -1638,11 +1646,15 @@ Item {
 
   MouseArea {
     anchors.fill: parent
-    visible: root.listMenuOpen
+    visible: root.listMenuOpen || root.orderMenuOpen
     hoverEnabled: true
     acceptedButtons: Qt.AllButtons
     z: 9
-    onClicked: root.listMenu && root.listMenu.typedName.trim() !== "" ? root.createList(root.listMenu.typedName) : root.closeListMenu()
+    onClicked: {
+      if (root.orderMenuOpen) root.orderMenuOpen = false
+      else if (root.listMenu && root.listMenu.typedName.trim()) root.createList(root.listMenu.typedName)
+      else root.closeListMenu()
+    }
     onWheel: function(wheel) { wheel.accepted = true }
   }
 
@@ -1694,8 +1706,9 @@ Item {
       still: !root.surfaceOpen
       active: root.listMenuOpen && root.surfaceOpen
       x: root.margins
-      y: root.fit.listMenuTop
-      maxHeight: root.rowsFit.listMenuRoom
+      readonly property bool above: root.rowsFit.listMenuRoom < leastHeight
+      y: above ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
+      maxHeight: above ? listHeader.y - root.fit.listMenuGap - root.margins : root.rowsFit.listMenuRoom
       choices: root.lists
       current: root.listName
       look: root.look
@@ -1703,6 +1716,27 @@ Item {
       onCreateRequested: function(name) { root.createList(name) }
       onManageRequested: root.openManageLists()
       onDismissed: root.closeListMenu()
+    }
+  }
+
+  Loader {
+    active: root.orderMenuOpen
+    z: 10
+    sourceComponent: OrderMenu {
+      objectName: "orderMenu"
+      x: root.width - root.margins - width
+      y: root.fit.listMenuTop + height <= root.edge - root.margins
+        ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
+      look: root.look
+      open: root.orderMenuOpen
+      active: root.orderMenuOpen && root.surfaceOpen
+      order: root.order
+      reversed: root.reversed
+      onChosen: function(order, reversed) {
+        root.orderMenuOpen = false
+        if (root.service) root.service.setOrder(order, reversed)
+      }
+      onDismissed: root.orderMenuOpen = false
     }
   }
 

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "Motion.js" as Motion
 import "Search.js" as Search
 // Search's field and results. Yahoo's lookup is its feed's
@@ -14,14 +15,12 @@ OverRows {
   fades: true
 
   property Look look
-  property int rowHeight: Style.space(30)
+  property int rowHeight: Style.space(40)
   // As many as `Search.searchUrl` asks for.
   readonly property int maxResults: Search.SHOWN_RESULTS
   readonly property int rowGap: Style.space(2)
-  // The rows' scrollbar gutter, so the field and results line up with them.
-  property int gutter: 0
   readonly property int rowPitch: rowHeight + rowGap
-  readonly property int resultsGap: Style.space(4)
+  readonly property int resultsGap: Style.space(10)
   readonly property int desiredHeight: fieldBar.height + resultsGap + rowPitch * maxResults - rowGap
   // Whole rows only: a row is never cut.
   readonly property int resultsHeight: {
@@ -127,7 +126,7 @@ OverRows {
   FontMetrics { id: exchangeMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
   // The name gives way to the symbol, which is what you match on, until the
   // name is down to half the room they share.
-  readonly property int sharedWidth: width - gutter - rowPadding * 2 - columnGap * 3 - exchangeWidth - buttonWidth
+  readonly property int sharedWidth: width - rowPadding * 2 - columnGap * 3 - exchangeWidth - buttonWidth
   readonly property int symbolWidth: {
     var font = symbolMetrics.font // read, so a look's new font measures again
     var widest = Style.space(80)
@@ -371,13 +370,14 @@ OverRows {
       contentY = scrollGlide.to
     }
     Controls.ScrollBar.vertical: ViewScrollBar {
+      look: root.look
       scrolls: resultsScroll.interactive
       onPressedChanged: if (pressed) scrollGlide.stop()
     }
 
     Column {
       id: resultsColumn
-      width: resultsScroll.width - root.gutter
+      width: resultsScroll.width
       spacing: root.rowGap
 
       Repeater {
@@ -453,14 +453,13 @@ OverRows {
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
             }
-            Rectangle {
+            BorderSurface {
               objectName: "searchAction"
               anchors.verticalCenter: parent.verticalCenter
               width: root.buttonWidth
-              height: addLabel.implicitHeight + Style.space(6)
+              height: addLabel.implicitHeight + Style.space(12)
               radius: root.look.retro ? 0 : Style.cornerRadius
-              border.width: Style.normalBorderWidth
-              border.color: Util.alpha(root.look.dim, 0.45)
+              borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
               color: actionMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
                 : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
                 : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
@@ -534,7 +533,6 @@ OverRows {
     Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.rightMargin: root.gutter
     anchors.top: fieldBar.bottom
     anchors.topMargin: root.resultsGap + (root.messagePinned ? (root.viewRows - 1) * root.rowPitch
       : root.ownCount * root.rowPitch - resultsScroll.contentY)
@@ -568,7 +566,7 @@ OverRows {
       anchors.left: searchMessage.right
       anchors.leftMargin: Style.space(16)
       anchors.verticalCenter: searchMessage.verticalCenter
-      text: "RETRY"
+      text: "Retry"
       onActivated: root.retry()
     }
   }
@@ -579,8 +577,7 @@ OverRows {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
-    anchors.rightMargin: root.gutter
-    height: root.rowHeight + Style.space(6)
+    height: Math.max(searchField.implicitHeight, cancelButton.implicitHeight)
 
     Field {
       id: searchField
@@ -601,10 +598,8 @@ OverRows {
       id: cancelButton
       look: root.look
       anchors.right: parent.right
-      anchors.rightMargin: root.rowPadding
       anchors.verticalCenter: parent.verticalCenter
-      // Filling a new list, the adds stay: DONE ends it.
-      text: root.filling ? "DONE" : "CANCEL"
+      text: root.filling ? "Done" : "Cancel"
       onActivated: root.cancel()
     }
   }

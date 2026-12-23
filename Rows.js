@@ -6,7 +6,7 @@
 // order, and where each sits while one is dragged. The order itself is the
 // list's, kept by `Settings.js`.
 
-var ORDER_LABELS = { manual: "MANUAL", symbol: "SYMBOL", name: "NAME", pct: "% CHANGE" }
+var ORDER_LABELS = { manual: "Order", symbol: "Symbol", name: "Name", pct: "Change" }
 
 function sortsAscending(order, reversed) {
   order = Settings.normalizeOrder(order)
@@ -15,8 +15,8 @@ function sortsAscending(order, reversed) {
 
 function orderLabel(order, reversed) {
   order = Settings.normalizeOrder(order)
-  var arrow = order === "manual" ? "↕" : sortsAscending(order, reversed) ? "↑" : "↓"
-  return arrow + "  " + ORDER_LABELS[order]
+  if (order === "manual") return "Order"
+  return (sortsAscending(order, reversed) ? "↑ " : "↓ ") + ORDER_LABELS[order]
 }
 
 // `newest`: each symbol's newest trade since the close

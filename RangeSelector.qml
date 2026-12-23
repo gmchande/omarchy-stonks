@@ -39,23 +39,6 @@ Item {
   readonly property font wordFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption, bold: true, letterSpacing: 1 })
   FontMetrics { id: metrics; font: root.wordFont }
   implicitHeight: Math.ceil(metrics.ascent) + Math.ceil(metrics.descent)
-  // The metrics' font carries the letter spacing, so its advance is the word
-  // as drawn. Reading the font measures again on a new text size, or a panel
-  // built before `omarchy display text size` overshoots both edges.
-  readonly property var wordWidths: {
-    var font = metrics.font
-    return options.map(function(o) {
-      return Math.ceil(metrics.advanceWidth(String(o).toUpperCase()))
-    })
-  }
-  readonly property real wordSpace: options.length > 1
-    ? (width - wordWidths.reduce(function(a, b) { return a + b }, 0)) / (options.length - 1) : 0
-  function wordX(index) {
-    var x = index * wordSpace
-    for (var i = 0; i < index; i++) x += wordWidths[i]
-    return x
-  }
-
   function step(delta) {
     var index = options.indexOf(value)
     var target = Math.max(0, Math.min(options.length - 1, index + delta))
@@ -117,9 +100,13 @@ Item {
       objectName: "rangeOption"
       required property var modelData
       required property int index
-      // Halfway to the word before and halfway to the word after.
-      x: root.wordX(index) - root.wordSpace / 2
-      width: (root.wordWidths[index] || 0) + root.wordSpace
+      // The outer fills meet the content edges. The others share the
+      // distance between their centres, with no gaps between targets.
+      readonly property real endWidth: Math.max(0, metrics.advanceWidth("ALL") + Style.space(12))
+      readonly property real stepWidth: (root.width - endWidth) / (root.options.length - 1)
+      readonly property real center: endWidth / 2 + index * stepWidth
+      x: index === 0 ? 0 : center - stepWidth / 2
+      width: (index === root.options.length - 1 ? root.width : center + stepWidth / 2) - x
       height: root.height
 
       readonly property bool chosen: String(modelData) === root.value
@@ -133,8 +120,9 @@ Item {
       Rectangle {
         id: fill
         objectName: "rangeToken"
-        anchors.centerIn: parent
-        width: token.implicitWidth + Style.space(12)
+        anchors.verticalCenter: parent.verticalCenter
+        x: parent.center - parent.x - width / 2
+        width: parent.endWidth
         height: parent.height + Style.space(4)
         radius: root.look.retro ? 0 : Style.cornerRadius
         color: tokenMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
@@ -145,7 +133,7 @@ Item {
 
       Text {
         id: token
-        anchors.centerIn: parent
+        anchors.centerIn: fill
         textFormat: Text.PlainText
         text: String(parent.modelData).toUpperCase()
         color: parent.chosen ? root.look.foreground : root.look.dim

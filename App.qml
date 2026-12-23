@@ -119,9 +119,9 @@ Item {
 
       MouseArea {
         anchors.fill: parent
-        visible: !!root.body && root.body.rowMenu !== null
+        visible: !!root.body && (root.body.rowMenu !== null || root.body.listMenuOpen || root.body.orderMenuOpen)
         acceptedButtons: Qt.AllButtons
-        onClicked: root.body.rowMenu = null
+        onClicked: root.body.closeViews()
         onWheel: function(wheel) { wheel.accepted = true }
       }
 

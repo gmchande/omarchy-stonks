@@ -50,10 +50,6 @@ function normalizeOrder(value) {
   return ORDERS.indexOf(value) >= 0 ? value : "manual"
 }
 
-function nextOrder(order) {
-  return ORDERS[(ORDERS.indexOf(normalizeOrder(order)) + 1) % ORDERS.length]
-}
-
 function normalizeRange(value) {
   if (value === "2Y") return "1Y"
   if (value === "10Y") return "5Y"
@@ -358,11 +354,11 @@ function withRemovalUndone(settings, before, symbol, left) {
     featured: back ? symbol : settings.featured }))
 }
 
-function withListOrder(settings, order, name) {
+function withListOrder(settings, order, name, reversed) {
   var target = name !== undefined ? name : settings.list
   if (target !== "" && listIndex(settings.lists, target) < 0) return settings
   return withList(settings, target, function(list) {
-    return copyWith(list, { order: normalizeOrder(order), reversed: false })
+    return copyWith(list, { order: normalizeOrder(order), reversed: normalizeReversed(order, reversed) })
   })
 }
 

@@ -365,8 +365,8 @@ Harness {
       click(row(rows[0]), Qt.RightButton)
       var menu = within(1500, function() { return harness.findAll(body, "rowMenuLine").length > 0 && harness.inPlace(harness.findAll(body, "rowMenuLine")) })
       var lines = harness.findAll(body, "rowMenuLine")
-      click(lines[lines.length - 1])
-      harness.check("a right click opens the row's menu, and its last line chooses the row's lists",
+      click(lines.find(function(line) { return line.modelData === "Choose lists…" }))
+      harness.check("a right click opens the row's menu, and Choose lists opens the row's lists",
         menu && within(1500, function() { return body.listsSymbol === rows[0] }), menu + " " + body.listsSymbol)
       // New list there, a name, MAKE: the list is made holding the row,
       // and All stays on show.
@@ -385,13 +385,13 @@ Harness {
       service.deleteList("Fav")
       body.closeViews()
 
-      // Its first line removes the row, and UNDO puts it back.
+      // Its removal action removes the row, and UNDO puts it back.
       click(row(rows[2]), Qt.RightButton)
       var again = within(1500, function() { return harness.findAll(body, "rowMenuLine").length > 0 && harness.inPlace(harness.findAll(body, "rowMenuLine")) })
-      click(harness.findAll(body, "rowMenuLine").sort(function(a, b) { return a.y - b.y })[0])
+      click(harness.findAll(body, "rowMenuLine").find(function(line) { return /^Remove from/.test(line.modelData) }))
       var dropped = within(1500, function() { return service.symbols.indexOf(rows[2]) < 0 })
       click("footerUndo")
-      harness.check("the row menu's first line removes the row, and UNDO puts it back",
+      harness.check("the row menu removes the row, and UNDO puts it back",
         again && dropped && within(1500, function() { return service.symbols.join(",") === rows.join(",") }), [again, dropped, service.symbols.join(",")].join(" "))
       rest()
 
@@ -440,7 +440,7 @@ Harness {
       // the row above it.
       mouseMove(manageRows()[1], top.width / 2, top.height / 2)
       mouseMove(manageRows()[1], top.width / 2, top.height / 3)
-      var gutterAt = top.mapToItem(body, top.width + body.gutter / 2, top.height / 2)
+      var gutterAt = top.mapToItem(body, top.width - 3, top.height / 2)
       mouseMove(body, gutterAt.x, gutterAt.y)
       var gutterKept = !within(300, function() { return manage.cursor !== 1 })
       mouseMove(top, top.width / 2, top.height / 2)
@@ -500,7 +500,7 @@ Harness {
 
       // A list held in Manage lists while the other surface renames it, the
       // window closes, or the wheel scrolls.
-      var more = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+      var more = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen"]
       more.forEach(function(name) { service.createList(name) })
       service.switchList(wasList)
       var openManage = function() {
@@ -629,20 +629,25 @@ Harness {
         })
       }
       if (trackedRow) trackedRow.yChanged.connect(trackGlide)
-      click("orderLabel")
+      function chooseOrder(name) {
+        click("orderLabel")
+        tryVerify(function() { return body.orderMenuOpen && !!harness.find(body, "order-" + name) }, 1500)
+        click("order-" + name)
+      }
+      chooseOrder("symbol-0")
       var ordered = within(1500, function() { return shown() === aToZ.join(",") })
       rest()
       if (trackedRow) trackedRow.yChanged.disconnect(trackGlide)
       if (!glided || !rode) fillOff.push("a sort (" + [glided, rode, off].join(" ") + ")")
       fillFollows("a sort")
-      click("orderArrow")
+      chooseOrder("symbol-1")
       var reversed = within(1500, function() { return shown() === aToZ.slice().reverse().join(",") })
       rest()
       fillFollows("reversing the order")
       // A percent, then an amount, then since the open.
       var next = ({ pct: "abs", abs: "open", open: "pct" })[service.changeMode]
-      click("unitTarget")
-      harness.check("the order's word puts the rows in the next order, its arrow reverses them, and the unit steps to the next unit",
+      click("unit-" + next)
+      harness.check("Order sorts both ways and the unit switch changes the rows",
         ordered && reversed && within(1500, function() { return service.changeMode === next }), [ordered, reversed, shown(), service.changeMode, "wanted " + next].join(" "))
       service.setOrder("manual")
       rest()
@@ -658,8 +663,8 @@ Harness {
       var chevronXs = [listChevron.x]
       for (var ord = 0; ord < 4; ord++) {
         var wasOrd = service.order
-        click("orderLabel")
-        within(1500, function() { return service.order !== wasOrd })
+        chooseOrder(["pct-1", "name-0", "symbol-0", "manual"][ord])
+        tryVerify(function() { return service.order !== wasOrd }, 1500)
         chevronXs.push(listChevron.x)
       }
       var steadyChevron = chevronXs.every(function(x) { return Math.abs(x - chevronXs[0]) < 0.5 })
@@ -1071,14 +1076,14 @@ Harness {
       harness.check("a touchpad swipe moves the rows three times its pixels, as Omarchy's menu does",
         Math.abs(list.contentY - swipeFrom - 30) < 0.5, swipeFrom + " " + list.contentY)
 
-      // Fault 19c: the open-mode bell tooltip says "since the open", not "today's open".
+      // Fault 19c: the open-mode tooltip says "since the open", not "today's open".
       var savedUnit = service.changeMode
       service.persist({ changeMode: "open" })
       within(1500, function() { return service.changeMode === "open" })
-      var unitArea = at("unitTarget")
+      var unitArea = at("unit-open")
       var unitTip = ""
       for (var ut = 0; unitArea && ut < unitArea.data.length; ut++) {
-        if (typeof unitArea.data[ut].text === "string" && unitArea.data[ut].text !== "") unitTip = unitArea.data[ut].text
+        if (unitArea.data[ut].delay !== undefined && typeof unitArea.data[ut].text === "string" && unitArea.data[ut].text !== "") unitTip = unitArea.data[ut].text
       }
       harness.check("the open-mode unit tooltip says since the open, not today's open",
         unitTip === "% change since the open", unitTip)
@@ -1137,10 +1142,10 @@ Harness {
         bigMetaWhole && wideReady && changeFits && metaFits, "bigMeta:" + bigMetaWhole + " | " + edgeDiag)
 
       // Fault 9: in SymbolLists with many lists, submitting an invalid New list…
-      // name scrolls the error into sight, scroll stays locked while naming,
+      // name keeps the error in sight, scroll stays locked while naming,
       // and clicking a list row exits naming cleanly.
       var manyNames = []
-      for (var li = 1; li <= 12; li++) {
+      for (var li = 1; li <= 18; li++) {
         var ln = "ManyList " + (li < 10 ? "0" : "") + li
         manyNames.push(ln)
         service.createList(ln)
@@ -1162,17 +1167,19 @@ Harness {
       if (symLists) symLists.createRequested("")
       var errVisible = within(1500, function() {
         if (!symLists || !symScroll || symLists.problem === "") return false
-        var errBottom = (symLists.newIndex + 2) * symLists.itemHeight
-        return errBottom <= symScroll.contentY + symScroll.height + 1
+        var message = harness.find(symLists, "nameProblem")
+        if (!message || !message.visible || message.text !== symLists.problem) return false
+        var top = message.mapToItem(symLists, 0, 0).y
+        return top >= symScroll.y + symScroll.height && top + message.height <= symLists.height
       })
-      var symDiag = symLists && symScroll ? "contentY=" + symScroll.contentY.toFixed(1) + " h=" + symScroll.height.toFixed(1) + " ch=" + symScroll.contentHeight.toFixed(1) + " errB=" + ((symLists.newIndex + 2) * symLists.itemHeight) : ""
+      var symDiag = symScroll ? [symScroll.contentY, symScroll.height, symScroll.contentHeight].join("/") : ""
       var firstListRow = symLists ? harness.findAll(symLists, "symbolListRow")[0] : null
       if (symLists && firstListRow) symLists.toggle(0)
       var exitedNaming = within(1500, function() { return !!symLists && !symLists.naming })
       body.closeViews()
       for (var ld = 0; ld < manyNames.length; ld++) service.deleteList(manyNames[ld])
       rest()
-      harness.check("SymbolLists locks scroll while naming, scrolls New list validation errors into view, and exits naming when another list is clicked",
+      harness.check("SymbolLists locks scroll while naming, keeps New list validation errors in view, and exits naming when another list is clicked",
         listsOpen && scrollableBefore && namingOn && scrollLocked && errVisible && exitedNaming,
         [listsOpen, "scrollBefore:" + scrollableBefore, namingOn, "locked:" + scrollLocked, "errVis:" + errVisible, "exited:" + exitedNaming, symDiag].join(" | "))
 
@@ -1193,6 +1200,20 @@ Harness {
       service.feeds.quotes.quotes = nextQ
       within(2000, function() { return list.displayedSymbols.indexOf("POOL24-USD") >= 0 })
       list.takeOver()
+      list.contentY = 0
+      rest()
+      var bar = at("watchScroll")
+      var grab = bar.mapToItem(body, bar.width / 2, bar.height * bar.visualSize / 2)
+      var beforeDrag = service.featuredSymbol
+      list.cursorSymbol = ""
+      mouseMove(body, grab.x, grab.y)
+      mousePress(body, grab.x, grab.y)
+      mouseMove(body, grab.x, grab.y + list.rowPitch, -1, Qt.LeftButton)
+      mouseMove(body, grab.x, grab.y + list.rowPitch * 2, -1, Qt.LeftButton)
+      mouseRelease(body, grab.x, grab.y + list.rowPitch * 2)
+      harness.check("dragging the overlaid thumb scrolls without pointing at or choosing a row",
+        list.contentY > 0 && !list.cursorSymbol && beforeDrag === service.featuredSymbol && !list.reorder.lifted,
+        [list.contentY, list.cursorSymbol, beforeDrag, service.featuredSymbol].join(" "))
       list.contentY = 0
       rest()
       // 1: press row 1 (not featured), scroll 6 notches so its slot recycles, release.

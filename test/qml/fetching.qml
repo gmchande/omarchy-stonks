@@ -266,7 +266,7 @@ Harness {
     }
 
     // What every surface says about freshness now: the pills, and the rows
-    // and header of the window while it is open.
+    // and quote caption of the window while it is open.
     function marks() {
       var out = []
       if (pill.warns) out.push("pill !")
@@ -274,8 +274,8 @@ Harness {
       if (app.opened) {
         var body = app.body
         var note = harness.find(body, "listingNote")
-        if (!note || !note.visible) out.push("! missing header note")
-        else if (note.text !== "") out.push("header: " + note.text)
+        if (!note || !note.visible) out.push("! missing quote caption")
+        else if (note.text !== "") out.push("quote: " + note.text)
         harness.listed.forEach(function(s) {
           var row = body.watchlist.rowItem(s)
           if (!row || !row.visible || harness.rowWords(row) === ""
@@ -355,10 +355,12 @@ Harness {
       var judgedAway = harness.yahoo(harness.requests()).filter(function(l) { return /^chart /.test(l) && l.split(" ")[1] !== "NEST" })
       harness.check("nothing open: no listing but the pill's is asked a chart", judgedAway.length === 0, judgedAway.join(", "))
 
-      // The window open with a row in sight: the rows drawn (it and the one
+      // Move SPY past the three visible rows and their buffer. With the window open, the rows drawn (it and the one
       // past each edge) have their days judged, and Robinhood is asked the
       // night's trades for them and the stock on show alone. A row scrolled
       // into sight has its trades asked at once.
+      var firstOrder = service.symbols.slice()
+      service.persist({ symbols: firstOrder.filter(function(s) { return s !== "SPY" }).concat("SPY") })
       var nightsFrom = harness.requests().length
       app.floatingWindow.implicitHeight = 518
       app.open("{}")
@@ -383,6 +385,8 @@ Harness {
         [judged, "in sight " + seen.join(","), "asked out of sight " + tradedUnseen.join(","), scrolledIn].join(" | "))
       settle()
       closeWindow()
+
+      service.persist({ symbols: firstOrder })
 
       // By day: no row is kept fresh for a surface no screen shows.
       countsOver("11:00, nothing open: the pill's stock alone, every minute, though every market but Tokyo trades",

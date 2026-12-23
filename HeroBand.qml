@@ -5,7 +5,7 @@ import qs.Commons
 import "Chart.js" as Chart
 import "Figures.js" as Figures
 import "Motion.js" as Motion
-// The hero, the chart, the range row, the info block and the list's header.
+// The hero, the chart, the range row, and the info block.
 // Each keeps its height for every symbol, range and look, so the list below
 // never moves.
 Item {
@@ -54,13 +54,11 @@ Item {
   // no digits (`Hero`).
   property real arrival: 1
   required property int chartHeight
-  property string order: "manual"
-  property bool reversed: false
-  property string listLabel: "All"
-  property string rowsDay: "TODAY"
-  property bool listMenuOpen: false
+  property string readout: ""
+  property bool bright: false
+  property bool offersRetry: false
+  signal retryRequested()
   property bool replayRunning: false
-  property bool rowsCovered: false
   property var rangeOptions: []
   property string range: "1D"
   // The info block's day or range line over the 52 weeks'; every set of facts
@@ -93,16 +91,12 @@ Item {
 
   // The hero's change or the rows' unit, clicked: the unit steps.
   signal changeClicked()
-  signal orderClicked()
-  signal orderReverseClicked()
-  signal listClicked()
   signal scrubRequested(real fraction)
   signal scrubCleared()
   signal snapToNow()
   signal rangeRequested(string range)
 
   function settle() {
-    listHeader.settle()
     heroItem.settle()
     rangeRow.settle()
     infoBlock.settle()
@@ -162,12 +156,13 @@ Item {
     else if (smoothChart) smoothChart.bloom()
   }
 
-  // Layout fits the gaps and chart around the four fixed blocks.
+  // Layout fits the gaps and chart around the three fixed blocks.
   required property int bandGap
+  property bool compact: false
 
   implicitHeight: band.implicitHeight
   // Summed from its parts, so the body can size the chart without reading it.
-  readonly property int blockHeight: heroItem.height + rangeRow.height + infoBlock.height + listHeader.height
+  readonly property int blockHeight: heroItem.height + rangeRow.height + infoBlock.height
   implicitWidth: parent ? parent.width : 0
   height: implicitHeight
   width: parent ? parent.width : implicitWidth
@@ -179,6 +174,11 @@ Item {
 
     Hero {
       id: heroItem
+      priceSize: Style.font.displayLarge * (root.compact ? 1 : 2)
+      readout: root.readout
+      bright: root.bright
+      offersRetry: root.offersRetry
+      onRetryRequested: root.retryRequested()
       objectName: "hero"
       width: parent.width
       calendars: root.calendars
@@ -201,6 +201,7 @@ Item {
 
       Rectangle {
         anchors.fill: parent
+        anchors.topMargin: heroItem.overlineHeight
         visible: root.dimmed > 0
         color: root.veil
       }
@@ -230,6 +231,7 @@ Item {
           height: heroChart.height
           sourceComponent: SmoothChart {
             objectName: "smoothChart"
+            plotInset: 16 * weight
             geometry: root.geometry
             stock: root.symbol
             up: root.view ? root.view.dayUp : true
@@ -374,8 +376,6 @@ Item {
       }
     }
 
-    // The blocks stand a band's gap apart, and the list's header a group's gap
-    // over its rows (`StonksBody.groupGap`), so it groups with them.
     RangeSelector {
       id: rangeRow
       objectName: "rangeRow"
@@ -410,25 +410,6 @@ Item {
         visible: root.dimmed > 0
         color: root.veil
       }
-    }
-
-    ListHeader {
-      id: listHeader
-      width: parent.width
-      listLabel: root.listLabel
-      listMenuOpen: root.listMenuOpen
-      rowsDay: root.rowsDay
-      rowsCovered: root.rowsCovered
-      order: root.order
-      reversed: root.reversed
-      changeMode: root.changeMode
-      look: root.look
-      seen: root.seen
-      still: root.still
-      onListClicked: root.listClicked()
-      onOrderClicked: root.orderClicked()
-      onOrderReverseClicked: root.orderReverseClicked()
-      onUnitClicked: root.changeClicked()
     }
   }
 }

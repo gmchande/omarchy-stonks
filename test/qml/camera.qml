@@ -245,9 +245,13 @@ Harness {
         // footer names it.
         panel.refocusKeys()
         tryVerify(function() { return harness.find(panel.keyboardPanel.card, "bodyKeys").activeFocus }, 2000)
+        var market = harness.find(body, "marketStatus").text
         keyClick(Qt.Key_Left)
         keyClick(Qt.Key_Left)
         tryVerify(function() { return body.scrubT !== 0 }, 2000)
+        check("the market status stays live and the quote dates the price under the cursor",
+          !!market && harness.find(body, "marketStatus").text === market && /\d\d:\d\d/.test(harness.find(body, "listingNote").text),
+          market + " | " + body.readout)
         var scrubbed = shoot(body, function() { snap(body) })
         problems = landed(scrubbed, "aapl", /^AAPL at \d\d:\d\d$/).concat(ofChart(scrubbed, "AAPL", "1D", /^TUE 1 SEP 2026 · \d\d:\d\d [A-Z]+$/, rows))
         check("moved along by ← and then a click on the camera, the picture shows that moment and says its date and time at its foot, and the footer says it too",

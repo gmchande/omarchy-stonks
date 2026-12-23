@@ -300,12 +300,11 @@ Rectangle {
   readonly property string detailTag: quote && freshnessNote === "" && rowNote !== ""
     ? (detail !== "" ? " · " : "") + rowNote : ""
 
+  property real scrollWidth: 0
   readonly property int sparkWidth: Style.space(72)
   readonly property int priceWidth: Style.space(96)
   readonly property int gap: Style.space(10)
-  readonly property int inset: Style.space(4)
-
-  height: Style.space(40)
+  readonly property int inset: Math.max(0, Math.floor((height - Style.space(32)) / 2))
   radius: look.retro ? 0 : Style.cornerRadius
   // The ground the row's words and line stand on, the selected fill too.
   readonly property color fill: lifted ? Style.pressedFillFor(look.foreground, Commons.Color.accent)
@@ -534,6 +533,7 @@ Rectangle {
   MouseArea {
     id: mouse
     anchors.fill: parent
+    anchors.rightMargin: row.scrollWidth
     hoverEnabled: true
     preventStealing: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton

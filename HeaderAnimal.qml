@@ -16,8 +16,7 @@ Item {
   // stock (`stock`) crosses over on the switch's beat (`crossing`). `asleep`
   // is its market resting; `bell`, that the clock alone changed that, so the
   // eyes close or open over 320 ms;
-  // `scrubbed`, that a scrub has it awake, so the sleep after it is no bell.
-  property var animal: ({ kind: "", chart: "", stock: "", asleep: false, bell: false, scrubbed: false })
+  property var animal: ({ kind: "", chart: "", stock: "", asleep: false, bell: false })
   // How far another stock's animal has come, 0 to 1 (`ChartMotion.arrival`):
   // smooth fades the cells that change, retro wipes them in a column at a
   // time from the left. Never a turn, which says the stock's own day turned,
@@ -41,7 +40,6 @@ Item {
   // The chart the animal last showed: a change on it is a turn.
   property string shownChart: ""
   property bool shownAsleep: false
-  property bool shownScrubbed: false
   // How far the eyes have closed, 0 to 1, evenly in time. A wake steps from
   // shut, so the lids are half way at the middle of either move (`lids`: 0
   // open, 1 half, 2 shut).
@@ -123,19 +121,15 @@ Item {
     sleep(fade)
   }
 
-  // Asleep after a scrub is let go is at once, never the bell's close; a move
-  // under way runs on through a turn.
   function sleep(fade) {
     var asleep = !!(animal && animal.asleep)
-    var afterScrub = shownScrubbed
-    shownScrubbed = !!(animal && animal.scrubbed)
     if (fade && asleep === shownAsleep) return
     shownAsleep = asleep
     shutting.stop()
     // The bell owns the eyes: eyes Fidget's blink already shut fall asleep
     // at once, and a fidget under way stops and rests. A rest runs on: a
     // fidget's first blink comes 340 ms in, after the bell's 320 ms.
-    var rung = fade && animal.bell && !afterScrub
+    var rung = fade && animal.bell
     if (rung && !(asleep && fidget.blink) && seen && Motion.duration(Style, 320) > 0) {
       waking = !asleep
       shutting.from = asleep ? 0 : 1

@@ -138,7 +138,50 @@ Item {
   // How far into their box the smooth digits' ink starts: pulled left by it,
   // it starts on the band's edge, as the retro cells do.
   readonly property real inkLeft: priceInk.tightBoundingRect.x * fittedSize / priceSize
-  readonly property int baselineY: boxHeight
+  property string readout: ""
+  property bool bright: false
+  property bool offersRetry: false
+  signal retryRequested()
+
+  // The price starts below a fixed caption line, even on a live quote
+  // with no timestamp. Only the listing yields to a longer readout.
+  readonly property int overlineHeight: Math.ceil(captionMetrics.height) + Style.space(5)
+  readonly property int baselineY: overlineHeight + boxHeight
+
+  Text {
+    objectName: "listingMeta"
+    anchors.left: parent.left
+    width: Math.max(0, stamp.x - Style.space(8))
+    textFormat: Text.PlainText
+    text: root.quote ? Figures.listingMeta(root.quote) : ""
+    color: root.look.dim
+    font: captionMetrics.font
+    elide: Text.ElideRight
+  }
+  Text {
+    id: stamp
+    objectName: "listingNote"
+    anchors.right: parent.right
+    anchors.rightMargin: root.offersRetry ? retry.width + Style.space(10) : 0
+    width: Math.min(implicitWidth, Math.max(0, root.width - anchors.rightMargin))
+    textFormat: Text.PlainText
+    text: root.readout
+    horizontalAlignment: Text.AlignRight
+    color: root.bright ? root.look.foreground : root.look.dim
+    font: captionMetrics.font
+    elide: Text.ElideLeft
+  }
+  ListAction {
+    id: retry
+    objectName: "rangeRetry"
+    topPadding: Style.space(3)
+    visible: root.offersRetry
+    anchors.right: parent.right
+    anchors.verticalCenter: stamp.verticalCenter
+    look: root.look
+    text: "Retry"
+    onActivated: root.retryRequested()
+  }
   // Below the retro comma's tail, one cell under the baseline, in both looks,
   // so the look moves nothing.
   readonly property int captionDrop: naturalCell + Style.space(4) + Math.ceil(captionMetrics.capitalHeight)

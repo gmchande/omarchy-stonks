@@ -1302,11 +1302,11 @@ test("membership across several lists", () => {
   expect(M.listReversed(M.withListReversed(library({ list: "My Watchlist" })))).toBe(false)
 })
 
-test("o runs manual, symbol, name, % change and back, and the order word's arrow says which way the values run", () => {
-  expect(["manual", "symbol", "name", "pct"].map(M.nextOrder)).toEqual(["symbol", "name", "pct", "manual"])
+test("the order label names the sort and its direction, including percent change in either direction", () => {
   expect(["manual", "symbol", "name", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["↕  MANUAL", "↑  SYMBOL", "↑  NAME", "↓  % CHANGE"])
-  expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, true))).toEqual(["↕  MANUAL", "↓  SYMBOL", "↑  % CHANGE"])
+    .toEqual(["Order", "↑ Symbol", "↑ Name", "↓ Change"])
+  expect(["manual", "symbol", "name", "pct"].map(order => M.orderLabel(order, true)))
+    .toEqual(["Order", "↓ Symbol", "↓ Name", "↑ Change"])
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1739,7 +1739,6 @@ test("the close the day's move counts from is named by the trading day before, a
   expect(lines(at("2026-09-15", "12:00"))).toMatchObject({ close: { label: "4 SEP CLOSE" }, caption: { label: "8 SEP" } })
   const night = { t: at("2026-09-08", "20:30"), p: 103, phase: "overnight", base: 100, own: true, closed: true, dayStart: at("2026-09-08", "09:30") }
   expect(M.heroLines(quote, M.rowModel(quote, 0, "pct", night), null, at("2026-09-15", "12:00"), null, calendars, "pct", false).close.label).toBe("8 SEP CLOSE")
-  expect(M.rowsDayName(M.rowsSharedDay(["X"], { X: { quote, newest: night } }, calendars), at("2026-09-15", "12:00"))).toBe("8 SEP")
   // A scrub rests the line under the price, whose place the dashed line's
   // legend takes; the moment's move keeps its amount.
   expect(lines(at("2026-09-08", "12:00"), "pct", true)).toEqual({ close: null, caption: { label: "", changeText: "+2.50 USD", tone: "up" }, move: "+2.50%" })
@@ -1749,9 +1748,7 @@ test("the close the day's move counts from is named by the trading day before, a
     .toEqual({ close: { label: "FRI CLOSE", time: "", price: "100.00", changeText: "", tone: "flat", stale: false }, caption: { label: "", changeText: "", tone: "flat" }, move: "—" })
 })
 
-// The rows' day is worked out from their prices, and only its name from the
-// clock, so it turns at the exchange's midnight and at no other second.
-test("the rows keep the US rule when US stocks are present, and otherwise name the day their listings share, 24H for coins alone, or blank", () => {
+test("when one row trades overnight the other rows name their own day until scrubbed back before the night", () => {
   const quote = (symbol, date) => ({
     symbol, instrumentType: "EQUITY", exchange: "NASDAQ", currency: "USD", gmtoffset: -14400, prevClose: 100, price: 101,
     priceDigits: 2, marketTime: at(date, "12:00"),
@@ -1773,51 +1770,17 @@ test("the rows keep the US rule when US stocks are present, and otherwise name t
     O: { ...quote("TCEHY", "2026-09-08"), exchange: "PNK" },
     K: { ...quote("BTC-USD", "2026-09-08"), instrumentType: "CRYPTOCURRENCY", exchange: "CCC", rolling: true, crypto: true, gmtoffset: 0 }
   }
-  const shared = (rows, newest = {}) => M.rowsSharedDay(rows,
-    Object.fromEntries(Object.entries(quotes).map(([s, quote]) => [s, { quote, newest: newest[s] }])), calendars)
-  const day = (rows, now, newest) => M.rowsDayName(shared(rows, newest), now)
-  expect(day(["A", "B"], at("2026-09-08", "23:59") + 59)).toBe("TODAY")
-  expect(day(["A", "B"], at("2026-09-09", "00:00"))).toBe("TUE")
-  expect(day(["A", "B"], at("2026-09-15", "00:00"))).toBe("8 SEP")
-  // Lists holding US stocks keep the US rule (including mixed lists with foreign stocks or coins).
-  expect(day(["A", "C"], at("2026-09-10", "12:00"))).toBe("TODAY")
-  expect(day(["T", "C"], at("2026-09-10", "12:00"))).toBe("FRI")
-  expect(day(["A", "K"], at("2026-09-08", "12:00"))).toBe("TODAY")
-  expect(day(["A", "K"], at("2026-09-09", "12:00"))).toBe("TUE")
-  // Lists with no US stock name their own shared day, 24H for coins alone,
-  // and blank when empty, unquoted, or disagreeing.
-  expect(day(["L"], at("2026-09-09", "02:00"))).toBe("TUE")
-  expect(day(["T"], at("2026-09-10", "12:00"))).toBe("TUE")
-  expect(day(["I"], at("2026-09-09", "02:00"))).toBe("TUE")
-  expect(day(["O"], at("2026-09-09", "02:00"))).toBe("TUE")
-  expect(day(["K"], at("2026-09-10", "12:00"))).toBe("24H")
-  expect(day([], at("2026-09-10", "12:00"))).toBe("")
-  expect(day(["MISSING"], at("2026-09-10", "12:00"))).toBe("")
-  expect(day(["L", "L2"], at("2026-09-10", "12:00"))).toBe("")
-  expect(day(["L", "K"], at("2026-09-08", "12:00"))).toBe("")
-  expect(day(["L", "T"], at("2026-09-08", "14:00"))).toBe("")
-  expect(day(["L", "T"], at("2026-09-09", "12:00"))).toBe("TUE")
-  // Tonight's trades switch the header to OVERNIGHT for any list holding one,
-  // while a list with none keeps its day; rows trading tonight say only their
-  // name and rows still on their day name that day after their name.
   const tonight = { t: at("2026-09-08", "21:00"), p: 102, phase: "overnight", base: 101, own: false, closed: true, joined: true, dayStart: at("2026-09-08", "09:30") }
-  const overnightShared = shared(["A", "L", "I", "K"], { A: tonight })
-  expect(M.rowsDayName(overnightShared, at("2026-09-09", "01:00"))).toBe("OVERNIGHT")
-  // Scrubbed back before the night opened, the header names the closed day;
-  // scrubbed into the night (including from a coin's chart), it stays OVERNIGHT.
-  expect([M.rowsDayName(overnightShared, at("2026-09-09", "01:00"), at("2026-09-08", "15:00")),
-    M.rowsDayName(overnightShared, at("2026-09-09", "01:00"), at("2026-09-08", "20:00")),
-    M.rowsDayName(overnightShared, at("2026-09-09", "01:00"), at("2026-09-08", "21:30"))])
-    .toEqual(["TUE", "OVERNIGHT", "OVERNIGHT"])
-  expect(day(["L", "I"], at("2026-09-09", "02:00"), { A: tonight })).toBe("TUE")
-  expect(day(["B", "I"], at("2026-09-09", "01:00"), { A: tonight })).toBe("TUE")
+  const start = M.rowsNightStart(["A", "L", "I", "K"], { A: tonight }, calendars)
+  expect([0, at("2026-09-08", "15:00"), at("2026-09-08", "20:00"), at("2026-09-08", "21:30")]
+    .map(t => M.rowsOvernight(start, t))).toEqual([true, false, true, true])
+  expect(M.rowsOvernight(M.rowsNightStart(["L", "I"], { A: tonight }, calendars))).toBe(false)
   const note = (s, now, overnightList, nt = null) => M.rowNote(quotes[s], M.rowModel(quotes[s], 0, "pct", nt), overnightList, now)
   expect([note("A", at("2026-09-09", "01:00"), true, tonight), note("I", at("2026-09-09", "01:00"), true),
     note("I", at("2026-09-08", "21:00"), true), note("I", at("2026-09-15", "01:00"), true),
     note("K", at("2026-09-09", "01:00"), true), note("I", at("2026-09-09", "01:00"), false)])
     .toEqual(["", "Tue", "Today", "8 Sep", "24h", ""])
-  // A trade that didn't join the night still names its day.
-  expect(day(["C"], at("2026-09-10", "12:00"), { C: { dayStart: at("2026-09-08", "09:30") } })).toBe("TUE")
+  expect(M.rowsOvernight(M.rowsNightStart(["A"], { A: { ...tonight, joined: false } }, calendars))).toBe(false)
 })
 
 test("US 1D keeps the regular session and makes room for extended hours when they trade", () => {
@@ -1865,11 +1828,6 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
   expect(M.nextSession(fx, fridayStart, londonMonday, null)).toBe(true)
   expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
   expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
-  const shared = M.rowsSharedDay(["FX"], { FX: { quote: fx } }, calendars)
-  expect([fridayStart, londonMonday, fridayStart + 7 * DAY, fridayStart + 7 * DAY + 3600].map(t => M.rowsDayName(shared, t)))
-    .toEqual(["TODAY", "FRI", "FRI", "23 OCT"])
-  const thursday = { ...fx, marketTime: fridayStart - 60 }
-  expect(M.rowsDayName(M.rowsSharedDay(["FX"], { FX: { quote: thursday } }, calendars), fridayStart)).toBe("THU")
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
   const quote = {

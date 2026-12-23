@@ -32,27 +32,36 @@ function measure(s) {
   var rowPitch = s.rowHeight + s.rowGap
   var threeRows = 3 * rowPitch - s.rowGap
 
-  // The title gives way after the chart: where three rows won't fit beside
-  // the least chart, the symbol and status share a line. Each reads the
-  // screen's room, never the card's, which fits the chart.
-  var barRoom = s.groupGap + s.footerBarHeight
-  var fixed = s.margins * 2 + s.bandBlocks + barRoom + s.groupGap * 2
-  var leastScreenChart = Math.round(s.chartHeight / 5)
-  var titled = s.screenRoom <= 0
-    || fixed + 4 * s.bandGap + s.headerTitledHeight + leastScreenChart + threeRows <= s.screenRoom
+  // Fit the fixed blocks first, tightening the section gaps before the
+  // hint, chart and finally the company name give way.
+  var room = s.screenRoom > 0 ? s.screenRoom : Infinity
+  var barRoom = (s.footerGap || s.groupGap) + s.footerBarHeight
+  var fixed = 2 * s.margins + s.bandBlocks + barRoom + s.groupGap
+  var bandGap = s.bandGap
+  var aboveQuote = s.groupGap
+  var aboveList = bandGap
+  var sectionGap = 0
+  if (s.sectionGaps) {
+    for (var i = 0; i < s.sectionGaps.length; i++) {
+      sectionGap = s.sectionGaps[i]
+      aboveQuote = aboveList = sectionGap * 2 + 1
+      bandGap = Math.min(s.bandGap, sectionGap)
+      if (fixed + aboveQuote + aboveList + bandGap * 3 + s.headerTitledHeight
+          + s.chartHeight + threeRows + s.hintRoom <= room) break
+    }
+  }
+  var least = Math.round(s.chartHeight / 5)
+  var titled = !s.compact && fixed + aboveQuote + aboveList + bandGap * 3 + s.headerTitledHeight + least + threeRows <= room
   var headerHeight = titled ? s.headerTitledHeight : s.headerBareHeight
-  // The single-line header also closes up the four gaps. On the shortest
-  // screens even the last fifth of the chart gives way to an action.
-  var bandGap = titled ? s.bandGap : s.groupGap
-  var besideChart = fixed + headerHeight + 4 * bandGap
-  var screenChart = s.screenRoom <= 0 ? s.chartHeight
-    : Math.max(1, Math.min(s.chartHeight, s.screenRoom - besideChart - threeRows))
-  // The hint gives way, after the chart, where it would leave fewer than
-  // three rows.
-  var hintShown = s.hintRoom > 0 && (s.screenRoom <= 0
-    || besideChart + screenChart + s.hintRoom + threeRows <= s.screenRoom)
+  if (!titled) {
+    bandGap = Math.min(bandGap, s.groupGap)
+    if (!s.sectionGaps) aboveList = bandGap
+  }
+  var besideChart = fixed + aboveQuote + aboveList + headerHeight + 3 * bandGap
+  var hintShown = s.hintRoom > 0 && besideChart + s.chartHeight + s.hintRoom + threeRows <= room
   var hintRoom = hintShown ? s.hintRoom : 0
   besideChart += hintRoom
+  var screenChart = Math.max(1, Math.min(s.chartHeight, room - besideChart - threeRows))
   var chartFitsSurface = s.minChartHeight > 0 && s.minChartHeight < s.chartHeight
 
   return {
@@ -68,7 +77,10 @@ function measure(s) {
     hintShown: hintShown,
     footerRoom: barRoom + hintRoom,
     bandGap: bandGap,
-    bandBesideChart: s.bandBlocks + 4 * bandGap,
+    sectionGap: sectionGap,
+    aboveQuote: aboveQuote,
+    aboveList: aboveList,
+    bandBesideChart: s.bandBlocks + 3 * bandGap + aboveList,
     besideChart: besideChart,
     chartHeight: s.chartHeight,
     minChartHeight: s.minChartHeight,
@@ -103,7 +115,7 @@ function place(m, windowHeight, bandHeight) {
     drawnChartHeight: chart,
     bandHeight: bandHeight,
     chromeHeight: m.chartFitsSurface ? m.besideChart + chart : m.besideChart - m.bandBesideChart + bandHeight,
-    listMenuTop: m.margins + m.headerHeight + m.groupGap + bandHeight + m.listMenuGap,
+    listMenuTop: m.margins + m.headerHeight + m.aboveQuote + bandHeight + m.listMenuGap,
     // The panel's menu ends one gap above the footer, which stays in sight
     // under it; the window's may reach the margin.
     listMenuBelow: m.margins + (m.chartFitsSurface ? 0 : m.footerRoom)
@@ -125,20 +137,13 @@ function rows(p, height, rowsRoom) {
   }
 }
 
-// The body's height under `maxHeight`, for `m` from `place` and what is
-// open over the rows: `help`, `lists`, `search` or `menu`, each with the
-// height of its content (`helpHeight`, `listsHeight`, `searchHeight`, and
-// `menuHeight` and `menuLeast`, the least the menu shows).
+// Menus float over the card. A page or search may need more room than
+// a short list, but opening one never shrinks the surface.
 function fittedHeight(m, open, maxHeight) {
   var whole = m.chromeHeight + rowsHeight(m.rowCount, maxHeight - m.chromeHeight, m.rowPitch, m.rowGap)
-  // The sheet keeps the rows' height, so opening it moves nothing, and grows
-  // the panel only past rows shorter than itself.
-  if (open.help) return Math.max(whole, Math.min(maxHeight, m.margins * 2 + m.headerHeight + m.groupGap + open.helpHeight))
-  var overBand = m.margins * 2 + m.headerHeight + m.bandHeight + m.groupGap * 2
-  var menuEnd = m.listMenuTop + m.footerRoom + m.margins
-  var view = open.lists ? overBand + open.listsHeight
-    : open.search ? overBand + open.searchHeight
-    : open.menu ? menuEnd + open.menuHeight : 0
-  var least = open.menu ? Math.min(maxHeight, menuEnd + open.menuLeast) : 0
-  return Math.max(whole, least, Math.min(m.chromeHeight + rowsHeight(Infinity, maxHeight - m.chromeHeight, m.rowPitch, m.rowGap), view))
+  var page = m.margins * 2 + m.headerHeight + m.aboveQuote
+  var desired = open.help ? page + open.helpHeight
+    : open.lists ? page + open.listsHeight
+    : open.search ? page + m.bandHeight - open.listHeaderHeight + open.searchHeight : 0
+  return Math.max(whole, Math.min(maxHeight, desired))
 }

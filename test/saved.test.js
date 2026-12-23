@@ -25,10 +25,6 @@ const M = rules(["Format", "Quote", "Calendar", "Market", "CarriedClose", "Overn
 
 const fixture = name => JSON.parse(readFileSync(join(fixtures, name), "utf8"))
 const calendars = JSON.parse(readFileSync(join(import.meta.dir, "..", "calendars.json"), "utf8"))
-// The day the rows measure, as the list's header names it at `now`.
-const sharedDay = (symbols, quotes, newest) => M.rowsSharedDay(symbols,
-  Object.fromEntries(Object.entries(quotes).map(([s, quote]) => [s, { quote, newest: newest[s] }])), calendars)
-const rowsDay = (symbols, quotes, newest, now) => M.rowsDayName(sharedDay(symbols, quotes, newest), now)
 // Each listing's newest trade, as the service works them out one by one
 // (`Chart.newestTradeOf`).
 const newestTrades = (symbols, quotes, nights) => Object.fromEntries(symbols
@@ -704,9 +700,8 @@ test("crypto is always open, never sees a weekend, reads its last 24 hours every
   // Its volume is Yahoo's, already the last 24 hours, never its bars' sum.
   expect(coin.volume).toBe(raw.meta.regularMarketVolume)
   const row = M.rowModel(coin, 0, "pct")
-  expect([row.changeText, row.periodLabel, M.dayTitle(coin, M.exchangeDay(coin, coin.marketTime)),
-    rowsDay(["BTC-USD"], { "BTC-USD": coin }, {}, coin.marketTime)])
-    .toEqual([M.pct((coin.price - ago.p) / ago.p * 100), "24H", "24H", "24H"])
+  expect([row.changeText, row.periodLabel, M.dayTitle(coin, M.exchangeDay(coin, coin.marketTime))])
+    .toEqual([M.pct((coin.price - ago.p) / ago.p * 100), "24H", "24H"])
   const line = M.chartGeometry(coin)
   expect([M.dayBase(coin), line.points[0].x, line.points.at(-1).x, M.newestPoint(line)]).toEqual([ago.p, 0, 1, line.points.at(-1)])
   // A coin never closes: the line under its chart names the price 24 hours
@@ -2421,8 +2416,8 @@ test("through a night the chart keeps the day that closed with tonight at its en
   const lateNewest = M.newestTrade(stale, late.latest, calendars, late.day)
   const tue = at("2026-10-27", "01:30")
   const lateLines = M.heroLines(stale, M.rowModel(stale, 0, "pct", lateNewest), late.latest, tue, late.day, calendars, "pct", false)
-  expect([pillHover(stale, lateNewest, tue), rowsDay(["NBIS"], { NBIS: stale }, { NBIS: lateNewest }, tue),
-    lateLines.close.label, lateLines.caption.label]).toEqual(["overnight as of 01:25 · Fri \u22120.27%", "MON", "FRI CLOSE", ""])
+  expect([pillHover(stale, lateNewest, tue),
+    lateLines.close.label, lateLines.caption.label]).toEqual(["overnight as of 01:25 · Fri \u22120.27%", "FRI CLOSE", ""])
 })
 
 // Wherever the pointer is on a 1D chart, its change and its animal say
@@ -2654,38 +2649,10 @@ test("in every phase, a stock that has traded since its close shows that newest 
     expect(M.pillPrice(at.quotes["^GSPC"], gspcRow)).toBe(gspcRow.priceText)
     expect(at.pill("JNJ")).toBe("264.11 +0.11% bull | overnight as of 23:25 · Fri \u22121.42%")
   }
-  // The list's header says OVERNIGHT while rows count tonight's moves, and
-  // names the day at other hours: Friday all weekend, today by day and from
-  // the pre-market's first trade. A list holding no stock trading tonight
-  // keeps its day at night too.
-  const header = set => { const at = topsAt(set); return rowsDay(at.symbols, at.quotes, at.newest, at.now) }
-  expect(["watch-2026-10-25-1000", "watch-2026-10-25-2335", "watch-2026-10-26-1200", "watch-2026-10-26-2005", "watch-2026-10-27-0350", "watch-2026-10-27-0405"].map(header))
-    .toEqual(["FRI", "OVERNIGHT", "TODAY", "OVERNIGHT", "OVERNIGHT", "TODAY"])
-  // A list with no US stock names its own shared day, or stays blank when
-  // empty or when its rows disagree.
-  {
-    const sun = topsAt("watch-2026-10-25-1000")
-    expect(rowsDay(["SHEL.L"], sun.quotes, sun.newest, sun.now)).toBe("FRI")
-    expect(rowsDay(["7203.T"], sun.quotes, sun.newest, sun.now)).toBe("FRI")
-    expect(rowsDay(["^GSPC"], sun.quotes, sun.newest, sun.now)).toBe("FRI")
-    expect(rowsDay([], sun.quotes, sun.newest, sun.now)).toBe("")
-    const sunNight = topsAt("watch-2026-10-25-2335")
-    expect(rowsDay(["SHEL.L", "7203.T"], sunNight.quotes, sunNight.newest, sunNight.now)).toBe("")
-    expect(rowsDay(["BRK-A", "^GSPC"], sunNight.quotes, sunNight.newest, sunNight.now)).toBe("FRI")
-  }
-  // A row Yahoo sent no time for measures no day it can name: the rest
-  // still name theirs.
-  {
-    const at = topsAt("watch-2026-10-25-1000")
-    const untimed = { ...at.quotes.NBIS, symbol: "UNTIMED", marketTime: undefined }
-    expect(rowsDay(at.symbols.concat("UNTIMED"), { ...at.quotes, UNTIMED: untimed }, at.newest, at.now)).toBe("FRI")
-  }
-  // Rows that measure tomorrow, from tonight's trades, say TODAY.
-  {
-    const at = topsAt("watch-2026-10-26-2005")
-    const tomorrow = Object.fromEntries(Object.entries(at.newest).map(([s, n]) => [s, { ...n, dayStart: n.dayStart + DAY, joined: false }]))
-    expect(rowsDay(Object.keys(tomorrow), at.quotes, tomorrow, at.now)).toBe("TODAY")
-  }
+  // Only rows trading tonight put their neighbours' day labels in view.
+  const overnight = set => { const at = topsAt(set); return M.rowsOvernight(M.rowsNightStart(at.symbols, at.newest, calendars)) }
+  expect(["watch-2026-10-25-1000", "watch-2026-10-25-2335", "watch-2026-10-26-1200", "watch-2026-10-26-2005", "watch-2026-10-27-0350", "watch-2026-10-27-0405"].map(overnight))
+    .toEqual([false, true, false, true, true, false])
   // Monday 20:05 the low, high, open and volume under the chart are
   // today's; past midnight they are Monday's, and say so.
   for (const [set, title] of [["watch-2026-10-26-2005", "1D"], ["watch-2026-10-27-0350", "MON"]]) {
@@ -2949,7 +2916,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
         const rn = M.newestTradeOf(s, quotes[s], nightsMap, calendars)
         if (rn) allNewest[s] = rn
       }
-      const overnightList = !!sharedDay(symbols, quotes, allNewest)?.overnight
+      const overnightList = M.rowsOvernight(M.rowsNightStart(symbols, allNewest, calendars))
       for (const s of symbols) {
         const view = M.viewChart(s, "1D", quotes, {}, {}, nightsMap, calendars, now)
         const panelNewest = M.newestTrade(quotes[s], view.latest, calendars, view.day)

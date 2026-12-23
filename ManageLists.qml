@@ -4,10 +4,11 @@ import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "Motion.js" as Motion
 import "Rows.js" as Rows
 
-// Manage lists, in the rows' place: rename, reorder, and delete the named
+// Manage lists: rename, reorder, and delete the named
 // lists. All comes first and can't change.
 OverRows {
   id: root
@@ -18,10 +19,9 @@ OverRows {
   // Why a typed name was refused, said under the field and brought into
   // view; as its line goes, the list rests within its rows at once.
   property string problem: ""
-  onProblemChanged: if (problem !== "") Qt.callLater(showProblem); else clampScroll()
   // The column lays out a turn after the problem's line appears.
   function showProblem() {
-    var bottom = (cursor + 2) * itemHeight
+    var bottom = (cursor + 1) * itemHeight + extra
     var base = scrollGlide.running ? scrollGlide.to : scroll.contentY
     if (bottom > base + scroll.height)
       glideScroll(Math.min(bottom - scroll.height, Math.max(0, rowsHeight - scroll.height)))
@@ -46,6 +46,15 @@ OverRows {
 
   property int cursor: 1
   property bool renaming: false
+  property bool naming: false
+  readonly property string newListName: naming ? newRow.text : ""
+  signal createRequested(string name)
+  function stopNaming() {
+    naming = false
+    newRow.text = ""
+    problem = ""
+    newRow.release()
+  }
   property bool confirming: false
   // By name: the other surface can reorder, rename or delete it meanwhile.
   property string pendingName: ""
@@ -101,21 +110,21 @@ OverRows {
   }
   readonly property string typedName: renaming ? newName.text : ""
 
-  readonly property int itemHeight: Style.space(30)
+  readonly property int itemHeight: Style.space(52)
   function rowSize() { return { pitch: itemHeight, height: itemHeight } }
-  // The rows' scrollbar gutter and text inset, so these words line up with
-  // the rows underneath.
-  property int gutter: 0
   readonly property int inset: Style.space(10)
-  readonly property int rowsHeight: choices.length * itemHeight + (problem !== "" ? itemHeight : 0)
-  readonly property int contentHeight: itemHeight + rowsHeight
+  readonly property int extra: confirming ? Math.max(0, question.implicitHeight - itemHeight)
+    : renaming && problem ? itemHeight : 0
+  readonly property int rowsHeight: choices.length * itemHeight + extra
+  onExtraChanged: if (extra > 0) Qt.callLater(showProblem); else clampScroll()
+  readonly property int contentHeight: title.height + rowsHeight + newRow.clearance + newRow.height
 
   signal renameRequested(string name, string newName)
   signal moveRequested(string name, int delta)
   signal deleteRequested(string name)
   signal dismissed()
 
-  keysTo: renaming ? null : root
+  keysTo: naming || renaming ? null : root
   onOpened: {
     reset()
     pointer.rest()
@@ -124,6 +133,7 @@ OverRows {
   // drops where it was.
   onClosed: {
     newName.release()
+    newRow.release()
     scrollGlide.stop()
     scroll.cancelFlick()
     reorder.cancel()
@@ -143,6 +153,7 @@ OverRows {
   }
 
   function reset() {
+    if (naming) stopNaming()
     renaming = false
     confirming = false
     problem = ""
@@ -165,10 +176,10 @@ OverRows {
   }
 
   function pointAt(x, y) {
-    if (renaming || confirming || reorder.lifted !== "") return
+    if (naming || renaming || confirming || reorder.lifted !== "") return
     var at = scroll.mapFromItem(null, x, y)
     // The scrollbar's gutter beside the rows is no row's.
-    if (at.x < 0 || at.x >= column.width || at.y < 0 || at.y >= scroll.height) return
+    if (at.x < 0 || at.x >= column.width - manageBar.width || manageBar.pressed || at.y < 0 || at.y >= scroll.height) return
     var index = Math.floor((at.y + scroll.contentY) / itemHeight)
     if (index < choices.length) cursor = index
   }
@@ -292,7 +303,7 @@ OverRows {
   function pressKey(event) {
     // While renaming, the field has the keys; what it lets past goes nowhere.
     event.accepted = true
-    if (root.renaming) return
+    if (root.renaming || root.naming) return
     var moving = (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier
     var repeat = !!event.isAutoRepeat
     if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
@@ -334,41 +345,47 @@ OverRows {
     onMoved: function(x, y) { if (root.active) root.pointAt(x, y) }
   }
 
-  Item {
+  PageHeading {
     id: title
     width: parent.width
-    height: root.itemHeight
-
-    Text {
-      x: root.inset
-      anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: "MANAGE LISTS"
-      color: root.look.dim
-      font.family: root.look.fontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
+    look: root.look
+    title: "Manage lists"
+    subtitle: "Drag a list to change the order."
+    actionName: "manageDone"
+    onDismissed: {
+      if (root.renaming) root.keepName()
+      if (root.newListName.trim()) root.createRequested(root.newListName)
+      else if (!root.renaming) root.dismissed()
     }
+  }
 
-    ListAction {
-      look: root.look
-      objectName: "manageDone"
-      anchors.right: parent.right
-      anchors.rightMargin: root.gutter + root.inset
-      anchors.verticalCenter: parent.verticalCenter
-      text: "DONE"
-      onActivated: {
-        if (root.renaming) root.keepName()
-        if (!root.renaming) root.dismissed()
-      }
+  NewList {
+    id: newRow
+    y: scroll.y + scroll.height + clearance
+    width: parent.width
+    host: root
+    look: root.look
+    editing: root.naming
+    problem: root.naming ? root.problem : ""
+    lineName: "manageNewList"
+    fieldName: "manageListNameField"
+    onTextChanged: root.problem = ""
+    onTaken: {
+      if (root.renaming) root.keepName()
+      if (root.renaming) return
+      root.confirming = false
+      root.naming = true
+      newRow.edit(false)
     }
+    onSubmitted: function(name) { root.createRequested(name) }
+    onCancelled: root.stopNaming()
   }
 
   Flickable {
     id: scroll
+    enabled: !root.naming
     anchors.top: title.bottom
-    anchors.bottom: parent.bottom
+    height: Math.min(contentHeight, Math.max(0, root.height - title.height - newRow.height - newRow.clearance))
     width: parent.width
     contentWidth: width
     contentHeight: column.implicitHeight
@@ -379,6 +396,20 @@ OverRows {
     interactive: contentHeight > height && !root.renaming
     // `moving` stays false for a key's scroll.
     onMovementStarted: scrollGlide.stop()
+    // A wheel notch moves three rows, just as it does in the watchlist.
+    // Keep the distance in rows as the font and row height change.
+    WheelHandler {
+      enabled: scroll.interactive
+      acceptedDevices: PointerDevice.Mouse
+      onWheel: function(event) {
+        if (event.phase !== Qt.NoScrollPhase) { event.accepted = false; return }
+        scrollGlide.stop()
+        scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height,
+          scroll.contentY - event.angleDelta.y / 120 * 3 * root.itemHeight))
+        root.keepCursorInSight()
+        event.accepted = true
+      }
+    }
     onContentYChanged: {
       if (scrollGlide.running && Math.abs(contentY - scrollGlide.to) < 0.5) {
         scrollGlide.stop()
@@ -390,6 +421,7 @@ OverRows {
       root.keepCursorInSight()
     }
     Controls.ScrollBar.vertical: ViewScrollBar {
+      look: root.look
       id: manageBar
       scrolls: scroll.interactive
       onPressedChanged: if (pressed) scrollGlide.stop()
@@ -399,7 +431,7 @@ OverRows {
     // place as a stock's row does.
     Item {
       id: column
-      width: scroll.width - root.gutter
+      width: scroll.width
       implicitHeight: root.rowsHeight
 
       Repeater {
@@ -412,7 +444,7 @@ OverRows {
           readonly property int index: root.names.indexOf(name)
           readonly property var choice: root.choices[index] || root.foldChoices[name] || ({ name: name, label: "", count: 0 })
           readonly property bool named: name !== ""
-          readonly property bool isCursor: !folding && index === root.cursor
+          readonly property bool isCursor: !root.naming && !folding && index === root.cursor
           readonly property bool editing: isCursor && root.renaming
           readonly property bool asking: isCursor && root.confirming
           readonly property bool showsActions: named && !editing && !asking && isCursor && !lifted && !folding
@@ -425,7 +457,7 @@ OverRows {
           // below a rename's problem, a row lower. It slides from one place
           // to the next, as a stock's row does (WatchlistRow).
           readonly property int place: root.reorder.slotOf(name)
-          readonly property real errorTarget: root.renaming && root.problem !== "" && place > root.cursor ? root.itemHeight : 0
+          readonly property real errorTarget: place > root.cursor ? root.extra : 0
           property real errorOffset: 0
           onErrorTargetChanged: {
             if (!root.active || !root.seen || root.still || Motion.duration(Style, 160) <= 0 || Math.abs(errorTarget - errorOffset) < 0.5) {
@@ -516,6 +548,7 @@ OverRows {
             width: parent.width
             height: root.itemHeight
             radius: root.look.retro ? 0 : Style.cornerRadius
+            visible: !entry.asking
             color: entry.lifted ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
               : entry.isCursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
             border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
@@ -531,7 +564,7 @@ OverRows {
             height: root.itemHeight
             enabled: entry.named && !entry.folding && !root.renaming && !root.confirming
             preventStealing: true
-            cursorShape: entry.lifted ? Qt.ClosedHandCursor : Qt.ArrowCursor
+            cursorShape: entry.lifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             property real pressY: -1
             property bool dragged: false
             onPressed: function(event) {
@@ -551,9 +584,20 @@ OverRows {
             onCanceled: if (dragged) root.reorder.cancel()
           }
 
+          Grid {
+            x: root.inset
+            anchors.verticalCenter: parent.verticalCenter
+            visible: entry.named && !entry.editing && !entry.asking
+            columns: 2
+            spacing: Style.space(2)
+            Repeater {
+              model: 6
+              Rectangle { width: Style.space(2); height: width; color: root.look.dim }
+            }
+          }
           Text {
             visible: !entry.editing && !entry.asking
-            x: root.inset
+            x: root.inset + Style.space(26)
             width: (actions.visible ? actions.x : count.x) - x - Style.space(12)
             height: root.itemHeight
             verticalAlignment: Text.AlignVCenter
@@ -566,20 +610,16 @@ OverRows {
           }
 
           Text {
-            visible: (!entry.named && entry.isCursor) || opacity > 0
-            opacity: !entry.named && entry.isCursor ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic } }
+            visible: !entry.named
             anchors.right: count.left
             anchors.rightMargin: Style.space(16)
             height: root.itemHeight
             verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
-            text: "EVERY SYMBOL"
+            text: "Every symbol"
             color: root.look.dim
             font.family: root.look.fontFamily
             font.pixelSize: Style.font.caption
-            font.bold: true
-            font.letterSpacing: 1
           }
 
           Row {
@@ -591,19 +631,19 @@ OverRows {
             anchors.right: count.left
             anchors.rightMargin: Style.space(16)
             height: root.itemHeight
-            spacing: Style.space(14)
+            spacing: Style.space(6)
 
             ListAction {
               look: root.look
               anchors.verticalCenter: parent.verticalCenter
-              text: "RENAME"
+              text: "Rename"
               enterTakes: true
               onActivated: root.startRenaming(entry.index)
             }
             ListAction {
               look: root.look
               anchors.verticalCenter: parent.verticalCenter
-              text: "DELETE"
+              text: "Delete…"
               onActivated: {
                 root.askDelete(entry.index)
                 justAsked.restart()
@@ -626,67 +666,65 @@ OverRows {
             font.bold: true
           }
 
-          // Delete asks in the row: Stonks has no dialogs. Fades in over 100 ms
-          // and clears immediately on cancel so it never overlaps the list name.
-          property real askingOpacity: 0
-          onAskingChanged: {
-            if (asking) {
-              if (root.active && root.seen && !root.still && Motion.duration(Style, 100) > 0) {
-                askingOpacity = 0
-                askingFade.restart()
-              } else {
-                askingFade.stop()
-                askingOpacity = 1
-              }
-            } else {
-              askingFade.stop()
-              askingOpacity = 0
-            }
-          }
-          NumberAnimation { id: askingFade; target: entry; property: "askingOpacity"; to: 1; duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic }
+        }
+      }
+    }
 
-          Text {
-            visible: entry.asking
-            opacity: entry.askingOpacity
-            x: root.inset
-            width: confirm.x - x - Style.space(12)
-            height: root.itemHeight
-            verticalAlignment: Text.AlignVCenter
-            textFormat: Text.PlainText
-            text: "Delete " + entry.choice.label + "? "
-              + (entry.choice.count === 0 ? "It's empty."
-                : entry.choice.count === 1 ? "Its symbol stays in All."
-                : "Its " + entry.choice.count + " symbols stay in All.")
-            color: root.look.foreground
-            font.family: root.look.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            elide: Text.ElideRight
-          }
-
-          Row {
-            id: confirm
-            visible: entry.asking
-            opacity: entry.askingOpacity
-            anchors.right: parent.right
-            anchors.rightMargin: root.inset
-            height: root.itemHeight
-            spacing: Style.space(14)
-
-            ListAction {
-              look: root.look
-              anchors.verticalCenter: parent.verticalCenter
-              text: "DELETE"
-              enterTakes: true
-              enabled: !justAsked.running
-              onActivated: root.confirmDelete()
-            }
-            ListAction {
-              look: root.look
-              anchors.verticalCenter: parent.verticalCenter
-              text: "CANCEL"
-              onActivated: root.confirming = false
-            }
-          }
+    // The question wraps even an unbroken 120-character name. Its extra
+    // height moves the rows below it and scrolls with the confirmation.
+    CursorSurface {
+      id: question
+      visible: root.confirming
+      hasCursor: true
+      foreground: root.look.foreground
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      y: root.cursor * root.itemHeight
+      width: scroll.width
+      implicitHeight: Math.max(root.itemHeight, details.implicitHeight + Style.space(16))
+      Column {
+        id: details
+        x: root.inset
+        anchors.verticalCenter: parent.verticalCenter
+        width: confirm.x - x - root.inset
+        spacing: Style.space(4)
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "Delete " + root.pendingName + "?"
+          wrapMode: Text.Wrap
+          color: root.look.foreground
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+        }
+        Text {
+          readonly property int count: root.choices[root.cursor]?.count || 0
+          width: parent.width
+          textFormat: Text.PlainText
+          text: count === 0 ? "It's empty." : count === 1 ? "Its symbol stays in All." : "Its " + count + " symbols stay in All."
+          wrapMode: Text.Wrap
+          color: root.look.dim
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+      }
+      Row {
+        id: confirm
+        anchors.right: parent.right
+        anchors.rightMargin: root.inset
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(6)
+        ListAction {
+          look: root.look
+          text: "Delete"
+          enterTakes: true
+          enabled: !justAsked.running
+          onActivated: root.confirmDelete()
+        }
+        ListAction {
+          look: root.look
+          text: "Cancel"
+          onActivated: root.confirming = false
         }
       }
     }
@@ -700,8 +738,8 @@ OverRows {
       host: root
       look: root.look
       editing: root.renaming
-      problem: root.problem
-      action: "SAVE"
+      problem: root.renaming ? root.problem : ""
+      action: "Save"
       lineHeight: root.itemHeight
       textX: root.inset
       fieldX: Style.space(6)

@@ -59,7 +59,7 @@ Harness {
   // Omarchy's panel keys Stonks answers as itself, on each surface: the
   // window has no bar to step through.
   function omarchyOwn(surface) {
-    return ["Esc", "Ctrl+↑", "Ctrl+↓"].concat(surface === "popup" ? ["Tab", "Shift+Tab"] : [])
+    return surface === "popup" ? ["Tab", "Shift+Tab"] : []
   }
 
   // The stand-in curl's flags (bin/curl): a file there turns a fault on.
@@ -128,7 +128,7 @@ Harness {
         order: service.order, reversed: service.reversed, list: service.listName,
         symbols: service.symbols.join(","), retro: service.retro, mode: service.changeMode,
         cursor: b.watchlist.cursorRow, scrub: b.scrubT, replay: b.motion.replayRunning,
-        adding: b.adding, menu: b.listMenuOpen, managing: b.managingLists, listsSymbol: b.listsSymbol,
+        adding: b.adding, menu: b.listMenuOpen, orderMenu: b.orderMenuOpen, managing: b.managingLists, listsSymbol: b.listsSymbol,
         help: b.showingHelp, open: b.surfaceOpen, refreshes: harness.sparks(), tabs: harness.tabs, direction: harness.tabDirection,
         rowMenu: b.rowMenu ? b.rowMenu.symbol : "" }
     }
@@ -241,8 +241,8 @@ Harness {
         reordered.splice(at, 1); reordered.splice(to, 0, selected)
         effect = function() { return service.symbols.join(",") === reordered.join(",") && b.watchlist.cursorRow === selected }
       } else if (token === "o") {
-        changed = ["order", "cursor"]
-        effect = function() { return service.order === "symbol" }
+        changed = ["orderMenu"]
+        effect = function() { return b.orderMenuOpen }
       } else if (token === "w") { changed = ["menu"]; effect = function() { return b.listMenuOpen } }
       else if (token === "s") {
         changed = ["retro"]
@@ -282,6 +282,34 @@ Harness {
       harness.check("in the " + s.name + ", every README key and Omarchy's Esc and Ctrl+↑ ↓" + (s.name === "popup" ? ", Tab and Shift+Tab" : "")
         + " do their documented action (" + (listed || []).length + " README keys)",
         listed !== null && dead.length === 0, listed === null ? "no key table in the README" : "wrong: " + dead.join(" "))
+      base(s)
+      press("o")
+      tryVerify(function() { return s.body.orderMenuOpen }, 1500)
+      wait(0)
+      press("j")
+      press("l")
+      press("Space")
+      var low = within(1000, function() { return !s.body.orderMenuOpen && service.order === "pct" && service.reversed })
+      wait(0)
+      press("o")
+      wait(0)
+      press("↓")
+      press("h")
+      press("⏎")
+      var alphabetical = within(1000, function() { return service.order === "symbol" && !service.reversed })
+      wait(0)
+      press("o")
+      wait(0)
+      press("k")
+      press("→")
+      press("Esc")
+      var cancelled = !s.body.orderMenuOpen && service.order === "symbol" && !service.reversed
+      wait(0)
+      press("o")
+      wait(0)
+      press("o")
+      harness.check(s.name + " Order accepts both key sets and dismisses without sorting",
+        low && alphabetical && cancelled && !s.body.orderMenuOpen, [low, alphabetical, cancelled, service.order].join(" "))
       base(s)
       s.body.watchlist.cursorSymbol = "LONG1"
       press("p")
@@ -1185,7 +1213,8 @@ Harness {
       press("Tab")
       press("o")
       harness.check("in the window, after Tab a key still does its action",
-        within(1500, function() { return service.order === "symbol" }), service.order)
+        within(1500, function() { return harness.window.body.orderMenuOpen }), service.order)
+      press("Esc")
       flows(harness.window)
       fields(harness.window)
       repeats(harness.window)

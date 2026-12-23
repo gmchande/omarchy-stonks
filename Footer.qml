@@ -15,17 +15,12 @@ Item {
   property bool seen: true
   property bool still: false
   property int rowHeight: Style.space(30)
-  // The rows' scrollbar gutter: the words and fill stop short of it, the
-  // ground doesn't.
-  property int gutter: 0
   property string note: ""
   property string notice: ""
-  // Longest first; empty when the notice says it all.
-  property var noticeActions: []
+  property string action: ""
+  property string detail: ""
   property string hint: ""
   property bool showsHint: true
-  // A click does something: the add, or the notice's own action.
-  property bool acts: true
   property string label: "+  Find or add a symbol"
   // "Undo NVDA", or "" for none.
   property string undoLabel: ""
@@ -35,7 +30,7 @@ Item {
   property string updateLabel: ""
   readonly property bool undoing: undoLabel !== ""
   readonly property string sideLabel: undoing ? undoLabel : updateLabel
-  readonly property real undoRoom: sideLabel !== "" ? undoText.implicitWidth + Style.space(20) + Style.space(4) : 0
+  readonly property real undoRoom: sideLabel !== "" ? Math.ceil(undoText.implicitWidth) + Style.space(20) + Style.space(4) : 0
   // The room the main button and its words leave for the end button: both
   // glide together on OutCubic, stopping within half a pixel, cleanly
   // uncovering the side button as it fades in.
@@ -163,6 +158,7 @@ Item {
   }
 
   signal clicked()
+  signal noticeClicked()
   signal undoClicked()
   signal updateClicked()
 
@@ -199,7 +195,7 @@ Item {
   // Two actions joined by " · " that don't fit go on a line each, never one
   // word wrapped alone. Reading the font measures again at a new text size.
   readonly property string hintLines: {
-    var room = width - gutter
+    var room = width
     var font = hintMetrics.font
     return hint.split("\n").map(function(line) {
       if (line.indexOf(" · ") < 0 || hintMetrics.advanceWidth(line) <= room) return line
@@ -210,28 +206,7 @@ Item {
     id: hintMetrics
     font: hintText.font
   }
-  // The action goes beside the notice only whole; a shorter form takes a
-  // line of its own, so the action never cuts the notice.
-  readonly property var noticeShown: {
-    if (notice === "" || noticeActions.length === 0) return { action: "", lines: 1 }
-    var room = width - gutter - undoRoom - Style.space(20)
-    var font = footerMetrics.font
-    if (footerMetrics.advanceWidth(notice + " · " + noticeActions[0]) <= room) return { action: " · " + noticeActions[0], lines: 1 }
-    var own = noticeActions.map(function(a) { return a.charAt(0).toUpperCase() + a.slice(1) })
-    for (var j = 0; j < own.length - 1; j++)
-      if (footerMetrics.advanceWidth(own[j]) <= room) return { action: own[j], lines: 2 }
-    return { action: own[own.length - 1], lines: 2 }
-  }
-  FontMetrics {
-    id: footerMetrics
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.bodySmall
-  }
-  // A note covers a notice for a moment in the notice's room, so nothing
-  // under or over the bar moves.
-  readonly property int wordLines: notice !== "" ? noticeShown.lines : 1
-  readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight * wordLines + Style.space(8)) + Style.space(6)
-
+  readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight + Style.space(4))
   implicitHeight: hintHeight + barHeight
   height: implicitHeight
 
@@ -247,7 +222,6 @@ Item {
     anchors.top: parent.top
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.rightMargin: root.gutter
     // At a theme's own spacing a line can be wider than the card.
     wrapMode: Text.WordWrap
     horizontalAlignment: Text.AlignHCenter
@@ -261,61 +235,28 @@ Item {
   FooterButton {
     z: 1
     anchors.fill: parent
-    anchors.topMargin: root.hintHeight + Style.space(6)
-    anchors.rightMargin: root.gutter + root.wordsRoom
+    anchors.topMargin: root.hintHeight
+    anchors.rightMargin: root.wordsRoom
     mouse: addMouse
-    acts: root.acts
+    acts: !root.note && !root.notice
     retro: root.look.retro
     foreground: root.look.foreground
 
-    // Opaque ground behind the gliding button so its right edge cleanly
-    // uncovers the side button without crossing borders.
-    Rectangle {
-      z: -1
-      anchors.fill: parent
-      radius: parent.radius
-      color: root.look.ground
-    }
-
-    // Centred in its own box, beside the end button.
-    Item {
-      anchors.fill: parent
-
-      Grid {
-        id: footerRow
-        anchors.centerIn: parent
-        readonly property bool twoLines: root.note === "" && root.notice !== "" && root.noticeShown.lines === 2
-        columns: twoLines ? 1 : 2
-        horizontalItemAlignment: Grid.AlignHCenter
-
-        Text {
-          id: footerWords
-          objectName: "footerText"
-          readonly property real room: root.width - root.gutter - root.undoRoom - Style.space(20)
-            - (noteAction.visible && !footerRow.twoLines ? noteAction.implicitWidth : 0)
-          width: Math.min(implicitWidth, room)
-          elide: Text.ElideRight
-          // Cut short, it ends against its action, not a gap's width away.
-          horizontalAlignment: Text.AlignRight
-          textFormat: Text.PlainText
-          text: root.note !== "" ? root.note : root.notice !== "" ? root.notice : root.label
-          color: root.note !== "" || root.notice !== "" ? root.look.foreground : root.look.dim
-          opacity: root.note !== "" ? root.noteOpacity * root.noteIn : root.coveredOpacity
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-
-        Text {
-          id: noteAction
-          visible: text !== ""
-          textFormat: Text.PlainText
-          text: root.note === "" && root.notice !== "" ? root.noticeShown.action : ""
-          color: root.look.foreground
-          opacity: root.note !== "" ? root.noteOpacity * root.noteIn : root.coveredOpacity
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-      }
+    Text {
+      id: footerWords
+      objectName: "footerText"
+      anchors.left: parent.left
+      anchors.leftMargin: parent.acts ? Style.space(10) : 0
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.max(0, root.width - root.undoRoom - (parent.acts ? Style.space(20) : 0)
+        - (noticeButton.visible ? noticeButton.width + Style.space(10) : 0))
+      elide: Text.ElideRight
+      textFormat: Text.PlainText
+      text: root.note || (root.notice ? root.notice + (root.detail ? "\n" + root.detail : "") : root.label)
+      color: root.look.foreground
+      opacity: root.note ? root.noteOpacity * root.noteIn : root.coveredOpacity
+      font.family: root.look.fontFamily
+      font.pixelSize: root.detail ? Style.font.caption : Style.font.body
     }
 
     MouseArea {
@@ -324,14 +265,25 @@ Item {
       anchors.top: parent.top
       anchors.bottom: parent.bottom
       // Never steals a click meant for the side button while the border glides.
-      width: Math.min(parent.width, Math.max(0, root.width - root.gutter - root.undoRoom))
+      width: Math.min(parent.width, Math.max(0, root.width - root.undoRoom))
       // Undoes the press's give, so a press near the edge still counts.
       scale: 1 / parent.scale
       hoverEnabled: true
-      cursorShape: root.acts ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: root.clicked()
+      cursorShape: parent.acts ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: if (parent.acts) root.clicked()
       // A double-click is one click: an undo, then not a search.
       onDoubleClicked: {}
+    }
+
+    ListAction {
+      id: noticeButton
+      objectName: "noticeAction"
+      look: root.look
+      visible: !root.note && root.action !== ""
+      text: root.action
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      onActivated: root.noticeClicked()
     }
   }
 
@@ -341,11 +293,10 @@ Item {
     visible: root.sideLabel !== ""
     anchors.top: parent.top
     anchors.bottom: parent.bottom
-    anchors.topMargin: root.hintHeight + Style.space(6)
+    anchors.topMargin: root.hintHeight
     anchors.right: parent.right
-    anchors.rightMargin: root.gutter
     width: root.undoRoom - Style.space(4)
-    opacity: (root.undoing ? root.undoOpacity : 1) * root.sideIn
+    opacity: Math.min(1, root.wordsRoom / Math.max(1, root.undoRoom)) * (root.undoing ? root.undoOpacity : 1) * root.sideIn
     mouse: undoMouse
     retro: root.look.retro
     foreground: root.look.foreground

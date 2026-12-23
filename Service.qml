@@ -582,14 +582,9 @@ Item {
     })
   }
 
-  function setOrder(order) {
+  function setOrder(order, reversed) {
     var list = root.listName
-    root.save(function(base) { return Settings.withListOrder(base, order, list) })
-  }
-
-  function reverseOrder() {
-    var list = root.listName
-    root.save(function(base) { return Settings.withListReversed(base, list) })
+    root.save(function(base) { return Settings.withListOrder(base, order, list, reversed) })
   }
 
   function switchList(name) {
@@ -1222,6 +1217,14 @@ Item {
     var next = Asks.nextHistory(charts, range, historyFeed.entries, root.historyOwed)
       || { symbol: charts[charts.length - 1], force: false }
     historyFeed.request(next.symbol, range, next.force)
+  }
+
+  // The quote stays live while the reader retries just the missing range.
+  readonly property string historyRequest: historyFeed.wanted && !historyFeed.wanted.ahead
+    ? historyFeed.wanted.charts[0].key : ""
+  function retryHistory(symbol) {
+    yahooGate.retryNow()
+    historyFeed.request(symbol, view.range, true)
   }
 
   // A range on show is asked again as its market moves it, so its line and
