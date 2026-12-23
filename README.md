@@ -88,7 +88,7 @@ hour, and tells you when the market opens or closes on its own clock.
 Stonks knows the holidays and early closes for New York, US over-the-counter
 stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
-Pick one of eleven ranges, from 1D to ALL. Stonks keeps that range as
+Pick one of nine ranges, from 1D to ALL. Stonks keeps that range as
 you switch stocks. The rows show the day. Click %, ± or the bell above
 them for the change in percent, in money or in percent since the open.
 

@@ -12,9 +12,7 @@ var HISTORY_RANGES = {
   "6M": { range: "6mo", interval: "1d" },
   "YTD": { range: "ytd", interval: "1d" },
   "1Y": { range: "1y", interval: "1d" },
-  "2Y": { range: "2y", interval: "1d" },
   "5Y": { range: "5y", interval: "1wk", scale: "log" },
-  "10Y": { range: "10y", interval: "1wk", scale: "log" },
   "All": { range: "max", interval: "1mo", scale: "log" }
 }
 

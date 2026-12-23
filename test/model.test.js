@@ -549,7 +549,7 @@ test("log charts leave nonpositive oil prices out of the scale", () => {
     r.timestamp = times(4)
     bars(r).close = [0, -2, 15, 30]
   })
-  for (const range of ["5Y", "10Y", "All"]) {
+  for (const range of ["5Y", "All"]) {
     const g = M.historyGeometry(M.parseHistory(oil, range))
     expect(g.points.map(p => p.p)).toEqual([15, 30])
     expect(g.points.every(p => Number.isFinite(p.y))).toBe(true)
@@ -1065,6 +1065,13 @@ test("the data file reads as written and repairs hand edits", () => {
   // only a saved true turns them on; the version check stays on unless a
   // saved false turns it off. Newer settings may add other defaults.
   expect(read).toMatchObject({ ...v1, reversed: false, lists: [], list: "", range: "1D", hinted: false, sounds: false, updateCheck: true })
+  for (const [old, range] of [["2Y", "1Y"], ["10Y", "5Y"]]) {
+    const saved = { ...v1, range: old, lists: [{ name: "Tech", symbols: ["SILK"] }], extra: { keep: true } }
+    const migrated = M.readListsFile(JSON.stringify(saved))
+    expect(migrated).toMatchObject({ ...saved, range })
+    expect(M.readListsFile(JSON.stringify(migrated))).toEqual(migrated)
+    expect(M.withValues(read, { range: old }).range).toBe(range)
+  }
   expect(M.fileSettings(null).sounds).toBe(false)
   expect([true, "yes", 1].map(v => M.fileSettings({ sounds: v }).sounds)).toEqual([true, false, false])
   expect([false, "no", 0].map(v => M.fileSettings({ updateCheck: v }).updateCheck)).toEqual([false, true, true])

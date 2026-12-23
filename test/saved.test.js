@@ -287,7 +287,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   // no line from a price no share traded at, on any range.
   for (const hhmm of ["1300", "1640"]) {
     const day2 = M.parseChart(fixture(`moments/ipoday-2026-11-20-${hhmm}/ant.json`), cents)
-    for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["10y", "10Y"], ["max", "All"]]) {
+    for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["max", "All"]]) {
       const history = M.parseHistory(fixture(`history/ant-2026-11-20-${hhmm}-${file}.json`), range, cents)
       const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), day2), day2)
       expect([hhmm, range, history.bars.some(b => b.l === 83), line.range.lowText === "83.00"]).toEqual([hhmm, range, false, false])
@@ -1706,7 +1706,7 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
 test("the saved NVDA split response uses split-adjusted close columns on both sides", () => {
   const json = fixture("history/nvda-split.json")
   const split = json.chart.result[0].events.splits["1718026200"]
-  const history = M.parseHistory(json, "2Y")
+  const history = M.parseHistory(json, "1Y")
   expect(split.splitRatio).toBe("10:1")
   expect(history.bars[4]).toMatchObject({ t: 1717767000, c: 120.88800048828125 })
   expect(history.bars[5]).toMatchObject({ t: 1718026200, c: 121.79000091552734 })
@@ -1752,12 +1752,10 @@ test("5Y and longer draw on a log scale; shorter ranges stay linear", () => {
   const bar = weekly.bars[100]
   expect(M.historyBarAt(weekly, geometry.points[100].x)).toBe(bar)
   expect(M.historyFraction(weekly, bar.t)).toBe(geometry.points[100].x)
-  for (const range of ["10Y", "All"]) {
-    const long = M.historyGeometry({ ...weekly, range })
-    const longY = p => 1 - (Math.log(p) - Math.log(long.lo)) / (Math.log(long.hi) - Math.log(long.lo))
-    for (const point of long.points) expect(point.y).toBeCloseTo(longY(point.p), 12)
-  }
-  const linear = M.historyGeometry({ ...weekly, range: "2Y" })
+  const long = M.historyGeometry({ ...weekly, range: "All" })
+  const longY = p => 1 - (Math.log(p) - Math.log(long.lo)) / (Math.log(long.hi) - Math.log(long.lo))
+  for (const point of long.points) expect(point.y).toBeCloseTo(longY(point.p), 12)
+  const linear = M.historyGeometry({ ...weekly, range: "1Y" })
   const linearY = p => 1 - (p - linear.lo) / (linear.hi - linear.lo)
   for (const point of linear.points) expect(point.y).toBeCloseTo(linearY(point.p), 12)
 })
@@ -1990,9 +1988,9 @@ test("a range's line gives its low and high, START, and the volume traded over i
 test("a listing younger than its range says SINCE its first day under the change", () => {
   const fig = fixture("history/fig-max.json")
   const label = (range, h) => M.historyRowModel(h || M.parseHistory(fig, range), quote, 0).periodLabel
-  expect(label("2Y")).toBe("SINCE 31 JUL 2025")
+  expect(label("5Y")).toBe("SINCE 31 JUL 2025")
   expect(label("All")).toBe("ALL")
-  expect(label("2Y", { ...M.parseHistory(fig, "2Y"), firstTradeDate: null })).toBe("2Y")
+  expect(label("5Y", { ...M.parseHistory(fig, "5Y"), firstTradeDate: null })).toBe("5Y")
   expect(label("1Y", M.parseHistory(fixture("history/aapl-1y.json"), "1Y"))).toBe("1Y")
 })
 
@@ -3032,7 +3030,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   {
     const at = topsAt("ranges-2026-11-11-1800")
     const start = range => {
-      const span = { "1W": "5d", "1M": "1mo", "3M": "3mo", "6M": "6mo", YTD: "ytd", "1Y": "1y", "2Y": "2y", "5Y": "5y", "10Y": "10y", All: "max" }[range]
+      const span = { "1W": "5d", "1M": "1mo", "3M": "3mo", "6M": "6mo", YTD: "ytd", "1Y": "1y", "5Y": "5y", All: "max" }[range]
       const raw = M.parseHistory(fixture(`history/nbis-2026-11-11-1800-${span}.json`), range)
       const history = M.viewChart("NBIS", range, at.quotes, {}, { ["NBIS|" + range]: { status: "ok", history: raw } }, at.nights, calendars).history
       const bar = M.historyBarAt(history, 0)
@@ -3052,8 +3050,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
     for (const [range, words, picture] of [["1W", "4 NOV 16:00 · 141.52", "4 NOV 16:00 EST"], ["1M", "9 OCT 16:00 · 221.07", "9 OCT 16:00 EDT"],
       ["3M", "11 AUG · 193.23", "11 AUG"], ["6M", "11 MAY · 186.10", "11 MAY"],
       ["YTD", "CLOSE BEFORE 2 JAN · 83.71", "CLOSE BEFORE 2 JAN"], ["1Y", "CLOSE BEFORE 12 NOV 2025 · 102.22", "CLOSE BEFORE 12 NOV 2025"],
-      ["2Y", "CLOSE BEFORE 12 NOV 2024 · 20.94", "CLOSE BEFORE 12 NOV 2024"], ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
-      ["10Y", "21 OCT 2024 · 14.29", "21 OCT 2024"], ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
+      ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
+      ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
       expect(start(range)).toEqual([range, words, picture, "0.00%", true, true, 0, 1, true])
   }
   // Its own day and clock, as 1D names it, though the range's periods are
@@ -4510,7 +4508,7 @@ test("a screenshot's foot says when its price is from, a close as the close, and
   const wHist = Object.assign({}, yHist, { range: "5Y", interval: "1wk" })
   expect(Share.words({ quote, day: quote, history: wHist, latest: null, scrubT: yBar.t, calendars }).said)
     .toBe("for the week of 26 Sep 2025")
-  const mHist = Object.assign({}, yHist, { range: "10Y", interval: "1mo" })
+  const mHist = Object.assign({}, yHist, { range: "All", interval: "1mo" })
   expect(Share.words({ quote, day: quote, history: mHist, latest: null, scrubT: yBar.t, calendars }).said)
     .toBe("for Sep 2025")
   const qHist = Object.assign({}, yHist, { range: "All", interval: "3mo" })
