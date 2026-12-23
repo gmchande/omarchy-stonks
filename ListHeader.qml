@@ -5,9 +5,8 @@ import qs.Ui
 import "Cells.js" as Cells
 import "Rows.js" as Rows
 import "Motion.js" as Motion
-// The list's header: its name, a menu, left of the rule, as Apple puts it
-// atop a list; the order and the rows' unit on the right. Its height is the
-// caption line's, never a word's: a glyph from another font is taller and
+// The list menu on the left, the day, order and unit on the right.
+// Its height is the caption line's, never a word's: a glyph from another font is taller and
 // would move the rows. Like a line of text, it rounds its ascent and descent
 // up to whole pixels each.
 Item {
@@ -18,7 +17,6 @@ Item {
   // The day the rows measure (`Figures.rowsDayName`): "TODAY", "FRI", "MON",
   // "24H", or "OVERNIGHT".
   property string rowsDay: "TODAY"
-  property var breadth: ({ list: "", up: 0, flat: 0, down: 0, none: 0 })
   // Search or a list view covers the rows: the header names their list and
   // says nothing of rows out of sight.
   property bool rowsCovered: false
@@ -39,15 +37,8 @@ Item {
   property real rowsOpacity: 1
   property string prevMode: changeMode
   property real unitSwap: 1
-  // Eased width of the sort-order label, so the breadth rule fills all room
-  // at rest and its right end travels smoothly when the sort label changes
-  // width.
-  property real orderRoom: orderText.implicitWidth
-  property string lastOrder: ""
-
   Component.onCompleted: settle()
   function settle() {
-    breadthRule.settle()
     chevronAnim.stop()
     chevronAngle = listMenuOpen ? 180 : 0
     rowsFade.stop()
@@ -55,48 +46,13 @@ Item {
     unitSwapAnim.stop()
     prevMode = changeMode
     unitSwap = 1
-    orderRoomAnim.stop()
-    lastOrder = order
-    orderRoom = orderText.implicitWidth
   }
   onStillChanged: {
     if (still) {
       if (chevronAnim.running) chevronAnim.pause()
       if (rowsFade.running) rowsFade.pause()
       if (unitSwapAnim.running) unitSwapAnim.pause()
-      if (orderRoomAnim.running) orderRoomAnim.pause()
-    } else if (orderRoomAnim.paused) {
-      orderRoomAnim.stop()
-      lastOrder = order
-      orderRoom = orderText.implicitWidth
     }
-  }
-  function moveOrderRoom() {
-    if (still) return
-    var to = orderText.implicitWidth
-    var changedOrder = lastOrder !== "" && lastOrder !== order
-    lastOrder = order
-    if (!changedOrder || !seen || !visible || rowsCovered || Motion.duration(Style, 160) <= 0) {
-      orderRoomAnim.stop()
-      orderRoom = to
-      return
-    }
-    if (Math.abs(to - (orderRoomAnim.running ? orderRoomAnim.to : orderRoom)) < 0.5) return
-    orderRoomAnim.stop()
-    orderRoomAnim.to = to
-    orderRoomAnim.start()
-  }
-  NumberAnimation {
-    id: orderRoomAnim
-    target: root
-    property: "orderRoom"
-    duration: Motion.duration(Style, 160)
-    easing.type: Easing.Bezier
-    easing.bezierCurve: Motion.curve(Style)
-  }
-  onOrderRoomChanged: if (orderRoomAnim.running && Math.abs(orderRoom - orderRoomAnim.to) < 0.5) {
-    orderRoomAnim.stop()
-    orderRoom = orderRoomAnim.to
   }
   onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.settle() })
   Connections {
@@ -248,13 +204,13 @@ Item {
     onClicked: root.listClicked()
   }
 
-  // The rows and the rule are the day's on every range, and say which.
+  // The rows show the day on every range.
   Text {
     id: todayText
     visible: !root.rowsCovered || root.rowsOpacity > 0
     opacity: root.rowsOpacity
-    anchors.left: listChevron.right
-    anchors.leftMargin: root.rowsDay !== "" ? Style.space(12) : 0
+    anchors.right: orderText.left
+    anchors.rightMargin: Style.space(16)
     anchors.verticalCenter: parent.verticalCenter
     textFormat: Text.PlainText
     text: root.rowsDay
@@ -263,26 +219,6 @@ Item {
     font.pixelSize: Style.font.caption
     font.bold: true
     font.letterSpacing: 1
-  }
-
-  // The list's breadth. It rests while the rows are covered, fills the room
-  // beside the sort label at rest, and travels smoothly as the sort label
-  // changes width.
-  BreadthRule {
-    id: breadthRule
-    objectName: "breadthRule"
-    visible: !root.rowsCovered || root.rowsOpacity > 0
-    opacity: root.rowsOpacity
-    anchors.left: todayText.right
-    anchors.leftMargin: root.rowsDay !== "" ? Style.space(10) : Style.space(12)
-    anchors.right: unitBox.left
-    anchors.rightMargin: root.orderRoom + orderText.anchors.rightMargin + Style.space(10)
-    anchors.top: parent.top
-    anchors.bottom: parent.bottom
-    breadth: root.breadth
-    look: root.look
-    seen: root.seen
-    still: root.still || root.rowsCovered
   }
 
   // Hovers as a range does, so it reads as a control, not a label. In a
@@ -342,11 +278,9 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     textFormat: Text.PlainText
     text: Rows.orderLabel(root.order, root.reversed)
-    onImplicitWidthChanged: root.moveOrderRoom()
     readonly property bool sorted: root.order !== "manual"
     // The arrow's target runs to the word's first letter, and left to make
-    // the shell's 22 px, but never into the breadth rule, whose hover says
-    // the counts.
+    // the shell's 22 px, clear of the day label.
     readonly property real wordStart: Math.round(gapMetrics.advanceWidth)
     readonly property real arrowReach: Math.min(Style.space(10),
       Math.max(Style.space(6), Style.space(22) - wordStart))

@@ -26,7 +26,9 @@ const M = rules(["Format", "Quote", "Calendar", "Market", "CarriedClose", "Overn
 const fixture = name => JSON.parse(readFileSync(join(fixtures, name), "utf8"))
 const calendars = JSON.parse(readFileSync(join(import.meta.dir, "..", "calendars.json"), "utf8"))
 // The day the rows measure, as the list's header names it at `now`.
-const rowsDay = (symbols, quotes, newest, now) => M.rowsDayName(M.rowsSharedDay(symbols, quotes, newest, calendars), now)
+const sharedDay = (symbols, quotes, newest) => M.rowsSharedDay(symbols,
+  Object.fromEntries(Object.entries(quotes).map(([s, quote]) => [s, { quote, newest: newest[s] }])), calendars)
+const rowsDay = (symbols, quotes, newest, now) => M.rowsDayName(sharedDay(symbols, quotes, newest), now)
 // Each listing's newest trade, as the service works them out one by one
 // (`Chart.newestTradeOf`).
 const newestTrades = (symbols, quotes, nights) => Object.fromEntries(symbols
@@ -71,10 +73,9 @@ test("parseChart keeps the fields the panel needs", () => {
   expect(M.parseChart(fixture("nest-2026-09-11-day-prepost.json")).name).toBe("Nest Holdings Inc")
 })
 
-test("the listing line names a pair's currency once, and pence as pence", () => {
-  // Yahoo names the pair with its currency: "BITCOIN USD · CRYPTO", not "· USD" again.
+test("the listing line names a pair's currency, and pence as pence", () => {
   expect(btc.name).toBe("Bitcoin USD")
-  expect(M.listingMeta(btc)).toBe("CRYPTO")
+  expect(M.listingMeta(btc)).toBe("CRYPTO · USD")
   expect(M.listingMeta(quote)).toBe("NASDAQ · USD")
   expect(M.listingMeta(shop)).toBe("TSX · CAD")
   // London quotes in pence, which Yahoo calls GBp: in the hero's capitals,
@@ -280,14 +281,14 @@ test("a young listing shows only what traded: on its first day the IPO price, na
     const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), quotes.ANT), quotes.ANT)
     expect([range, M.historyRowModel(history, quotes.ANT, 0).periodLabel, line.facts[0], history.bars.some(b => b.l === 83)])
       .toMatchObject([range, "SINCE IPO", { label: "IPO", value: "83.00" }, false])
-    expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT.priceDigits)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
+    expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
   }
   // From its second day Yahoo names its first trade at the bell, 09:30, yet
   // its All still opens with the IPO price's bar at 09:35: no 83.00 low and
   // no line from a price no share traded at, on any range.
   for (const hhmm of ["1300", "1640"]) {
     const day2 = M.parseChart(fixture(`moments/ipoday-2026-11-20-${hhmm}/ant.json`), cents)
-    for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["10y", "10Y"], ["max", "All"]]) {
+    for (const [file, range] of [["5d", "1W"], ["1mo", "1M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["max", "All"]]) {
       const history = M.parseHistory(fixture(`history/ant-2026-11-20-${hhmm}-${file}.json`), range, cents)
       const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), day2), day2)
       expect([hhmm, range, history.bars.some(b => b.l === 83), line.range.lowText === "83.00"]).toEqual([hhmm, range, false, false])
@@ -1681,7 +1682,13 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(M.listingMeta(yieldQuote)).toBe("CBOE")
   const view = M.rowModel(yieldQuote, 0, "pct")
   const lines = M.heroLines(yieldQuote, view, null, now, yieldQuote, calendars, "pct", false)
-  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011", "+0.02%", "+0.001"])
+  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011%", "+0.02%", "+0.001 PTS"])
+  expect(lines.close.price).toBe("5.010%")
+  const absolute = M.rowModel(yieldQuote, 0, "abs")
+  expect(M.heroLines(yieldQuote, absolute, null, now, yieldQuote, calendars, "abs", false).move).toBe("+0.001 PTS")
+  const day = M.dayLine(yieldQuote, M.exchangeDay(yieldQuote, now), yieldQuote)
+  expect([day.range.lowText, day.range.highText, day.facts[0].value]).toEqual(["5.003%", "5.028%", "5.022%"])
+  expect(M.yearLine(yieldQuote).range.lowText).toBe("3.956%")
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
 
@@ -1706,7 +1713,7 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
 test("the saved NVDA split response uses split-adjusted close columns on both sides", () => {
   const json = fixture("history/nvda-split.json")
   const split = json.chart.result[0].events.splits["1718026200"]
-  const history = M.parseHistory(json, "2Y")
+  const history = M.parseHistory(json, "1Y")
   expect(split.splitRatio).toBe("10:1")
   expect(history.bars[4]).toMatchObject({ t: 1717767000, c: 120.88800048828125 })
   expect(history.bars[5]).toMatchObject({ t: 1718026200, c: 121.79000091552734 })
@@ -1752,12 +1759,10 @@ test("5Y and longer draw on a log scale; shorter ranges stay linear", () => {
   const bar = weekly.bars[100]
   expect(M.historyBarAt(weekly, geometry.points[100].x)).toBe(bar)
   expect(M.historyFraction(weekly, bar.t)).toBe(geometry.points[100].x)
-  for (const range of ["10Y", "All"]) {
-    const long = M.historyGeometry({ ...weekly, range })
-    const longY = p => 1 - (Math.log(p) - Math.log(long.lo)) / (Math.log(long.hi) - Math.log(long.lo))
-    for (const point of long.points) expect(point.y).toBeCloseTo(longY(point.p), 12)
-  }
-  const linear = M.historyGeometry({ ...weekly, range: "2Y" })
+  const long = M.historyGeometry({ ...weekly, range: "All" })
+  const longY = p => 1 - (Math.log(p) - Math.log(long.lo)) / (Math.log(long.hi) - Math.log(long.lo))
+  for (const point of long.points) expect(point.y).toBeCloseTo(longY(point.p), 12)
+  const linear = M.historyGeometry({ ...weekly, range: "1Y" })
   const linearY = p => 1 - (p - linear.lo) / (linear.hi - linear.lo)
   for (const point of linear.points) expect(point.y).toBeCloseTo(linearY(point.p), 12)
 })
@@ -1990,9 +1995,9 @@ test("a range's line gives its low and high, START, and the volume traded over i
 test("a listing younger than its range says SINCE its first day under the change", () => {
   const fig = fixture("history/fig-max.json")
   const label = (range, h) => M.historyRowModel(h || M.parseHistory(fig, range), quote, 0).periodLabel
-  expect(label("2Y")).toBe("SINCE 31 JUL 2025")
+  expect(label("5Y")).toBe("SINCE 31 JUL 2025")
   expect(label("All")).toBe("ALL")
-  expect(label("2Y", { ...M.parseHistory(fig, "2Y"), firstTradeDate: null })).toBe("2Y")
+  expect(label("5Y", { ...M.parseHistory(fig, "5Y"), firstTradeDate: null })).toBe("5Y")
   expect(label("1Y", M.parseHistory(fixture("history/aapl-1y.json"), "1Y"))).toBe("1Y")
 })
 
@@ -2764,7 +2769,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // Wherever those lines show, at every saved watch moment: the close plus
   // the move under the change is the price on top, to its last digit, and a
   // price from a past day never says TODAY.
-  const number = text => Number(text.split(" ")[0].replace(/,/g, "").replace("\u2212", "-"))
+  const number = text => Number(text.split(" ")[0].replace(/%$/, "").replace(/,/g, "").replace("\u2212", "-"))
   const addsUp = (close, move, price) => Math.abs(number(close) + number(move) - number(price)) < 1e-9
   {
     const off = []
@@ -2805,7 +2810,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     }
     expect(off).toEqual([])
   }
-  // The list sorted by change and its up and down count read the rows. At
+  // Sorting by change reads the same moves as the rows. At
   // Sunday 23:35, NBIS, −3.92% tonight from Friday's close, sorts last, as
   // its row shows, and JNJ, +0.11% tonight, sorts up. At Monday 20:05
   // NBIS's +2.30% tonight counts up, though Monday fell 3.45%.
@@ -2816,7 +2821,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     "SPY +0.10%", "SHOP.TO \u22120.07%", "^GSPC \u22120.52%", "AAPL \u22120.58%", "BTC-USD \u22120.67%", "BRK-A \u22120.84%", "BLDP \u22120.87%",
     "PSIX \u22123.14%", "NBIS \u22123.92%"])
   const monday = topsAt("watch-2026-10-26-2005")
-  expect(M.listBreadth(["NBIS"], monday.quotes, null, 0, "pct", monday.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
+  expect(M.listRow(monday.quotes.NBIS, "pct", monday.newest.NBIS).tone).toBe("up")
   // At rest, and scrubbed: Sunday 22:00 and Monday noon; Monday 18:55 seen
   // at 04:05 the next day, where SPY's last trade before it is above
   // Friday's close and its next below; Friday's open seen at 04:05 on
@@ -2824,24 +2829,21 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // before London's Friday close, seen on Sunday, where Shell's last bar is
   // 4,033.50 and its close 4,033.00. A row scrubbed reads its own line, its
   // dot on the price it says, on the side of the dashed line its move says;
-  // before its line's first trade it has no dot and rests. The count reads
-  // the rows.
+  // before its line's first trade it has no dot and shows no price.
   const scrubs = [[sunday, at("2026-10-25", "22:00")], [monday, at("2026-10-26", "12:00")],
     [topsAt("watch-2026-10-27-0405"), at("2026-10-26", "18:55")], [topsAt("watch-2026-10-26-0405"), at("2026-10-23", "09:30")],
     [topsAt("watch-2026-10-25-1000"), at("2026-10-23", "11:29") + 59]]
   for (const [moment, t] of scrubs) {
     const lines = Object.fromEntries(moment.symbols.map(s => [s, M.lineDay(s, moment.quotes[s], moment.nights, calendars, moment.now)]))
-    for (const scrubT of [0, t]) {
-      const rows = moment.symbols.map(s => M.listRow(moment.quotes[s], "pct", moment.newest[s] || null, lines[s], scrubT))
-      const breadth = M.listBreadth(moment.symbols, moment.quotes, lines, scrubT, "pct", moment.newest)
-      expect([scrubT, breadth.up, breadth.down]).toEqual([scrubT, rows.filter(r => r.tone === "up").length, rows.filter(r => r.tone === "down").length])
-    }
     for (const s of moment.symbols) {
       const line = lines[s]
       const row = M.listRow(moment.quotes[s], "pct", moment.newest[s] || null, line, t)
       const x = line ? M.tradeFraction(line, t) : -1
       if (x < 0) {
-        expect([t, s, row]).toEqual([t, s, M.listRow(moment.quotes[s], "pct", moment.newest[s] || null)])
+        if (line && line.points.length && t < line.points[0].t)
+          expect(row).toMatchObject({ price: null, priceText: "—", changeLine: "", tone: "flat",
+            dayUp: M.listRow(moment.quotes[s], "pct", moment.newest[s] || null).dayUp })
+        else expect(row).toEqual(M.listRow(moment.quotes[s], "pct", moment.newest[s] || null))
         continue
       }
       // A close after the line's last trade, as an index's 15:55 bar, has no
@@ -2858,7 +2860,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   expect(scrubs[3][0].symbols.includes("7203.T") && M.tradeFraction(M.lineDay("7203.T", scrubs[3][0].quotes["7203.T"], {}, {}, calendars, scrubs[3][0].now), scrubs[3][1])).toBe(-1)
   // Monday 04:20 JNJ's pre-market price, up on Friday's close though Friday fell, counts up.
   const early = topsAt("watch-2026-10-26-0420")
-  expect(M.listBreadth(["JNJ"], early.quotes, null, 0, "pct", early.newest)).toEqual({ up: 1, flat: 0, down: 0, none: 0 })
+  expect(M.listRow(early.quotes.JNJ, "pct", early.newest.JNJ).tone).toBe("up")
   // Name the time after two minutes, keep the colour through fifteen.
   const nbis = sunday.newest.NBIS
   expect([121, 900, 901].map(age => M.newestStale(nbis, nbis.t + age))).toEqual([false, false, true])
@@ -2947,7 +2949,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
         const rn = M.newestTradeOf(s, quotes[s], nightsMap, calendars)
         if (rn) allNewest[s] = rn
       }
-      const overnightList = !!M.rowsSharedDay(symbols, quotes, allNewest, calendars)?.overnight
+      const overnightList = !!sharedDay(symbols, quotes, allNewest)?.overnight
       for (const s of symbols) {
         const view = M.viewChart(s, "1D", quotes, {}, {}, nightsMap, calendars, now)
         const panelNewest = M.newestTrade(quotes[s], view.latest, calendars, view.day)
@@ -3032,7 +3034,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   {
     const at = topsAt("ranges-2026-11-11-1800")
     const start = range => {
-      const span = { "1W": "5d", "1M": "1mo", "3M": "3mo", "6M": "6mo", YTD: "ytd", "1Y": "1y", "2Y": "2y", "5Y": "5y", "10Y": "10y", All: "max" }[range]
+      const span = { "1W": "5d", "1M": "1mo", "3M": "3mo", "6M": "6mo", YTD: "ytd", "1Y": "1y", "5Y": "5y", All: "max" }[range]
       const raw = M.parseHistory(fixture(`history/nbis-2026-11-11-1800-${span}.json`), range)
       const history = M.viewChart("NBIS", range, at.quotes, {}, { ["NBIS|" + range]: { status: "ok", history: raw } }, at.nights, calendars).history
       const bar = M.historyBarAt(history, 0)
@@ -3052,8 +3054,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
     for (const [range, words, picture] of [["1W", "4 NOV 16:00 · 141.52", "4 NOV 16:00 EST"], ["1M", "9 OCT 16:00 · 221.07", "9 OCT 16:00 EDT"],
       ["3M", "11 AUG · 193.23", "11 AUG"], ["6M", "11 MAY · 186.10", "11 MAY"],
       ["YTD", "CLOSE BEFORE 2 JAN · 83.71", "CLOSE BEFORE 2 JAN"], ["1Y", "CLOSE BEFORE 12 NOV 2025 · 102.22", "CLOSE BEFORE 12 NOV 2025"],
-      ["2Y", "CLOSE BEFORE 12 NOV 2024 · 20.94", "CLOSE BEFORE 12 NOV 2024"], ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
-      ["10Y", "21 OCT 2024 · 14.29", "21 OCT 2024"], ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
+      ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
+      ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
       expect(start(range)).toEqual([range, words, picture, "0.00%", true, true, 0, 1, true])
   }
   // Its own day and clock, as 1D names it, though the range's periods are
@@ -4510,7 +4512,7 @@ test("a screenshot's foot says when its price is from, a close as the close, and
   const wHist = Object.assign({}, yHist, { range: "5Y", interval: "1wk" })
   expect(Share.words({ quote, day: quote, history: wHist, latest: null, scrubT: yBar.t, calendars }).said)
     .toBe("for the week of 26 Sep 2025")
-  const mHist = Object.assign({}, yHist, { range: "10Y", interval: "1mo" })
+  const mHist = Object.assign({}, yHist, { range: "All", interval: "1mo" })
   expect(Share.words({ quote, day: quote, history: mHist, latest: null, scrubT: yBar.t, calendars }).said)
     .toBe("for Sep 2025")
   const qHist = Object.assign({}, yHist, { range: "All", interval: "3mo" })

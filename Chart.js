@@ -256,7 +256,7 @@ function fractionAtTime(quote, t) {
 // Where a row's dot sits while scrubbed at `t`: on the line where the price
 // its figures read sits (`Quote.readingAt`), its trade or the close's bell,
 // never between two trades, where the line's slope is no price anyone
-// paid. -1 before the first trade (`Figures.scrubbedLine`).
+// paid. -1 before the first trade (`Figures.listRow`).
 function tradeFraction(quote, t) {
   var at = Quote.readingAt(quote, t).at
   return at === null ? -1 : fractionAtTime(quote, at)

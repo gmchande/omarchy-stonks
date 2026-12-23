@@ -25,7 +25,7 @@
 # the symbol asked for, whichever saved day it carries.
 #
 # A history: the saved AAPL year for AAPL, MSFT and TALL<n>, NEST's saved
-# month, and their own saved years for KILN, SPY, ^GSPC, BTC-USD, SHEL.L and
+# month, and their own saved years for KILN, SHOP.TO, SPY, ^GSPC, BTC-USD, SHEL.L and
 # 7203.T. A spark request answers each of its symbols from that symbol's
 # day, closes only, in Yahoo's spark shape; one that would fail is left out.
 #
@@ -297,7 +297,7 @@ serve() {
     case "$symbol" in
       AAPL|MSFT|TALL*) history ;;
       NEST) cat "$fixtures/history/nest-1mo.json" ;;
-      KILN|SPY|%5EGSPC|BTC-USD|SHEL.L|7203.T) cat "$fixtures/history/$(tr 'A-Z.' 'a-z-' <<< "${symbol#%5E}")-1y.json" ;;
+      KILN|SHOP.TO|SPY|%5EGSPC|BTC-USD|SHEL.L|7203.T) cat "$fixtures/history/$(tr 'A-Z.' 'a-z-' <<< "${symbol#%5E}")-1y.json" ;;
       *) exit 22 ;;
     esac
     exit

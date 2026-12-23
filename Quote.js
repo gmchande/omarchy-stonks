@@ -2,7 +2,7 @@
 .import "Format.js" as Format
 
 // Yahoo's chart and spark answers, and the day's prices read off them.
-// Knows no calendar, no Robinhood, and nothing of how a figure is shown.
+// Knows the listing's price units, but no calendar or Robinhood.
 
 var CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
 // Spark sends `meta` and closes, no opens; 21 symbols a request get HTTP 400.
@@ -248,10 +248,23 @@ function inCents(meta, centExchanges) {
   return meta.instrumentType !== "INDEX" && !!centExchanges && centExchanges.indexOf(exchangeOf(meta)) >= 0
 }
 
-// Yahoo hints at two or four decimals on Cboe's Treasury indexes, but
-// quotes the yields in thousandths. Rounding to cents hides a 0.001 move.
+// Cboe quotes these yields in thousandths of a percent, even when
+// Yahoo hints at two or four decimals. Their moves are in points.
+function treasuryYield(quote) {
+  return quote.symbol === "^IRX" || quote.symbol === "^FVX" || quote.symbol === "^TNX" || quote.symbol === "^TYX"
+}
+
 function priceHint(meta) {
-  return meta.instrumentType === "INDEX" && ["^IRX", "^FVX", "^TNX", "^TYX"].indexOf(meta.symbol) >= 0 ? 3 : meta.priceHint
+  return treasuryYield(meta) ? 3 : meta.priceHint
+}
+
+function priceText(quote, value) {
+  if (!Format.isFiniteNumber(value)) return "—"
+  return treasuryYield(quote) ? Format.money(value, 3) + "%" : Format.money(value, quote.priceDigits)
+}
+
+function infoRange(quote, low, high, price) {
+  return Format.infoRange(low, high, price, function(value) { return priceText(quote, value) })
 }
 
 function answerTick(meta, bars, centExchanges) {

@@ -23,7 +23,7 @@ function rowsHeight(count, space, rowPitch, rowGap) {
 // - `chartHeight`: the chart's. `minChartHeight`: the window's least
 //   chart, 0 in the panel.
 // - `headerTitledHeight`, `headerBareHeight`: the header with its title and
-//   without. `bandBesideChart`: the band under it, less its chart.
+//   without. `bandBlocks`: the four blocks around the chart, spaced by `bandGap`.
 //   `footerBarHeight`, `hintRoom`: the footer's bar, and the room its hint
 //   takes, 0 with no hint.
 // - `named`: a named list, which keeps room for a row while empty;
@@ -33,22 +33,26 @@ function measure(s) {
   var threeRows = 3 * rowPitch - s.rowGap
 
   // The title gives way after the chart: where three rows won't fit beside
-  // the least chart, the header is the status words alone. Each reads the
+  // the least chart, the symbol and status share a line. Each reads the
   // screen's room, never the card's, which fits the chart.
-  var besideHeader = s.margins * 2 + s.bandBesideChart + s.footerBarHeight + s.groupGap * 3
+  var barRoom = s.groupGap + s.footerBarHeight
+  var fixed = s.margins * 2 + s.bandBlocks + barRoom + s.groupGap * 2
   var leastScreenChart = Math.round(s.chartHeight / 5)
   var titled = s.screenRoom <= 0
-    || besideHeader + s.headerTitledHeight + leastScreenChart + threeRows <= s.screenRoom
+    || fixed + 4 * s.bandGap + s.headerTitledHeight + leastScreenChart + threeRows <= s.screenRoom
   var headerHeight = titled ? s.headerTitledHeight : s.headerBareHeight
+  // The single-line header also closes up the four gaps. On the shortest
+  // screens even the last fifth of the chart gives way to an action.
+  var bandGap = titled ? s.bandGap : s.groupGap
+  var besideChart = fixed + headerHeight + 4 * bandGap
   var screenChart = s.screenRoom <= 0 ? s.chartHeight
-    : Math.max(leastScreenChart, Math.min(s.chartHeight, s.screenRoom - besideHeader - headerHeight - threeRows))
+    : Math.max(1, Math.min(s.chartHeight, s.screenRoom - besideChart - threeRows))
   // The hint gives way, after the chart, where it would leave fewer than
   // three rows.
   var hintShown = s.hintRoom > 0 && (s.screenRoom <= 0
-    || besideHeader + headerHeight + screenChart + s.hintRoom + threeRows <= s.screenRoom)
-  var footerHeight = (hintShown ? s.hintRoom : 0) + s.footerBarHeight
-
-  var besideChart = s.margins * 2 + headerHeight + s.bandBesideChart + footerHeight + s.groupGap * 3
+    || besideChart + screenChart + s.hintRoom + threeRows <= s.screenRoom)
+  var hintRoom = hintShown ? s.hintRoom : 0
+  besideChart += hintRoom
   var chartFitsSurface = s.minChartHeight > 0 && s.minChartHeight < s.chartHeight
 
   return {
@@ -62,8 +66,9 @@ function measure(s) {
     headerTitled: titled,
     headerHeight: headerHeight,
     hintShown: hintShown,
-    footerHeight: footerHeight,
-    bandBesideChart: s.bandBesideChart,
+    footerRoom: barRoom + hintRoom,
+    bandGap: bandGap,
+    bandBesideChart: s.bandBlocks + 4 * bandGap,
     besideChart: besideChart,
     chartHeight: s.chartHeight,
     minChartHeight: s.minChartHeight,
@@ -101,7 +106,7 @@ function place(m, windowHeight, bandHeight) {
     listMenuTop: m.margins + m.headerHeight + m.groupGap + bandHeight + m.listMenuGap,
     // The panel's menu ends one gap above the footer, which stays in sight
     // under it; the window's may reach the margin.
-    listMenuBelow: m.margins + (m.chartFitsSurface ? 0 : m.groupGap + m.footerHeight)
+    listMenuBelow: m.margins + (m.chartFitsSurface ? 0 : m.footerRoom)
   })
 }
 
@@ -130,7 +135,7 @@ function fittedHeight(m, open, maxHeight) {
   // the panel only past rows shorter than itself.
   if (open.help) return Math.max(whole, Math.min(maxHeight, m.margins * 2 + m.headerHeight + m.groupGap + open.helpHeight))
   var overBand = m.margins * 2 + m.headerHeight + m.bandHeight + m.groupGap * 2
-  var menuEnd = m.listMenuTop + m.groupGap + m.footerHeight + m.margins
+  var menuEnd = m.listMenuTop + m.footerRoom + m.margins
   var view = open.lists ? overBand + open.listsHeight
     : open.search ? overBand + open.searchHeight
     : open.menu ? menuEnd + open.menuHeight : 0

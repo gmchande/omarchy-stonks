@@ -12,8 +12,6 @@ Item {
   id: root
 
   property var freshness: null
-  // Yahoo is sending nothing for any listing (`Hero.sourceDown`).
-  property bool sourceDown: false
   property Look look
   property string changeMode: "pct"
   property bool scrubbing: false
@@ -37,7 +35,6 @@ Item {
   readonly property string newestPrice: root.day && root.day.points && root.day.points.length
     ? String(root.day.points[root.day.points.length - 1].p) : ""
   property string symbol: ""
-  property bool nameOnLine: false
   property var view: null
   property var quote: null
   property var calendars: null
@@ -56,12 +53,11 @@ Item {
   // While another stock arrives (`ChartMotion.arrival`), its figures roll
   // no digits (`Hero`).
   property real arrival: 1
-  property int chartHeight: Style.space(190)
+  required property int chartHeight
   property string order: "manual"
   property bool reversed: false
   property string listLabel: "All"
   property string rowsDay: "TODAY"
-  property var breadth: ({ list: "", up: 0, flat: 0, down: 0, none: 0 })
   property bool listMenuOpen: false
   property bool replayRunning: false
   property bool rowsCovered: false
@@ -166,13 +162,12 @@ Item {
     else if (smoothChart) smoothChart.bloom()
   }
 
-  // Between the band's blocks, the body's rhythm (`StonksBody.bandGap`).
-  property int bandGap: Style.space(16)
+  // Layout fits the gaps and chart around the four fixed blocks.
+  required property int bandGap
 
   implicitHeight: band.implicitHeight
   // Summed from its parts, so the body can size the chart without reading it.
-  readonly property int heightBesideChart: heroItem.height + rangeRow.height + infoBlock.height + listHeader.height
-    + band.spacing * 4
+  readonly property int blockHeight: heroItem.height + rangeRow.height + infoBlock.height + listHeader.height
   implicitWidth: parent ? parent.width : 0
   height: implicitHeight
   width: parent ? parent.width : implicitWidth
@@ -188,13 +183,11 @@ Item {
       width: parent.width
       calendars: root.calendars
       symbol: root.symbol
-      nameOnLine: root.nameOnLine
       view: root.view
       quote: root.quote
       day: root.day
       latest: root.latest
       freshness: root.freshness
-      sourceDown: root.sourceDown
       look: root.look
       changeMode: root.changeMode
       scrubbing: root.scrubbing
@@ -425,7 +418,6 @@ Item {
       listLabel: root.listLabel
       listMenuOpen: root.listMenuOpen
       rowsDay: root.rowsDay
-      breadth: root.breadth
       rowsCovered: root.rowsCovered
       order: root.order
       reversed: root.reversed

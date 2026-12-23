@@ -21,8 +21,6 @@ OverRows {
   // The rows' scrollbar gutter, so the field and results line up with them.
   property int gutter: 0
   readonly property int rowPitch: rowHeight + rowGap
-  // With this gap, search is as tall as a full list's six rows and footer,
-  // so on a short list it grows the panel no taller than a full one.
   readonly property int resultsGap: Style.space(4)
   readonly property int desiredHeight: fieldBar.height + resultsGap + rowPitch * maxResults - rowGap
   // Whole rows only: a row is never cut.
@@ -223,8 +221,7 @@ OverRows {
     feed.askAgain()
   }
 
-  // A click is Enter on the result: chosen first, so the hero is on it, then
-  // taken.
+  // The action button takes its own result, even while another is chosen.
   function take(index) {
     if (dimmed(index)) return
     showResult(index)
@@ -412,7 +409,10 @@ OverRows {
             enabled: !resultRow.dimmed
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.take(resultRow.index)
+            onClicked: {
+              root.showResult(resultRow.index)
+              searchField.forceActiveFocus()
+            }
           }
 
           Row {
@@ -453,26 +453,34 @@ OverRows {
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
             }
-            // The chosen row's action; while filling, each stock added says
-            // so, plainly unless chosen.
             Rectangle {
-              readonly property bool marked: root.actionFor(resultRow.modelData.symbol) === "ADDED"
-              visible: opacity > 0
-              opacity: (resultRow.chosen || marked) && !resultRow.dimmed ? 1 : 0
-              Behavior on opacity { enabled: !root.still; NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+              objectName: "searchAction"
               anchors.verticalCenter: parent.verticalCenter
               width: root.buttonWidth
-              height: addLabel.implicitHeight + Style.space(4)
+              height: addLabel.implicitHeight + Style.space(6)
               radius: root.look.retro ? 0 : Style.cornerRadius
-              color: resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
+              border.width: Style.normalBorderWidth
+              border.color: Util.alpha(root.look.dim, 0.45)
+              color: actionMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
+                : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
+                : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
+                : Style.normalFillFor(root.look.foreground, Commons.Color.accent)
               Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
               Text {
                 id: addLabel
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
                 text: root.actionFor(resultRow.modelData.symbol)
-                color: resultRow.chosen ? Style.selectedStateColor(root.look.foreground, Commons.Color.accent) : root.look.dim
+                color: resultRow.chosen ? Style.selectedStateColor(root.look.foreground, Commons.Color.accent) : root.look.foreground
                 font: root.buttonFont
+              }
+              MouseArea {
+                id: actionMouse
+                anchors.fill: parent
+                enabled: !resultRow.dimmed
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.take(resultRow.index)
               }
             }
           }

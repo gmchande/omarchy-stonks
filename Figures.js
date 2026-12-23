@@ -15,14 +15,10 @@ function arrowAngle(pctChange) {
   return Format.clamp(pctChange / 5, -1, 1) * 45
 }
 
-// Yahoo names a pair with its currency ("Bitcoin USD"), so a name shown
-// whole that ends with the code already says it.
-function listingMeta(quote, nameCut) {
-  if (quote.instrumentType === "INDEX") return quote.exchange
-  var code = quote.currency || ""
-  var name = String(quote.name || "")
-  var said = !nameCut && name.slice(-code.length - 1) === " " + code
-  return quote.exchange + (code === "" || said ? "" : " · " + currencyLabel(code))
+// The exchange and unit share their own line, even if the name above is cut.
+function listingMeta(quote) {
+  return quote.instrumentType === "INDEX" || !quote.currency ? quote.exchange
+    : quote.exchange + " · " + currencyLabel(quote.currency)
 }
 
 function currencyLabel(code) {
@@ -39,12 +35,12 @@ function extendedStack(quote, latest, now, day, changeMode, calendars) {
   var close = Quote.regularClose(quote)
   var overnight = !!ext && ext.phase === "overnight"
   var digits = quote.priceDigits
-  if (!ext || !Format.isFiniteNumber(close) || (!overnight && Format.money(ext.p, digits) === Format.money(close, digits))) return null
+  if (!ext || !Format.isFiniteNumber(close) || (!overnight && Quote.priceText(quote, ext.p) === Quote.priceText(quote, close))) return null
   var unit = changeMode === "abs" ? "abs" : "pct"
   var chg = Quote.change({ prevClose: close }, ext.p, unit, digits)
   return {
-    price: Format.money(ext.p, digits),
-    changeText: Format.changeText(chg, unit, digits),
+    price: Quote.priceText(quote, ext.p),
+    changeText: moveText(quote, chg, unit),
     tone: Format.changeTone(chg, unit, digits),
     label: overnight ? "OVERNIGHT" : ext.phase === "post" ? "AFTER HOURS" : "PRE-MARKET",
     time: overnight ? Market.tradeTime(day || quote, ext.t, calendars) : "",
@@ -109,14 +105,14 @@ function dayLine(quote, today, day, newest) {
     if (low === null || newest.p < low) low = newest.p
     if (high === null || newest.p > high) high = newest.p
   }
-  var range = Format.infoRange(low, high, sameDayNewest ? newest.p : (head ? head.price : null), q.priceDigits)
+  var range = Quote.infoRange(q, low, high, sameDayNewest ? newest.p : (head ? head.price : null))
   if (range.high !== null && Format.isFiniteNumber(q.fiftyTwoWeekHigh) && range.high >= q.fiftyTwoWeekHigh) range.highTone = "up"
   if (range.low !== null && Format.isFiniteNumber(q.fiftyTwoWeekLow) && range.low <= q.fiftyTwoWeekLow) range.lowTone = "down"
   return {
     title: dayTitle(q, drawn !== null && drawn > today ? drawn : today),
     range: range,
     facts: [
-      { label: "OPEN", value: Format.isFiniteNumber(q.dayOpen) ? Format.money(q.dayOpen, q.priceDigits) : "", widest: range.widest },
+      { label: "OPEN", value: Format.isFiniteNumber(q.dayOpen) ? Quote.priceText(q, q.dayOpen) : "", widest: range.widest },
       // Yahoo sends an index or a currency pair no volume, as a 0.
       { label: "VOL", value: Format.isFiniteNumber(q.volume) && q.volume > 0 ? Format.compactNumber(q.volume) : "", widest: Format.widest("999.9M") }
     ]
@@ -176,7 +172,8 @@ function dayTitles() {
 // (their shared day, or "TODAY" where they disagree or none has a time). A
 // list with no US stock takes the day its own rows share, "24H" for rolling
 // coins alone, and blank where they disagree or none names one.
-function rowsSharedDay(symbols, quotes, newest, calendars) {
+// The service already pairs each quote and trade for the bar (`newestFrom`).
+function rowsSharedDay(symbols, prices, calendars) {
   var overnightFrom = null
   var overnightCal = Overnight.overnightMarket(calendars)
   var usShared = null
@@ -186,9 +183,10 @@ function rowsSharedDay(symbols, quotes, newest, calendars) {
   var otherMixed = false
   var rolling = false
   for (var i = 0; i < symbols.length; i++) {
-    var q = quotes[symbols[i]]
-    if (!q) continue
-    var nt = newest ? newest[symbols[i]] : null
+    var price = prices[symbols[i]]
+    if (!price) continue
+    var q = price.quote
+    var nt = price.newest
     if (nt && nt.joined && nt.closed) {
       var night = overnightCal && Format.isFiniteNumber(nt.t) ? Overnight.nightAt(overnightCal, nt.t) : null
       var from = night ? night.start : Format.isFiniteNumber(nt.t) ? nt.t : 0
@@ -288,29 +286,19 @@ function headerLine(s) {
   return said([s.whenMissing])
 }
 
-// The rows' own price and tone rules, so the breadth never disagrees with
-// them (`listRow`). `lines` holds each row's line while the rows are
-// scrubbed at `scrubT`.
-function listBreadth(symbols, quotes, lines, scrubT, mode, newest) {
-  var out = { up: 0, flat: 0, down: 0, none: 0 }
-  for (var i = 0; i < symbols.length; i++) {
-    var quote = quotes[symbols[i]]
-    var line = lines ? scrubbedLine(lines[symbols[i]] || null, scrubT) : null
-    var trade = newest ? newest[symbols[i]] || null : null
-    var read = !quote ? null : line ? reading(line, scrubT, trade) : reading(quote, 0, trade)
-    var chg = read ? Quote.change(read.base, read.price, mode, quote.priceDigits) : null
-    if (!chg || chg.pct === null) out.none++
-    else out[Format.changeTone(chg, mode, quote.priceDigits)]++
-  }
-  return out
-}
-
 // A row, matching what the panel shows on 1D: at rest its newest trade,
 // overnight included; scrubbed at `scrubT`, its own line (`Chart.lineDay`),
-// once it has a trade at or before `scrubT` (`scrubbedLine`).
+// never a later price before that line begins.
 function listRow(quote, mode, newest, line, scrubT) {
-  var scrubbed = scrubbedLine(line, scrubT)
-  return scrubbed ? rowModel(scrubbed, scrubT, mode, newest) : rowModel(quote, 0, mode, newest)
+  if (!scrubT || !line || !line.points.length) return rowModel(quote, 0, mode, newest)
+  if (scrubT < line.points[0].t) {
+    // The whole line still shows its colours. Only the figures go blank.
+    var rest = Quote.restingRead(quote, newest)
+    var direction = Quote.change(rest.base, rest.price, "pct")
+    return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat",
+      dayUp: direction.pct === null ? null : direction.up, beforeFirst: true }
+  }
+  return rowModel(line, scrubT, mode, newest)
 }
 
 // A row's note after its name: while the list's header says OVERNIGHT
@@ -328,17 +316,15 @@ function rowNote(quote, view, overnightList, now) {
   return today === null ? "" : Format.sentenceCase(moveDay(quote, t, today))
 }
 
-// The line a row reads a scrub at `t` from: its own, once it has a trade at
-// or before `t`, the one its dot sits on (`Chart.tradeFraction`). Before
-// its first trade, or with no line drawn yet, the row has no dot, and rests.
-function scrubbedLine(line, t) {
-  return t && line && line.points.length && line.points[0].t <= t ? line : null
-}
-
 function reading(quote, scrubT, newest) {
   if (!scrubT) return Quote.restingRead(quote, newest)
   var read = Quote.readingAt(quote, scrubT)
   return { price: read.price, t: read.t, base: scrubbedBase(quote, scrubT, newest) }
+}
+
+function moveText(quote, change, mode) {
+  var text = Format.changeText(change, mode, quote.priceDigits)
+  return mode === "abs" && change.pct !== null && Quote.treasuryYield(quote) ? text + " PTS" : text
 }
 
 // Every price on screen comes from here. It carries no drawing and reads no
@@ -350,12 +336,13 @@ function rowModel(quote, scrubT, mode, newest) {
   var since = !scrubT && newest ? newest : null
   var read = reading(quote, scrubT, newest || null)
   var chg = Quote.change(read.base, read.price, mode, quote.priceDigits)
+  var move = moveText(quote, chg, mode)
   var direction = Quote.change(read.base, read.price, "pct")
   return {
     symbol: quote.symbol,
     name: quote.name,
     price: read.price,
-    priceText: Format.money(quote.untraded ? quote.prevClose : read.price, quote.priceDigits),
+    priceText: Quote.priceText(quote, quote.untraded ? quote.prevClose : read.price),
     asOf: read.t,
     // The close the day's change counts from, the dashed line's for a scrub.
     close: read.base.prevClose,
@@ -364,10 +351,10 @@ function rowModel(quote, scrubT, mode, newest) {
     tone: Format.changeTone(chg, mode, quote.priceDigits),
     dayUp: direction.pct === null ? null : direction.up,
     dayTone: Format.changeTone(direction, "pct", quote.priceDigits),
-    changeText: Format.changeText(chg, mode, quote.priceDigits),
+    changeText: move,
     // The unit `changeText` says the move in.
     unit: mode === "abs" ? "abs" : "pct",
-    changeLine: Format.changeText(chg, mode, quote.priceDigits) + (mode === "open" && chg.pct !== null ? " open" : ""),
+    changeLine: move + (mode === "open" && chg.pct !== null ? " open" : ""),
     periodLabel: since && mode !== "open" ? "" : quote.rolling && mode !== "open" ? "24H" : Format.changeCaption(mode),
     newest: since
   }
@@ -400,7 +387,7 @@ function scrubbedBase(quote, t, newest) {
 // named by its day (`closeName`). A coin never closes: its day starts at its
 // price 24 hours ago.
 function dayBaselineText(day, today, calendars) {
-  var base = Format.money(Quote.dayBase(day), day.priceDigits)
+  var base = Quote.priceText(day, Quote.dayBase(day))
   if (day.rolling) return "24H AGO " + base
   var reg = day.session.regular
   return (reg ? closeName(day, reg.start, today, calendars) : "PREV CLOSE") + " " + base
@@ -413,7 +400,7 @@ function scrubBaselineText(day, t, today, calendars) {
   var bell = Day.nightBell(day)
   if (bell === null || t < bell) return dayBaselineText(day, today, calendars)
   var named = closeLabel(day, today, calendars)
-  return named.label + (named.time ? " " + named.time : "") + " " + Format.money(Quote.regularClose(day), day.priceDigits)
+  return named.label + (named.time ? " " + named.time : "") + " " + Quote.priceText(day, Quote.regularClose(day))
 }
 
 // What a scrubbed moment's move counts from, said under the price by the
@@ -421,7 +408,7 @@ function scrubBaselineText(day, t, today, calendars) {
 // line on the chart marks; else the dashed line under the pointer.
 function scrubLegend(day, t, today, calendars, changeMode, newest) {
   var base = changeMode === "open" ? scrubbedBase(day, t, newest) : null
-  return base && Format.isFiniteNumber(base.dayOpen) ? "OPEN " + Format.money(base.dayOpen, day.priceDigits)
+  return base && Format.isFiniteNumber(base.dayOpen) ? "OPEN " + Quote.priceText(day, base.dayOpen)
     : "┄ " + scrubBaselineText(day, t, today, calendars)
 }
 
@@ -454,7 +441,7 @@ function sinceClose(quote, newest, changeMode) {
   var since = Quote.change({ prevClose: Quote.regularClose(quote) }, newest.p, unit, quote.priceDigits)
   var tone = Format.changeTone(since, unit, quote.priceDigits)
   return tone === "flat" ? null
-    : { label: Market.phaseLabel(newest.phase).toUpperCase(), changeText: Format.changeText(since, unit, quote.priceDigits), tone: tone }
+    : { label: Market.phaseLabel(newest.phase).toUpperCase(), changeText: moveText(quote, since, unit), tone: tone }
 }
 
 // TODAY, or the day's name once it is past.
@@ -497,7 +484,7 @@ function closeCountedFrom(quote, view, today, calendars) {
   if (!reg || !Format.isFiniteNumber(view.close)) return null
   var dayT = Quote.sessionDate(reg, view.asOf)
   return { label: quote.rolling ? "24H AGO" : closeName(quote, dayT, today, calendars),
-    price: Format.money(view.close, quote.priceDigits), dayT: dayT }
+    price: Quote.priceText(quote, view.close), dayT: dayT }
 }
 
 // The two lines under the price and the move, one rule at every hour, and
@@ -533,7 +520,7 @@ function heroLines(quote, view, latest, now, day, calendars, changeMode, scrubbi
   if (view.pct === null) return { close: close, caption: { label: !scrubbing && period === "" && moveAwaited(quote, view) ? "FIRST TRADES · MOVE SOON" : rangeName, changeText: "", tone: "flat" }, move: view.changeText }
   var label = scrubbing ? rangeName : period || moveName(quote, newest, from, today)
   var other = view.unit === "abs" ? "pct" : "abs"
-  var caption = { label: label, changeText: inMoney(quote, Format.changeText(view, other, quote.priceDigits), other), tone: Format.changeTone(view, other, quote.priceDigits) }
+  var caption = { label: label, changeText: inMoney(quote, moveText(quote, view, other), other), tone: Format.changeTone(view, other, quote.priceDigits) }
   return { close: close, caption: caption, move: inMoney(quote, view.changeText, view.unit) }
 }
 
@@ -572,7 +559,7 @@ function pillPrice(quote, row) {
 // trades.
 function listingNote(quote, row, mode) {
   if (!Quote.listingDay(quote) || !Format.isFiniteNumber(quote.prevClose)) return ""
-  var price = Format.money(quote.prevClose, quote.priceDigits)
+  var price = Quote.priceText(quote, quote.prevClose)
   if (quote.untraded) return "Not traded yet · IPO price " + price
   return mode !== "open" && !!row && row.close === quote.prevClose ? "From its IPO price, " + price : ""
 }

@@ -648,29 +648,6 @@ Harness {
       rest()
       fillFollows("returning to manual order")
 
-      // The breadth bar fills the room beside the sort label at rest and
-      // travels smoothly to its new width when the sort label changes width.
-      var breadthBar = at("breadthRule")
-      var orderLbl = at("orderLabel")
-      var breadthTraveled = false
-      var fromW = 0, toW = 0
-      var trackBreadth = function() {
-        var w = breadthBar.width
-        if (Math.min(fromW, toW) + 1 < w && w < Math.max(fromW, toW) - 1) breadthTraveled = true
-      }
-      breadthBar.widthChanged.connect(trackBreadth)
-      var breadthFills = true
-      for (var allOrd = 0; allOrd < 4; allOrd++) {
-        var wasAllOrd = service.order
-        fromW = breadthBar.width
-        click("orderLabel")
-        within(1500, function() { return service.order !== wasAllOrd })
-        toW = orderLbl.x - 10 - breadthBar.x
-        var settled = within(1500, function() { return Math.abs(breadthBar.width - (orderLbl.x - 10 - breadthBar.x)) < 1 })
-        if (!settled) breadthFills = false
-      }
-      breadthBar.widthChanged.disconnect(trackBreadth)
-
       // A long elided list name keeps its chevron in place across every sort order.
       var longList = "Global Semiconductors, Cloud Infrastructure, Energy Transition and Long-Term Compounders Watchlist"
       service.createList(longList)
@@ -689,9 +666,9 @@ Harness {
       service.switchList("")
       service.deleteList(longList)
       rest()
-      harness.check("a long list name keeps the header chevron steady, and the breadth bar travels to fill the room beside each sort label",
-        longOn && steadyChevron && breadthTraveled && breadthFills,
-        [longOn, listLabelItem.truncated, "traveled:" + breadthTraveled, "fills:" + breadthFills,
+      harness.check("a long list name keeps the header chevron steady through every sort order",
+        longOn && steadyChevron,
+        [longOn, listLabelItem.truncated,
           "chevron:" + chevronXs.map(function(x) { return x.toFixed(1) }).join(",")].join(" "))
 
       // Switching away from a list and back does not replay WatchlistRow's
@@ -966,9 +943,25 @@ Harness {
       // Yahoo's first result, once its rows are placed.
       var results = function() { return harness.findAll(body, "searchResult").filter(function(r) { return r.visible }).sort(function(a, b) { return a.y - b.y }) }
       var found = within(4000, function() { return results().length > 1 && harness.inPlace(results()) })
-      click(results()[0])
-      harness.check("the footer opens search, and a click on a result adds it",
-        searching && found && within(5000, function() { return service.symbols.indexOf("SHOP") >= 0 && !body.adding }), [searching, found, service.symbols.join(",")].join(" "))
+      var beforePreview = service.symbols.join(",")
+      click(results()[1])
+      var preview = within(5000, function() {
+        return body.adding && body.previewSymbol === "SHOP.TO" && body.chartSymbol === "SHOP.TO" && !!body.featuredQuote
+      })
+      clickRange("1Y")
+      var year = within(5000, function() {
+        return body.chartSymbol === "SHOP.TO" && body.historyShown && body.chartRange === "1Y"
+      })
+      clickRange("1D")
+      var backDay = within(3000, function() { return body.chartRange === "1D" && body.chartSymbol === "SHOP.TO" })
+      harness.check("clicking a search result previews its day and year without adding it or taking the field's keys",
+        searching && found && preview && year && backDay && body.adding && harness.find(body, "searchField").activeFocus
+          && service.symbols.join(",") === beforePreview, [searching, found, preview, year, backDay, body.previewSymbol].join(" "))
+      // Take a different result without highlighting it first.
+      click(harness.find(results()[0], "searchAction"))
+      harness.check("a result's ADD takes that stock and closes search",
+        within(5000, function() { return service.symbols.indexOf("SHOP") >= 0 && !body.adding })
+          && service.symbols.indexOf("SHOP.TO") < 0, service.symbols.join(","))
       quiet()
       rest()
       fillFollows("an add")
@@ -1093,11 +1086,11 @@ Harness {
       within(1500, function() { return service.changeMode === savedUnit })
 
       // Fault 18: wide row figures stay inside priceWidth without crossing onto
-      // the sparkline, and long unmapped exchange names in Hero stay inside
-      // Hero's right edge with no dangling dot when the lead has no room;
+      // the sparkline, and long unmapped exchange names in the header stay inside
+      // the header's right edge with no dangling dot when the lead has no room;
       // normal exchange + currency never elide when the text size grows.
-      var heroMeta = at("listingMeta")
-      var heroItem = heroMeta ? heroMeta.parent : null
+      var headerMeta = at("listingMeta")
+      var headerItem = headerMeta ? headerMeta.parent : null
       var edgeSym = body.chartSymbol
       var edgeOrig = service.feeds.quotes.quotes
       var edgeQ = edgeOrig[edgeSym]
@@ -1129,18 +1122,18 @@ Harness {
       findTexts(edgeRow)
       var changeItem = rowTexts.filter(function(t) { return /0\.00000000261/.test(t.text) })[0]
       var changeFits = !!changeItem && changeItem.paintedWidth <= changeItem.width + 0.5
-      var metaFits = !!heroMeta && !!heroItem && heroMeta.x + heroMeta.paintedWidth <= heroItem.width + 0.5 && heroMeta.text.indexOf(" · ") !== 0
+      var metaFits = !!headerMeta && !!headerItem && headerMeta.x + headerMeta.paintedWidth <= headerItem.width + 0.5 && headerMeta.text.indexOf(" · ") !== 0
       var edgeDiag = [wideReady, changeFits, changeItem ? changeItem.paintedWidth.toFixed(1) + "/" + changeItem.width.toFixed(1) : "no change",
-        metaFits, heroMeta ? (heroMeta.x + heroMeta.paintedWidth).toFixed(1) + "/" + (heroItem ? heroItem.width.toFixed(1) : 0) + " '" + heroMeta.text + "'" : "no meta"].join(" | ")
+        metaFits, headerMeta ? (headerMeta.x + headerMeta.paintedWidth).toFixed(1) + "/" + (headerItem ? headerItem.width.toFixed(1) : 0) + " '" + headerMeta.text + "'" : "no meta"].join(" | ")
       service.feeds.quotes.quotes = edgeOrig
       service.persist({ changeMode: edgeMode })
       within(2000, function() { return service.changeMode === edgeMode })
       var savedBaseSize = Style.fontBaseSize
       Style.fontBaseSize = 20
-      var bigMetaWhole = within(1500, function() { return !!heroMeta && heroMeta.text !== "" && !heroMeta.truncated })
+      var bigMetaWhole = within(1500, function() { return !!headerMeta && headerMeta.text !== "" && !headerMeta.truncated })
       Style.fontBaseSize = savedBaseSize
       within(1500, function() { return Style.fontBaseSize === savedBaseSize })
-      harness.check("wide row figures stay within priceWidth and Hero exchange names stay whole at bigger text sizes while long ones fit inside Hero without a leading dot",
+      harness.check("wide row figures stay within priceWidth and header exchange names stay whole at bigger text sizes while long ones fit inside the header without a leading dot",
         bigMetaWhole && wideReady && changeFits && metaFits, "bigMeta:" + bigMetaWhole + " | " + edgeDiag)
 
       // Fault 9: in SymbolLists with many lists, submitting an invalid New list…

@@ -6,22 +6,22 @@ import qs.Commons as Commons
 import qs.Ui
 import "Cells.js" as Cells
 import "Motion.js" as Motion
-// The header: the animal, the stock's name over its status, the speaker, the
-// camera, the look and the ?, with a rule under them, as a shell panel's hero
-// has. The words start after the animal's slot, drawn or not, so neither the
-// look nor a flat day moves them. Each icon's tip hangs under it, inside the
-// card: a panel hangs from a top bar, with no room above.
+
+// The symbol and name above the listing and status. The animal keeps
+// its slot even on a flat day. The actions keep the right edge, their
+// tips hanging below since a top bar leaves no room above.
 Item {
   id: root
 
-  // The words, then up to two shorter forms of them (`StonksBody.headerForms`):
+  // The words, then up to two shorter forms of them (`Figures.headerLine`):
   // the first that fits shows.
   property var statusForms: []
-  // Its line stays while there is none, so a name arriving moves nothing.
+  property string symbol: ""
   property string title: ""
-  // False where large text on a short screen would leave fewer than three rows
-  // beside the chart (`StonksBody.headerTitled`): the words stand alone, and the
-  // name goes on the hero's line.
+  property string listing: ""
+  property string note: ""
+  property bool warns: false
+  // On a short screen the symbol leads the single status line.
   property bool titled: true
   // A range failed; the button asks again, as r does.
   property bool offersRetry: false
@@ -160,8 +160,11 @@ Item {
   // The rule sits a band's gap short of a group's under the two lines, so with
   // the group's gap the body leaves after the header, the gap below it matches
   // the one above. The icons centre on the two lines, not on the rule.
+  readonly property int statusTop: Math.ceil(titleLine.ascent) + Math.ceil(titleLine.descent) + Style.space(2)
   readonly property int twoLines: Math.max(Style.space(28),
-    titleText.implicitHeight + Style.space(2) + statusWords.implicitHeight)
+    statusTop + Math.ceil(statusLine.ascent) + Math.ceil(statusLine.descent))
+  FontMetrics { id: titleLine; font: symbolText.font }
+  FontMetrics { id: statusLine; font: statusWords.font }
   readonly property int ruleGap: Style.space(14)
   // The height with the title, whether or not it shows, and without it.
   readonly property int titledHeight: twoLines + ruleGap * 2 - Style.space(8) + 1
@@ -172,7 +175,6 @@ Item {
   implicitWidth: parent ? parent.width : 0
   height: implicitHeight
   width: parent ? parent.width : implicitWidth
-
 
   HeaderAnimal {
     id: slot
@@ -208,12 +210,13 @@ Item {
 
   // Live shows as the chart's breathing dot and these words in full ink: a
   // mark before them would push them over at every range change and scrub.
-  // They start twice as far from the z as the bull is, so it reads as the
-  // animal's, and stop as much sooner. The first form that fits shows, letters
-  // spaced, else closed up, so beside the icons Tokyo's "Constitution Memorial
-  // Day" keeps its name at the everyday text size.
-  readonly property real wordsRoom: Math.max(0, soundIcon.x - Style.space(8) - statusWords.x
-    - (root.offersRetry ? retry.implicitWidth + Style.space(16) : 0))
+  // Leave the sleep Z clear, and reserve the actions before fitting text.
+  readonly property int textStart: slot.x + slot.width + Style.space(14)
+  readonly property int textEnd: soundIcon.x - Style.space(10)
+  readonly property real lineWidth: Math.max(0, textEnd - textStart)
+  readonly property int retryRoom: offersRetry ? retry.implicitWidth + Style.space(16) : 0
+  readonly property real wordsRoom: Math.max(0, textEnd - statusWords.x - retryRoom)
+  // Try a tighter setting before shortening the status.
   readonly property var measured: [form0, form1, form2].slice(0, statusForms.length)
   // Where none fits, the last, closed up and cut.
   readonly property var fit: {
@@ -252,14 +255,14 @@ Item {
   FormWidths { id: form1; words: String(root.statusForms[1] || "").toUpperCase(); family: root.look.fontFamily }
   FormWidths { id: form2; words: String(root.statusForms[2] || "").toUpperCase(); family: root.look.fontFamily }
   Text {
-    id: titleText
-    visible: root.titled
-    anchors.left: slot.right
-    anchors.leftMargin: Style.space(14)
-    y: Math.round((root.contentHeight - implicitHeight - Style.space(2) - statusWords.implicitHeight) / 2)
-    width: Math.min(implicitWidth, Math.max(0, soundIcon.x - Style.space(8) - x))
+    id: symbolText
+    x: root.textStart
+    y: root.titled ? 0 : Math.round((root.contentHeight - implicitHeight) / 2)
+    // On one line share what the listing and retry leave with the status.
+    width: Math.min(implicitWidth, root.titled ? root.lineWidth - noteText.width - root.noteGap
+      : Math.max(0, (root.lineWidth - metaText.width - root.retryRoom) / 2))
     textFormat: Text.PlainText
-    text: root.title
+    text: root.symbol || "—"
     color: root.look.foreground
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.title
@@ -267,7 +270,54 @@ Item {
     elide: Text.ElideRight
   }
 
-  // The rule as the footer's, the shell's own separator.
+  Text {
+    id: titleText
+    visible: root.titled
+    anchors.left: symbolText.right
+    anchors.leftMargin: Style.space(10)
+    anchors.baseline: symbolText.baseline
+    width: Math.min(implicitWidth, Math.max(0, root.textEnd - x - noteText.width - root.noteGap))
+    textFormat: Text.PlainText
+    text: root.title !== root.symbol ? root.title : ""
+    color: root.look.dim
+    font: symbolText.font
+    elide: Text.ElideRight
+  }
+
+  readonly property int noteGap: note !== "" ? Style.space(10) : 0
+  Text {
+    id: noteText
+    objectName: "listingNote"
+    visible: root.titled
+    x: symbolText.x + symbolText.width + root.noteGap + (titleText.width ? titleText.anchors.leftMargin + titleText.width : 0)
+    anchors.baseline: symbolText.baseline
+    width: Math.min(implicitWidth, Math.max(0, root.lineWidth * 2 / 3 - root.noteGap))
+    textFormat: Text.PlainText
+    text: root.note
+    color: root.warns ? root.look.foreground : root.look.dim
+    font.family: root.look.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+    elide: Text.ElideRight
+  }
+
+  Text {
+    id: metaText
+    objectName: "listingMeta"
+    x: root.titled ? root.textStart : symbolText.x + symbolText.width + Style.space(10)
+    anchors.baseline: statusWords.baseline
+    width: Math.min(implicitWidth, Math.max(0, (root.lineWidth - root.retryRoom) / 2))
+    textFormat: Text.PlainText
+    text: root.listing
+    color: root.look.dim
+    font.family: root.look.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+    font.letterSpacing: root.titled ? 1 : 0
+    elide: Text.ElideRight
+  }
+
+  // The shell's separator.
   PanelSeparator {
     visible: root.titled
     y: root.contentHeight + root.ruleGap
@@ -330,14 +380,15 @@ Item {
 
   Text {
     id: statusWords
-    anchors.left: slot.right
+    x: metaText.x + metaText.width + (metaText.width ? Style.space(12) : 0)
     opacity: root.wordsIn
-    anchors.leftMargin: Style.space(14)
     width: Math.min(implicitWidth, root.wordsRoom)
-    y: root.titled ? titleText.y + titleText.implicitHeight + Style.space(2) : Math.round((root.contentHeight - implicitHeight) / 2)
+    y: root.titled ? root.statusTop : Math.round((root.contentHeight - implicitHeight) / 2)
     textFormat: Text.PlainText
-    text: root.wordsShown.text
-    color: root.wordsShown.bright ? root.look.foreground : root.look.dim
+    // On a single line a stale price needs its time. Keep the reason
+    // for a source outage or a range retry when the price has no warning.
+    text: !root.titled && root.note && (root.warns || !(root.trouble || root.offersRetry)) ? root.note : root.wordsShown.text
+    color: root.wordsShown.bright || root.warns ? root.look.foreground : root.look.dim
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
     font.bold: true

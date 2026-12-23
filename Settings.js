@@ -54,6 +54,12 @@ function nextOrder(order) {
   return ORDERS[(ORDERS.indexOf(normalizeOrder(order)) + 1) % ORDERS.length]
 }
 
+function normalizeRange(value) {
+  if (value === "2Y") return "1Y"
+  if (value === "10Y") return "5Y"
+  return History.historyRanges().indexOf(value) >= 0 ? value : "1D"
+}
+
 function normalizeReversed(order, value) {
   return normalizeOrder(order) !== "manual" && value === true
 }
@@ -136,7 +142,7 @@ function fileSettings(src) {
     refreshIntervalSec: normalizeRefreshInterval(from.refreshIntervalSec),
     lists: lists,
     list: listIndex(lists, from.list) >= 0 ? lists[listIndex(lists, from.list)].name : "",
-    range: History.historyRanges().indexOf(from.range) >= 0 ? from.range : "1D",
+    range: normalizeRange(from.range),
     hinted: from.hinted === true,
     sounds: from.sounds === true,
     updateCheck: from.updateCheck !== false
@@ -170,7 +176,7 @@ function withValues(settings, values) {
     else if (k === "list") {
       var idx = listIndex(settings.lists, raw)
       v = idx >= 0 ? settings.lists[idx].name : ""
-    } else if (k === "range") v = History.historyRanges().indexOf(raw) >= 0 ? raw : "1D"
+    } else if (k === "range") v = normalizeRange(raw)
     else if (k === "style") v = raw === "retro" ? "retro" : "smooth"
     else if (k === "changeMode") v = raw === "abs" || raw === "open" ? raw : "pct"
     else if (k === "refreshIntervalSec") v = normalizeRefreshInterval(raw)

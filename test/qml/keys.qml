@@ -289,10 +289,12 @@ Harness {
       var cleared = service.pinned === "" && service.symbols.indexOf("LONG1") < 0
       press("Ctrl+Z")
       var restored = within(1500, function() { return service.pinned === "LONG1" && pill.featuredSymbol === "LONG1" })
+      var tip = harness.find(pill, "pillButton")
+      var pinSaid = /(^Pinned| · pinned)$/.test(tip.tooltipText)
       s.body.watchlist.cursorSymbol = "LONG1"
       press("p")
       harness.check(s.name + " Delete and undo restore the pin, p releases it", cleared && restored && service.pinned === ""
-        && pill.featuredSymbol === service.featuredSymbol, service.pinned)
+        && pill.featuredSymbol === service.featuredSymbol && pinSaid && !/pinned/i.test(tip.tooltipText), tip.tooltipText)
       // Ctrl moves a row; Shift, which moved it once, moves the selection alone.
       base(s)
       var order = service.symbols.join(","), cursor = s.body.watchlist.cursorRow

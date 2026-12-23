@@ -266,16 +266,16 @@ Harness {
     }
 
     // What every surface says about freshness now: the pills, and the rows
-    // and hero of the window while it is open.
+    // and header of the window while it is open.
     function marks() {
       var out = []
       if (pill.warns) out.push("pill !")
       if (otherPill.warns) out.push("other pill !")
       if (app.opened) {
         var body = app.body
-        var hero = harness.find(body, "hero")
-        if (!hero || !hero.visible) out.push("! missing hero")
-        else if (/^!/.test(hero.listingLead) || hero.freshnessText !== "") out.push("hero: " + hero.listingLead)
+        var note = harness.find(body, "listingNote")
+        if (!note || !note.visible) out.push("! missing header note")
+        else if (note.text !== "") out.push("header: " + note.text)
         harness.listed.forEach(function(s) {
           var row = body.watchlist.rowItem(s)
           if (!row || !row.visible || harness.rowWords(row) === ""
@@ -360,7 +360,7 @@ Harness {
       // night's trades for them and the stock on show alone. A row scrolled
       // into sight has its trades asked at once.
       var nightsFrom = harness.requests().length
-      app.floatingWindow.implicitHeight = 560
+      app.floatingWindow.implicitHeight = 518
       app.open("{}")
       tryVerify(function() { return app.opened && service.openSurfaces.length === 1 }, 3000)
       settle()
@@ -537,6 +537,12 @@ Harness {
         agedRow = body.watchlist.rowItem("NEST")
         return !!agedRow && !!agedRow.day && /^As of /.test(agedRow.detail)
       })
+      // A scrub before this row's first trade has no dot, but it is still
+      // a scrub. Neither the price nor the time of a later trade belongs here.
+      if (rowAged) body.motion.scrubT = agedRow.day.points[0].t - 300
+      var beforeClean = rowAged && within(1000, function() {
+        return agedRow.scrubX < 0 && agedRow.view.priceText === "—" && agedRow.detail === agedRow.view.name
+      })
       var scrubTarget = harness.find(body, "heroChart")
       mouseMove(scrubTarget, scrubTarget.width / 2, scrubTarget.height / 2)
       var scrubbedClean = within(2000, function() {
@@ -547,8 +553,8 @@ Harness {
         return body.scrubT === 0 && agedRow.scrubX < 0 && /^As of /.test(agedRow.detail)
       })
       harness.check("scrubbing an aged stock hides its resting As of subtitle on the row until scrub ends",
-        rowAged && scrubbedClean && restoredAged,
-        [rowAged, scrubbedClean, restoredAged, agedRow ? agedRow.detail : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
+        rowAged && beforeClean && scrubbedClean && restoredAged,
+        [rowAged, beforeClean, scrubbedClean, restoredAged, agedRow ? agedRow.detail : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
       closeWindow()
 
       // Fault 17: at 20:00:00 NY before the first overnight trade, Service.keptDay
@@ -623,7 +629,7 @@ Harness {
         pinnedRequests.join(", "))
       closeWindow()
       service.deleteList("Index")
-      service.persist({ pinned: "", featured: "NEST" })
+      service.persist({ featured: "NEST" })
       settle()
 
       // Robinhood gone in the night, nothing open: the pill marks its price
@@ -634,7 +640,7 @@ Harness {
       tick(600, 5, function() {
         if (!markedAt && pill.warns) {
           markedAt = service.now
-          hover = pill.warningText
+          hover = harness.find(pill, "pillButton").tooltipText
           // The pill's "!" stays in the bar's own ink in every horizontal
           // style, never the move's green or red.
           var wasStyle = pill.settings
@@ -650,6 +656,9 @@ Harness {
         }
       })
       remove("ROBINHOOD.offline")
+      service.persist({ pinned: "" })
+      harness.check("a pin ends the first line of a failed refresh tooltip, above the retry message",
+        /^Refresh failed.* · pinned\nRetrying$/.test(hover), hover)
       // r asks again at once for the pill's last trade, failed while
       // Robinhood was gone, with the clock still.
       var quoteFailed = !!service.feeds.lastTrade.entries.NEST && service.feeds.lastTrade.entries.NEST.status === "failed"
@@ -727,11 +736,11 @@ Harness {
         return null
       }
       openWindow()
-      var nightHero = harness.find(app.body, "hero")
+      var nightNote = harness.find(app.body, "listingNote")
       harness.clockTo(at(harness.wed7 + 86400, 1, 21) + 29)
       var stampWake = service.clockInterval
       var freshOld = pill.newestOld
-      var freshHeroLead = nightHero ? nightHero.listingLead : "missing"
+      var freshNote = nightNote ? nightNote.text : "missing"
       var freshHover = ""
       var staleHover = ""
       mouseMove(pill, pill.width / 2, pill.height / 2)
@@ -739,7 +748,7 @@ Harness {
       mouseMove(pillWindow.contentItem, 1, 100)
       harness.clockTo(at(harness.wed7 + 86400, 1, 21) + 31)
       var stampedOld = pill.newestOld
-      var staleHeroLead = nightHero ? nightHero.listingLead : "missing"
+      var staleNote = nightNote ? nightNote.text : "missing"
       mouseMove(pill, pill.width / 2, pill.height / 2)
       staleHover = harness.copiedHover
       mouseMove(pillWindow.contentItem, 1, 100)
@@ -769,11 +778,11 @@ Harness {
       closeWindow()
       harness.check("the overnight clock wakes to show AS OF after two minutes and dim the pill after fifteen, keeping the sparkline colored in open mode",
         stampWake === 2005 && staleWake === 2005 && !freshOld && !stampedOld && staleOld
-          && freshHeroLead === "" && staleHeroLead === "AS OF 01:19"
+          && freshNote === "" && staleNote === "AS OF 01:19"
           && freshHover === "Overnight · Wed \u22125.82%" && staleHover === "Overnight as of 01:19 · Wed \u22125.82%"
           && arrowBright && arrowDimmed && sparkColoredInOpen,
         ["wake=" + stampWake + "/" + staleWake, "old=" + freshOld + "->" + stampedOld + "->" + staleOld,
-          "arrowBright=" + arrowBright, "hero=" + freshHeroLead + "->" + staleHeroLead,
+          "arrowBright=" + arrowBright, "header=" + freshNote + "->" + staleNote,
           "fresh=" + freshHover, "stale=" + staleHover, "arrowDimmed=" + arrowDimmed, "sparkOpen=" + sparkColoredInOpen].join(" | "))
 
       // Thursday 11:15, nothing open, every screen off: nothing is asked
@@ -1105,19 +1114,19 @@ Harness {
       closeWindow()
 
       // A closed market keeps its history fresh past 15 minutes once answered
-      // after its regular close: Saturday 12:15 -> 12:35 revisiting 2Y sends
+      // after its regular close: Saturday 12:15 -> 12:35 revisiting 1W sends
       // no new download.
       startAt(at(harness.sat28, 12, 15))()
       openWindow()
       service.feature("NEST")
       var satBefore = harness.calls("NEST.history")
-      body.selectRange("2Y")
-      var satFirst = within(5000, function() { return harness.calls("NEST.history") === satBefore + 1 && body.historyShown && body.chartRange === "2Y" })
+      body.selectRange("1W")
+      var satFirst = within(5000, function() { return harness.calls("NEST.history") === satBefore + 1 && body.historyShown && body.chartRange === "1W" })
       var satAskedBefore = harness.calls("NEST.history")
       body.selectRange("1D")
       tick(1200, 60)
-      body.selectRange("2Y")
-      var satShown = within(2000, function() { return body.historyShown && body.chartRange === "2Y" })
+      body.selectRange("1W")
+      var satShown = within(2000, function() { return body.historyShown && body.chartRange === "1W" })
       // Time for a download that must not go.
       var satReasked = within(500, function() { return harness.calls("NEST.history") !== satAskedBefore })
       harness.check("on a closed market, revisiting a range past 15 minutes reuses its history without re-downloading",
@@ -1252,13 +1261,13 @@ Harness {
       within(2000, function() { return !body.historyActive })
       gate.gate = Object.assign({}, gate.gate, { left: 0, filledAt: service.now, pause: "", pausedUntil: 0, warned: true })
       gate.budgetDueAt = 0
-      body.selectRange("10Y")
+      body.selectRange("YTD")
       var budgetSet = within(2000, function() { return gate.budgetDueAt > service.now })
       var noStickyFail = budgetSet && !body.historyFailed
       var refillAt = gate.budgetDueAt
       harness.clockTo(refillAt)
       answerScreens()
-      var refilledHistory = within(5000, function() { return body.historyShown && body.chartRange === "10Y" && !body.historyFailed })
+      var refilledHistory = within(5000, function() { return body.historyShown && body.chartRange === "YTD" && !body.historyFailed })
       body.selectRange("1D")
       gate.gate = Object.assign({}, gate.gate, { left: gate.capacity, filledAt: service.now, warned: false })
       gate.budgetDueAt = 0
@@ -1303,10 +1312,10 @@ Harness {
           && service.featuredSymbol === "ZZZZBADSYM" && !!e && e.status === "failed"
           && !!r && r.detail !== "Loading…"
       })
-      var badHero = harness.find(body, "hero")
+      var badNote = harness.find(body, "listingNote")
       var badRow = body.watchlist.rowItem("ZZZZBADSYM")
       var badNotDown = badLanded && !body.yahooDown && !/Can't get prices/.test(body.headerText)
-      var badSaysSymbol = !!badHero && /NO DATA FOR THIS SYMBOL/.test(badHero.listingLead)
+      var badSaysSymbol = !!badNote && badNote.visible && /NO DATA FOR THIS SYMBOL/.test(badNote.text)
         && !!badRow && /No data for this symbol/.test(badRow.detail)
       // Fault 19d: in icon mode with no price and a warning, the pill hover
       // never repeats "! No data · No data" or "! Can't get prices · No data".
@@ -1340,7 +1349,7 @@ Harness {
       within(5000, function() { return service.allSymbols.indexOf("SPY") >= 0 })
       harness.check("a 1-symbol 404 list says No data for this symbol, icon pill hover never repeats No data, and a mixed list with a 404 symbol still quiets rows when Yahoo goes offline",
         badLanded && badNotDown && badSaysSymbol && iconFailClean && mixedDown,
-        [badLanded, body.yahooDown, badHero ? badHero.listingLead : "no hero", badRow ? badRow.detail : "no row",
+        [badLanded, body.yahooDown, badNote ? badNote.text : "no header note", badRow ? badRow.detail : "no row",
           "iconTip:" + iconFailTip, mixedReady, mixedDown, body.headerText, nestRow ? nestRow.detail : "no nest"].join(" | "))
       closeWindow()
 
@@ -1471,7 +1480,7 @@ Harness {
       } catch (e) { badIpcOk = false }
       closeWindow()
       var rangeBefore = service.range
-      var bigRange = rangeBefore === "5Y" ? "2Y" : "5Y"
+      var bigRange = rangeBefore === "5Y" ? "3M" : "5Y"
       try {
         app.open('{"symbol":"KILN","range":"' + bigRange + '","pad":"' + Array(5001).join("x") + '"}')
         overIpcOk = app.opened && service.range === rangeBefore

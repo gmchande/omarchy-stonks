@@ -238,7 +238,7 @@ Harness {
       harness.checks = []
       ;["1W", "1M", "3M", "6M", "1Y"].forEach(function(r) { service.setRange(r) })
       within(3000, function() { return harness.checks.length > 0 })
-      ;["2Y", "5Y", "1W", "1M", "3M"].forEach(function(r) { service.setRange(r) })
+      ;["YTD", "5Y", "1W", "1M", "3M"].forEach(function(r) { service.setRange(r) })
       var burstLanded = landed() && within(3000, function() { return !service.saving })
       var burstClean = burstLanded && !within(500, function() { return service.saveFailed || harness.checks.indexOf(false) >= 0 })
       harness.check("a rapid run of changes lands cleanly without saying the save didn't take",
@@ -250,7 +250,7 @@ Harness {
       within(3000, function() { return !service.saving })
       var beforeWait = harness.readFile(harness.file)
       var stood = JSON.parse(beforeWait)
-      var nextRange = stood.range === "5Y" ? "2Y" : "5Y"
+      var nextRange = stood.range === "5Y" ? "1Y" : "5Y"
       var nextStyle = stood.style === "retro" ? "smooth" : "retro"
       var idleExt = JSON.parse(beforeWait)
       idleExt.note = "idle-elsewhere"
@@ -352,7 +352,7 @@ Harness {
       sh('rm -f "$1"')
       var makeGone = within(3000, function() { return !service.listsUnreadable && service.lists.length === 1 && !service.saving })
       sh('rm -f "$STONKS_FAKE_STATE/replace.held" && touch "$STONKS_FAKE_STATE/replace.hold"')
-      service.persist({ range: "2Y" })
+      service.persist({ range: "1Y" })
       var makeHeld = within(3000, function() { return sh('[ -e "$STONKS_FAKE_STATE/replace.held" ] && echo held') === "held" })
       service.addSymbol("AMD")
       sh('printf %s "$3" | jq \'.note = "made-elsewhere" | .symbols += ["GOOG"]\' > "$1.new" && mv "$1.new" "$1"', beforeWait)
@@ -363,7 +363,7 @@ Harness {
       within(3000, function() { return service.allSymbols.indexOf("GOOG") < 0 && service.allSymbols.indexOf("AMD") < 0 && service.lists.length > 1 && !service.saving })
       harness.check("a missing-file create that races an appearing external file keeps the external file with both queued changes",
         makeGone && makeHeld && makeSettled && makeAfter.note === "made-elsewhere" && makeAfter.symbols.indexOf("GOOG") >= 0
-          && makeAfter.symbols.indexOf("AMD") >= 0 && makeAfter.range === "2Y" && !service.saveFailed,
+          && makeAfter.symbols.indexOf("AMD") >= 0 && makeAfter.range === "1Y" && !service.saveFailed,
         JSON.stringify({ makeGone: makeGone, makeHeld: makeHeld, makeSettled: makeSettled, note: makeAfter.note || "",
           hasGoog: makeAfter.symbols.indexOf("GOOG") >= 0, hasAmd: makeAfter.symbols.indexOf("AMD") >= 0,
           range: makeAfter.range, failed: service.saveFailed }))
@@ -419,7 +419,7 @@ Harness {
       // queued change lands behind a write or behind a read of an external save.
       within(3000, function() { return !service.saving })
       var gateWas = JSON.parse(harness.readFile(harness.file))
-      var gateRange = gateWas.range === "5Y" ? "2Y" : "5Y"
+      var gateRange = gateWas.range === "5Y" ? "1Y" : "5Y"
       var gateStyle = gateWas.style === "retro" ? "smooth" : "retro"
       restartsBefore = restarts()
       harness.savingOpens = []
@@ -437,7 +437,7 @@ Harness {
       var gateAEarly = harness.savingOpens.filter(function(o) { return o.style !== gateStyle })
       var gateARestarted = within(2000, function() { return restarts() > restartsBefore })
       within(3000, function() { return !updates.restartCooling })
-      gateRange = gateRange === "5Y" ? "2Y" : "5Y"
+      gateRange = gateRange === "5Y" ? "1Y" : "5Y"
       restartsBefore = restarts()
       harness.savingOpens = []
       sh('rm -f "$STONKS_FAKE_STATE/dd.read" && touch "$STONKS_FAKE_STATE/dd.hold" && jq \'.note = "gate-read"\' "$1" > "$1.new" && mv "$1.new" "$1"')
@@ -694,7 +694,7 @@ Harness {
       // An edit from elsewhere replaces the change, and Stonks' last save,
       // put back after it, is read as the file again.
       var other = JSON.parse(good)
-      other.range = other.range === "5Y" ? "2Y" : "5Y"
+      other.range = other.range === "5Y" ? "1Y" : "5Y"
       service.createList(tipName)
       var over = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', JSON.stringify(other, null, 2) + "\n")
@@ -883,7 +883,7 @@ Harness {
       // Churn past retries never writes unconfirmed, keeps the edit pending,
       // says aren't saved, and saves once churn stops.
       var beforeChurn = harness.readFile(harness.file)
-      var churnRange = JSON.parse(beforeChurn).range === "2Y" ? "5Y" : "2Y"
+      var churnRange = JSON.parse(beforeChurn).range === "1Y" ? "5Y" : "1Y"
       sh('rm -f "$STONKS_FAKE_STATE/dd.churn.n" && printf %s "$1" > "$STONKS_FAKE_STATE/dd.churn" && jq \'.note = "churn-0"\' "$1" > "$1.new" && mv "$1.new" "$1"')
       service.persist({ range: churnRange })
       var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("try again") >= 0 })
@@ -962,10 +962,10 @@ Harness {
       sh('printf "\\xef\\xbb\\xbf{\\"version\\":1,\\r\\n\\"symbols\\":[\\"AAPL\\",\\"MSFT\\"],\\r\\n\\"lists\\":[{\\"name\\":\\"Café 日本 📈\\",\\"symbols\\":[\\"AAPL\\"]}],\\"range\\":\\"5Y\\"}\\r\\n" > "' + r2Path + '"')
       var bomSvc = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Service { pluginId: "grvc.stonks-r2" }', started)
       within(4000, function() { return bomSvc.ready && !bomSvc.saving })
-      bomSvc.persist({ range: "2Y" })
+      bomSvc.persist({ range: "1Y" })
       var bomDone = within(4000, function() { return !bomSvc.saving && !bomSvc.saveFailed })
       var bomAfter = JSON.parse(harness.readFile(r2Path))
-      var bomOk = bomDone && bomAfter.range === "2Y" && bomAfter.lists[0].name === "Café 日本 📈"
+      var bomOk = bomDone && bomAfter.range === "1Y" && bomAfter.lists[0].name === "Café 日本 📈"
       bomSvc.destroy()
       // Pending edits are bounded when saves keep failing: past 256 queued
       // structural edits, Stonks refuses the next edit without mutating memory.
