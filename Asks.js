@@ -56,20 +56,22 @@ function readingOrder(featured, sights, shown, allSymbols) {
 // which may answer next time.
 function quotesDue(watched, entries, asked, quotes, charted, featured, now, interval, calNow) {
   var at = {}
+  var next = 0
   var dayOf = Calendar.tradingDays()
   watched.forEach(function(s) {
     var entry = entries[s]
     if (!entry || entry.status === "saved" || s in asked) return
     var cal = calNow(quotes[s])
     var quiet = s === featured || entry.status !== "ok" ? 0 : quietUntil(quotes[s], entry.receivedAt, now, cal, dayOf)
-    at[s] = entry.answeredAt > now ? now : quiet
-      || entry.answeredAt + quoteCadence(quotes[s], now, interval, charted.indexOf(s) >= 0, cal)
+    // A batch can take a refresh early, but never before the market reopens.
+    if (entry.answeredAt > now) at[s] = now
+    else if (quiet) next = next ? Math.min(next, quiet) : quiet
+    else at[s] = entry.answeredAt + quoteCadence(quotes[s], now, interval, charted.indexOf(s) >= 0, cal)
   })
   var symbols = Object.keys(at)
   var asking = symbols.some(function(s) { return at[s] <= now })
   var cutoff = asking ? now + DUE_SOON : now
   var due = []
-  var next = 0
   for (var i = 0; i < symbols.length; i++) {
     var sym = symbols[i]
     if (at[sym] <= cutoff) due.push(sym)
@@ -239,7 +241,11 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
 // session's until its open, and London's pre-market is Yahoo's alone, so the
 // calendar and Yahoo's current period both have a say.
 function quietUntil(quote, receivedAt, now, cal, dayOf) {
-  if (!quote || quote.crypto || Market.weekly(quote) || !receivedAt) return 0
+  if (!quote || quote.crypto || !receivedAt) return 0
+  if (Market.weekly(quote)) {
+    var pause = Market.weekBreak(quote, now, cal && cal.calendars)
+    return pause && receivedAt >= pause.close + Quote.SETTLED ? pause.open : 0
+  }
   var s = Market.clampedSession(quote.session, cal)
   if (!s || !s.regular || receivedAt < (s.post || s.regular).end + Quote.SETTLED) return 0
   var c = Market.clampedSession(quote.current, cal)

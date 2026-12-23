@@ -2,6 +2,50 @@ import {test, expect} from 'bun:test'
 import {mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, chmodSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {load} from './load.js'
+
+const Asks = load("Asks.js")
+const Quote = load("Quote.js")
+const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
+const fx = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX" }
+const gold = { symbol: "GC=F", instrumentType: "FUTURE", exchange: "COMEX" }
+const es = { symbol: "ES=F", instrumentType: "FUTURE", exchange: "CME" }
+const utc = time => Date.parse(time + ":00Z") / 1000
+const quiet = (quote, receivedAt, now) => Asks.quietUntil(quote, receivedAt, now, Asks.calendarsAt(calendars, now)(quote))
+const answered = t => ({ status: "ok", receivedAt: t, answeredAt: t })
+
+test("settled FX and Globex rows wait for Sunday's New York open across both clock changes", () => {
+  for (const [close, sunday] of [
+    [utc("2026-03-06T22:00"), utc("2026-03-08T21:00")],
+    [utc("2026-10-30T21:00"), utc("2026-11-01T22:00")]
+  ]) {
+    const settled = close + Quote.SETTLED
+    for (const [quote, open] of [[fx, sunday], [gold, sunday + 3600], [es, sunday + 3600]]) {
+      for (const now of [settled, close + 86400, open - 1]) {
+        expect(quiet(quote, settled - 1, now)).toBe(0)
+        expect(quiet(quote, settled, now)).toBe(open)
+      }
+      expect(quiet(quote, settled, open)).toBe(0)
+    }
+  }
+})
+
+test("Globex rests after the settled close until 18:00, while FX keeps trading", () => {
+  const close = utc("2026-12-22T22:00")
+  const open = close + 3600
+  const settled = close + Quote.SETTLED
+  const rows = { fx, es }
+  const due = (now, last) => Asks.quotesDue(["fx", "es"], { fx: answered(now - 60), es: answered(last) },
+    {}, rows, [], "", now, 60, Asks.calendarsAt(calendars, now))
+  expect(due(close - 1, close - 61).due).toEqual(["fx", "es"])
+  expect(due(settled, close).due).toEqual(["fx", "es"])
+  expect(quiet(es, settled - 1, open - 1)).toBe(0)
+  expect(quiet(es, settled, settled)).toBe(open)
+  expect(due(open - 1, settled)).toEqual({ due: ["fx"], next: open })
+  expect(due(open, settled).due).toEqual(["fx", "es"])
+  expect(due(open + 60, open).due).toEqual(["fx", "es"])
+})
+
 // Invoke the actual fake executable: a helper that validates addresses but
 // is never called by curl would leave the harnesses blind.
 test('fake curl rejects a wrong host, route or vendor query and records it', () => {

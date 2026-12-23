@@ -73,16 +73,46 @@ function weekly(quote) {
     || (!quote.crypto && Quote.calendarDay(quote.session && quote.session.regular))
 }
 
+function weekOpenHour(quote) {
+  return Quote.globex(quote) ? 18 : quote.instrumentType === "CURRENCY" ? 17 : null
+}
+
 function weekPhase(quote, t, calendars) {
   var map = Calendar.calendarMap(calendars)
   var local = map && map.US ? Calendar.localDate(t, map.US) : Format.localClock(t, Quote.clockAt(quote, t).offset)
   // Without New York's clock, London alone can't date the weekend
   // boundaries when the two change clocks on different Sundays.
   if (quote.instrumentType === "CURRENCY" && !(map && map.US)) return local.weekday === 6 ? "weekend" : "open"
-  var open = Quote.globex(quote) ? 18 : 17
+  return weekPhaseAt(local, weekOpenHour(quote) || 17)
+}
+
+function weekPhaseAt(local, open) {
   if (local.weekday === 6 || (local.weekday === 5 && local.hour >= 17)
       || (local.weekday === 0 && local.hour < open)) return "weekend"
   return local.hour >= 17 && local.hour < open ? "closed" : "open"
+}
+
+// Only FX and the known Globex contracts have hours we can wait for.
+// Friday and Sunday can have different offsets, so date each bell in New York.
+function weekBreak(quote, now, calendars) {
+  var map = Calendar.calendarMap(calendars)
+  var ny = map && map.US
+  var open = weekOpenHour(quote)
+  if (!ny || !open) return null
+  var local = Calendar.localDate(now, ny)
+  var phase = weekPhaseAt(local, open)
+  if (phase === "open") return null
+  var today = Calendar.dateStringOf(local)
+  var closeDate = today
+  var openDate = today
+  if (phase === "weekend") {
+    var saturday = local.weekday === 5 ? Calendar.nextDateString(today)
+      : local.weekday === 0 ? Calendar.previousDateString(today) : today
+    closeDate = Calendar.previousDateString(saturday)
+    openDate = Calendar.nextDateString(saturday)
+  }
+  if (!Calendar.covers(ny, closeDate) || !Calendar.covers(ny, openDate)) return null
+  return { close: Calendar.epochAt(ny, closeDate, "17:00"), open: Calendar.epochAt(ny, openDate, open + ":00") }
 }
 
 // The chart endpoint carries no market state.
