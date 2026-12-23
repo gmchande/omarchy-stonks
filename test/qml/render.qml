@@ -87,7 +87,7 @@ Harness {
   readonly property string stateName: windowOf ? "popup-" + requested.slice((minWindowOf ? "min-window-of-" : "window-of-").length) : requested
   // A control under real pointer input: its hover, or its press, drawn held.
   readonly property var controlState: /^(popup|window)-controls-([a-z]+)-(hover|press)-(smooth|retro)$/.exec(stateName)
-  // window-controls-chart-hover-retro: a window 719 wide, whose chart holds
+  // window-controls-chart-hover-retro: a window 715 wide, whose chart holds
   // its columns with 5 px to spare, as a window sized by hand can.
   readonly property bool chartHover: stateName === "window-controls-chart-hover-retro"
   readonly property var anchorState: /^popup-anchor-(left|center|right)-(open|held|next)-(smooth|retro)$/.exec(stateName)
@@ -1376,7 +1376,7 @@ Harness {
     // grow with the text, and the window is 720 or its smallest, whichever
     // is wider.
     implicitWidth: root.anchorState ? 1000 : root.pillSheet ? Math.max(520, pillColumn.implicitWidth + 48) : root.themeState ? 480 + 410 : root.sheet ? 360
-      : (root.windowWidth ? root.windowWidth : root.chartHover ? 719 : (root.smallest ? Math.round(560 * root.sizeScale)
+      : (root.windowWidth ? root.windowWidth : root.chartHover ? 715 : (root.smallest ? Math.round(560 * root.sizeScale)
         : (root.popup ? Math.round(480 * root.sizeScale) : Math.max(720, Math.round(560 * root.sizeScale)))))
     implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
       : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
@@ -1929,8 +1929,6 @@ Harness {
       verify(!!target, "review control exists: " + control)
       waitForRendering(body)
       var point = target.mapToItem(body, target.width / 2, target.height / 2)
-      // The word's right end is its own control; its left is the arrow.
-      if (control === "orderword") point = target.mapToItem(body, target.width - 2, target.height / 2)
       // Retro's last lit column, under the middle of it, in a window 5 px
       // wider than its columns (`chartHover`): there a pointer read across
       // the chart's whole width lit the column to its left.
