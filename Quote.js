@@ -245,13 +245,19 @@ function exchangeOf(meta) {
 // `centExchanges`: the exchanges that trade in whole cents from $1
 // (`Calendar.centExchanges`).
 function inCents(meta, centExchanges) {
-  return !!centExchanges && centExchanges.indexOf(exchangeOf(meta)) >= 0
+  return meta.instrumentType !== "INDEX" && !!centExchanges && centExchanges.indexOf(exchangeOf(meta)) >= 0
+}
+
+// Yahoo hints at two or four decimals on Cboe's Treasury indexes, but
+// quotes the yields in thousandths. Rounding to cents hides a 0.001 move.
+function priceHint(meta) {
+  return meta.instrumentType === "INDEX" && ["^IRX", "^FVX", "^TNX", "^TYX"].indexOf(meta.symbol) >= 0 ? 3 : meta.priceHint
 }
 
 function answerTick(meta, bars, centExchanges) {
   var price = knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
     : (bars.length ? bars[bars.length - 1].c : null)
-  return Format.priceTick(price, meta.priceHint, inCents(meta, centExchanges))
+  return Format.priceTick(price, priceHint(meta), inCents(meta, centExchanges))
 }
 
 // These Globex contracts trade from 18:00 to 17:00 New York time.
@@ -346,7 +352,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     crypto: instrumentType === "CRYPTOCURRENCY",
     price: unpriced ? null : knownPrice(meta.regularMarketPrice),
     priceDigits: Format.priceDigits(knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
-      : (points.length ? points[points.length - 1].p : null), meta.priceHint, inCents(meta, centExchanges)),
+      : (points.length ? points[points.length - 1].p : null), priceHint(meta), inCents(meta, centExchanges)),
     prevClose: answerPrevClose(meta, days, chosen, quoted, regular),
     marketTime: !unpriced && Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null,
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,

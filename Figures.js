@@ -75,7 +75,7 @@ function dayNote(day, now, calendars) {
   var tradedToday = !!head && head.t !== null && head.t >= regular.start
   if (now < regular.start || tradedToday) return ""
   return exchangeDay(day, regular.start) === exchangeDay(day, now) ? "No trades today"
-    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, day.gmtoffset).weekday]
+    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, Quote.clockAt(day, regular.start).offset).weekday]
 }
 
 function exchangeDay(quote, t) {
@@ -159,8 +159,9 @@ function pastDayName(quote, t, today) {
 // its date, 4 SEP: a weekday would read as this week's, a month alone as
 // the month.
 function dayName(quote, t, today) {
-  var d = new Date((t + (quote.gmtoffset || 0)) * 1000)
-  return today - exchangeDay(quote, t) < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
+  var day = exchangeDay(quote, t)
+  var d = new Date(day * 86400000)
+  return today - day < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
 }
 
 function dayTitles() {
@@ -214,13 +215,11 @@ function rowsSharedDay(symbols, quotes, newest, calendars) {
     var t = head ? head.t : null
     if (t === null) continue
     var day = exchangeDay(q, t)
-    var offset = q.gmtoffset || 0
-    if (!otherShared) otherShared = { quote: q, t: t, day: day, minOffset: offset, maxOffset: offset }
-    else if (otherShared.day !== day) otherMixed = true
-    else {
-      if (offset < otherShared.minOffset) otherShared.minOffset = offset
-      if (offset > otherShared.maxOffset) otherShared.maxOffset = offset
-    }
+    if (!otherShared) otherShared = { quote: q, t: t, day: day, zones: Object.create(null) }
+    if (otherShared.day !== day) otherMixed = true
+    // Keep one clock per zone. Its offset today can differ from the
+    // trade's, especially on the Monday after a change of clocks.
+    else otherShared.zones[q.timezoneName || Quote.clockAt(q, t).offset] = q
   }
   var out = hasUs ? (usMixed || !usShared ? { today: true } : usShared)
     : otherMixed ? null : otherShared ? otherShared : (rolling ? { rolling: true } : null)
@@ -237,9 +236,13 @@ function rowsDayName(shared, now, scrubT) {
   if (shared.today) return "TODAY"
   if (shared.rolling) return "24H"
   if (!shared.quote) return ""
-  var off = shared.quote.gmtoffset || 0
-  var minToday = Math.floor((now + (shared.minOffset !== undefined ? shared.minOffset : off)) / 86400)
-  var maxToday = Math.floor((now + (shared.maxOffset !== undefined ? shared.maxOffset : off)) / 86400)
+  var minToday = exchangeDay(shared.quote, now)
+  var maxToday = minToday
+  for (var zone in shared.zones) {
+    var today = exchangeDay(shared.zones[zone], now)
+    minToday = Math.min(minToday, today)
+    maxToday = Math.max(maxToday, today)
+  }
   if (shared.day >= maxToday) return "TODAY"
   if (shared.day < minToday) {
     var near = maxToday - shared.day < 7

@@ -1675,6 +1675,9 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(M.freshness({ status: "ok" }, fx, now, 0, false, null, false, calendars).live).toBe(true)
   const yieldQuote = read("tnx")
   expect(M.listingMeta(yieldQuote)).toBe("CBOE")
+  const view = M.rowModel(yieldQuote, 0, "pct")
+  const lines = M.heroLines(yieldQuote, view, null, now, yieldQuote, calendars, "pct", false)
+  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011", "+0.02%", "+0.001"])
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
 

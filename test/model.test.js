@@ -466,6 +466,15 @@ test("indexes have no currency and keep the hours of the market they track", () 
   }
 })
 
+test("Treasury yields keep thousandths even when Yahoo hints at two or four decimals", () => {
+  for (const [symbol, priceHint, price, text] of [["^IRX", 4, 4.33, "4.330"], ["^FVX", 4, 4.853, "4.853"],
+    ["^TNX", 2, 5.011, "5.011"], ["^TYX", 2, 5.41, "5.410"], ["^VIX", 2, 14.32, "14.32"]]) {
+    const answer = chartAnswer(r => Object.assign(r.meta, { symbol, priceHint, regularMarketPrice: price,
+      exchangeName: symbol === "^VIX" ? "CXI" : "CGI", instrumentType: "INDEX" }))
+    expect(M.rowModel(M.parseChart(answer, M.centExchanges(calendars)), 0, "pct").priceText).toBe(text)
+  }
+})
+
 test("FX trades across London midnight without a bell and rests over the New York weekend", () => {
   const start = Date.parse("2026-12-22T00:00:00Z") / 1000
   const end = start + DAY - 60
@@ -1815,8 +1824,17 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
   // Friday's first London trade was still Thursday in UTC. By Monday
   // Yahoo's current offset no longer includes the hour of summer time.
   const fridayStart = Date.parse("2026-10-22T23:00:00Z") / 1000
-  const fx = { gmtoffset: 0, clocks: [{ start: fridayStart, until: fridayStart + DAY, offset: 3600 }] }
+  const fx = { gmtoffset: 0, clocks: [{ start: fridayStart, until: fridayStart + DAY, offset: 3600 }],
+    instrumentType: "CURRENCY", exchange: "FX", price: 1.07, marketTime: fridayStart, figuresDay: fridayStart, points: [] }
   expect(M.exchangeDay(fx, fridayStart)).toBe(M.exchangeDay(fx, fridayStart + 3600))
+  const londonMonday = fridayStart + 3 * DAY + 3600
+  expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
+  expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
+  const shared = M.rowsSharedDay(["FX"], { FX: fx }, {}, calendars)
+  expect([fridayStart, londonMonday, fridayStart + 7 * DAY, fridayStart + 7 * DAY + 3600].map(t => M.rowsDayName(shared, t)))
+    .toEqual(["TODAY", "FRI", "FRI", "23 OCT"])
+  const thursday = { ...fx, marketTime: fridayStart - 60 }
+  expect(M.rowsDayName(M.rowsSharedDay(["FX"], { FX: thursday }, {}, calendars), fridayStart)).toBe("THU")
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
   const quote = {
