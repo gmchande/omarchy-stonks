@@ -465,18 +465,17 @@ function rangeFacts(widest, start, volume, offered) {
 // What a scrubbed range's move counts from, said under the price by the
 // panel and the screenshot: the range's start, or on a listing's first day
 // its IPO price (`offered`).
-function baselineLegend(history, digits) {
-  var price = Format.money(history.baseline, digits)
+function baselineLegend(history, quote) {
+  var price = Quote.priceText(quote || history, history.baseline)
   return "┄ " + (history.offered ? "IPO PRICE " : String(history.range || "").toUpperCase() + " START ") + price
 }
 
 function rangeLine(history, ends, quote) {
   if (!ends) return null
-  var digits = quote ? quote.priceDigits : undefined
   var head = quote ? Quote.headlineQuote(quote) : null
   var last = history.bars[history.bars.length - 1]
-  var range = Format.infoRange(ends.low.p, ends.high.p, !newestBar(history) && head ? head.price : last.c, digits)
-  var start = Format.isFiniteNumber(history.baseline) ? Format.money(history.baseline, digits) : ""
+  var range = Quote.infoRange(quote || history, ends.low.p, ends.high.p, !newestBar(history) && head ? head.price : last.c)
+  var start = Format.isFiniteNumber(history.baseline) ? Quote.priceText(quote || history, history.baseline) : ""
   return {
     title: String(history.range || "").toUpperCase(),
     range: range,
@@ -503,14 +502,13 @@ function heldLines(histories, symbol, quote, trades) {
 // for a coin, which never closes.
 function rangeMarks(history, ends, quote, clockAt) {
   if (!ends) return null
-  var digits = quote ? quote.priceDigits : undefined
   var years = historySpansYears(history)
   var drawnTo = history.bars[history.bars.length - 1].t
   var weekDays = quote ? (quote.crypto ? 7 : 5) : null
   var mark = function(point) {
     return {
       x: point.t > drawnTo ? 1 : historyFraction(history, point.t),
-      price: Format.money(point.p, digits),
+      price: Quote.priceText(quote || history, point.p),
       date: historyStatsDateText(history, point.t, years, history.interval, point.moment && clockAt ? clockAt(point.t) : null, weekDays)
     }
   }
@@ -536,11 +534,11 @@ function barDay(history, bar) {
 }
 
 // The date alone is for a header with no room: the hero shows the price.
-function historyScrubForms(history, bar, digits) {
+function historyScrubForms(history, bar, quote) {
   if (!history || !bar) return [""]
   var day = barDay(history, bar)
   var date = day.clock ? day.date + " " + Format.zonedHhmm(bar.t, day.clock.offset, day.clock.zone) : day.date
-  return [date + " · " + Format.money(bar.c, digits), date]
+  return [date + " · " + Quote.priceText(quote || history, bar.c), date]
 }
 
 function historyRowModel(history, quote, scrubT) {
@@ -559,7 +557,7 @@ function historyRowModel(history, quote, scrubT) {
     symbol: history.symbol || (quote ? quote.symbol : ""),
     name: quote ? quote.name : (history.symbol || ""),
     price: price,
-    priceText: Format.money(untraded ? quote.prevClose : price, quote ? quote.priceDigits : undefined),
+    priceText: Quote.priceText(quote || history, untraded ? quote.prevClose : price),
     close: untraded ? quote.prevClose : null,
     asOf: bar ? bar.t : tail ? tail.t : (head ? head.t : stats.coverage.to),
     pct: chg.pct,

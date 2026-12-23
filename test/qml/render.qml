@@ -45,12 +45,13 @@ Harness {
   // named without the suffix. The pill sheet keeps its name and draws its
   // own frame.
   readonly property string asked: (Quickshell.env("STONKS_VISUAL_STATE") || "retro").replace(/^round-/, "")
+  readonly property bool shortScreen: asked.indexOf("short-") === 0
   readonly property bool quiet: /^quiet-/.test(asked)
   readonly property bool lit: /^(quiet-)?lit-/.test(asked)
   readonly property bool shareScrub: asked.indexOf("share-scrub-of-") === 0
   readonly property bool shareOf: shareScrub || asked.indexOf("share-of-") === 0
   readonly property string requested: {
-    var state = asked.replace(/^(quiet-)?(lit-)?/, "")
+    var state = asked.replace(/^(short-)?(quiet-)?(lit-)?/, "")
     if (shareOf) state = "popup-" + state.slice(state.indexOf("-of-") + 4)
     // A sweep in another theme: the theme is render.sh's.
     if (state.indexOf("popup-sweep-") === 0) state = state.replace(/-(catppuccin-latte|white|kanagawa)$/, "")
@@ -1377,7 +1378,7 @@ Harness {
       : root.themeState ? Math.max(body.fittedHeight(body.chromeHeight + 3 * body.rowPitch - body.rowGap) + content.inset * 2, pillColumn.implicitHeight + 40)
       : (root.windowWidth ? 850
         : (root.smallest ? body.smallestHeight
-          : (root.popup ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2
+          : (root.popup ? body.fittedHeight(body.screenRoom || body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2
             : (root.help && root.help.window ? 520 : 760))))
 
     Rectangle {
@@ -1467,6 +1468,7 @@ Harness {
           headerWhenMissing: root.coldState === "loading" ? "Loading" : "No data"
           switchesPanels: root.popup
           margins: root.popup ? 0 : Style.space(16)
+          screenRoom: root.shortScreen ? 530 : 0
           chartHeight: root.popup ? Style.space(172) : Style.space(220)
           minChartHeight: root.popup ? 0 : Style.space(136)
           ground: root.groundColor

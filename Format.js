@@ -309,7 +309,7 @@ function widest(text) {
   return String(text).replace(/\d/g, "8")
 }
 
-function infoRange(low, high, price, digits) {
+function infoRange(low, high, price, text) {
   var known = function(v) { return isFiniteNumber(v) ? v : null }
   low = known(low)
   high = known(high)
@@ -319,11 +319,11 @@ function infoRange(low, high, price, digits) {
     low: low,
     high: high,
     price: price,
-    lowText: low === null ? "" : money(low, digits),
-    highText: high === null ? "" : money(high, digits),
+    lowText: low === null ? "" : text(low),
+    highText: high === null ? "" : text(high),
     lowTone: "",
     highTone: "",
-    widest: largest < 0 ? "" : widest(money(largest, digits))
+    widest: largest < 0 ? "" : widest(text(largest))
   }
 }
 

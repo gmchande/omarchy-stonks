@@ -217,7 +217,7 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
     })
   }
   var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
-  var line = Format.infoRange(low, high, current, q.priceDigits)
+  var line = Quote.infoRange(q, low, high, current)
   if (atHigh) line.highTone = "up"
   if (atLow) line.lowTone = "down"
   var facts = []

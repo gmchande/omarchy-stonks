@@ -287,6 +287,7 @@ Item {
   readonly property int noteGap: note !== "" ? Style.space(10) : 0
   Text {
     id: noteText
+    objectName: "listingNote"
     visible: root.titled
     x: symbolText.x + symbolText.width + root.noteGap + (titleText.width ? titleText.anchors.leftMargin + titleText.width : 0)
     anchors.baseline: symbolText.baseline

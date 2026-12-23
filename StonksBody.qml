@@ -386,7 +386,7 @@ Item {
     function(t) { return Market.tradeClock(featuredQuote, t, calendars) }) : null
   // Said under the price: what a scrub's move counts from, the dashed line
   // under the pointer, or since the open the day's open.
-  readonly property string baselineText: historyShown ? History.baselineLegend(history, featuredQuote ? featuredQuote.priceDigits : undefined)
+  readonly property string baselineText: historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars, changeMode, featuredNewest) : "")
 
   // The moment shown against the baseline; the pill's reads the day.
@@ -418,7 +418,12 @@ Item {
   // The day the rows share, worked out again only as their prices change;
   // the clock reads only its name (`Figures.rowsDayName`). Scrubbed back into
   // the closed day, the header names that day rather than OVERNIGHT.
-  readonly property var rowsShared: Figures.rowsSharedDay(stableRows, quotes, newestTrades, calendars)
+  property var rowsShared: null
+  Binding on rowsShared {
+    when: root.reading
+    value: Figures.rowsSharedDay(root.stableRows, root.service?.newestFrom || {}, root.calendars)
+    restoreMode: Binding.RestoreNone
+  }
 
   // ---- The header's words
 
@@ -467,7 +472,7 @@ Item {
     loading: chartLoading,
     hasChart: !!chart,
     loadingText: loadingText,
-    scrubForms: historyShown && historyBar ? History.historyScrubForms(history, historyBar, featuredQuote ? featuredQuote.priceDigits : undefined) : null,
+    scrubForms: historyShown && historyBar ? History.historyScrubForms(history, historyBar, featuredQuote) : null,
     marketForms: marketForms
   })
   // The status already names a failed refresh. Beside the name, mark

@@ -166,6 +166,8 @@ Press `/` to search. Try `gold` for gold futures, `10y` for the US Treasury
 yield or `euro` for EUR/USD. These benchmarks lead the results, followed
 by matches in your list and then Yahoo's other results. Futures follow
 the front contract as it changes. You can't pick an expiry date.
+Treasury yields show a percent. Their change in points (PTS) is the
+difference between the two rates.
 
 Click a result to preview its chart. You can change ranges while you
 look. Click **ADD** to add it or **SHOW** to open a stock already in

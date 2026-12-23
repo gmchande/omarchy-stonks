@@ -466,13 +466,19 @@ test("indexes have no currency and keep the hours of the market they track", () 
   }
 })
 
-test("Treasury yields keep thousandths even when Yahoo hints at two or four decimals", () => {
-  for (const [symbol, priceHint, price, text] of [["^IRX", 4, 4.33, "4.330"], ["^FVX", 4, 4.853, "4.853"],
-    ["^TNX", 2, 5.011, "5.011"], ["^TYX", 2, 5.41, "5.410"], ["^VIX", 2, 14.32, "14.32"]]) {
-    const answer = chartAnswer(r => Object.assign(r.meta, { symbol, priceHint, regularMarketPrice: price,
+test("the four Treasury yields show thousandths of a percent and move in points", () => {
+  for (const [symbol, priceHint, price, text] of [["^IRX", 4, 4.33, "4.330%"], ["^FVX", 4, 4.853, "4.853%"],
+    ["^TNX", 2, 5.011, "5.011%"], ["^TYX", 2, 5.41, "5.410%"], ["^VIX", 2, 14.32, "14.32"]]) {
+    const answer = chartAnswer(r => Object.assign(r.meta, { symbol, priceHint, regularMarketPrice: price, chartPreviousClose: 5,
       exchangeName: symbol === "^VIX" ? "CXI" : "CGI", instrumentType: "INDEX" }))
-    expect(M.rowModel(M.parseChart(answer, M.centExchanges(calendars)), 0, "pct").priceText).toBe(text)
+    const quote = M.parseChart(answer, M.centExchanges(calendars))
+    const row = M.rowModel(quote, 0, "abs")
+    expect(row.priceText).toBe(text)
+    expect(M.shownNumber(text)).toBe(price)
+    expect(M.pillPrice(quote, row)).toBe(text)
+    expect(row.changeLine.endsWith(" PTS")).toBe(symbol !== "^VIX")
   }
+  expect(M.blockCells("4.186%").columns).toBeGreaterThan(M.blockCells("4.186").columns)
 })
 
 test("FX trades across London midnight without a bell and rests over the New York weekend", () => {
@@ -1733,7 +1739,7 @@ test("the close the day's move counts from is named by the trading day before, a
   expect(lines(at("2026-09-15", "12:00"))).toMatchObject({ close: { label: "4 SEP CLOSE" }, caption: { label: "8 SEP" } })
   const night = { t: at("2026-09-08", "20:30"), p: 103, phase: "overnight", base: 100, own: true, closed: true, dayStart: at("2026-09-08", "09:30") }
   expect(M.heroLines(quote, M.rowModel(quote, 0, "pct", night), null, at("2026-09-15", "12:00"), null, calendars, "pct", false).close.label).toBe("8 SEP CLOSE")
-  expect(M.rowsDayName(M.rowsSharedDay(["X"], { X: quote }, { X: night }, calendars), at("2026-09-15", "12:00"))).toBe("8 SEP")
+  expect(M.rowsDayName(M.rowsSharedDay(["X"], { X: { quote, newest: night } }, calendars), at("2026-09-15", "12:00"))).toBe("8 SEP")
   // A scrub rests the line under the price, whose place the dashed line's
   // legend takes; the moment's move keeps its amount.
   expect(lines(at("2026-09-08", "12:00"), "pct", true)).toEqual({ close: null, caption: { label: "", changeText: "+2.50 USD", tone: "up" }, move: "+2.50%" })
@@ -1767,7 +1773,9 @@ test("the rows keep the US rule when US stocks are present, and otherwise name t
     O: { ...quote("TCEHY", "2026-09-08"), exchange: "PNK" },
     K: { ...quote("BTC-USD", "2026-09-08"), instrumentType: "CRYPTOCURRENCY", exchange: "CCC", rolling: true, crypto: true, gmtoffset: 0 }
   }
-  const day = (rows, now, newest = {}) => M.rowsDayName(M.rowsSharedDay(rows, quotes, newest, calendars), now)
+  const shared = (rows, newest = {}) => M.rowsSharedDay(rows,
+    Object.fromEntries(Object.entries(quotes).map(([s, quote]) => [s, { quote, newest: newest[s] }])), calendars)
+  const day = (rows, now, newest) => M.rowsDayName(shared(rows, newest), now)
   expect(day(["A", "B"], at("2026-09-08", "23:59") + 59)).toBe("TODAY")
   expect(day(["A", "B"], at("2026-09-09", "00:00"))).toBe("TUE")
   expect(day(["A", "B"], at("2026-09-15", "00:00"))).toBe("8 SEP")
@@ -1793,7 +1801,7 @@ test("the rows keep the US rule when US stocks are present, and otherwise name t
   // while a list with none keeps its day; rows trading tonight say only their
   // name and rows still on their day name that day after their name.
   const tonight = { t: at("2026-09-08", "21:00"), p: 102, phase: "overnight", base: 101, own: false, closed: true, joined: true, dayStart: at("2026-09-08", "09:30") }
-  const overnightShared = M.rowsSharedDay(["A", "L", "I", "K"], quotes, { A: tonight }, calendars)
+  const overnightShared = shared(["A", "L", "I", "K"], { A: tonight })
   expect(M.rowsDayName(overnightShared, at("2026-09-09", "01:00"))).toBe("OVERNIGHT")
   // Scrubbed back before the night opened, the header names the closed day;
   // scrubbed into the night (including from a coin's chart), it stays OVERNIGHT.
@@ -1857,11 +1865,11 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
   expect(M.nextSession(fx, fridayStart, londonMonday, null)).toBe(true)
   expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
   expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
-  const shared = M.rowsSharedDay(["FX"], { FX: fx }, {}, calendars)
+  const shared = M.rowsSharedDay(["FX"], { FX: { quote: fx } }, calendars)
   expect([fridayStart, londonMonday, fridayStart + 7 * DAY, fridayStart + 7 * DAY + 3600].map(t => M.rowsDayName(shared, t)))
     .toEqual(["TODAY", "FRI", "FRI", "23 OCT"])
   const thursday = { ...fx, marketTime: fridayStart - 60 }
-  expect(M.rowsDayName(M.rowsSharedDay(["FX"], { FX: thursday }, {}, calendars), fridayStart)).toBe("THU")
+  expect(M.rowsDayName(M.rowsSharedDay(["FX"], { FX: { quote: thursday } }, calendars), fridayStart)).toBe("THU")
   // Summer time ends Sunday 1 November 2026. On Sunday night Yahoo's response
   // is still Friday's, in summer time; the night's trade is not.
   const quote = {

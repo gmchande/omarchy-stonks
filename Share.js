@@ -123,7 +123,7 @@ function words(o) {
     currency: quote.instrumentType === "INDEX" ? "" : Figures.currencyLabel(String(quote.currency || "")) }
   if (o.changeMode === "open" && !o.history && !o.scrubT) {
     var base = Quote.restingRead(quote, o.newest || null).base
-    if (Format.isFiniteNumber(base.dayOpen)) out.open = { label: "OPEN", price: Format.money(base.dayOpen, quote.priceDigits) }
+    if (Format.isFiniteNumber(base.dayOpen)) out.open = { label: "OPEN", price: Quote.priceText(quote, base.dayOpen) }
   }
   if (at.bar) {
     out.foot = barDate(o.history, at.bar)

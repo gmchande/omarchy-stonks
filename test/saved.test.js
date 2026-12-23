@@ -26,7 +26,9 @@ const M = rules(["Format", "Quote", "Calendar", "Market", "CarriedClose", "Overn
 const fixture = name => JSON.parse(readFileSync(join(fixtures, name), "utf8"))
 const calendars = JSON.parse(readFileSync(join(import.meta.dir, "..", "calendars.json"), "utf8"))
 // The day the rows measure, as the list's header names it at `now`.
-const rowsDay = (symbols, quotes, newest, now) => M.rowsDayName(M.rowsSharedDay(symbols, quotes, newest, calendars), now)
+const sharedDay = (symbols, quotes, newest) => M.rowsSharedDay(symbols,
+  Object.fromEntries(Object.entries(quotes).map(([s, quote]) => [s, { quote, newest: newest[s] }])), calendars)
+const rowsDay = (symbols, quotes, newest, now) => M.rowsDayName(sharedDay(symbols, quotes, newest), now)
 // Each listing's newest trade, as the service works them out one by one
 // (`Chart.newestTradeOf`).
 const newestTrades = (symbols, quotes, nights) => Object.fromEntries(symbols
@@ -280,7 +282,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
     const line = M.rangeLine(history, M.rangeEnds(history, M.periodStats(history), quotes.ANT), quotes.ANT)
     expect([range, M.historyRowModel(history, quotes.ANT, 0).periodLabel, line.facts[0], history.bars.some(b => b.l === 83)])
       .toMatchObject([range, "SINCE IPO", { label: "IPO", value: "83.00" }, false])
-    expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT.priceDigits)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
+    expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
   }
   // From its second day Yahoo names its first trade at the bell, 09:30, yet
   // its All still opens with the IPO price's bar at 09:35: no 83.00 low and
@@ -1681,7 +1683,13 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(M.listingMeta(yieldQuote)).toBe("CBOE")
   const view = M.rowModel(yieldQuote, 0, "pct")
   const lines = M.heroLines(yieldQuote, view, null, now, yieldQuote, calendars, "pct", false)
-  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011", "+0.02%", "+0.001"])
+  expect([view.priceText, lines.move, lines.caption.changeText]).toEqual(["5.011%", "+0.02%", "+0.001 PTS"])
+  expect(lines.close.price).toBe("5.010%")
+  const absolute = M.rowModel(yieldQuote, 0, "abs")
+  expect(M.heroLines(yieldQuote, absolute, null, now, yieldQuote, calendars, "abs", false).move).toBe("+0.001 PTS")
+  const day = M.dayLine(yieldQuote, M.exchangeDay(yieldQuote, now), yieldQuote)
+  expect([day.range.lowText, day.range.highText, day.facts[0].value]).toEqual(["5.003%", "5.028%", "5.022%"])
+  expect(M.yearLine(yieldQuote).range.lowText).toBe("3.956%")
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
 
@@ -2762,7 +2770,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // Wherever those lines show, at every saved watch moment: the close plus
   // the move under the change is the price on top, to its last digit, and a
   // price from a past day never says TODAY.
-  const number = text => Number(text.split(" ")[0].replace(/,/g, "").replace("\u2212", "-"))
+  const number = text => Number(text.split(" ")[0].replace(/%$/, "").replace(/,/g, "").replace("\u2212", "-"))
   const addsUp = (close, move, price) => Math.abs(number(close) + number(move) - number(price)) < 1e-9
   {
     const off = []
@@ -2941,7 +2949,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
         const rn = M.newestTradeOf(s, quotes[s], nightsMap, calendars)
         if (rn) allNewest[s] = rn
       }
-      const overnightList = !!M.rowsSharedDay(symbols, quotes, allNewest, calendars)?.overnight
+      const overnightList = !!sharedDay(symbols, quotes, allNewest)?.overnight
       for (const s of symbols) {
         const view = M.viewChart(s, "1D", quotes, {}, {}, nightsMap, calendars, now)
         const panelNewest = M.newestTrade(quotes[s], view.latest, calendars, view.day)

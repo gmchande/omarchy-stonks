@@ -1422,7 +1422,8 @@ Item {
       clock.stop()
       return
     }
-    var visible = root.withPill(root.chartsOnShow().concat(root.rowsInSight()))
+    // A chart and its row (or the same stock in both surfaces) share one deadline.
+    var visible = Array.from(new Set(root.withPill(root.chartsOnShow().concat(root.rowsInSight()))))
     var nowMs = root.wallClock ? root.wallSecond() * 1000 : Date.now()
     clock.interval = Asks.clockWait(root.openSurfaces.length > 0, nowMs, root.now,
       [root.dueAt, root.lastTradeDueAt, root.overnightDueAt,

@@ -7,6 +7,7 @@ import qs.Ui
 import "Cells.js" as Cells
 import "Chart.js" as Chart
 import "Figures.js" as Figures
+import "Quote.js" as Quote
 import "Freshness.js" as Freshness
 import "Format.js" as Format
 import "Tones.js" as Tones
@@ -173,6 +174,8 @@ BarWidget {
     .concat(featured ? [{ text: warns ? "!" : "", move: false, warning: true }]
       : warns ? [{ text: "!", move: false, warning: false }] : [])
     .concat(stackedMove.lines.map(function(t) { return { text: t, move: true, warning: false } }))
+    .concat(featured && featured.unit === "abs" && featured.abs !== null && Quote.treasuryYield(featuredQuote)
+      ? [{ text: "PTS", move: true, warning: false }] : [])
   // The "!"'s ink and 2 px each side.
   readonly property int stackedWarningHeight: Math.ceil(stackedWarningMetrics.tightBoundingRect("!").height) + 2 * 2
   readonly property int stackedHeight: stackedLines.reduce(function(sum, line) {
@@ -332,6 +335,7 @@ BarWidget {
 
   WidgetButton {
     id: button
+    objectName: "pillButton"
     anchors.fill: parent
     bar: root.bar
     labelVisible: false
@@ -352,7 +356,7 @@ BarWidget {
       ? [root.featuredSymbol || "STONKS", root.hoverPrice, !root.featured && root.warns ? "!" : root.changeText]
         .filter(function(part) { return part !== "" }).join(" ")
       : root.hoverPrice
-    readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText]
+    readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText, root.pinned ? "pinned" : ""]
       .filter(function(part) { return part !== "" }).join(" · ")
     tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1)
 
