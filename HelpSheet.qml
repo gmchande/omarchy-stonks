@@ -21,15 +21,12 @@ OverRows {
   readonly property bool twoColumns: width >= Style.space(420)
   readonly property int columnWidth: twoColumns ? Math.floor((width - columns.spacing) / 2) : width
   readonly property int contentHeight: title.height + scroll.contentHeight
-  // The widest key among `side`'s groups, so each half's words start as
-  // close to its keys as they can. Reads keyMetrics.font so a new font or
-  // text size measures again.
+  // Both columns leave room for the longest shortcut.
   readonly property int keyWidth: {
-    var side = groups
     var font = keyMetrics.font
     var widest = 0
-    for (var g = 0; g < side.length; g++)
-      for (var r = 0; r < side[g].rows.length; r++) widest = Math.max(widest, Math.ceil(keyMetrics.advanceWidth(side[g].rows[r].key)))
+    for (var g = 0; g < groups.length; g++)
+      for (var r = 0; r < groups[g].rows.length; r++) widest = Math.max(widest, Math.ceil(keyMetrics.advanceWidth(groups[g].rows[r].key)))
     return widest
   }
   FontMetrics { id: keyMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }

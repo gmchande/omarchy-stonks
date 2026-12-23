@@ -494,11 +494,13 @@ Item {
   // The panel's card eases to a new height while the body lays out at once,
   // so rows past the edge are out of sight.
   property real edge: Math.min(height, fittedHeight(Infinity))
-  readonly property int groupGap: Style.space(6)
-
-  readonly property int rowHeight: Style.space(34)
-  readonly property int listRowHeight: Style.space(40)
-  readonly property int rowGap: Style.space(2)
+  // With less than ten row pitches on screen, take the extra
+  // padding out of the controls. Keep both lines of every row legible.
+  readonly property bool tight: screenRoom > 0 && screenRoom < Style.space(420)
+  readonly property int groupGap: tight ? 4 : Style.space(6)
+  readonly property int rowHeight: tight ? 34 : Style.space(34)
+  readonly property int listRowHeight: tight ? Math.max(40, Style.space(32)) : Style.space(40)
+  readonly property int rowGap: tight ? 2 : Style.space(2)
 
   // Every height, from what the pieces measure beside the chart and the
   // rows, and the band as laid out, never from the header's or the footer's
@@ -507,10 +509,11 @@ Item {
   // reads the body's height but the window's chart.
   readonly property var measured: Layout.measure({
     screenRoom: screenRoom,
+    compact: tight,
     margins: margins,
     groupGap: groupGap,
-    sectionGaps: [Style.space(14), Style.space(8), Style.space(4)],
-    footerGap: Style.space(12),
+    sectionGaps: [Style.space(14), Style.space(8), 4],
+    footerGap: tight ? 12 : Style.space(12),
     listMenuGap: Style.space(4),
     rowHeight: listRowHeight,
     rowGap: rowGap,
@@ -1305,6 +1308,7 @@ Item {
 
   HeroBand {
     id: heroBand
+    compact: root.tight
     calendars: root.calendars
     x: root.margins
     y: headerRule.y + 1 + root.measured.sectionGap
@@ -1376,6 +1380,7 @@ Item {
 
   ListHeader {
     id: listHeader
+    height: root.tight ? Math.max(28, Style.font.body + 10) : implicitHeight
     x: root.margins
     y: quoteRule.y + 1 + root.measured.sectionGap
     width: header.width

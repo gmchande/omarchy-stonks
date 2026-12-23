@@ -856,6 +856,7 @@ Flickable {
 
       WatchlistRow {
         id: rowDelegate
+        height: root.rowHeight
         scrollWidth: scrollBar.visible ? scrollBar.width : 0
         calendars: root.calendars
         sorting: root.sorting

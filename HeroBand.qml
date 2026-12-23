@@ -158,6 +158,7 @@ Item {
 
   // Layout fits the gaps and chart around the three fixed blocks.
   required property int bandGap
+  property bool compact: false
 
   implicitHeight: band.implicitHeight
   // Summed from its parts, so the body can size the chart without reading it.
@@ -173,6 +174,7 @@ Item {
 
     Hero {
       id: heroItem
+      priceSize: Style.font.displayLarge * (root.compact ? 1 : 2)
       readout: root.readout
       bright: root.bright
       offersRetry: root.offersRetry

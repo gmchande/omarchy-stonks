@@ -51,7 +51,7 @@ function measure(s) {
     }
   }
   var least = Math.round(s.chartHeight / 5)
-  var titled = fixed + aboveQuote + aboveList + bandGap * 3 + s.headerTitledHeight + least + threeRows <= room
+  var titled = !s.compact && fixed + aboveQuote + aboveList + bandGap * 3 + s.headerTitledHeight + least + threeRows <= room
   var headerHeight = titled ? s.headerTitledHeight : s.headerBareHeight
   if (!titled) {
     bandGap = Math.min(bandGap, s.groupGap)
