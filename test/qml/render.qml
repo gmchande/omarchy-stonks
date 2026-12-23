@@ -1377,12 +1377,12 @@ Harness {
     implicitWidth: root.anchorState ? 1000 : root.pillSheet ? Math.max(520, pillColumn.implicitWidth + 48) : root.themeState ? 480 + 410 : root.sheet ? 360
       : (root.windowWidth ? root.windowWidth : root.chartHover ? 715 : (root.smallest ? Math.round(560 * root.sizeScale)
         : (root.popup ? Math.round(480 * root.sizeScale) : Math.max(720, Math.round(560 * root.sizeScale)))))
-    implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
+    implicitHeight: root.anchorState ? body.fittedHeight(body.chromeHeight + 6 * body.rowPitch - body.rowGap) + content.inset * 2 + 56
       : root.pillSheet ? pillColumn.implicitHeight + 40 : root.sheet ? 320
       : root.themeState ? Math.max(body.fittedHeight(body.chromeHeight + 3 * body.rowPitch - body.rowGap) + content.inset * 2, pillColumn.implicitHeight + 40)
       : (root.windowWidth ? 850
         : (root.smallest ? body.smallestHeight
-          : (root.popup ? body.fittedHeight(body.screenRoom || body.chromeHeight + 7 * body.rowPitch - body.rowGap) + content.inset * 2
+          : (root.popup ? body.fittedHeight(body.screenRoom || body.chromeHeight + 6 * body.rowPitch - body.rowGap) + content.inset * 2
             : (root.help && root.help.window ? 520 : 760))))
 
     Rectangle {

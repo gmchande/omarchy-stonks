@@ -3159,11 +3159,11 @@ test("on a short screen the chart shrinks and the header takes one line to keep 
   }
 })
 
-test("the panel fits seven whole rows in 784 pixels and the menu leaves the search bar clear", () => {
+test("the panel fits six whole rows in 742 pixels and the menu leaves the search bar clear", () => {
   const panel = placed(panelSizes, 0)
-  const height = 784 - 32
-  expect(M.rows(panel, height, height)).toMatchObject({ listHeight: 292, sightHeight: 292, listMenuRoom: height - panel.listMenuTop - 44 })
-  expect(M.rows(panel, height - 1, height)).toMatchObject({ listHeight: 250, sightHeight: 292 })
+  const height = 742 - 32
+  expect(M.rows(panel, height, height)).toMatchObject({ listHeight: 250, sightHeight: 250, listMenuRoom: height - panel.listMenuTop - 44 })
+  expect(M.rows(panel, height - 1, height)).toMatchObject({ listHeight: 208, sightHeight: 250 })
 })
 
 test("at text size 20 the smallest window shows three whole rows beside the least chart, and a taller one gives the chart its spare height past whole rows", () => {

@@ -23,8 +23,8 @@ Panel {
   readonly property var camera: plugin ? plugin.camera : null
   readonly property var trendColors: plugin ? plugin.trendColors : null
   readonly property int panelWidth: Style.space(480)
-  // Up to seven whole rows, at any font or text size.
-  readonly property int maxRows: 7
+  // Up to six whole rows, at any font or text size.
+  readonly property int maxRows: 6
   readonly property var body: bodyLoader.item
   readonly property alias keyboardPanel: panel
   readonly property int heightCap: body ? panel.verticalContentInset + body.chromeHeight
