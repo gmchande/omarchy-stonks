@@ -3850,3 +3850,8 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   const rhLast = O.lastTrades({ results: [{ symbol: "AAPL", venue_last_non_reg_trade_time: edgeTime, last_non_reg_trade_price: "100" }] }, ["AAPL"])
   expect(rhLast.AAPL).toBeNull()
 })
+
+test("the bar widget is listed under stocks, stonks and ticker", () => {
+  const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"))
+  expect(manifest.barWidget.aliases).toEqual(["stocks", "stonks", "ticker"])
+})

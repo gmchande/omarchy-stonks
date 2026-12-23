@@ -5,7 +5,7 @@
   "version": "1.4.6",
   "author": "Gaurav Chande",
   "license": "MIT",
-  "description": "Scroll through stocks in the bar. Click the ticker to see your watchlist and a chart. Follow stocks, ETFs, indexes and crypto on markets around the world, with pre-market, after-hours and overnight quotes for US stocks and ETFs. Each price stays in its own currency. Late prices show the time of the trade. Free, with no account or API key. Data from Yahoo Finance and Robinhood.",
+  "description": "Stocks, crypto, FX & charts: free, no API key. Follow US 24/5 overnight trades, futures, indexes and world markets in each listing's own currency. Scroll or pin a ticker in the bar. Data from Yahoo Finance and Robinhood.",
   "kinds": ["service", "bar-widget"],
   "keepLoaded": true,
   "entryPoints": {
@@ -16,7 +16,7 @@
     "displayName": "Stonks",
     "description": "Today's move for the stock you pin or the last one you looked at.",
     "category": "Info",
-    "aliases": ["stocks", "stonks", "ticker", "watchlist", "crypto", "fx", "market"],
+    "aliases": ["stocks", "stonks", "ticker"],
     "allowMultiple": false,
     "defaultSection": "center",
     "defaults": {
