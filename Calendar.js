@@ -179,7 +179,7 @@ function calendarQuiet(calendars, quote, now) {
 
 // The same for every listing on a calendar, so a walk over a list reads
 // each calendar once (`Service.askDue`).
-function calendarNow(cal, now) {
+function calendarNow(cal, now, calendars) {
   var date = cal ? dateStringOf(localDate(now, cal)) : ""
   var kind = cal ? dayKind(cal, date).kind : ""
   var segs = cal ? segmentsOn(cal, date) : []
@@ -205,6 +205,7 @@ function calendarNow(cal, now) {
   } : null
   return {
     cal: cal,
+    calendars: calendars,
     quiet: kind === "weekend" || kind === "closure",
     breakEnd: breakEnd,
     earlyEnd: early && segs.length ? segs[segs.length - 1].end : 0,

@@ -254,6 +254,19 @@ function answerTick(meta, bars, centExchanges) {
   return Format.priceTick(price, meta.priceHint, inCents(meta, centExchanges))
 }
 
+// These Globex contracts trade from 18:00 to 17:00 New York time.
+// Yahoo splits the bars at midnight, six hours into the session. Other
+// futures, including agricultural contracts, have different hours.
+function globex(quote) {
+  return quote.instrumentType === "FUTURE" && /^(GC|SI|CL|ES|NQ)=F$/.test(quote.symbol)
+}
+
+function globexSession(t, offset) {
+  var evening = 18 * 3600 - offset
+  var start = Math.floor((t - evening) / 86400) * 86400 + evening
+  return { regular: { start: start, end: start + 23 * 3600 } }
+}
+
 // Null for a malformed answer. Yahoo never sends bars out of time order,
 // and one would land off the chart's grid. `receivedAt` is when it came.
 // `nightOf` gives a listing's night (`Overnight.yahooNight`), whose bars
@@ -284,12 +297,19 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var days = meta.tradingPeriods ? answerDays(meta.tradingPeriods) : [current]
   var chosen = headlineDay(days, quoted, timestamps, closes)
   var periods = days[chosen]
-  var next = !coin && chosen + 1 < days.length ? days[chosen + 1] : null
-  var from = !coin && chosen > 0 ? periodsStart(periods) : null
+  var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
+    && periods.regular && periods.regular.end - periods.regular.start === 86400 - 60
+  if (evening) {
+    var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
+    periods = current = globexSession(quoted, clock.offset)
+  }
+  var next = !coin && !evening && chosen + 1 < days.length ? days[chosen + 1] : null
+  var before = !coin && !evening && chosen > 0
+  var from = before || evening ? periodsStart(periods) : null
   // Every day Yahoo sends has its session. One without, the headline's or the
   // day before it the chart holds, is no answer: every reader of the day
   // counts from its session.
-  if (!periods.regular || (from !== null && !days[chosen - 1].regular)) return null
+  if (!periods.regular || (before && !days[chosen - 1].regular)) return null
   var series = { o: opens, c: closes, v: volumes, h: highs, l: lows }
   var symbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
   var instrumentType = Format.fetchedText(meta.instrumentType, Format.MOST_CODE)
@@ -360,7 +380,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
       post: index ? null : periodOf(current.post)
     },
     next: next && !index ? { pre: periodOf(next.pre), regular: periodOf(next.regular), post: periodOf(next.post) } : null,
-    before: from !== null ? dayBefore(timestamps, series, days[chosen - 1], from, tick, index, night) : null,
+    before: before ? dayBefore(timestamps, series, days[chosen - 1], from, tick, index, night) : null,
     points: points,
     droppedTimes: filtered.droppedTimes,
     verdict: chartVerdict(bars, opens, filtered, offered, firstRegular, regular)
@@ -791,7 +811,7 @@ function readingAt(quote, t) {
   var reg = quote.session.regular
   var tail = tailStart(quote) !== null ? tailStart(quote) : quote.tonight || null
   var inSession = function(p) { return pointSession(quote, p) === "reg" && (tail === null || p.t < tail) }
-  if (!quote.crypto && head && head.source === "quote" && reg && head.t >= reg.end
+  if (!quote.crypto && quote.instrumentType !== "CURRENCY" && head && head.source === "quote" && reg && head.t >= reg.end
       && inSession(pts[k]) && (k + 1 === pts.length || !inSession(pts[k + 1])))
     return { price: head.price, t: reg.end, close: true, at: k + 1 === pts.length ? pts[k].t : reg.end }
   return { price: pts[k].p, t: t, close: false, at: pts[k].t }

@@ -27,7 +27,7 @@ function calendarsAt(calendars, now) {
   var lookup = Calendar.calendarLookup(calendars)
   return function(quote) {
     var cal = lookup(quote)
-    if (!read.has(cal)) read.set(cal, Calendar.calendarNow(cal, now))
+    if (!read.has(cal)) read.set(cal, Calendar.calendarNow(cal, now, calendars))
     return read.get(cal)
   }
 }
@@ -235,7 +235,7 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
 // session's until its open, and London's pre-market is Yahoo's alone, so the
 // calendar and Yahoo's current period both have a say.
 function quietUntil(quote, receivedAt, now, cal, dayOf) {
-  if (!quote || quote.crypto || !receivedAt) return 0
+  if (!quote || quote.crypto || Market.weekly(quote) || !receivedAt) return 0
   var s = Market.clampedSession(quote.session, cal)
   if (!s || !s.regular || receivedAt < (s.post || s.regular).end + Quote.SETTLED) return 0
   var c = Market.clampedSession(quote.current, cal)
@@ -263,7 +263,8 @@ function quietUntil(quote, receivedAt, now, cal, dayOf) {
 // open.
 function twoDays(quote, now, calendars) {
   if (!quote) return true
-  if (quote.crypto) return true
+  // Globex opens the evening before Yahoo's calendar day.
+  if (quote.crypto || quote.instrumentType === "FUTURE") return true
   if (quote.instrumentType === "INDEX") return false
   var cal = Calendar.calendarFor(calendars, quote)
   var date = cal ? Calendar.dateStringOf(Calendar.localDate(now, cal)) : ""

@@ -466,6 +466,59 @@ test("indexes have no currency and keep the hours of the market they track", () 
   }
 })
 
+test("FX trades across London midnight without a bell and rests over the New York weekend", () => {
+  const start = Date.parse("2026-12-22T00:00:00Z") / 1000
+  const end = start + DAY - 60
+  const pair = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX", gmtoffset: 0,
+    session: { regular: { start, end } }, price: 1.07, marketTime: end - 60, points: [] }
+  for (const t of [end - 1800, end - 1, end, end + 60, end + 600]) {
+    expect(marketStatus(pair, t, 0, calendars)).toBe("Market open")
+    expect(M.bellBetween(pair, t - 1, t, calendars)).toBe("")
+    expect(quoteCadence(pair, t, 60, true)).toBe(60)
+  }
+  expect(M.freshness({ status: "ok" }, pair, end + 61, 0, false, null, false, calendars).state).toBe("aged")
+  for (const [date, clock, trading] of [["2026-12-18", "17:01", false], ["2026-12-19", "12:00", false],
+    ["2026-12-20", "17:01", true], ["2026-03-15", "17:01", true]]) {
+    const t = at(date, clock)
+    expect(M.tradingNow(pair, t, calendars)).toBe(trading)
+    expect(M.quoteCadence(pair, t, 60, false, M.calendarsAt(calendars, t)(pair))).toBe(trading ? 60 : 900)
+  }
+})
+
+test("futures skip equity phases, keep the evening open across midnight and pause between sessions", () => {
+  const start = at("2026-12-21", "18:00")
+  const end = at("2026-12-22", "17:00")
+  const midnight = at("2026-12-22", "00:00")
+  const data = chartAnswer(r => {
+    Object.assign(r.meta, { symbol: "ES=F", instrumentType: "FUTURE", exchangeName: "CME", exchangeTimezoneName: "America/New_York",
+      gmtoffset: -18000, range: "2d", previousClose: 9, regularMarketTime: midnight + 900 })
+    r.timestamp = [start, midnight, midnight + 900]
+  }, [midnight - DAY, midnight].map(t => [{ start: t, end: t + DAY - 60, gmtoffset: -18000 }]))
+  const q = M.parseChart(data)
+  expect(M.twoDays(q, midnight + 900, calendars)).toBe(true)
+  expect(q.points.map(p => p.t)).toEqual([start, midnight, midnight + 900])
+  expect(M.bellBetween(q, midnight - 1, midnight, calendars)).toBe("")
+  for (const t of [midnight, at("2026-12-22", "12:30"), end - 1800]) {
+    expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell/i)
+    expect(quoteCadence(q, t, 60, true)).toBe(60)
+  }
+  expect(quoteCadence(q, end + 60, 60, true)).toBe(900)
+  expect(quoteCadence(q, end + 3600, 60, true)).toBe(60)
+})
+
+test("log charts leave nonpositive oil prices out of the scale", () => {
+  const oil = rangeAnswer(r => {
+    Object.assign(r.meta, { symbol: "CL=F", instrumentType: "FUTURE", chartPreviousClose: -1 })
+    r.timestamp = times(4)
+    bars(r).close = [0, -2, 15, 30]
+  })
+  for (const range of ["5Y", "10Y", "All"]) {
+    const g = M.historyGeometry(M.parseHistory(oil, range))
+    expect(g.points.map(p => p.p)).toEqual([15, 30])
+    expect(g.points.every(p => Number.isFinite(p.y))).toBe(true)
+  }
+})
+
 test("formatting", () => {
   expect(M.duration(4200)).toBe("1h 10m")
   expect(M.duration(300)).toBe("5m")

@@ -1659,6 +1659,25 @@ test("a search result opens the same listing, venue and price in the chart and r
   }
 })
 
+test("Globex opens at the evening bar, FX stays open through midnight and the yield keeps Chicago time", () => {
+  const now = at("2026-12-22", "18:52")
+  const read = name => M.parseChart(fixture("assets/" + name + "-chart.json"), cents, now)
+  for (const name of ["gc", "cl", "es"]) {
+    const q = read(name)
+    expect(M.twoDays(q, now, calendars)).toBe(true)
+    expect(q.points[0].t).toBe(at("2026-12-22", "18:00"))
+    expect(M.lastTradeTime(q)).toBe(q.marketTime)
+    expect(quoteCadence(q, now, 60, false)).toBe(60)
+    expect(M.freshness({ status: "ok" }, q, now, 0, false, null, false, calendars).state).toBe("aged")
+  }
+  const fx = read("eurusd")
+  expect(marketStatus(fx, now, 0, calendars)).toBe("Market open")
+  expect(M.freshness({ status: "ok" }, fx, now, 0, false, null, false, calendars).live).toBe(true)
+  const yieldQuote = read("tnx")
+  expect(M.listingMeta(yieldQuote)).toBe("CBOE")
+  expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
+})
+
 test("request URLs are the exact strings Yahoo is sent, and history never takes the 1D path", () => {
   expect(M.searchUrl("a b")).toContain("q=a%20b")
   // Half a UTF-16 pair, left by a cut between an emoji's halves, is left
