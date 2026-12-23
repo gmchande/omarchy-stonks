@@ -711,26 +711,36 @@ function currentPeriods(current) {
   return true
 }
 
-// The cache's quotes, { symbol: { quote, receivedAt } }, as this or an
-// earlier Stonks saved them. Before 1.1.1 a period could span centuries, and
-// `Overnight.extendedSlots` walks the pre- and post-markets slot by slot. A
-// quote is kept only with its day's session, and the day before's when it
-// holds one, as `parseChart` reads an answer.
+function isCachedClock(clock) {
+  return !!clock && Format.isMoment(clock.start) && Format.isMoment(clock.until) && clock.until > clock.start
+    && isOffset(clock.offset) && typeof clock.zone === "string"
+}
+
+// The chart can hold the day before, so check both days' trades and
+// sessions. Older quotes can lack clocks or have periods spanning centuries.
+function isCachedDay(day) {
+  var clocks = day.clocks
+  return !!day.session && !!day.session.regular && currentPeriods(day.session)
+    && Format.fetchedList(day.points, MOST_BARS)
+    && day.points.every(function(p) { return !!p && Format.isMoment(p.t) && knownPrice(p.p) !== null })
+    && (clocks === undefined || (Format.fetchedList(clocks, 3 * MOST_DAYS * MOST_PERIODS) && clocks.every(isCachedClock)))
+}
+
+// A saved quote has to be safe to draw and to compare with the next answer.
 function keptQuotes(saved) {
   var out = {}
-  var maxClocks = 3 * MOST_DAYS * MOST_PERIODS
-  var hasLists = function(day) {
-    return !!day && Array.isArray(day.points) && day.points.length <= MOST_BARS
-      && (!day.clocks || (Array.isArray(day.clocks) && day.clocks.length <= maxClocks))
-  }
   for (var symbol in saved) {
     var quote = saved[symbol] && saved[symbol].quote
-    var days = quote && quote.session ? [quote.session, quote.next] : []
-    var before = quote && quote.before
-    if (days.length && hasLists(quote) && isPeriod(quote.session.regular)
-      && (!before || (hasLists(before) && !!before.session && isPeriod(before.session.regular)))
-      && days.every(function(day) { return !day || ((!day.pre || isPeriod(day.pre)) && (!day.post || isPeriod(day.post))) }))
-      out[symbol] = saved[symbol]
+    if (!quote || !isOffset(quote.gmtoffset)) continue
+    var digits = quote.priceDigits
+    if (!Number.isInteger(digits) || digits < 0 || digits > 20) continue
+    if (!isCachedDay(quote) || (quote.before && !isCachedDay(quote.before))) continue
+    if ((quote.next && !currentPeriods(quote.next)) || (quote.current && !currentPeriods(quote.current))) continue
+    if (!Format.fetchedList(quote.droppedTimes, MOST_BARS) || !quote.droppedTimes.every(Format.isMoment)) continue
+    var seen = quote.closeSeen
+    if (seen !== undefined && (!seen || !Format.isMoment(seen.day)
+        || knownPrice(seen.close) === null || knownPrice(seen.before) === null)) continue
+    out[symbol] = saved[symbol]
   }
   return out
 }

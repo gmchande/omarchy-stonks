@@ -3870,3 +3870,28 @@ test("an out-of-range quote time leaves the Globex bars intact", () => {
 test("a Globex session cannot end beyond the last usable date", () => {
   expect(M.parseChart(globexAnswer(8.64e12 - DAY))).toBeNull()
 })
+
+test("one corrupt saved quote leaves the other prices and their carried closes intact", () => {
+  const q = M.parseChart(chartAnswer())
+  const clock = q.clocks[0]
+  const closeSeen = { day: T0 - DAY, close: 10, before: 9 }
+  const before = { session: q.session, points: q.points }
+  const saved = fields => ({ quote: { ...q, ...fields }, receivedAt: T0 + 900 })
+  const good = { X: saved({ priceDigits: 20, closeSeen, before, droppedTimes: [T0] }), Y: saved({ priceDigits: 0 }) }
+  delete good.Y.quote.clocks // 1.0.0
+  const bad = [
+    ...[-1, 1.5, 21, "2", null].map(priceDigits => ({ priceDigits })),
+    { gmtoffset: DAY }, { gmtoffset: { toString: null } },
+    { points: [null] }, { points: [{ t: 1e300, p: 10 }] }, { points: [{ t: T0, p: 0 }] },
+    { before: { ...before, points: [null] } },
+    { clocks: [null] }, { clocks: [{ ...clock, start: "0" }] }, { clocks: [{ ...clock, until: 1e300 }] },
+    { clocks: [{ ...clock, offset: DAY }] }, { clocks: [{ ...clock, zone: {} }] },
+    { droppedTimes: POSING }, { droppedTimes: [1e300] },
+    { closeSeen: { ...closeSeen, day: {} } }, { closeSeen: { ...closeSeen, close: 0 } }, { closeSeen: { ...closeSeen, before: null } }
+  ]
+  for (const fields of bad) {
+    const kept = M.keptQuotes({ ...good, Z: saved(fields) })
+    expect(Object.keys(kept), JSON.stringify(fields)).toEqual(["X", "Y"])
+    expect(kept.X.quote.closeSeen).toEqual(closeSeen)
+  }
+})
