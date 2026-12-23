@@ -3855,3 +3855,18 @@ test("the bar widget is listed under stocks, stonks and ticker", () => {
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"))
   expect(manifest.barWidget.aliases).toEqual(["stocks", "stonks", "ticker"])
 })
+
+const globexAnswer = regularMarketTime => chartAnswer(r => {
+  Object.assign(r.meta, { symbol: "GC=F", instrumentType: "FUTURE", exchangeTimezoneName: "America/New_York", regularMarketTime })
+}, [[period(T0, T0 + DAY - 60)]])
+
+test("an out-of-range quote time leaves the Globex bars intact", () => {
+  const q = M.parseChart(globexAnswer(1e300))
+  expect(q.marketTime).toBeNull()
+  expect(q.points.map(p => p.t)).toEqual(times(3))
+  expect(M.keptQuotes({ gold: { quote: q, receivedAt: T0 } }).gold.quote).toEqual(q)
+})
+
+test("a Globex session cannot end beyond the last usable date", () => {
+  expect(M.parseChart(globexAnswer(8.64e12 - DAY))).toBeNull()
+})

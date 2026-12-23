@@ -316,7 +316,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // days' bars go, and the coming day's pre-market stays as its tail. The
   // day before a headline day just begun stays too, for the chart to hold
   // (`CarriedClose.heldDay`). A coin's answer is read whole (`coinDay`).
-  var quoted = Format.isFiniteNumber(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null
+  var quoted = Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null
   var coin = meta.instrumentType === "CRYPTOCURRENCY"
   var days = meta.tradingPeriods ? answerDays(meta.tradingPeriods) : [current]
   var chosen = headlineDay(days, quoted, timestamps, closes)
@@ -326,7 +326,9 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   if (evening) {
     if (!isOffset(meta.gmtoffset)) return null
     var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
-    periods = current = globexSession(quoted, clock.offset)
+    var session = globexSession(quoted, clock.offset)
+    if (!isPeriod(session.regular)) return null
+    periods = current = session
   }
   var next = !coin && !evening && chosen + 1 < days.length ? days[chosen + 1] : null
   var before = !coin && !evening && chosen > 0
@@ -373,7 +375,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     priceDigits: Format.priceDigits(knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
       : (points.length ? points[points.length - 1].p : null), priceHint(meta), inCents(meta, centExchanges)),
     prevClose: answerPrevClose(meta, days, chosen, quoted, regular),
-    marketTime: !unpriced && Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null,
+    marketTime: unpriced ? null : quoted,
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,
     // The session `dayOpen` opened.
     openSession: firstRegular ? regular.start : null,
