@@ -42,7 +42,6 @@ Flickable {
   property var calendars: null
   property int rowHeight: Style.space(40)
   property int rowGap: Style.space(2)
-  property int gutter: Style.space(8)
   // Closed or closing: a pointer moving over it moves no cursor.
   property bool surfaceOpen: true
   // A screen shows the rows: out of sight, a removed row goes and the
@@ -157,8 +156,10 @@ Flickable {
   onMovementStarted: takeOver()
   // Shown as needed, as Omarchy's own lists show theirs.
   ScrollBar.vertical: ViewScrollBar {
+    look: root.look
     scrolls: root.interactive
-    policy: ScrollBar.AsNeeded
+    id: scrollBar
+    objectName: "watchScroll"
     active: root.interactive
   }
 
@@ -215,9 +216,9 @@ Flickable {
   // the pointer.
   function pointAt(x, y) {
     var seen = mapFromItem(null, x, y)
-    // A lifted row is the drag's, and the gutter the scrollbar's: neither
+    // A lifted row is the drag's, and the trailing edge the scrollbar's: neither
     // moves the cursor.
-    if (reorder.lifted !== "" || seen.x >= rowsBox.width) return false
+    if (reorder.lifted !== "" || scrollBar.pressed || (scrollBar.visible && seen.x >= scrollBar.x)) return false
     var at = Math.floor((seen.y + headedY) / rowPitch)
     if (at < 0 || at >= displayedSymbols.length) return false
     cursorSymbol = displayedSymbols[at]
@@ -819,7 +820,7 @@ Flickable {
 
   Item {
     id: rowsBox
-    width: Math.max(0, root.width - root.gutter)
+    width: root.width
     height: root.implicitHeight
 
     Rectangle {
@@ -855,6 +856,7 @@ Flickable {
 
       WatchlistRow {
         id: rowDelegate
+        scrollWidth: scrollBar.visible ? scrollBar.width : 0
         calendars: root.calendars
         sorting: root.sorting
         place: symbol !== "" ? root.reorder.slotOf(symbol) : -1

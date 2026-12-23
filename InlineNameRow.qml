@@ -17,7 +17,7 @@ Item {
   property string prompt: ""
   property bool isCursor: false
   property string placeholder: ""
-  property string action: "MAKE"
+  property string action: "Create"
   property int lineHeight: 0
   // Where the typed name, the prompt and the problem start; where the
   // field starts, and its gap to the actions; the actions' room on the right.
@@ -67,7 +67,8 @@ Item {
     height: row.lineHeight
     visible: row.prompt !== "" && !row.editing
     look: row.look
-    isCursor: row.isCursor
+    isCursor: row.isCursor || promptHover.hovered
+    HoverHandler { id: promptHover }
     onTaken: row.taken()
 
     Text {
@@ -116,7 +117,7 @@ Item {
     anchors.right: parent.right
     anchors.rightMargin: row.actionsRight
     height: row.lineHeight
-    spacing: Style.space(14)
+    spacing: Style.space(6)
 
     ListAction {
       objectName: row.actionName
@@ -130,12 +131,13 @@ Item {
       objectName: row.cancelName
       look: row.look
       anchors.verticalCenter: parent.verticalCenter
-      text: "CANCEL"
+      text: "Cancel"
       onActivated: row.cancelled()
     }
   }
 
   Text {
+    objectName: "nameProblem"
     visible: row.problem !== ""
     x: row.textX
     y: row.lineHeight

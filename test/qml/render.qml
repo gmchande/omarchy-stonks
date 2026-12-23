@@ -145,7 +145,7 @@ Harness {
     || stateName.indexOf("popup-price") === 0 || /^(popup|window)-rowstates-/.test(stateName)
     || stateName.indexOf("popup-note-") === 0 || stateName.indexOf("window-note-") === 0 || stateName.indexOf("popup-lists-") === 0
     || stateName.indexOf("popup-rowlines-") === 0 || stateName.indexOf("popup-52w-") === 0
-    || stateName.indexOf("window-lists-") === 0 || orderState
+    || stateName.indexOf("window-lists-") === 0 || orderState || stateName.indexOf("popup-order-menu-") === 0
     || /^(popup|window|min-window)-update-offer-/.test(stateName)
   readonly property bool sheet: stateName === "sprite-candidates"
   // pill-sheet-large: the same at a larger text size (render.sh);
@@ -1217,6 +1217,9 @@ Harness {
       // -update-: beside a newer Stonks offered at the bar's right end.
       stub.listsUnreadable = true
       if (root.stateName.indexOf("-update-") > 0) updates.releasedVersion = "1.1.0"
+    } else if (root.stateName.indexOf("popup-order-menu-") === 0) {
+      stub.order = "manual"
+      body.openOrderMenu()
     } else if (root.stateName.indexOf("popup-notice-update-") === 0) {
       updates.newVersion = "1.0.0"
     } else if (root.stateName.indexOf("popup-notice-save-again-") === 0) {
@@ -1256,6 +1259,8 @@ Harness {
       for (var n = stub.lists.length; many && n < Number(many[1]); n++) stub.lists = stub.lists.concat([choice("List " + n, all.slice(n % 9, n % 9 + 3))])
       var child = function(name) { return root.find(body, name) }
       var find = function(item, name) { return root.find(item, name) }
+      if (root.stateName.indexOf("-confirm-long-") > 0)
+        stub.lists[4] = choice("International technology and clean energy " + "A".repeat(78), all.slice(10, 14))
       if (root.stateName.indexOf("-menu-") > 0 || many) {
         // The cursor's row under the menu's left edge, which must not show
         // its bar through: a turn later, once the rows show.
@@ -1886,8 +1891,8 @@ Harness {
       if (control === "range") target = root.findAll(one("rangeRow"), "rangeToken")[1]
       else if (control === "list") target = one("listLabel")
       else if (control === "orderword") target = one("orderLabel")
-      else if (control === "orderarrow") target = one("orderArrow")
-      else if (control === "unit") target = one("unitTarget")
+      else if (control === "orderarrow") target = one("orderChevron")
+      else if (control === "unit") target = one("unit-abs")
       else if (control === "manualorder") { stub.order = "manual"; target = one("orderLabel") }
       else if (control === "look") target = one("lookIcon")
       else if (control === "help") target = one("helpMark")

@@ -84,13 +84,15 @@ the previous day in grey. Point at it to see how the day ended.
 
 <img src="media/scrub.png" width="480" alt="The panel scrubbed back an hour and a half, to 10:16 in the morning. The price, the change, and the rows show that moment">
 
-**Time.** The header names the moment in the market's day, such as Power
-hour, and tells you when the market opens or closes on its own clock.
+**Time.** The header shows the live market status, even when you move
+along the chart or replay the day. The time above the price follows the
+chart. If a range fails to load, the day stays on screen. Click **Retry**
+beside the time to ask again.
 Stonks knows the holidays and early closes for New York, US over-the-counter
 stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
 Pick one of nine ranges, from 1D to ALL. Stonks keeps that range as
-you switch stocks. The rows show the day. Click %, ± or the bell above
+you switch stocks. The rows show the day. Choose **%**, **±** or **Open** above
 them for the change in percent, in money or in percent since the open.
 
 **Price.** US stocks include the latest trades outside regular hours.
@@ -145,8 +147,8 @@ between 20:00 and 04:00 tonight or the night before. Robinhood also
 fills gaps of at least half an hour in Yahoo's pre-market or after-hours
 chart, without replacing any Yahoo prices.
 
-When the list says OVERNIGHT, rows still showing the previous day name
-that day. A list with no overnight trades keeps its day. After the open,
+When any stock in the list trades overnight, the other rows tell you
+which day they show. After the open,
 the chart keeps the previous day until it has three five-minute bars for
 the new one. US pre-market bars count, so the chart can switch at the
 open.
@@ -173,14 +175,15 @@ Click a result to preview its chart. You can change ranges while you
 look. Click **ADD** to add it or **SHOW** to open a stock already in
 your list. Enter takes the highlighted result.
 In a new list, matches from All come first and search
-stays open until you click DONE or press Esc.
+stays open until you click **Done** or press Esc.
 
 Removing a stock from All removes it everywhere. Stonks asks first if
 another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
 until you change a list again.
 
-Click MANUAL to sort by symbol, name or percent change. Click the arrow to
-reverse the order. In manual order, drag rows to arrange them. Hold one
+Click **Order** to sort by symbol, name or change in either direction.
+Change ranks by percent even when the rows show amounts. **Open** ranks by
+percent since the open. Choose **Manual** to drag rows yourself. Hold one
 at either edge to scroll. Drag lists in Manage lists to reorder them.
 All stays first.
 
@@ -285,16 +288,21 @@ clipboard, with a notification that opens it in your screenshot editor.
 | `[` `]` | Change the range |
 | `s` | Switch between smooth and retro |
 | `w` | Open the list menu |
-| `o` | Change the order |
+| `o` | Open the order menu |
+| `Ctrl+↑` `Ctrl+↓` | Move a row in Manual, or a list in Manage lists |
+| `Esc` | Close |
 
-Omarchy's panel keys work too. `Esc` closes, and `Ctrl+↑` `Ctrl+↓` move
-the selected row in your own order. In Manage lists, `Ctrl+↑` `Ctrl+↓`
-move the selected list, Page Up, Page Down, Home and End move the
-selection as in the rows, `⏎` renames it, and Delete or Backspace asks to
-delete it, which `⏎` confirms. In the panel, `j` `k` move the selection,
-`h` `l` move along the chart, Space shows the selected row's chart, `x`
-removes the selected row, and Tab or `Shift+Tab` switches to the bar's
-next or previous panel.
+In the order menu, ↑ ↓ or `j` `k` choose a row, and ← → or `h` `l`
+choose a direction. Enter or Space applies it. Esc or `o` closes the
+menu without changing the order.
+
+In Manage lists, Page Up, Page Down, Home and End move the selection.
+Enter renames a list. Delete or Backspace asks to delete it. Enter
+confirms. The stocks stay in All.
+
+In the panel, `j` `k` move the selection, `h` `l` move along the chart,
+Space shows the selected row's chart, `x` removes the selected row, and
+Tab or `Shift+Tab` switches to the bar's next or previous panel.
 
 </details>
 

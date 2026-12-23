@@ -73,7 +73,8 @@ Harness {
     }
     // The footer's words, clicked as a person clicks them.
     function clickFooter() {
-      var words = harness.find(body, "footerText")
+      var action = harness.find(body, "noticeAction")
+      var words = action.visible ? action : harness.find(body, "footerText")
       mouseClick(words, words.width / 2, words.height / 2)
     }
     // The words the footer shows.
@@ -150,10 +151,10 @@ Harness {
       var asked = footer()
       var unsaved = JSON.parse(harness.readFile(harness.file)).range === "3M"
       sh('chmod 700 "$2"')
-      // The footer's words are the way to try again.
+      // The button beside the notice tries the save again.
       clickFooter()
       harness.check("a save that can't land is said in the footer with a way to try again, and trying again once it can saves it",
-        failed && unsaved && asked.indexOf("aren't saved") >= 0 && asked.indexOf("try again") >= 0 && landed()
+        failed && unsaved && asked.indexOf("aren't saved") >= 0 && asked.indexOf("Try again") >= 0 && landed()
           && within(3000, function() { return footer().indexOf("aren't saved") < 0 }),
         [failed, unsaved, asked, footer()].join(" | "))
 
@@ -886,7 +887,7 @@ Harness {
       var churnRange = JSON.parse(beforeChurn).range === "1Y" ? "5Y" : "1Y"
       sh('rm -f "$STONKS_FAKE_STATE/dd.churn.n" && printf %s "$1" > "$STONKS_FAKE_STATE/dd.churn" && jq \'.note = "churn-0"\' "$1" > "$1.new" && mv "$1.new" "$1"')
       service.persist({ range: churnRange })
-      var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("try again") >= 0 })
+      var churnFailed = within(8000, function() { return service.saveFailed && footer().indexOf("aren't saved") >= 0 && footer().indexOf("Try again") >= 0 })
       sh('rm -f "$STONKS_FAKE_STATE/dd.churn"')
       var churnPaused = !within(250, function() {
         try { return JSON.parse(harness.readFile(harness.file)).range === churnRange } catch (e) { return true }

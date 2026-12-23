@@ -70,7 +70,8 @@ Item {
   readonly property bool directionKnown: typeof up === "boolean"
   readonly property color aboveColor: directionKnown ? upColor : baselineColor
   readonly property color belowColor: directionKnown ? downColor : baselineColor
-  readonly property real pad: 3 * weight
+  property real plotInset: 3 * weight
+  readonly property real pad: Math.min(plotInset, height / 6)
   // Worked out once a change, then a frame of it at each step. A change that
   // comes mid-bend bends on from the frame on screen.
   property var bendFrom: null

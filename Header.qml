@@ -7,9 +7,8 @@ import qs.Ui
 import "Cells.js" as Cells
 import "Motion.js" as Motion
 
-// The symbol and name above the listing and status. The animal keeps
-// its slot even on a flat day. The actions keep the right edge, their
-// tips hanging below since a top bar leaves no room above.
+// PanelHero's two lines, with a separately elided company name and
+// room for the four actions even when the status needs its shortest form.
 Item {
   id: root
 
@@ -18,19 +17,13 @@ Item {
   property var statusForms: []
   property string symbol: ""
   property string title: ""
-  property string listing: ""
-  property string note: ""
-  property bool warns: false
   // On a short screen the symbol leads the single status line.
   property bool titled: true
-  // A range failed; the button asks again, as r does.
-  property bool offersRetry: false
   property Look look
   property bool soundsOn: false
   // The animal's day and rest, and whether a surface shows it (`HeaderAnimal`).
-  property var animal: ({ kind: "", chart: "", asleep: false, bell: false, scrubbed: false })
+  property var animal: ({ kind: "", chart: "", asleep: false, bell: false })
   property bool seen: false
-  property bool scrubbing: false
   property bool live: false
   // In full ink, standing out without colour, since red says down.
   property bool trouble: false
@@ -50,7 +43,6 @@ Item {
   signal screenshotRequested()
   signal helpRequested()
   signal replayRequested()
-  signal retryRequested()
   // The market's bell rang (`HeaderAnimal.rang`).
   signal rang(bool woke)
 
@@ -157,20 +149,14 @@ Item {
     }
   }
 
-  // The rule sits a band's gap short of a group's under the two lines, so with
-  // the group's gap the body leaves after the header, the gap below it matches
-  // the one above. The icons centre on the two lines, not on the rule.
   readonly property int statusTop: Math.ceil(titleLine.ascent) + Math.ceil(titleLine.descent) + Style.space(2)
   readonly property int twoLines: Math.max(Style.space(28),
     statusTop + Math.ceil(statusLine.ascent) + Math.ceil(statusLine.descent))
   FontMetrics { id: titleLine; font: symbolText.font }
   FontMetrics { id: statusLine; font: statusWords.font }
-  readonly property int ruleGap: Style.space(14)
-  // The height with the title, whether or not it shows, and without it.
-  readonly property int titledHeight: twoLines + ruleGap * 2 - Style.space(8) + 1
+  readonly property int titledHeight: twoLines
   readonly property int bareHeight: Style.space(28)
   readonly property int contentHeight: titled ? twoLines : bareHeight
-  readonly property int centerOffset: Math.round((contentHeight - height) / 2)
   implicitHeight: titled ? titledHeight : bareHeight
   implicitWidth: parent ? parent.width : 0
   height: implicitHeight
@@ -185,7 +171,6 @@ Item {
     still: root.still
     anchors.left: parent.left
     anchors.verticalCenter: parent.verticalCenter
-    anchors.verticalCenterOffset: root.centerOffset
     onReplayRequested: root.replayRequested()
     onRang: function(woke) { root.rang(woke) }
   }
@@ -214,8 +199,7 @@ Item {
   readonly property int textStart: slot.x + slot.width + Style.space(14)
   readonly property int textEnd: soundIcon.x - Style.space(10)
   readonly property real lineWidth: Math.max(0, textEnd - textStart)
-  readonly property int retryRoom: offersRetry ? retry.implicitWidth + Style.space(16) : 0
-  readonly property real wordsRoom: Math.max(0, textEnd - statusWords.x - retryRoom)
+  readonly property real wordsRoom: Math.max(0, textEnd - statusWords.x)
   // Try a tighter setting before shortening the status.
   readonly property var measured: [form0, form1, form2].slice(0, statusForms.length)
   // Where none fits, the last, closed up and cut.
@@ -258,9 +242,7 @@ Item {
     id: symbolText
     x: root.textStart
     y: root.titled ? 0 : Math.round((root.contentHeight - implicitHeight) / 2)
-    // On one line share what the listing and retry leave with the status.
-    width: Math.min(implicitWidth, root.titled ? root.lineWidth - noteText.width - root.noteGap
-      : Math.max(0, (root.lineWidth - metaText.width - root.retryRoom) / 2))
+    width: Math.min(implicitWidth, root.titled ? root.lineWidth : root.lineWidth / 2)
     textFormat: Text.PlainText
     text: root.symbol || "—"
     color: root.look.foreground
@@ -276,7 +258,7 @@ Item {
     anchors.left: symbolText.right
     anchors.leftMargin: Style.space(10)
     anchors.baseline: symbolText.baseline
-    width: Math.min(implicitWidth, Math.max(0, root.textEnd - x - noteText.width - root.noteGap))
+    width: Math.min(implicitWidth, Math.max(0, root.textEnd - x))
     textFormat: Text.PlainText
     text: root.title !== root.symbol ? root.title : ""
     color: root.look.dim
@@ -284,54 +266,12 @@ Item {
     elide: Text.ElideRight
   }
 
-  readonly property int noteGap: note !== "" ? Style.space(10) : 0
-  Text {
-    id: noteText
-    objectName: "listingNote"
-    visible: root.titled
-    x: symbolText.x + symbolText.width + root.noteGap + (titleText.width ? titleText.anchors.leftMargin + titleText.width : 0)
-    anchors.baseline: symbolText.baseline
-    width: Math.min(implicitWidth, Math.max(0, root.lineWidth * 2 / 3 - root.noteGap))
-    textFormat: Text.PlainText
-    text: root.note
-    color: root.warns ? root.look.foreground : root.look.dim
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.caption
-    font.bold: true
-    elide: Text.ElideRight
-  }
-
-  Text {
-    id: metaText
-    objectName: "listingMeta"
-    x: root.titled ? root.textStart : symbolText.x + symbolText.width + Style.space(10)
-    anchors.baseline: statusWords.baseline
-    width: Math.min(implicitWidth, Math.max(0, (root.lineWidth - root.retryRoom) / 2))
-    textFormat: Text.PlainText
-    text: root.listing
-    color: root.look.dim
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.caption
-    font.bold: true
-    font.letterSpacing: root.titled ? 1 : 0
-    elide: Text.ElideRight
-  }
-
-  // The shell's separator.
-  PanelSeparator {
-    visible: root.titled
-    y: root.contentHeight + root.ruleGap
-    width: root.width
-    foreground: root.look.foreground
-    strength: 0.08
-  }
-
   // The words as they stand now, and as shown. At the bell, and as trouble
   // comes or goes, the old fade out and the new in where they stood, as
   // Omarchy's own status words swap (`phraseSwap`); any other change, as a
   // scrub's or the clock's, is at once.
   readonly property var wordsNow: ({ text: measured.length ? measured[fit.form].words : "", tight: fit.tight,
-    bright: scrubbing || live || trouble })
+    bright: live || trouble })
   property var wordsShown: wordsNow
   property bool troubleShown: false
   property real wordsIn: 1
@@ -341,7 +281,7 @@ Item {
     var now = wordsNow
     var trouble = root.trouble
     var swap = seen && arrival >= 1 && was.text !== "" && now.text !== was.text
-      && ((animal.bell && !animal.scrubbed) || trouble !== troubleShown)
+      && (animal.bell || trouble !== troubleShown)
     troubleShown = trouble
     if (swap) {
       wordSwap.restart()
@@ -380,32 +320,19 @@ Item {
 
   Text {
     id: statusWords
-    x: metaText.x + metaText.width + (metaText.width ? Style.space(12) : 0)
+    objectName: "marketStatus"
+    x: root.titled ? root.textStart : symbolText.x + symbolText.width + Style.space(10)
     opacity: root.wordsIn
     width: Math.min(implicitWidth, root.wordsRoom)
     y: root.titled ? root.statusTop : Math.round((root.contentHeight - implicitHeight) / 2)
     textFormat: Text.PlainText
-    // On a single line a stale price needs its time. Keep the reason
-    // for a source outage or a range retry when the price has no warning.
-    text: !root.titled && root.note && (root.warns || !(root.trouble || root.offersRetry)) ? root.note : root.wordsShown.text
-    color: root.wordsShown.bright || root.warns ? root.look.foreground : root.look.dim
+    text: root.wordsShown.text
+    color: root.wordsShown.bright ? root.look.foreground : root.look.dim
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
     font.bold: true
     font.letterSpacing: root.wordsShown.tight ? 0 : 1
     elide: Text.ElideRight
-  }
-
-  ListAction {
-    id: retry
-    look: root.look
-    visible: root.offersRetry
-    opacity: root.wordsIn
-    anchors.left: statusWords.right
-    anchors.leftMargin: Style.space(16)
-    anchors.verticalCenter: statusWords.verticalCenter
-    text: "RETRY"
-    onActivated: root.retryRequested()
   }
 
   // The speaker, the camera and the look icon share a grid whose cell grows
@@ -421,7 +348,6 @@ Item {
     anchors.right: camera.left
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
-    anchors.verticalCenterOffset: root.centerOffset
     cell: root.cell
     shape: Cells.soundShape(root.soundStep)
     color: soundPress.containsMouse ? root.look.foreground : root.look.dim
@@ -442,7 +368,6 @@ Item {
     anchors.right: lookIcon.left
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
-    anchors.verticalCenterOffset: root.centerOffset
     cell: root.cell
     shape: Cells.cameraShape(root.lensBloom)
     color: lit || cameraPress.containsMouse ? root.look.foreground : root.look.dim
@@ -463,7 +388,6 @@ Item {
     anchors.right: helpMark.left
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
-    anchors.verticalCenterOffset: root.centerOffset
     retro: root.look.retro
     seen: root.seen
     still: root.still
@@ -487,7 +411,6 @@ Item {
     anchors.right: parent.right
     anchors.rightMargin: Style.space(6)
     anchors.verticalCenter: parent.verticalCenter
-    anchors.verticalCenterOffset: root.centerOffset
     textFormat: Text.PlainText
     text: "?"
     color: root.helpShown || helpPress.containsMouse ? root.look.foreground : root.look.dim

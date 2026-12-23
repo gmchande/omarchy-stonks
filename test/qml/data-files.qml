@@ -56,8 +56,7 @@ Harness {
         var members = list.order === "manual" ? all.symbols.filter(function(s) { return list.symbols.indexOf(s) >= 0 }) : list.symbols
         members.forEach(function(s) { service.setMembership(s, list.name, true) })
         if (list.order === "manual") service.setManualOrder(list.symbols)
-        else service.setOrder(list.order)
-        if (list.reversed) service.reverseOrder()
+        else service.setOrder(list.order, list.reversed)
       })
       service.switchList(harness.made.list)
       service.feature(harness.made.featured)

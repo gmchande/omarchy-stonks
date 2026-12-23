@@ -164,90 +164,22 @@ function dayTitles() {
   return ["1D", "24H"].concat(Format.WEEKDAYS.map(function(w) { return w.toUpperCase() }))
 }
 
-// The day the rows measure, "TODAY", "FRI", "8 SEP", "24H" for coins alone,
-// or "OVERNIGHT" while any row on show counts tonight's move, worked out in
-// two steps, so the clock reads only the second: the day the rows share,
-// which changes only with their prices, and its name, which changes only at
-// the exchange's midnight. Any list holding US stocks keeps the US rows' rule
-// (their shared day, or "TODAY" where they disagree or none has a time). A
-// list with no US stock takes the day its own rows share, "24H" for rolling
-// coins alone, and blank where they disagree or none names one.
-// The service already pairs each quote and trade for the bar (`newestFrom`).
-function rowsSharedDay(symbols, prices, calendars) {
-  var overnightFrom = null
-  var overnightCal = Overnight.overnightMarket(calendars)
-  var usShared = null
-  var usMixed = false
-  var hasUs = false
-  var otherShared = null
-  var otherMixed = false
-  var rolling = false
+// Keep the session boundary separate from the scrub clock. A scrub must
+// never rescan the list to decide which rows need their day named.
+function rowsNightStart(symbols, trades, calendars) {
+  var first = null
   for (var i = 0; i < symbols.length; i++) {
-    var price = prices[symbols[i]]
-    if (!price) continue
-    var q = price.quote
-    var nt = price.newest
-    if (nt && nt.joined && nt.closed) {
-      var night = overnightCal && Format.isFiniteNumber(nt.t) ? Overnight.nightAt(overnightCal, nt.t) : null
-      var from = night ? night.start : Format.isFiniteNumber(nt.t) ? nt.t : 0
-      if (overnightFrom === null || from < overnightFrom) overnightFrom = from
-    }
-    if (Overnight.hasOvernight(q, calendars)) {
-      hasUs = true
-      var usHead = Quote.headlineQuote(q)
-      var usT = nt ? nt.dayStart : usHead ? usHead.t : null
-      if (usT === null) continue
-      var usDay = { quote: q, t: usT, day: exchangeDay(q, usT) }
-      if (usShared && usShared.day !== usDay.day) usMixed = true
-      else usShared = usDay
-      continue
-    }
-    if (hasUs) continue
-    if (q.rolling) {
-      rolling = true
-      if (otherShared) otherMixed = true
-      continue
-    }
-    if (rolling) otherMixed = true
-    var head = Quote.headlineQuote(q)
-    var t = head ? head.t : null
-    if (t === null) continue
-    var day = exchangeDay(q, t)
-    if (!otherShared) otherShared = { quote: q, t: t, day: day, zones: Object.create(null) }
-    if (otherShared.day !== day) otherMixed = true
-    // Keep one clock per zone. Its offset today can differ from the
-    // trade's, especially on the Monday after a change of clocks.
-    else otherShared.zones[q.timezoneName || Quote.clockAt(q, t).offset] = q
+    var trade = trades[symbols[i]]
+    if (trade && trade.joined && trade.closed && (first === null || trade.t < first)) first = trade.t
   }
-  var out = hasUs ? (usMixed || !usShared ? { today: true } : usShared)
-    : otherMixed ? null : otherShared ? otherShared : (rolling ? { rolling: true } : null)
-  return overnightFrom !== null ? Object.assign({ overnight: true, overnightFrom: overnightFrom }, out || {}) : out
+  if (first === null) return null
+  var cal = Overnight.overnightMarket(calendars)
+  var night = cal && Overnight.nightAt(cal, first)
+  return night ? night.start : first
 }
 
-function rowsOvernight(shared, scrubT) {
-  return !!shared && !!shared.overnight && !(scrubT && shared.overnightFrom !== undefined && scrubT < shared.overnightFrom)
-}
-
-function rowsDayName(shared, now, scrubT) {
-  if (!shared) return ""
-  if (rowsOvernight(shared, scrubT)) return "OVERNIGHT"
-  if (shared.today) return "TODAY"
-  if (shared.rolling) return "24H"
-  if (!shared.quote) return ""
-  var minToday = exchangeDay(shared.quote, now)
-  var maxToday = minToday
-  for (var zone in shared.zones) {
-    var today = exchangeDay(shared.zones[zone], now)
-    minToday = Math.min(minToday, today)
-    maxToday = Math.max(maxToday, today)
-  }
-  if (shared.day >= maxToday) return "TODAY"
-  if (shared.day < minToday) {
-    var near = maxToday - shared.day < 7
-    var far = minToday - shared.day >= 7
-    return near || far ? dayName(shared.quote, shared.t, minToday) : ""
-  }
-  return ""
+function rowsOvernight(start, scrubT) {
+  return start !== null && (!scrubT || scrubT >= start)
 }
 
 // What the header says, by what wins: trouble, then a chart loading, a
@@ -301,7 +233,7 @@ function listRow(quote, mode, newest, line, scrubT) {
   return rowModel(line, scrubT, mode, newest)
 }
 
-// A row's note after its name: while the list's header says OVERNIGHT
+// A row's note after its name: while any row trades overnight
 // (`overnightList`), rows trading tonight say only their name and a row still
 // on its day names that day ("Today", "Mon", "8 Sep", or "24h" for a coin).
 // Nothing at other hours.

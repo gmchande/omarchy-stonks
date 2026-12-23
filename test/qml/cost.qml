@@ -305,6 +305,20 @@ Harness {
         seen.filter(function(s) { return answered[s] === 1 }).length + " of " + seen.length + " rows in sight worked it out once; "
           + unseen.length + " out of sight did")
 
+      // The dedicated pages cover every row, even in a tall window.
+      var visibleSymbols = service.rowsInSight().join()
+      var hidden = []
+      body.toggleHelp()
+      hidden.push(service.rowsInSight().length)
+      body.openManageLists()
+      hidden.push(service.rowsInSight().length)
+      body.openSymbolLists(service.view.featured)
+      hidden.push(service.rowsInSight().length)
+      body.closeViews()
+      harness.check("Help, Manage lists and Choose lists release the rows' feeds until the watchlist returns",
+        !!visibleSymbols && hidden.every(function(count) { return count === 0 })
+          && within(2000, function() { return service.rowsInSight().join() === visibleSymbols }), hidden.join(", "))
+
       // To a list of ten and back: the recycled pool allocates no extra row
       // items, keeps only near-sight rows active, and every row in sight shows
       // its latest.

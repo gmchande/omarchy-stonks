@@ -300,6 +300,7 @@ Rectangle {
   readonly property string detailTag: quote && freshnessNote === "" && rowNote !== ""
     ? (detail !== "" ? " · " : "") + rowNote : ""
 
+  property real scrollWidth: 0
   readonly property int sparkWidth: Style.space(72)
   readonly property int priceWidth: Style.space(96)
   readonly property int gap: Style.space(10)
@@ -534,6 +535,7 @@ Rectangle {
   MouseArea {
     id: mouse
     anchors.fill: parent
+    anchors.rightMargin: row.scrollWidth
     hoverEnabled: true
     preventStealing: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton

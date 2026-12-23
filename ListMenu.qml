@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
-import qs.Commons as Commons
+import qs.Ui
 import "KeyText.js" as KeyText
 import "Motion.js" as Motion
 import "Rows.js" as Rows
@@ -18,15 +18,13 @@ OverRows {
   property string current: ""
   property Look look
   property int maxHeight: 0
-  // Opaque whatever the theme's panel alpha.
-  property color background: Util.alpha(Commons.Color.popups.background, 1)
   property string problem: ""
 
   property int cursor: 0
   property bool naming: false
   readonly property string typedName: naming ? newRow.text : ""
 
-  readonly property int itemHeight: Style.space(26)
+  readonly property int itemHeight: Style.space(32)
   function rowSize() { return { pitch: itemHeight, height: itemHeight } }
   readonly property int separatorHeight: Style.space(9)
   readonly property int inset: Style.space(4)
@@ -44,7 +42,7 @@ OverRows {
   signal manageRequested()
   signal dismissed()
 
-  width: Style.space(236)
+  width: Style.space(272)
   height: rowsShown * itemHeight + pinnedHeight + inset * 2
 
   keysTo: naming ? null : root
@@ -167,7 +165,7 @@ OverRows {
     if (pinItem === newRow) { cursor = newIndex; return }
     if (pinItem === manageRow) { cursor = manageIndex; return }
     var seen = scroll.mapFromItem(null, x, y)
-    if (seen.x < 0 || seen.x >= scroll.width || seen.y < 0 || seen.y >= scroll.height) return
+    if (seen.x < 0 || menuBar.pressed || seen.x >= scroll.width - menuBar.width || seen.y < 0 || seen.y >= scroll.height) return
     var at = column.mapFromItem(null, x, y)
     var item = column.childAt(at.x, at.y)
     if (item && item.objectName === "listChoice") cursor = Math.floor(at.y / itemHeight)
@@ -187,25 +185,16 @@ OverRows {
     var t = KeyText.typed(event)
     var repeat = !!event.isAutoRepeat
     if (event.key === Qt.Key_Escape) { if (!repeat) root.dismissed(); event.accepted = true }
-    else if (event.key === Qt.Key_Down) { root.moveCursor(1); event.accepted = true }
-    else if (event.key === Qt.Key_Up) { root.moveCursor(-1); event.accepted = true }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.take(root.cursor); event.accepted = true }
+    else if (event.key === Qt.Key_Down || t === "j") { root.moveCursor(1); event.accepted = true }
+    else if (event.key === Qt.Key_Up || t === "k") { root.moveCursor(-1); event.accepted = true }
+    else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.take(root.cursor); event.accepted = true }
     else if (t === "w") { if (!repeat) root.dismissed(); event.accepted = true }
     // Nothing behind the menu acts.
     else event.accepted = true
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 
-  // The shell's resting control border, as the search field and the
-  // footer wear it. Qt draws a border in place of the fill, so it is mixed
-  // into the ground: a translucent edge would show the rows under it.
-  Rectangle {
-    anchors.fill: parent
-    radius: root.look.retro ? 0 : Style.cornerRadius
-    color: root.background
-    border.width: Style.normalBorderWidth
-    border.color: Qt.tint(root.background, Style.normalBorderFor(root.look.foreground, Commons.Color.accent))
-  }
+  MenuSurface { look: root.look }
 
   RowPointer {
     id: pointer
@@ -245,6 +234,7 @@ OverRows {
     }
     onMovementEnded: root.settleOnRow()
     Controls.ScrollBar.vertical: ViewScrollBar {
+      look: root.look
       id: menuBar
       scrolls: scroll.interactive
       onPressedChanged: {
@@ -255,7 +245,7 @@ OverRows {
 
     Column {
       id: column
-      width: scroll.width - (scroll.interactive ? Style.space(8) : 0)
+      width: scroll.width
 
       Repeater {
         // By count: a change to the lists rebinds the rows, not rebuilds them.
@@ -281,7 +271,7 @@ OverRows {
 
             Text {
               id: mark
-              x: Style.space(8)
+              x: Style.space(10)
               width: Style.space(16)
               anchors.verticalCenter: parent.verticalCenter
               text: entry.choice.name === root.current ? "✓" : ""
@@ -307,7 +297,7 @@ OverRows {
             Text {
               id: count
               anchors.right: parent.right
-              anchors.rightMargin: Style.space(8)
+              anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: String(entry.choice.count)
@@ -334,12 +324,9 @@ OverRows {
       width: pinned.width
       height: root.separatorHeight
 
-      Rectangle {
+      PanelSeparator {
         anchors.verticalCenter: parent.verticalCenter
-        x: Style.space(8)
-        width: parent.width - Style.space(16)
-        height: 1
-        color: Util.alpha(root.look.foreground, 0.12)
+        foreground: root.look.foreground
       }
     }
 
@@ -350,12 +337,12 @@ OverRows {
       look: root.look
       editing: root.naming
       problem: root.problem
-      prompt: "New list…"
+      prompt: "+  New list…"
       isCursor: root.cursor === root.newIndex
       placeholder: "List name"
       lineHeight: root.itemHeight
       // The typed name starts where "New list…" and the lists' names do.
-      textX: Style.space(24)
+      textX: Style.space(10)
       actionsRight: Style.space(8)
       lineName: "newListLine"
       fieldName: "listNameField"
@@ -376,7 +363,7 @@ OverRows {
       onTaken: root.manageRequested()
 
       Text {
-        x: Style.space(24)
+        x: Style.space(10)
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: "Manage lists…"
