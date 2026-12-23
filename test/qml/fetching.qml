@@ -688,6 +688,11 @@ Harness {
       var pillAfter = pill.featured ? pill.featured.changeText : ""
       var after = harness.copiedHover
       mouseMove(pillWindow.contentItem, 1, 100)
+      pill.settings = { barStyle: "icon" }
+      mouseMove(pill, pill.width / 2, pill.height / 2)
+      harness.check("the icon names the stock before its price and move, then gives the session",
+        harness.copiedHover === "NEST 241.50 USD +2.62% · overnight as of 01:00 · Wed \u22125.82%", harness.copiedHover)
+      mouseMove(pillWindow.contentItem, 1, 100)
       pill.settings = textSettings
       remove("NIGHT.bar")
       harness.check("at night the pill shows tonight's newest move, a new price on the same bar included, and its hover shows the closed day",

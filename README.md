@@ -59,7 +59,7 @@ Stonks doesn't track holdings, send price alerts or show news.
 <details>
 <summary>The pill in your bar</summary>
 
-<img src="media/pill.png" width="200" alt="The pill four ways: a sparkline, an arrow, the price as text, and an icon for the day">
+<img src="media/pill.png" width="200" alt="The pill five ways: a sparkline, a sparkline with the price, an arrow, text with the price, and an icon for the day">
 
 The ticker, or pill, follows the last stock you looked at. To keep one
 stock there, right-click its row and choose **Pin to bar**. Scrolling

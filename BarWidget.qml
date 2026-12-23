@@ -280,14 +280,13 @@ BarWidget {
     }
   }
 
-  // Reserve each column across the list the wheel walks. Keep just this
-  // list's measurements. An answer for one stock changes only its figures.
+  // Centre the row at its natural spacing inside the widest pill the
+  // wheel can reach. Only the stock whose price changed needs measuring.
   FontMetrics { id: symbolMetrics; font: ticker.font }
   FontMetrics { id: figureMetrics; font: move.font }
   readonly property var measured: ({ key: "", rows: ({}) })
-  readonly property var columns: {
-    var widths = { symbol: 0, price: 0, move: 0 }
-    if (!service || vertical || iconOnly || barHidden || pinned) return widths
+  readonly property real widestRow: {
+    if (!service || vertical || iconOnly || barHidden || pinned) return 0
     var font = figureMetrics.font
     var key = [font.family, font.pixelSize, retro, service.changeMode].join("|")
     var symbols = service.symbols
@@ -302,6 +301,8 @@ BarWidget {
     var entries = service.entries
     var owed = service.owed
     var failed = service.nightFailed
+    var widest = 0
+    var gap = content.spacing
     for (var i = 0; i < symbols.length; i++) {
       var s = symbols[i]
       var price = prices[s]
@@ -310,23 +311,23 @@ BarWidget {
         var row = price ? Figures.rowModel(price.quote, 0, service.changeMode, price.newest) : null
         cached = measured.rows[s] = {
           priceFrom: price,
-          symbol: Math.ceil(symbolMetrics.advanceWidth(s)),
-          price: row ? Math.ceil(figureMetrics.advanceWidth(Format.widest(row.priceText))) : 0,
-          move: Math.ceil(figureMetrics.advanceWidth(row ? Format.widest(Format.lookSigns(row.changeLine, retro)) : "…"))
+          symbol: symbolMetrics.advanceWidth(s),
+          price: row ? figureMetrics.advanceWidth(row.priceText) : 0,
+          move: figureMetrics.advanceWidth(row ? Format.lookSigns(row.changeLine, retro) : "…")
         }
       }
       var moveWidth = cached.move
       if (owed[s] || failed[s] || (entries[s] && entries[s].status === "failed")) {
         var fresh = Freshness.freshness(entries[s], price && price.quote, service.now, owed[s], false,
           price && price.newest, failed[s], service.calendars)
-        if (Freshness.freshnessWarns(fresh)) moveWidth = price ? moveWidth + Math.ceil(figureMetrics.advanceWidth("! "))
-          : Math.ceil(figureMetrics.advanceWidth(pendingMove(fresh.state)))
+        if (Freshness.freshnessWarns(fresh)) moveWidth = price ? moveWidth + figureMetrics.advanceWidth("! ")
+          : figureMetrics.advanceWidth(pendingMove(fresh.state))
       }
-      widths.symbol = Math.max(widths.symbol, cached.symbol)
-      widths.price = Math.max(widths.price, cached.price)
-      widths.move = Math.max(widths.move, moveWidth)
+      var priceWidth = hasPrice && cached.price ? cached.price + gap : 0
+      widest = Math.max(widest, cached.symbol + gap + priceWidth + moveWidth)
     }
-    return widths
+    var graphic = hasLine ? lineLoader.width : barStyle === "arrow" ? arrow.implicitWidth : 0
+    return Math.ceil(widest + (graphic ? graphic + gap : 0))
   }
 
   WidgetButton {
@@ -335,7 +336,8 @@ BarWidget {
     bar: root.bar
     labelVisible: false
     hasVisualContent: true
-    fixedWidth: root.vertical ? -1 : (root.iconOnly ? Style.bar.iconSlot : content.implicitWidth + Style.space(17))
+    fixedWidth: root.vertical ? -1 : root.iconOnly ? Style.bar.iconSlot
+      : Math.max(root.widestRow, content.implicitWidth) + Style.space(17)
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
     fixedHeight: root.vertical ? (root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(iconForm.implicitHeight) + 2)
@@ -346,9 +348,11 @@ BarWidget {
     // Fri −1.42%", "after hours", "as of 23:12"), and what a "!" means. Its
     // first word takes a capital: "Overnight · Fri −1.42%", "After hours" alone.
     // None while the panel is open: the bubble would land on its header.
-    readonly property string iconNote: root.iconOnly ? (root.featuredSymbol || "STONKS")
-      + (!root.featured && root.warns ? " !" : " " + root.changeText) : ""
-    readonly property string hoverLine: [root.hoverPrice, iconNote, root.openNote, root.listingNote, root.pillNote, root.warningText]
+    readonly property string hoverQuote: root.iconOnly
+      ? [root.featuredSymbol || "STONKS", root.hoverPrice, !root.featured && root.warns ? "!" : root.changeText]
+        .filter(function(part) { return part !== "" }).join(" ")
+      : root.hoverPrice
+    readonly property string hoverLine: [hoverQuote, root.openNote, root.listingNote, root.pillNote, root.warningText]
       .filter(function(part) { return part !== "" }).join(" · ")
     tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1)
 
@@ -370,11 +374,13 @@ BarWidget {
     Row {
       id: content
       scale: button.pressScale || 1
-      anchors.centerIn: parent
+      x: Math.round((parent.width - width) / 2)
+      anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(6)
       visible: !root.vertical || root.iconOnly
 
       Loader {
+        id: lineLoader
         visible: root.hasLine
         active: visible && !root.barHidden
         anchors.verticalCenter: parent.verticalCenter
@@ -413,6 +419,7 @@ BarWidget {
 
       // Its tilt is the size of today's move: flat at zero, 45° past 5%.
       Text {
+        id: arrow
         visible: root.barStyle === "arrow"
         anchors.verticalCenter: parent.verticalCenter
         text: "➜"
@@ -486,7 +493,6 @@ BarWidget {
 
       Text {
         id: ticker
-        width: Math.max(implicitWidth, root.columns.symbol)
         visible: !root.iconOnly
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
@@ -497,12 +503,10 @@ BarWidget {
         font.bold: true
       }
 
-      // The text form says the price too, as a ticker does. An old night's
+      // The text and full forms show the price too. An old night's
       // price and move dim, as on the panel and rows (`Hero.newestOld`).
       Text {
-        width: Math.max(implicitWidth, root.columns.price)
-        horizontalAlignment: Text.AlignRight
-        visible: root.hasPrice && (!!root.featured || root.columns.price > 0)
+        visible: root.hasPrice && !!root.featured
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: root.featured ? root.featured.priceText : ""
@@ -512,7 +516,6 @@ BarWidget {
       }
 
       Row {
-        width: Math.max(implicitWidth, root.columns.move)
         layoutDirection: Qt.RightToLeft
         visible: !root.iconOnly
         anchors.verticalCenter: parent.verticalCenter
