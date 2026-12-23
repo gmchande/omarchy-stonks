@@ -264,7 +264,7 @@ function answerTick(meta, bars, centExchanges) {
 // Yahoo splits the bars at midnight, six hours into the session. Other
 // futures, including agricultural contracts, have different hours.
 function globex(quote) {
-  return quote.instrumentType === "FUTURE" && /^(GC|SI|CL|ES|NQ)=F$/.test(quote.symbol)
+  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "ES=F", "NQ=F"].indexOf(quote.symbol) >= 0
 }
 
 function globexSession(t, offset) {
@@ -306,6 +306,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
     && periods.regular && periods.regular.end - periods.regular.start === 86400 - 60
   if (evening) {
+    if (!isOffset(meta.gmtoffset)) return null
     var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
     periods = current = globexSession(quoted, clock.offset)
   }

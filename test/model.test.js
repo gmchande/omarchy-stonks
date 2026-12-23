@@ -2792,6 +2792,13 @@ test("a hostile chart or spark answer reads as no answer, at once", async () => 
   }
   const cases = [
     { name: "a day answer, as sent", call: read, answer: chartAnswer(), want: "read" },
+    { name: "a futures symbol sent as an object", call: "M.parseChart(json, []).symbol",
+      answer: chartAnswer(r => { r.meta.instrumentType = "FUTURE"; r.meta.symbol = { toString: null } }), want: "" },
+    { name: "a future without a usable clock", call: read, answer: chartAnswer(r => {
+      delete r.meta.tradingPeriods
+      Object.assign(r.meta, { symbol: "GC=F", instrumentType: "FUTURE", gmtoffset: { toString: null },
+        exchangeTimezoneName: "America/New_York", currentTradingPeriod: { regular: period(T0, T0 + DAY - 60) } })
+    }) },
     { name: "bar times posing", call: read, answer: chartAnswer(r => { r.timestamp = POSING }) },
     { name: "closes posing", call: read, answer: chartAnswer(r => { bars(r).close = POSING }) },
     { name: "opens posing", call: read, answer: chartAnswer(r => { bars(r).open = POSING }) },
