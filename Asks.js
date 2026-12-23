@@ -110,12 +110,13 @@ function runJudging(toJudge, asked, held, watched) {
   return toJudge.filter(function(s) { return watched.indexOf(s) >= 0 && !(s in asked) && held.indexOf(s) < 0 })
 }
 
-// A stock's batch of one is a chart: one request either way, and a chart
-// has opens; a coin's stays spark, even alone. A coin's open is its price 24
-// hours ago, read from the closes, but it asks for two days
-// (`twoDays`), and a batch asks two days for all when one wants two,
-// so coins batch apart from stocks.
-function quoteRequests(waiting, asked, symbols, featured, charted, bulk, coins) {
+// A batch asks two days for all when one wants two. Keep the listings
+// that always need two apart from those that usually need one.
+function alwaysTwoDays(quote) {
+  return !!quote && (quote.crypto || quote.instrumentType === "FUTURE")
+}
+
+function quoteRequests(waiting, asked, symbols, featured, charted, bulk, quotes) {
   var rank = Object.create(null)
   for (var r = 0; r < symbols.length; r++) rank[symbols[r]] = r
   var rankOf = function(s) { return rank[s] !== undefined ? rank[s] : -1 }
@@ -124,19 +125,22 @@ function quoteRequests(waiting, asked, symbols, featured, charted, bulk, coins) 
   })
   var chartedSet = Object.create(null)
   for (var c = 0; c < charted.length; c++) chartedSet[charted[c]] = true
-  var coinSet = Object.create(null)
-  if (coins) for (var k = 0; k < coins.length; k++) coinSet[coins[k]] = true
   var alone = function(s) { return !bulk || chartedSet[s] === true }
-  var coin = function(s) { return coinSet[s] === true }
   var charts = order.filter(alone).map(function(s) { return { symbols: [s], spark: false } })
   var batches = []
-  var batched = order.filter(function(s) { return !alone(s) && !coin(s) })
-  for (var i = 0; i < batched.length; i += Quote.SPARK_BATCH) {
-    var batch = batched.slice(i, i + Quote.SPARK_BATCH)
-    batches.push({ symbols: batch, spark: batch.length > 1 })
-  }
-  var coined = order.filter(function(s) { return !alone(s) && coin(s) })
-  for (var j = 0; j < coined.length; j += Quote.SPARK_BATCH) batches.push({ symbols: coined.slice(j, j + Quote.SPARK_BATCH), spark: true })
+  var one = [], two = []
+  order.forEach(function(s) {
+    if (!alone(s)) (alwaysTwoDays(quotes && quotes[s]) ? two : one).push(s)
+  })
+  // A batch of one takes a chart for the open. A coin's open is a
+  // close 24 hours ago, so spark suffices even alone.
+  ;[one, two].forEach(function(group) {
+    for (var i = 0; i < group.length; i += Quote.SPARK_BATCH) {
+      var batch = group.slice(i, i + Quote.SPARK_BATCH)
+      var first = quotes && quotes[batch[0]]
+      batches.push({ symbols: batch, spark: batch.length > 1 || !!(first && first.crypto) })
+    }
+  })
   // Each batch is in the order asked, so its first symbol places it.
   var orderRank = Object.create(null)
   for (var o = 0; o < order.length; o++) orderRank[order[o]] = o
@@ -264,7 +268,7 @@ function quietUntil(quote, receivedAt, now, cal, dayOf) {
 function twoDays(quote, now, calendars) {
   if (!quote) return true
   // Globex opens the evening before Yahoo's calendar day.
-  if (quote.crypto || quote.instrumentType === "FUTURE") return true
+  if (alwaysTwoDays(quote)) return true
   if (quote.instrumentType === "INDEX") return false
   var cal = Calendar.calendarFor(calendars, quote)
   var date = cal ? Calendar.dateStringOf(Calendar.localDate(now, cal)) : ""
@@ -277,6 +281,7 @@ function twoDays(quote, now, calendars) {
     return segs.length > 0 && now >= pre && (now < segs[0].start || (now < Calendar.postClose(cal, date) && held(segs[0].start, true)))
   }
   var open = segs.length ? { start: segs[0].start, end: segs[segs.length - 1].end } : !cal && quote.current ? quote.current.regular : null
+  if (quote.instrumentType === "CURRENCY" && open && now >= open.end) return Market.tradingNow(quote, now, calendars)
   if (!open || now < open.start || now >= open.end) return false
   return held(open.start)
 }

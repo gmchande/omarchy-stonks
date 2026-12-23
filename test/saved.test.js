@@ -1672,6 +1672,9 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   }
   const fx = read("eurusd")
   expect(marketStatus(fx, now, 0, calendars)).toBe("Market open")
+  // The first poll after London midnight still has yesterday's periods.
+  expect(M.twoDays(fx, fx.current.regular.end + 75, calendars)).toBe(true)
+  expect(M.twoDays(fx, at("2026-12-26", "12:00"), calendars)).toBe(false)
   expect(M.freshness({ status: "ok" }, fx, now, 0, false, null, false, calendars).live).toBe(true)
   const yieldQuote = read("tnx")
   expect(M.listingMeta(yieldQuote)).toBe("CBOE")

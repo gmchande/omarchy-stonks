@@ -66,22 +66,23 @@ function clockSession(quote, t, cal) {
   return t >= (c.pre || c.regular).start && t < (c.post || c.regular).end ? c : s
 }
 
-// Yahoo divides FX at London midnight and these futures at New York
-// midnight. Neither is a bell. Their week runs on New York time, without
-// the stock exchange's holidays or lunch and power hours.
+// A calendar-day boundary isn't a bell. Use the trading week for polling,
+// and name a session only where we know its hours.
 function weekly(quote) {
   return quote.instrumentType === "CURRENCY" || Quote.globex(quote)
+    || (!quote.crypto && Quote.calendarDay(quote.session && quote.session.regular))
 }
 
 function weekPhase(quote, t, calendars) {
   var map = Calendar.calendarMap(calendars)
-  var fx = quote.instrumentType === "CURRENCY"
   var local = map && map.US ? Calendar.localDate(t, map.US) : Format.localClock(t, Quote.clockAt(quote, t).offset)
-  var close = fx && !(map && map.US) ? 22 : 17
-  var open = fx ? close : 18
-  if (local.weekday === 6 || (local.weekday === 5 && local.hour >= close)
+  // Without New York's clock, London alone can't date the weekend
+  // boundaries when the two change clocks on different Sundays.
+  if (quote.instrumentType === "CURRENCY" && !(map && map.US)) return local.weekday === 6 ? "weekend" : "open"
+  var open = Quote.globex(quote) ? 18 : 17
+  if (local.weekday === 6 || (local.weekday === 5 && local.hour >= 17)
       || (local.weekday === 0 && local.hour < open)) return "weekend"
-  return local.hour >= close && local.hour < open ? "closed" : "open"
+  return local.hour >= 17 && local.hour < open ? "closed" : "open"
 }
 
 // The chart endpoint carries no market state.
@@ -138,8 +139,7 @@ function scheduleNote(quote, now, calendars) {
   return nxt ? " · " + formatNextOpen(cal, nxt) : " · market hours unknown"
 }
 
-function scrubPhase(quote, t, calendars) {
-  if (weekly(quote)) return weekPhase(quote, t, calendars)
+function scrubPhase(quote, t) {
   if (!quote.axis || (t >= Quote.dayStart(quote) && t < Quote.dayEnd(quote))) return sessionPhase(quote, t)
   var pts = quote.points
   var session = ""
@@ -180,10 +180,17 @@ function statusForms(quote, now, scrubT, calendars, overnight) {
   if (scrubT) {
     var read = Quote.readingAt(quote, scrubT)
     var at = "At " + tradeDay(quote, read.t, now, calendars) + tradeTime(quote, read.t, calendars)
+    if (weekly(quote)) return [at]
     var lunch = !read.close && Calendar.breakUntil(Calendar.calendarFor(calendars, quote), scrubT)
-    return [at + " · " + (lunch ? "Lunch break" : phaseLabel(read.close ? "closing" : scrubPhase(quote, scrubT, calendars))), at]
+    return [at + " · " + (lunch ? "Lunch break" : phaseLabel(read.close ? "closing" : scrubPhase(quote, scrubT))), at]
   }
-  if (weekly(quote)) return [phaseLabel(weekPhase(quote, now, calendars))]
+  if (weekly(quote)) {
+    var week = weekPhase(quote, now, calendars)
+    var map = Calendar.calendarMap(calendars)
+    var fx = quote.instrumentType === "CURRENCY" && map && map.US
+    if (week === "open" && !fx && !Quote.globex(quote)) return ["Market hours unknown"]
+    return [phaseLabel(week)]
+  }
   var cal = Calendar.calendarFor(calendars, quote)
   var brk = cal ? Calendar.breakUntil(cal, now) : null
   if (brk) {
@@ -306,7 +313,7 @@ function inExtendedHours(quote, now, calendars) {
 var OPENING_WAIT = 60
 
 function awaitingOpen(quote, now, calendars) {
-  if (!quote || quote.crypto || quote.instrumentType === "CURRENCY") return false
+  if (!quote || quote.crypto || weekly(quote)) return false
   var cal = calendarOf(calendars, quote)
   var reg = clockSession(quote, now, cal).regular
   if (!reg || now < reg.start || now >= reg.end) reg = cal && cal.cal !== undefined ? cal.regular : Calendar.calendarRegular(cal, now)

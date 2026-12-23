@@ -495,7 +495,7 @@ function closeName(quote, t, today, calendars) {
 function closeCountedFrom(quote, view, today, calendars) {
   var reg = quote.session.regular
   if (!reg || !Format.isFiniteNumber(view.close)) return null
-  var dayT = Format.isFiniteNumber(view.asOf) && view.asOf < reg.start ? view.asOf : reg.start
+  var dayT = Quote.sessionDate(reg, view.asOf)
   return { label: quote.rolling ? "24H AGO" : closeName(quote, dayT, today, calendars),
     price: Format.money(view.close, quote.priceDigits), dayT: dayT }
 }

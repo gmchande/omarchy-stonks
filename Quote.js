@@ -264,7 +264,12 @@ function answerTick(meta, bars, centExchanges) {
 // Yahoo splits the bars at midnight, six hours into the session. Other
 // futures, including agricultural contracts, have different hours.
 function globex(quote) {
-  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "ES=F", "NQ=F"].indexOf(quote.symbol) >= 0
+  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "ES=F", "NQ=F", "YM=F", "M6E=F"].indexOf(quote.symbol) >= 0
+}
+
+// Yahoo's 00:00–23:59 buckets give the bars a date, not market hours.
+function calendarDay(regular) {
+  return !!regular && regular.end - regular.start === 86400 - 60
 }
 
 function globexSession(t, offset) {
@@ -304,7 +309,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var chosen = headlineDay(days, quoted, timestamps, closes)
   var periods = days[chosen]
   var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
-    && periods.regular && periods.regular.end - periods.regular.start === 86400 - 60
+    && calendarDay(periods.regular)
   if (evening) {
     if (!isOffset(meta.gmtoffset)) return null
     var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
@@ -335,7 +340,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // Before a session, Yahoo already sends the coming day's high and low, as 0
   // in London's case: the figures are then that day's, and the bars' open
   // isn't.
-  var ahead = !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
+  var ahead = !evening && !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
   var firstRegular = regular && !ahead ? firstRegularBar(kept, regular) : null
   var out = {
     symbol: symbol,
@@ -368,7 +373,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     // price (`listingDay`).
     untraded: unpriced,
     // The session the day's open, high, low and volume belong to.
-    figuresDay: figuresDayOf(ahead, current, regular, quoted),
+    figuresDay: ahead ? current.regular.start : sessionDate(regular, quoted),
     nextDayBegun: nextDayHasBegun(index, next, regular, current, receivedAt),
     // Its trades are all the day will have, so the chart ends at the last
     // (`Day.tradedAxis`).
@@ -485,6 +490,7 @@ function dayPoints(kept, next, regular, index) {
 // held Monday's close, 3,051, with the day already traded 3,030 to 3,040.
 // So the day's open waits for Yahoo's first bar of the day.
 function firstRegularBar(kept, regular) {
+  if (calendarDay(regular)) return null
   for (var k = 0; k < kept.length; k++) {
     var t = kept[k].t
     if (t >= regular.start && t < regular.end && (t - regular.start) % BAR === 0) return kept[k]
@@ -504,13 +510,11 @@ function answerPrevClose(meta, days, chosen, quoted, regular) {
   return knownPrice(meta.previousClose)
 }
 
-// The session the day's figures belong to: the coming day's once Yahoo sends
-// its high and low (`ahead`). An untraded listing's figures and quote stay
-// its last trading day's.
-function figuresDayOf(ahead, current, regular, quoted) {
-  if (ahead) return current.regular.start
+// Date a session by its trade. The open can be the evening before, or
+// Yahoo can still be quoting the previous day before today's first trade.
+function sessionDate(regular, quoted) {
   if (!regular) return null
-  if (quoted !== null && quoted < regular.start) return quoted
+  if (Format.isFiniteNumber(quoted) && quoted <= regular.end) return quoted
   return regular.start
 }
 

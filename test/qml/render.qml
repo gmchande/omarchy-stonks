@@ -736,7 +736,7 @@ Harness {
       var twoDays = function(s) { return Asks.twoDays(judged[s], root.now, stub.calendars) }
       var askedRange = function(kept) {
         var asks = {}
-        Asks.quoteRequests(kept, {}, kept, featured, [featured], true, kept.filter(function(s) { return judged[s].crypto })).forEach(function(slot) {
+        Asks.quoteRequests(kept, {}, kept, featured, [featured], true, judged).forEach(function(slot) {
           var two = slot.symbols.some(twoDays)
           slot.symbols.forEach(function(s) { asks[s] = two ? "2d" : "1d" })
         })

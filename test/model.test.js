@@ -506,6 +506,10 @@ test("futures skip equity phases, keep the evening open across midnight and paus
   const q = M.parseChart(data)
   expect(M.twoDays(q, midnight + 900, calendars)).toBe(true)
   expect(q.points.map(p => p.t)).toEqual([start, midnight, midnight + 900])
+  const now = midnight + 960
+  expect(M.heroLines(q, M.rowModel(q, 0, "pct"), null, now, q, calendars, "pct", false).caption.label).toBe("TODAY")
+  expect(M.dayLine(q, M.exchangeDay(q, now), q, null).title).toBe("1D")
+  expect(M.dayLine(q, M.exchangeDay(q, now + DAY), q, null).title).toBe("TUE")
   expect(M.bellBetween(q, midnight - 1, midnight, calendars)).toBe("")
   for (const t of [midnight, at("2026-12-22", "12:30"), end - 1800]) {
     expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell/i)
@@ -513,6 +517,30 @@ test("futures skip equity phases, keep the evening open across midnight and paus
   }
   expect(quoteCadence(q, end + 60, 60, true)).toBe(900)
   expect(quoteCadence(q, end + 3600, 60, true)).toBe(60)
+  for (const symbol of ["YM=F", "M6E=F"]) {
+    data.chart.result[0].meta.symbol = symbol
+    const micro = M.parseChart(data)
+    expect(micro.points[0].t).toBe(start)
+    expect(quoteCadence(micro, end + 60, 60, true)).toBe(900)
+  }
+})
+
+test("a full calendar day from Yahoo gives neither an opening price nor a bell", () => {
+  const start = at("2026-12-22", "00:00")
+  const end = start + DAY - 60
+  for (const [symbol, instrumentType] of [["DX-Y.NYB", "INDEX"], ["ZC=F", "FUTURE"]]) {
+    const q = M.parseChart(chartAnswer(r => {
+      Object.assign(r.meta, { symbol, instrumentType, exchangeTimezoneName: "America/New_York",
+        gmtoffset: -18000, regularMarketTime: start + 600, regularMarketDayHigh: 11, regularMarketDayLow: 9 })
+      r.timestamp = [start, start + 300, start + 600]
+    }, [[{ start, end, gmtoffset: -18000 }]]))
+    expect(q.dayOpen).toBeNull()
+    for (const t of [start + 60, start + 45000, end - 1800, end - 60]) {
+      expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell|closes in/i)
+    }
+    expect(M.bellBetween(q, end - 1, end, calendars)).toBe("")
+    expect(quoteCadence(q, at("2026-12-25", "19:00"), 60, false)).toBe(900)
+  }
 })
 
 test("log charts leave nonpositive oil prices out of the scale", () => {
@@ -1120,7 +1148,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // Asks.quoteRequests stays fast even on a large watchlist (O(N log N)).
   const askMap = Object.fromEntries(hugeSyms.map(s => [s, 1]))
   const sortStart = performance.now()
-  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, [])
+  const reqs = M.quoteRequests(hugeSyms, askMap, hugeSyms, hugeSyms[0], [], true, {})
   expect(performance.now() - sortStart).toBeLessThan(200)
   expect(reqs.length).toBeGreaterThan(0)
   // Search URL bounds long queries.
@@ -1828,6 +1856,7 @@ test("each trade says its own time across a change of clocks, the 1D's day keeps
     instrumentType: "CURRENCY", exchange: "FX", price: 1.07, marketTime: fridayStart, figuresDay: fridayStart, points: [] }
   expect(M.exchangeDay(fx, fridayStart)).toBe(M.exchangeDay(fx, fridayStart + 3600))
   const londonMonday = fridayStart + 3 * DAY + 3600
+  expect(M.nextSession(fx, fridayStart, londonMonday, null)).toBe(true)
   expect(M.dayTitle(fx, M.exchangeDay(fx, londonMonday))).toBe("FRI")
   expect(M.dayNote({ ...fx, price: null, session: { regular: { start: fridayStart, end: fridayStart + DAY - 60 } } }, londonMonday)).toBe("No trades on Fri")
   const shared = M.rowsSharedDay(["FX"], { FX: fx }, {}, calendars)
@@ -2181,10 +2210,13 @@ test("a quote run charts the featured stock's quote first and the other charted 
   // A coin, asked for two days, goes in a spark request of its own, alone
   // too, so the stocks' batch stays one day; asked before them, the budget
   // having held it, it goes first.
-  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 1, "BTC-USD": 1, B: 1, C: 1 }, ["A", "BTC-USD", "B", "C"], "", [], true, ["BTC-USD"]))
+  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 1, "BTC-USD": 1, B: 1, C: 1 }, ["A", "BTC-USD", "B", "C"], "", [], true, { "BTC-USD": coin("BTC-USD") }))
     .toEqual([{ symbols: ["A", "B", "C"], spark: true }, { symbols: ["BTC-USD"], spark: true }])
-  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 2, "BTC-USD": 1, B: 2, C: 2 }, ["A", "BTC-USD", "B", "C"], "", [], true, ["BTC-USD"]))
+  expect(M.quoteRequests(["A", "BTC-USD", "B", "C"], { A: 2, "BTC-USD": 1, B: 2, C: 2 }, ["A", "BTC-USD", "B", "C"], "", [], true, { "BTC-USD": coin("BTC-USD") }))
     .toEqual([{ symbols: ["BTC-USD"], spark: true }, { symbols: ["A", "B", "C"], spark: true }])
+  const mixed = ["A", "GC=F", "B"]
+  expect(M.quoteRequests(mixed, { A: 1, "GC=F": 1, B: 1 }, mixed, "", [], true, { "GC=F": { instrumentType: "FUTURE" } }))
+    .toEqual([{ symbols: ["A", "B"], spark: true }, { symbols: ["GC=F"], spark: false }])
   // Each run asks its own kind, a first answer (none yet, or a quote kept
   // from an earlier session) or a refresh, never one waiting after a bad
   // answer or out on a run; a day waiting to be judged goes only when its

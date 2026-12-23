@@ -232,8 +232,7 @@ Item {
     var waiting = Asks.runWaiting(symbols, asked, entries, first, held)
     var judging = first ? [] : Asks.runJudging(toJudge, asked, held, watched)
     if ((waiting.length === 0 && judging.length === 0) || (mayAsk && !mayAsk())) return
-    var coins = waiting.filter(function(s) { return !!quotes[s] && !!quotes[s].crypto })
-    var requests = Asks.quoteRequests(waiting, asked, reading ? reading() : symbols, featured, charted, bulk, coins)
+    var requests = Asks.quoteRequests(waiting, asked, reading ? reading() : symbols, featured, charted, bulk, quotes)
     var want = Math.min(requests.length, Fetch.MOST_URLS)
     var granted = want > 0 && gate ? gate.take(want, bulk) : want
     var run = requests.slice(0, granted)
