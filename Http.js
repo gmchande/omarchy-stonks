@@ -1,7 +1,8 @@
 .pragma library
 // In-process HTTPS transport over Qt's XMLHttpRequest (and QNetworkCookieJar),
-// with a strict host allowlist, redirect validation, response size caps,
-// timeouts, and an injectable XHR factory for fast unit and QML tests.
+// with a strict host allowlist, responseURL validation, UTF-8 response size
+// caps, timeouts, refusal preservation, and an injectable XHR factory for fast
+// unit and QML tests.
 
 var USER_AGENT = "Mozilla/5.0 (Omarchy Stonks)"
 
@@ -48,12 +49,30 @@ function allowedUrl(url) {
   return ALLOWED_HOSTS[match[1].toLowerCase()] === true
 }
 
+// UTF-8 byte count of a JS string, with a fast upper-bound skip when even
+// 3 bytes per UTF-16 code unit cannot exceed `cap`.
+function exceedsBytes(text, cap) {
+  if (cap <= 0 || !text) return false
+  if (text.length > cap) return true
+  if (text.length * 3 <= cap) return false
+  var bytes = 0
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) { bytes += 4; i++ }
+    else bytes += 3
+    if (bytes > cap) return true
+  }
+  return false
+}
+
 // none: no HTTP answer, as with no network or a timeout before a status.
 // refused: the host wants fewer requests. missing: asking again won't help.
 function answerKind(status, overflow) {
+  if (status === 429 || status === 503) return "refused"
   if (overflow) return "bad"
   if (status === 0) return "none"
-  if (status === 429 || status === 503) return "refused"
   if (status >= 500) return "bad"
   if (status >= 400) return "missing"
   return status === 200 ? "ok" : "bad"
@@ -92,8 +111,11 @@ function defaultTransport() {
 // Sends one GET request over XMLHttpRequest (or an injected transport),
 // enforcing the host allowlist before open() and on responseURL at
 // HEADERS_RECEIVED (2), LOADING (3), and DONE (4), plus Content-Length and
-// streaming body caps and a timeout. Always clears onreadystatechange on
-// completion, abort, or timeout.
+// UTF-8 streaming body caps and a timeout. Defers xhr.abort() out of
+// HEADERS_RECEIVED (state 2) because synchronous abort inside Qt 6.12's
+// header handler re-enters QQmlXMLHttpRequest and crashes the process.
+// Always preserves a 429/503 status and Retry-After once heard, and always
+// clears onreadystatechange on completion, abort, or timeout.
 function send(url, options, onDone) {
   var opts = options || {}
   var cap = opts.cap > 0 ? opts.cap : 0
@@ -119,6 +141,8 @@ function send(url, options, onDone) {
   var xhr = factory()
   var settled = false
   var cancelTimer = null
+  var seenStatus = 0
+  var seenRetry = ""
 
   function cleanup() {
     if (cancelTimer) {
@@ -131,35 +155,16 @@ function send(url, options, onDone) {
     }
   }
 
-  function finish(status, body, retryHeader, forcedKind) {
-    if (settled) return
-    settled = true
-    cleanup()
-    var kind = forcedKind || answerKind(status, false)
-    onDone({
-      status: status,
-      kind: kind,
-      body: kind === "bad" ? "" : body,
-      retryAfter: retrySeconds(retryHeader, nowFn()),
-      url: url
-    })
-  }
-
-  function abortBad() {
-    if (settled) return
-    settled = true
-    cleanup()
-    try { xhr.abort() } catch (e) {}
-    onDone({ status: 0, kind: "bad", body: "", retryAfter: 0, url: url })
-  }
-
-  function checkResponseUrl() {
-    var actual = xhr.responseURL ? String(xhr.responseURL) : ""
-    if (actual !== "" && !allowedUrl(actual)) {
-      abortBad()
-      return false
+  function safeAbort(defer) {
+    if (!xhr) return
+    if (defer) {
+      var target = xhr
+      after(0, function() {
+        try { target.abort() } catch (e) {}
+      })
+    } else {
+      try { xhr.abort() } catch (e) {}
     }
-    return true
   }
 
   function headerOf(name) {
@@ -170,34 +175,85 @@ function send(url, options, onDone) {
     }
   }
 
+  function noteHeaders() {
+    var st = Number(xhr.status) || 0
+    if (st > 0) seenStatus = st
+    var rh = headerOf("Retry-After")
+    if (rh !== "") seenRetry = rh
+  }
+
+  function finish(status, body, retryHeader, forcedKind) {
+    if (settled) return
+    settled = true
+    cleanup()
+    var finalStatus = status || seenStatus
+    var finalRetry = retryHeader || seenRetry
+    var kind = forcedKind || answerKind(finalStatus, false)
+    if (finalStatus === 429 || finalStatus === 503) kind = "refused"
+    onDone({
+      status: finalStatus,
+      kind: kind,
+      body: kind === "bad" || kind === "refused" ? "" : body,
+      retryAfter: retrySeconds(finalRetry, nowFn()),
+      url: url
+    })
+  }
+
+  function abortRejected(deferAbort, preserveRefusal) {
+    if (settled) return
+    settled = true
+    cleanup()
+    safeAbort(deferAbort)
+    var isRefused = preserveRefusal && (seenStatus === 429 || seenStatus === 503)
+    onDone({
+      status: isRefused ? seenStatus : 0,
+      kind: isRefused ? "refused" : "bad",
+      body: "",
+      retryAfter: isRefused ? retrySeconds(seenRetry, nowFn()) : 0,
+      url: url
+    })
+  }
+
+  function checkResponseUrl(deferAbort) {
+    var actual = xhr.responseURL ? String(xhr.responseURL) : ""
+    if (actual !== "" && !allowedUrl(actual)) {
+      abortRejected(deferAbort, false)
+      return false
+    }
+    return true
+  }
+
   xhr.onreadystatechange = function() {
     if (settled) return
     var state = xhr.readyState
     if (state === 2) {
-      if (!checkResponseUrl()) return
+      noteHeaders()
+      if (!checkResponseUrl(true)) return
       var cl = Number(headerOf("Content-Length") || 0)
       if (cap > 0 && cl > 0 && cl > cap) {
-        abortBad()
+        abortRejected(true, true)
         return
       }
       return
     }
     if (state === 3) {
-      if (!checkResponseUrl()) return
+      noteHeaders()
+      if (!checkResponseUrl(false)) return
       var partial = typeof xhr.responseText === "string" ? xhr.responseText : ""
-      if (cap > 0 && partial.length > cap) {
-        abortBad()
+      if (exceedsBytes(partial, cap)) {
+        abortRejected(false, true)
         return
       }
       return
     }
     if (state === 4) {
-      if (!checkResponseUrl()) return
-      var status = Number(xhr.status) || 0
+      noteHeaders()
+      if (!checkResponseUrl(false)) return
+      var status = Number(xhr.status) || seenStatus
       var body = typeof xhr.responseText === "string" ? xhr.responseText : ""
-      var retryHdr = headerOf("Retry-After")
-      if (cap > 0 && body.length > cap) {
-        finish(status, "", retryHdr, "bad")
+      var retryHdr = headerOf("Retry-After") || seenRetry
+      if (exceedsBytes(body, cap)) {
+        finish(status, "", retryHdr, answerKind(status, true))
         return
       }
       finish(status, body, retryHdr, null)
@@ -209,8 +265,15 @@ function send(url, options, onDone) {
     settled = true
     cancelTimer = null
     try { xhr.onreadystatechange = null } catch (e) {}
-    try { xhr.abort() } catch (e) {}
-    onDone({ status: 0, kind: "none", body: "", retryAfter: 0, url: url })
+    safeAbort(false)
+    var isRefused = seenStatus === 429 || seenStatus === 503
+    onDone({
+      status: isRefused ? seenStatus : 0,
+      kind: isRefused ? "refused" : "none",
+      body: "",
+      retryAfter: isRefused ? retrySeconds(seenRetry, nowFn()) : 0,
+      url: url
+    })
   })
 
   try {
@@ -226,15 +289,16 @@ function send(url, options, onDone) {
       if (settled) return
       settled = true
       cleanup()
-      try { xhr.abort() } catch (e) {}
+      safeAbort(false)
     }
   }
 }
 
 // Sends a batch of URLs sequentially over the shared QNetworkAccessManager
 // keep-alive pool. Reports to `gate` once before `onEnded` so anything
-// triggered by `onEnded` sees the updated pause state, and stops the rest of
-// the batch immediately on a 429/503 refusal.
+// triggered by `onEnded` sees the updated pause state, stops the rest of the
+// batch immediately on a 429/503 refusal, and re-checks the shared gate
+// before opening any subsequent URL in the batch.
 function sendBatch(urls, options, callbacks) {
   var opts = options || {}
   var cbs = callbacks || {}
@@ -242,6 +306,7 @@ function sendBatch(urls, options, callbacks) {
   var after = opts.after || defaultAfter
   var streaming = !!opts.streaming
   var list = Array.isArray(urls) ? urls.slice(0, MOST_URLS) : []
+  var caps = Array.isArray(opts.caps) ? opts.caps : null
   var sentUnder = gate ? gate.pauses() : 0
   var got = []
   var nextIndex = 0
@@ -282,10 +347,17 @@ function sendBatch(urls, options, callbacks) {
       finish()
       return
     }
+    // If a concurrent batch paused the shared gate (e.g., 429/503), stop
+    // opening further URLs in this batch and leave them unsent for retry.
+    if (nextIndex > 0 && gate && gate.state().paused) {
+      stopped = true
+      finish()
+      return
+    }
     var index = nextIndex++
     var url = list[index]
     var reqOpts = {
-      cap: opts.cap,
+      cap: caps && caps[index] > 0 ? caps[index] : opts.cap,
       timeoutMs: opts.timeoutMs,
       now: gate ? gate.now : opts.now,
       after: after,

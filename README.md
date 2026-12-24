@@ -407,10 +407,14 @@ of both and gives no investment advice.
 <summary>The commands it runs, the sites it asks, and the files it writes</summary>
 
 **Commands**, all of which Omarchy ships (market requests and local file
-reads/writes run in-process with zero external commands):
+reads run in-process with zero external commands at startup or during
+polling):
 
-- `sh`, `mkdir` and `chmod`, once when creating your cache folder or a new
-  lists/cache file so it stays readable only by you (`0600` / `0700`).
+- When you save a change to your lists, or write a cached file: `sh` with
+  `mkdir`, `chmod`, `stat`, `readlink`, `sha256sum`, `mktemp`, `ln`, `mv`,
+  `dd` and `rm`, to keep your cache folder (`0700`) and lists file (`0600`)
+  private from creation and confirm the file hasn't changed on disk before
+  replacing it.
 - `timeout`, to stop finite commands if they hang, and `setpriv` on shell
   pipelines so stopping a command stops everything it started.
 - When you paste into search or a list's name: `bash` with `wl-paste` and
@@ -470,9 +474,9 @@ reads/writes run in-process with zero external commands):
   Yahoo. It asks once more on a morning Yahoo has no prices for half an
   hour or more of the pre-market, and the same for a US stock or ETF you
   pause on in search.
-- `raw.githubusercontent.com` for the newest version number, as the shell
-  starts and once a day, when Stonks' folder is a clone of this repo. To
-  turn this off, add `"updateCheck": false` to
+- `raw.githubusercontent.com` for the newest version number, when you first
+  open Stonks and once a day after that, when Stonks' folder is a clone of
+  this repo. To turn this off, add `"updateCheck": false` to
   `~/.config/omarchy/grvc.stonks.json`.
 
 Stonks asks for nothing while every screen is off. When a site turns it

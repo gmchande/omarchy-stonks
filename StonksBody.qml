@@ -5,7 +5,6 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "ChartSound.js" as ChartSound
-import "Feeds.js" as Feeds
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
 import "Fundamentals.js" as Fundamentals
@@ -1403,10 +1402,8 @@ Item {
 
     function ensureCore() {
       if (core) return core
-      if (!root.service) return null
-      core = Feeds.createSearchFeed({
-        host: root.service.feedHost(),
-        gate: root.service.yahooGateCore(),
+      if (!root.service || typeof root.service.createSearchFeed !== "function") return null
+      core = root.service.createSearchFeed({
         mayAsk: function() { return root.onScreen && root.service && root.service.screensClear() },
         onAsked: function() { searchFeed.out = true; searchFeed.asked() },
         onEnded: function() { searchFeed.out = false; searchFeed.ended() },

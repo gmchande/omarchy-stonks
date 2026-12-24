@@ -49,6 +49,7 @@ function createGate(cfg) {
 
   function snapshot() {
     return {
+      gate: state,
       pause: state.pause,
       paused: state.pause !== "",
       pausedUntil: state.pausedUntil,
@@ -64,6 +65,12 @@ function createGate(cfg) {
     now: function() { return host.now() },
     pauses: function() { return state.pauses },
     state: snapshot,
+    setState: function(nextGate) {
+      if (!nextGate) return
+      state = nextGate
+      budgetDueAt = 0
+      emit(false)
+    },
     take: function(count, bulk) {
       var taken = GateRules.takenFromGate(state, limits, count, bulk, host.now())
       state = taken.gate
@@ -450,15 +457,17 @@ function createQuoteFeed(cfg) {
     else state.refreshRun = runSymbols
     state.landing = state.landing.concat([{ first: first, requests: run, answers: [], read: 0, ended: false, retry: [], back: [] }])
     markOwed(runSymbols.filter(function(symbol) { return symbol in state.asked }))
-    var spark = run.some(function(request) { return request.spark })
     var urls = run.map(function(request) {
       return request.spark
         ? Quote.sparkUrl(request.symbols, request.symbols.some(twoDays))
         : Quote.chartUrl(request.symbols[0], twoDays(request.symbols[0]))
     })
+    var caps = run.map(function(request) {
+      return request.spark ? Http.SPARK_CAP : Http.DAY_CAP
+    })
     emit({ busy: true, landing: true })
     var handle = Http.sendBatch(urls, {
-      cap: spark ? Http.SPARK_CAP : Http.DAY_CAP,
+      caps: caps,
       gate: gate,
       after: host.after,
       transport: host.transport,
@@ -830,6 +839,7 @@ function createHistoryFeed(cfg) {
         })
       } else {
         state.waitingForBudget = true
+        emit({ busy: true })
       }
       return
     }
@@ -1048,9 +1058,13 @@ function createFundamentalsFeed(cfg) {
     state.waitingForBudget = false
     if (gate && gate.take(1) === 0) {
       if (gate.state().paused) fail(state.job.symbol)
-      else state.waitingForBudget = true
+      else {
+        state.waitingForBudget = true
+        emit({})
+      }
       return
     }
+    emit({})
     var url = state.job.step === "cookie" ? Fundamentals.COOKIE_URL
       : state.job.step === "crumb" ? Fundamentals.CRUMB_URL
       : Fundamentals.quoteUrl(state.job.symbol, state.crumb)
@@ -1149,14 +1163,21 @@ function createBatchFeed(cfg) {
 
   function urlsAndCap(batches) {
     if (mode === "overnight") {
-      var cap = Math.max.apply(null, batches.map(function(b) { return Http.overnightCap(b.symbols.length, b.span) }))
-      return { urls: batches.map(function(b) { return Overnight.overnightUrl(b.symbols, b.span) }), cap: cap }
+      return {
+        urls: batches.map(function(b) { return Overnight.overnightUrl(b.symbols, b.span) }),
+        caps: batches.map(function(b) { return Http.overnightCap(b.symbols.length, b.span) })
+      }
     }
     if (mode === "lastTrade") {
-      var maxLen = Math.max.apply(null, batches.map(function(b) { return b.length }))
-      return { urls: batches.map(Overnight.lastTradeUrl), cap: Overnight.lastTradeCap(maxLen) }
+      return {
+        urls: batches.map(Overnight.lastTradeUrl),
+        caps: batches.map(function(b) { return Overnight.lastTradeCap(b.length) })
+      }
     }
-    return { urls: batches.map(Overnight.listDateUrl), cap: Http.instrumentsCap(batches[0].length) }
+    return {
+      urls: batches.map(Overnight.listDateUrl),
+      caps: batches.map(function(b) { return Http.instrumentsCap(b.length) })
+    }
   }
 
   function landOvernight(job) {
@@ -1361,7 +1382,7 @@ function createBatchFeed(cfg) {
     emit({ busy: true })
     var req = urlsAndCap(state.batches)
     var batch = Http.sendBatch(req.urls, {
-      cap: req.cap,
+      caps: req.caps,
       gate: gate,
       after: host.after,
       transport: host.transport

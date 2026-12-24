@@ -8,9 +8,9 @@ import "Quote.js" as Quote
 
 // Cached quotes (quotes.json) and owner-only async cache file writer over
 // native Quickshell FileView. Zero subprocess forks at boot: reads quotes.json
-// directly via async FileView, creates the 0700 cache folder lazily only when
-// a write happens, and runs one-shot chmod 600 only on first creation of a
-// cache file (subsequent atomicWrites preserve 0600 with zero forks).
+// directly via async FileView, checks non-symlink 0700 folder + non-symlink
+// target file lazily before the first write to each path, and skips chmod when
+// an existing 0600 file is atomically replaced in place.
 Item {
   id: root
 
@@ -30,6 +30,9 @@ Item {
   property bool ready: true
   property bool failed: false
   readonly property var secured: ({})
+  readonly property var verified: ({})
+  property var prepQueue: []
+  property string prepPath: ""
   property var heldAsync: Object.create(null)
   property bool asyncWriting: false
   property var asyncQueued: Object.create(null)
@@ -102,7 +105,7 @@ Item {
   }
 
   function writeAsync(filePath, data, done) {
-    if (root.destroying || root.folder === "") {
+    if (root.destroying || root.folder === "" || !filePath) {
       if (done) done(false)
       return
     }
@@ -110,9 +113,12 @@ Item {
   }
 
   function startOrQueueAsync(filePath, data, callbacks) {
-    if (!root.made) {
+    if (!root.made || !root.verified[filePath]) {
       queueAsync(root.heldAsync, filePath, data, callbacks)
-      makeFolder()
+      if (root.prepQueue.indexOf(filePath) < 0 && root.prepPath !== filePath) {
+        root.prepQueue = root.prepQueue.concat([filePath])
+      }
+      nextPrep()
       return
     }
     if (root.asyncWriting) {
@@ -158,9 +164,22 @@ Item {
   }
 
   function makeFolder() {
-    if (root.folder === "" || makeProc.running || root.made) return
-    makeProc.code = -1
-    makeProc.running = true
+    if (root.folder === "" || root.made) return
+    if (root.prepQueue.indexOf("") < 0 && root.prepPath !== "" && !prepProc.running) {
+      root.prepQueue = root.prepQueue.concat([""])
+      nextPrep()
+    } else if (!prepProc.running && root.prepQueue.length === 0) {
+      root.prepQueue = [""]
+      nextPrep()
+    }
+  }
+
+  function nextPrep() {
+    if (prepProc.running || root.folder === "" || root.prepQueue.length === 0) return
+    root.prepPath = root.prepQueue[0]
+    root.prepQueue = root.prepQueue.slice(1)
+    prepProc.code = -1
+    prepProc.running = true
   }
 
   FileView {
@@ -182,7 +201,10 @@ Item {
       var gen = root.asyncGen
       var cbs = root.asyncCallbacks
       root.asyncCallbacks = []
-      if (failedPath) delete root.secured[failedPath]
+      if (failedPath) {
+        delete root.secured[failedPath]
+        delete root.verified[failedPath]
+      }
       root.failed = true
       for (var i = 0; i < cbs.length; i++) cbs[i](false)
       Qt.callLater(function() { root.finishAsync(gen) })
@@ -190,35 +212,46 @@ Item {
   }
 
   Process {
-    id: makeProc
+    id: prepProc
     property int code: -1
-    command: root.folder !== ""
-      ? Commands.bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && mkdir -p -m 700 -- \"$1\" && [ ! -L \"$1\" ] && [ -d \"$1\" ] && chmod 700 -- \"$1\"", "sh", root.folder])
-      : []
-    onExited: function(code) { makeProc.code = code }
+    command: root.folder !== "" ? Commands.cachePrepare(root.folder, root.prepPath) : []
+    stdout: StdioCollector { id: prepOut }
+    onExited: function(code) { prepProc.code = code }
     onRunningChanged: {
       if (running || root.destroying) return
-      root.made = makeProc.code === 0
-      var waiting = root.heldAsync
-      root.heldAsync = Object.create(null)
-      if (!root.made) {
-        console.warn("stonks: can't make " + root.folder + " yours alone; writing nothing there")
-        for (var fp in waiting) {
-          var fcbs = waiting[fp].callbacks
-          for (var i = 0; i < fcbs.length; i++) fcbs[i](false)
+      var target = root.prepPath
+      root.prepPath = ""
+      if (prepProc.code === 0) {
+        root.made = true
+        if (target !== "") {
+          root.verified[target] = true
+          if (String(prepOut.text || "").trim() === "600") root.secured[target] = true
+          var entry = root.heldAsync[target]
+          delete root.heldAsync[target]
+          if (entry) root.startOrQueueAsync(target, entry.data, entry.callbacks)
         }
-        return
+      } else {
+        if (target === "") {
+          root.made = false
+          console.warn("stonks: can't make " + root.folder + " yours alone; writing nothing there")
+        } else {
+          root.failed = true
+          console.warn("stonks: refusing to write " + target + " through an unsafe cache path")
+          var failedEntry = root.heldAsync[target]
+          delete root.heldAsync[target]
+          if (failedEntry) {
+            for (var i = 0; i < failedEntry.callbacks.length; i++) failedEntry.callbacks[i](false)
+          }
+        }
       }
-      for (var ap in waiting) root.startOrQueueAsync(ap, waiting[ap].data, waiting[ap].callbacks)
+      root.nextPrep()
     }
   }
 
   Process {
     id: chmodProc
     property int code: -1
-    command: root.chmodActive.length > 0
-      ? Commands.bounded(5, ["chmod", "600", "--"].concat(root.chmodActive))
-      : []
+    command: root.chmodActive.length > 0 ? Commands.cacheChmod(root.chmodActive) : []
     onExited: function(code) { chmodProc.code = code }
     onRunningChanged: {
       if (running || root.destroying) return

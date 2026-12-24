@@ -176,7 +176,7 @@ describe("Http.js transport security and bounds", () => {
     expect(got.kind).toBe("bad")
   })
 
-  test("aborts immediately at HEADERS_RECEIVED (2), LOADING (3), and DONE (4) if a redirect leaves the allowlist", () => {
+  test("rejects off-allowlist responseURL at states 2, 3, and 4, deferring abort out of state 2 to avoid Qt reentrancy", () => {
     const clock = makeClock()
     for (const state of [2, 3, 4]) {
       let lastXhr = null
@@ -186,7 +186,12 @@ describe("Http.js transport security and bounds", () => {
         xhr.emit(state, { status: 200, responseURL: "https://evil.example/redirected", responseText: '{"ok":true}' })
       })
       Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", { after: clock.after, transport }, r => { got = r })
-      expect([state, got.kind, got.body, lastXhr.aborted, lastXhr.onreadystatechange]).toEqual([state, "bad", "", true, null])
+      // In state 2, abort is deferred out of HEADERS_RECEIVED (Qt 6.12 crashes
+      // on synchronous abort inside state 2) while onDone and handler cleanup happen immediately.
+      expect([state, got.kind, got.body, lastXhr.onreadystatechange]).toEqual([state, "bad", "", null])
+      expect(lastXhr.aborted).toBe(state !== 2)
+      clock.advance(0)
+      expect(lastXhr.aborted).toBe(true)
     }
 
     // Redirect staying inside the allowlist succeeds and sends Stonks' User-Agent.
@@ -204,10 +209,10 @@ describe("Http.js transport security and bounds", () => {
     expect(okXhr.onreadystatechange).toBeNull()
   })
 
-  test("enforces per-endpoint byte caps at HEADERS_RECEIVED (Content-Length), LOADING (streaming), and DONE", () => {
+  test("enforces UTF-8 byte caps at HEADERS_RECEIVED (deferred abort), LOADING, and DONE", () => {
     const clock = makeClock()
 
-    // Content-Length cap at HEADERS_RECEIVED
+    // Content-Length cap at HEADERS_RECEIVED defers xhr.abort() out of state 2.
     let hXhr = null, hGot = null
     Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
       cap: 100,
@@ -217,31 +222,33 @@ describe("Http.js transport security and bounds", () => {
         xhr.emit(2, { headers: { "Content-Length": "101" } })
       })
     }, r => { hGot = r })
-    expect([hGot.kind, hXhr.aborted, hXhr.onreadystatechange]).toEqual(["bad", true, null])
+    expect([hGot.kind, hXhr.aborted, hXhr.onreadystatechange]).toEqual(["bad", false, null])
+    clock.advance(0)
+    expect(hXhr.aborted).toBe(true)
 
-    // Streaming chunked body cap at LOADING (no Content-Length)
+    // Streaming chunked body cap at LOADING counts UTF-8 bytes ("€€" = 6 bytes > cap 4).
     let lXhr = null, lGot = null
     Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      cap: 100,
+      cap: 4,
       after: clock.after,
       transport: makeTransport(xhr => {
         lXhr = xhr
         xhr.emit(2, {})
-        xhr.emit(3, { responseText: "x".repeat(50) })
+        xhr.emit(3, { responseText: "€" })
         expect(lGot).toBeNull()
-        xhr.emit(3, { responseText: "x".repeat(101) })
+        xhr.emit(3, { responseText: "€€" })
       })
     }, r => { lGot = r })
     expect([lGot.kind, lXhr.aborted, lXhr.onreadystatechange]).toEqual(["bad", true, null])
 
-    // Final DONE cap check
+    // Final DONE cap check also counts UTF-8 bytes.
     let dXhr = null, dGot = null
     Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      cap: 100,
+      cap: 4,
       after: clock.after,
       transport: makeTransport(xhr => {
         dXhr = xhr
-        xhr.emit(4, { status: 200, responseText: "x".repeat(101) })
+        xhr.emit(4, { status: 200, responseText: "€€" })
       })
     }, r => { dGot = r })
     expect([dGot.kind, dGot.body, dXhr.onreadystatechange]).toEqual(["bad", "", null])
@@ -302,6 +309,76 @@ describe("Http.js transport security and bounds", () => {
     expect(streamed).toEqual([[0, "ok", 0], [1, "refused", 45]])
     expect(pausedAtOnEnded).toBe("refused")
     expect(gate.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 45)
+  })
+
+  test("preserves 429/503 refusals across timeout and cap overflow, stops concurrent batches on shared pause, and enforces per-URL caps", () => {
+    const clock = makeClock()
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 }
+
+    // 1. State 2 sends 503 + Retry-After: 120 then stalls until timeout -> preserves refusal and skips URL 2.
+    const gate1 = Feeds.createGate({ hostName: "Yahoo", host })
+    const sent1 = []
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
+    ], {
+      gate: gate1, cap: 4, timeoutMs: 1000, after: clock.after,
+      transport: makeTransport((xhr, url) => {
+        sent1.push(url)
+        xhr.emit(2, { status: 503, headers: { "Retry-After": "120" } })
+      })
+    }, {})
+    clock.advance(1000)
+    expect(sent1.length).toBe(1)
+    expect(gate1.state().pause).toBe("refused")
+    expect(gate1.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 120)
+
+    // 2. State 3 sends 429 with body > cap -> preserves refusal and skips URL 2.
+    const gate2 = Feeds.createGate({ hostName: "Yahoo", host })
+    const sent2 = []
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
+    ], {
+      gate: gate2, cap: 4, after: clock.after,
+      transport: makeTransport((xhr, url) => {
+        sent2.push(url)
+        xhr.emit(3, { status: 429, responseText: "12345" })
+      })
+    }, {})
+    expect(sent2.length).toBe(1)
+    expect(gate2.state().pause).toBe("refused")
+
+    // 3. Concurrent batch B hits 429 while batch A's URL 1 is out -> batch A skips URL 2.
+    const gate3 = Feeds.createGate({ hostName: "Yahoo", host })
+    const xhrs3 = []
+    const t3 = makeTransport(xhr => { xhrs3.push(xhr) })
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
+    ], { gate: gate3, after: clock.after, transport: t3 }, {})
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
+    ], { gate: gate3, after: clock.after, transport: t3 }, {})
+    expect(xhrs3.length).toBe(2)
+    xhrs3[1].emit(4, { status: 429, responseText: "Too Many Requests" })
+    xhrs3[0].emit(4, { status: 200, responseText: "{}" })
+    expect(xhrs3.length).toBe(2)
+    expect(gate3.state().pause).toBe("refused")
+
+    // 4. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
+    let mixedRes = null
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v7/finance/spark?symbols=MSFT"
+    ], {
+      caps: [Http.DAY_CAP, Http.SPARK_CAP], after: clock.after,
+      transport: makeTransport((xhr, url) => {
+        const len = url.includes("/chart/") ? Http.DAY_CAP + 1 : Http.DAY_CAP + 500
+        xhr.emit(4, { status: 200, responseText: "a".repeat(len) })
+      })
+    }, { onEnded: got => { mixedRes = got } })
+    expect(mixedRes.map(a => a.kind)).toEqual(["bad", "ok"])
   })
 })
 
@@ -545,5 +622,60 @@ describe("Feeds.js controllers", () => {
     rf.askAgain()
     expect(asked.length).toBe(2)
     rf.destroy()
+  })
+
+  test("historyFeed and fundamentalsFeed emit waitingForBudget and resume once the budget refills", () => {
+    const clock = makeClock()
+    const sent = []
+    const transport = makeTransport((xhr, url) => {
+      sent.push(url)
+      if (url.includes("/chart/")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("MSFT", 400, 395) })
+      } else if (url === "https://fc.yahoo.com") {
+        xhr.emit(4, { status: 404, responseText: "" })
+      } else if (url.includes("/v1/test/getcrumb")) {
+        xhr.emit(4, { status: 200, responseText: "crumb-1" })
+      } else {
+        xhr.emit(4, { status: 200, responseText: JSON.stringify({ quoteResponse: { result: [{ symbol: "MSFT", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 400, marketCap: 3e12, trailingPE: 32 }], error: null } }) })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+
+    const hGate = Feeds.createGate({ hostName: "Yahoo", capacity: 1, reserve: 0, perMinute: 60, host })
+    expect(hGate.take(1)).toBe(1)
+    let hWaiting = false
+    const hf = Feeds.createHistoryFeed({
+      host, gate: hGate,
+      onChange: () => { hWaiting = hf.state.waitingForBudget }
+    })
+    hf.request("MSFT", "1Y", true)
+    expect(hWaiting).toBe(true)
+    expect(sent.length).toBe(0)
+    clock.advance(2000)
+    hGate.clearExpiredBudget(clock.now())
+    if (hWaiting) hf.sendWaiting()
+    expect(hWaiting).toBe(false)
+    expect(sent.length).toBe(1)
+    hf.destroy()
+
+    const fGate = Feeds.createGate({ hostName: "Yahoo", capacity: 1, reserve: 0, perMinute: 60, host })
+    expect(fGate.take(1)).toBe(1)
+    let fWaiting = false
+    const ff = Feeds.createFundamentalsFeed({
+      host, gate: fGate,
+      onChange: () => { fWaiting = ff.state.waitingForBudget }
+    })
+    ff.setWanted(["MSFT"])
+    expect(fWaiting).toBe(true)
+    // Cookie -> crumb -> quote each need 1 token from the 1-token/s gate.
+    for (let step = 0; step < 3; step++) {
+      clock.advance(2000)
+      fGate.clearExpiredBudget(clock.now())
+      if (fWaiting) ff.sendWaiting()
+    }
+    expect(fWaiting).toBe(false)
+    expect(ff.state.entries.MSFT.status).toBe("ok")
+    expect(sent.some(u => u === "https://fc.yahoo.com")).toBe(true)
+    ff.destroy()
   })
 })

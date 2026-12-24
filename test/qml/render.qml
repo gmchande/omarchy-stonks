@@ -1566,6 +1566,7 @@ Harness {
             Text {
               width: pillRow.modelData.compact ? 80 : 170
               anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
               text: (pillRow.modelData.compact ? "" : (pillRow.modelData.retro ? "RETRO" : "SMOOTH") + " · ") + (pillRow.modelData.right ? "RIGHT SECTION" : pillRow.modelData.style.toUpperCase())
                 + (pillRow.modelData.trouble ? " · " + pillRow.modelData.trouble.toUpperCase() : pillRow.modelData.amount ? " · AMOUNT"
                   : pillRow.modelData.style === "icon" || pillRow.modelData.right || pillRow.modelData.day !== "down" ? " · " + pillRow.modelData.day.toUpperCase() : "")
@@ -1729,6 +1730,7 @@ Harness {
 
             Text {
               text: animal.modelData.title
+              textFormat: Text.PlainText
               color: "#8a8d8d"
               font.family: Style.font.family
               font.pixelSize: 10

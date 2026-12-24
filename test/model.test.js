@@ -2541,21 +2541,8 @@ test("a listing's cap and P/E are asked for once a day, and at once after a fail
   expect([M.freshFundamentals(ok(now - 60), now), M.freshFundamentals(ok(now - 86400), now)]).toEqual([ok(now - 60), null])
 })
 
-test("cookie and crumb parsing keep only valid HTTP headers and safe tokens", () => {
-  const fc = "HTTP/2 404 \r\ndate: Thu, 10 Dec 2026 18:00:00 GMT\r\nset-cookie: A3=d=AQABBKT0_a-b&S=1; Expires=Fri, 10 Dec 2027 18:00:00 GMT; Path=/; Secure; HttpOnly\r\n\r\n<!doctype html>Set-Cookie: EVIL=body"
-  expect(M.parseCookie(fc)).toBe("A3=d=AQABBKT0_a-b&S=1")
-  // Multiple Set-Cookie headers combine; duplicate names keep the latest; body headers are ignored.
-  const multi = "HTTP/1.1 200 OK\nSet-Cookie: A3=old; Path=/\nSet-Cookie: B=two\nSet-Cookie: A3=new; Secure\n\nSet-Cookie: BODY=nope\n"
-  expect(M.parseCookie(multi)).toBe("A3=new; B=two")
-  // Non-HTTP text, empty deletions, quotes, backslashes, spaces, and control chars are rejected.
-  expect(M.parseCookie("set-cookie: A3=no-status-line\r\n\r\n")).toBe("")
-  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=; Max-Age=0\r\n\r\n")).toBe("")
-  expect(M.parseCookie('HTTP/2 404\r\nset-cookie: A3=a"b; Path=/\r\n\r\n')).toBe("")
-  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a\\b; Path=/\r\n\r\n")).toBe("")
-  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a b; Path=/\r\n\r\n")).toBe("")
-  expect(M.parseCookie("HTTP/2 404\r\nset-cookie: A3=a\x00b; Path=/\r\n\r\n")).toBe("")
-  expect(M.parseCookie("HTTP/2 404\r\n" + "x-pad: " + "a".repeat(17000) + "\r\nset-cookie: A3=ok\r\n\r\n")).toBe("")
-  // Crumb parsing trims valid tokens and rejects errors, JSON, HTML, and curl metacharacters.
+test("crumb parsing keeps only valid safe tokens", () => {
+  // Crumb parsing trims valid tokens and rejects errors, JSON, HTML, and metacharacters.
   expect([M.parseCrumb("98CA7ksr9d5\n"), M.parseCrumb("ab/CD.1-2_3+4=")]).toEqual(["98CA7ksr9d5", "ab/CD.1-2_3+4="])
   for (const bad of ["", "   ", "Too Many Requests", '{"finance":{"error":"Unauthorized"}}', "<html>401</html>", 'a"b', "a\\b", "a\nb", "a".repeat(129)])
     expect(M.parseCrumb(bad), bad).toBe("")

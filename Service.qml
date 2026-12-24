@@ -689,7 +689,16 @@ Item {
       warn: function(msg) { console.warn(msg) }
     }
   }
-  function yahooGateCore() { return yahooGateObj.ensureCore() }
+  function createSearchFeed(cfg) {
+    return Feeds.createSearchFeed({
+      host: root.feedHost(),
+      gate: yahooGateObj.ensureCore(),
+      mayAsk: cfg && cfg.mayAsk,
+      onAsked: cfg && cfg.onAsked,
+      onEnded: cfg && cfg.onEnded,
+      onAnswered: cfg && cfg.onAnswered
+    })
+  }
 
   component GateAdapter: QtObject {
     id: g
@@ -698,6 +707,10 @@ Item {
     property int capacity: 80
     property real perMinute: 40
     property int reserve: 10
+    property var gate: ({})
+    onGateChanged: if (!syncing && core && gate) core.setState(gate)
+    Component.onCompleted: ensureCore()
+    property bool syncing: false
     property string pause: ""
     property bool paused: false
     property int pausedUntil: 0
@@ -711,14 +724,20 @@ Item {
 
     function sync(snap, didReopen) {
       if (g.owner.tearingDown) return
-      g.pause = snap.pause
-      g.paused = snap.paused
-      g.pausedUntil = snap.pausedUntil
-      g.loneOut = snap.loneOut
-      g.warned = snap.warned
-      g.silences = snap.silences
-      g.pauses = snap.pauses
-      g.budgetDueAt = snap.budgetDueAt
+      g.syncing = true
+      try {
+        g.gate = snap.gate
+        g.pause = snap.pause
+        g.paused = snap.paused
+        g.pausedUntil = snap.pausedUntil
+        g.loneOut = snap.loneOut
+        g.warned = snap.warned
+        g.silences = snap.silences
+        g.pauses = snap.pauses
+        g.budgetDueAt = snap.budgetDueAt
+      } finally {
+        g.syncing = false
+      }
       if (didReopen) g.reopened()
     }
     function ensureCore() {
@@ -731,6 +750,9 @@ Item {
         host: g.owner.feedHost(),
         onChange: g.sync
       })
+      g.syncing = true
+      g.gate = core.state().gate
+      g.syncing = false
       return core
     }
     function now() { return g.owner.wallSecond() }

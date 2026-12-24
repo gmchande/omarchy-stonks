@@ -186,26 +186,25 @@ Harness {
         harness.clockOn(1)
         settle()
       }
-      // The first quote run: GitHub's look, and the stock's cap and P/E, go
-      // in runs of their own.
-      var firstRun = harness.lines("runs.log").filter(function(r) { return /^(chart|spark):/.test(r) })[0] || ""
-      harness.check("154 symbols answer in one run of nine requests: the pill's chart and eight for the rest",
+      // The first quote batch: the pill's chart followed by eight spark requests.
+      var firstReqs = harness.lines("requests.log").filter(function(r) { return /^(chart|spark) /.test(r) }).slice(0, 9)
+      var firstShape = firstReqs.map(function(r) { return r.split(" ")[0] }).join(" ")
+      harness.check("154 symbols answer in nine batched requests: the pill's chart and eight sparks for the rest",
         service.allSymbols.length === 154 && service.allSymbols.every(function(s) { return !!service.quotes[s] })
-          && /^chart:TALL001( spark:\S+){8}$/.test(firstRun),
-        service.allSymbols.length + " symbols; first run " + firstRun.split(" ").map(function(u) { return u.split(":")[0] }).join(" "))
+          && firstReqs[0] && firstReqs[0].indexOf("chart TALL001 ") === 0
+          && firstShape === "chart spark spark spark spark spark spark spark spark",
+        service.allSymbols.length + " symbols; first 9 requests: " + firstShape)
 
       // Ten minutes of trading: every row is due each minute.
       var reqFrom = harness.lines("requests.log").length
-      var runFrom = harness.lines("runs.log").length
       var warnedSteps = 0
       tick(600, 5, function() { if (warned().length) warnedSteps++ })
       var steady = harness.lines("requests.log").slice(reqFrom)
-      var runs = harness.lines("runs.log").slice(runFrom)
       var counts = perSymbol(steady)
       var behind = service.allSymbols.filter(function(s) { return (counts[encodeURIComponent(s)] || 0) < 9 })
-      harness.check("ten minutes of trading: every row refreshed every minute, in at most 15 requests and 2 curl runs a minute, and nothing warns",
-        behind.length === 0 && steady.length <= 150 && runs.length <= 20 && warnedSteps === 0 && !service.yahooGate.warned,
-        (steady.length / 10).toFixed(1) + " requests and " + (runs.length / 10).toFixed(1) + " runs a minute; behind: " + behind.slice(0, 5).join(",")
+      harness.check("ten minutes of trading: every row refreshed every minute, in at most 15 requests a minute, and nothing warns",
+        behind.length === 0 && steady.length <= 150 && warnedSteps === 0 && !service.yahooGate.warned,
+        (steady.length / 10).toFixed(1) + " requests a minute; behind: " + behind.slice(0, 5).join(",")
           + "; " + warnedSteps + " of 120 steps warned")
 
       // The rows built: those within a screen above sight and two below,

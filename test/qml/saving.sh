@@ -15,30 +15,21 @@ scratch_home v1-data.json grvc.stonks.json
 export STONKS_DATA_FILES="$(ls "$plugin"/test/data-files/*.json | tr '\n' ' ')"
 export QT_QPA_PLATFORM=offscreen
 run_qs 120
-# The seven saves the walk refuses warn once each, and FileView logs the
-# five unwritable-directory open failures directly before firing saveFailed.
+# The seven saves the walk refuses warn once each.
 lost='stonks: failed to write .*grvc\.stonks\.json'
 count=$(rg -c "$lost" "$work/log" || true)
 if [ "${count:-0}" != 7 ]; then
   echo "FAIL expected seven warnings of a lost save, got ${count:-0}"
   code=1
 fi
-unwritable='WARN scene: QML FileView at @plugin/ListsFile\.qml.*Write of .*grvc\.stonks\.json failed'
-count=$(rg -c "$unwritable" "$work/log" || true)
-if [ "${count:-0}" != 5 ]; then
-  echo "FAIL expected five FileView write warnings on unwritable folder, got ${count:-0}"
-  code=1
-fi
-sed -i "\\|$unwritable|d" "$work/log"
 # The sound the walk can't write warns once: one that didn't land isn't
 # tried again until it's wanted.
-chime='WARN scene: QML FileView at @plugin/QuotesCache\.qml.*Write of .*chime-smooth-0\.wav failed'
+chime='stonks: refusing to write .*chime-smooth-0\.wav'
 count=$(rg -c "$chime" "$work/log" || true)
 if [ "${count:-0}" != 1 ]; then
   echo "FAIL expected one warning of a lost sound, got ${count:-0}"
   code=1
 fi
-sed -i "\\|$chime|d" "$work/log"
 # Queued async writes must never drop an active FileView operation.
 if rg -q 'got operation finished from dropped operation' "$work/log"; then
   echo "FAIL async writes dropped a FileView operation"

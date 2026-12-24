@@ -6,11 +6,11 @@ import Quickshell.Io
 import "Commands.js" as Commands
 import "Settings.js" as Settings
 
-// The lists file, ~/.config/omarchy/<id>.json, read and written asynchronously
-// via native Quickshell FileView (atomicWrites: true, watchChanges: true).
-// Never overwrites an unreadable file, keeps unknown JSON keys, replays queued
-// local edits over hand edits, and runs one-shot `chmod 600` only on first
-// creation (subsequent atomic writes preserve 0600 with zero forks).
+// The lists file, ~/.config/omarchy/<id>.json: read and watched asynchronously
+// via native Quickshell FileView (0 spawns at boot or polling), and published
+// on user-initiated saves via atomic 0600 SHA-256 compare-and-swap so an
+// unheard external edit or malformed JSON is never overwritten and the file is
+// private from byte 0.
 Item {
   id: root
 
@@ -22,6 +22,7 @@ Item {
   readonly property string path: pluginId ? Quickshell.env("HOME") + "/" + Settings.listsFile(pluginId) : ""
   readonly property int cap: 131072
   readonly property int maxPending: 256
+  readonly property int maxConflicts: 4
   property bool ready: false
   property bool unreadable: false
   property bool editsUnsaved: false
@@ -29,7 +30,7 @@ Item {
   property bool saveFailed: false
   readonly property bool saving: pending.length > 0 || inFlight.length > 0
 
-  property var disk: ({ status: "unknown", text: "", settings: null })
+  property var disk: ({ status: "unknown", text: "", hash: "", settings: null })
   property string lastGoodText: ""
   property var pending: []
   property var inFlight: []
@@ -41,7 +42,7 @@ Item {
   property bool needRead: false
   property bool savePaused: false
   property bool userRetry: false
-  property bool secured: false
+  property int conflicts: 0
   property bool destroying: false
 
   function appendOp(list, op) {
@@ -109,6 +110,7 @@ Item {
       root.fileSettings = next
     }
     root.savePaused = false
+    root.conflicts = 0
     if (settles) { settleWrite.restart(); return }
     settleWrite.stop()
     root.step()
@@ -126,6 +128,7 @@ Item {
     settleWrite.stop()
     root.savePaused = false
     root.userRetry = true
+    root.conflicts = 0
     root.needRead = true
     root.step()
   }
@@ -136,9 +139,9 @@ Item {
   }
 
   onPathChanged: {
-    root.secured = false
     root.watchDirty = false
     root.needRead = false
+    root.conflicts = 0
     if (root.path !== "") {
       root.busy = "reading"
       fileView.path = root.path
@@ -179,11 +182,14 @@ Item {
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
+    var mode = root.disk.status === "missing" ? "create" : "replace"
     root.busy = "writing"
     root.inFlight = root.pending
     root.pending = []
-    root.writeJob = { body: body, settings: merged, created: root.disk.status === "missing" }
-    fileView.setText(body)
+    root.writeJob = { body: body, hash: Commands.sha256Text(body), settings: merged, mode: mode, want: root.disk.hash }
+    publishProc.code = -1
+    publishProc.environment = { STONKS_TEXT: body }
+    publishProc.running = true
   }
 
   function failSave() {
@@ -214,24 +220,25 @@ Item {
     if (!root.ready) root.adopt(root.fileSettings)
   }
 
-  function onReadText(text, bytes) {
+  function onReadText(text, bytes, rawData) {
     if (bytes > root.cap || !Commands.wholeText(text, bytes)) {
-      root.disk = { status: "unreadable", text: "", settings: null }
+      root.disk = { status: "unreadable", text: "", hash: "", settings: null }
       root.takeUnreadable()
       return
     }
-    if (root.ready && root.disk.status === "ok" && text === root.disk.text && root.pending.length === 0) {
+    var hash = Commands.sha256Bytes(rawData)
+    if (root.ready && root.disk.status === "ok" && hash === root.disk.hash && root.pending.length === 0) {
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
     var parsed = Settings.readListsFile(text)
     if (!parsed) {
-      root.disk = { status: "unreadable", text: "", settings: null }
+      root.disk = { status: "unreadable", text: "", hash: "", settings: null }
       root.takeUnreadable()
       return
     }
     var sameAsGood = text === root.lastGoodText
-    root.disk = { status: "ok", text: text, settings: parsed }
+    root.disk = { status: "ok", text: text, hash: hash, settings: parsed }
     root.lastGoodText = text
     root.unreadable = false
     if (root.pending.some(function(op) { return !!op.init })) {
@@ -259,8 +266,7 @@ Item {
   }
 
   function onReadMissing() {
-    root.secured = false
-    root.disk = { status: "missing", text: "", settings: null }
+    root.disk = { status: "missing", text: "", hash: "", settings: null }
     root.unreadable = false
     if (!root.ready) {
       shellView.path = Quickshell.env("HOME") + "/.config/omarchy/shell.json"
@@ -290,27 +296,28 @@ Item {
     path: root.path
     preload: true
     blockLoading: false
-    blockWrites: false
-    atomicWrites: true
     watchChanges: true
     printErrors: false
     onLoaded: {
       if (root.destroying) return
+      var raw = fileView.data()
       var text = String(fileView.text() || "")
-      var bytes = fileView.data().byteLength
+      var bytes = raw.byteLength
       root.busy = "idle"
-      root.onReadText(text, bytes)
+      root.onReadText(text, bytes, raw)
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
     onLoadFailed: function(error) {
       if (root.destroying) return
-      root.busy = "idle"
       if (error === FileViewError.FileNotFound) {
-        root.onReadMissing()
-      } else {
-        root.disk = { status: "unreadable", text: "", settings: null }
-        root.takeUnreadable()
+        // Check whether ENOENT is a dangling symlink before treating as missing.
+        linkCheckProc.code = -1
+        linkCheckProc.running = true
+        return
       }
+      root.busy = "idle"
+      root.disk = { status: "unreadable", text: "", hash: "", settings: null }
+      root.takeUnreadable()
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
     onFileChanged: {
@@ -318,33 +325,67 @@ Item {
       root.watchDirty = true
       if (root.busy === "idle") root.scheduleStep()
     }
-    onSaved: {
-      if (root.destroying) return
+  }
+
+  // Runs only when FileView reports FileNotFound (never on normal boot with an
+  // existing lists file) so a dangling symlink is refused rather than created.
+  Process {
+    id: linkCheckProc
+    property int code: -1
+    command: root.path !== "" ? Commands.isSymlink(root.path) : []
+    onExited: function(code) { linkCheckProc.code = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      root.busy = "idle"
+      if (linkCheckProc.code === 0) {
+        root.disk = { status: "unreadable", text: "", hash: "", settings: null }
+        root.takeUnreadable()
+      } else {
+        root.onReadMissing()
+      }
+      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
+    }
+  }
+
+  // Conditional atomic 0600 publish on user-initiated saves.
+  Process {
+    id: publishProc
+    property int code: -1
+    command: root.writeJob ? Commands.publishLists(root.path, root.writeJob.mode, root.writeJob.want) : []
+    onExited: function(code) { publishProc.code = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
       root.busy = "idle"
       var job = root.writeJob
-      root.inFlight = []
-      root.writeJob = null
-      if (job) {
-        root.disk = { status: "ok", text: job.body, settings: job.settings }
-        root.lastGoodText = job.body
-        if ((job.created || !root.secured) && !chmodProc.running) {
-          root.secured = true
-          chmodProc.running = true
-        }
-      }
-      root.saveFailed = false
-      root.savePaused = false
-      root.userRetry = false
-      root.saveChecked(true)
-      root.scheduleStep()
-    }
-    onSaveFailed: function(error) {
-      if (root.destroying) return
-      root.busy = "idle"
       var sent = root.inFlight
       root.inFlight = []
       root.writeJob = null
+      if (publishProc.code === 0) {
+        root.conflicts = 0
+        if (job) {
+          root.disk = { status: "ok", text: job.body, hash: job.hash, settings: job.settings }
+          root.lastGoodText = job.body
+        }
+        root.saveFailed = false
+        root.savePaused = false
+        root.userRetry = false
+        root.saveChecked(true)
+        root.scheduleStep()
+        return
+      }
+      if (publishProc.code === 3) {
+        root.disk = { status: "unreadable", text: "", hash: "", settings: null }
+        root.pending = root.concatOps(sent, root.pending).ops
+        root.takeUnreadable()
+        return
+      }
       root.pending = root.concatOps(sent, root.pending).ops
+      if (publishProc.code === 2 && root.conflicts < root.maxConflicts) {
+        root.conflicts++
+        root.needRead = true
+        root.scheduleStep()
+        return
+      }
       console.warn("stonks: failed to write " + root.path)
       root.failSave()
     }
@@ -380,14 +421,7 @@ Item {
     }
     root.adopt(fromBar)
     root.pending = [{ init: fromBar }]
-    root.step()
-  }
-
-  // One-time 0600 on creation (or first write of an existing 0644 file);
-  // Quickshell's atomicWrites preserves 0600 on every later save with 0 forks.
-  Process {
-    id: chmodProc
-    command: root.path !== "" ? Commands.bounded(5, ["chmod", "600", "--", root.path]) : []
+    root.scheduleStep()
   }
 
   Component.onCompleted: {

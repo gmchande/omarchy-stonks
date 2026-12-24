@@ -13,9 +13,6 @@ var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTr
 
 // One symbol is asked; a small bound keeps a hostile response list cheap.
 var MOST_FUNDAMENTALS = 8
-var MOST_COOKIE_HEADERS = 8
-var MOST_COOKIE_HEADER_BYTES = 16384
-var MOST_COOKIE_BYTES = 2048
 var MOST_CRUMB_BYTES = 128
 
 // A listing's cap, P/E and sales are kept for a day.
@@ -38,39 +35,6 @@ function parseCrumb(body) {
   if (typeof body !== "string" || body.length > MOST_CRUMB_BYTES * 2) return ""
   var trimmed = body.trim()
   return SAFE_CRUMB.test(trimmed) ? trimmed : ""
-}
-
-var HTTP_STATUS_LINE = /^HTTP\/\d(?:\.\d)? \d{3}\b/i
-var COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,64}$/
-var COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,2048}$/
-
-// Extracts validated cookie pairs strictly from an HTTP response's header
-// block (before the first blank line), never from the response body.
-function parseCookie(text) {
-  if (typeof text !== "string" || !HTTP_STATUS_LINE.test(text)) return ""
-  var sep = text.search(/\r?\n\r?\n/)
-  var head = sep >= 0 ? text.slice(0, sep) : text
-  if (head.length > MOST_COOKIE_HEADER_BYTES) return ""
-  var lines = head.split(/\r?\n/)
-  var names = []
-  var byName = Object.create(null)
-  for (var i = 1; i < lines.length; i++) {
-    var match = /^set-cookie:[ \t]*([^\r\n]+)$/i.exec(lines[i])
-    if (!match) continue
-    var pair = match[1].split(";")[0].trim()
-    var eq = pair.indexOf("=")
-    if (eq <= 0) continue
-    var name = pair.slice(0, eq).trim()
-    var value = pair.slice(eq + 1).trim()
-    if (!COOKIE_NAME.test(name) || !COOKIE_VALUE.test(value)) continue
-    if (!(name in byName)) {
-      if (names.length >= MOST_COOKIE_HEADERS) break
-      names.push(name)
-    }
-    byName[name] = value
-  }
-  var out = names.map(function(n) { return n + "=" + byName[n] }).join("; ")
-  return out.length <= MOST_COOKIE_BYTES ? out : ""
 }
 
 function quoteUrl(symbol, crumb) {

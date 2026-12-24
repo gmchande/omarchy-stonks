@@ -26,6 +26,8 @@ Harness {
   // A fresh start on the same file.
   Component { id: restart; Stonks.Service { pluginId: "grvc.stonks" } }
   Item { id: started }
+  // An outside writer that can land a save synchronously right before Stonks acts.
+  FileView { id: otherWriter; preload: false; atomicWrites: true; blockWrites: true; printErrors: false }
   // Each save check, as the service says it: landed or lost.
   property var checks: []
   Connections {
@@ -219,6 +221,51 @@ Harness {
         burstClean && !service.saveFailed && harness.checks.indexOf(false) < 0 && footer().indexOf("aren't saved") < 0,
         [burstLanded, service.saveFailed, JSON.stringify(harness.checks), footer()].join(" | "))
 
+      // An unheard external save (valid JSON or malformed) landing right before
+      // a debounced flush is preserved by SHA-256 CAS instead of overwritten.
+      within(3000, function() { return !service.saving })
+      var beforeFlushRace = harness.readFile(harness.file)
+      var flushStood = JSON.parse(beforeFlushRace)
+      var flushRange = flushStood.range === "5Y" ? "1Y" : "5Y"
+      var flushExt = JSON.parse(beforeFlushRace)
+      flushExt.note = "idle-elsewhere"
+      flushExt.symbols = flushExt.symbols.concat(["GOOG"])
+      service.persist({ range: flushRange }, true)
+      otherWriter.path = ""
+      otherWriter.path = harness.file
+      otherWriter.setText(JSON.stringify(flushExt, null, 2) + "\n")
+      service.flushSave()
+      var flushSettled = within(5000, function() {
+        if (service.saving) return false
+        try { return JSON.parse(harness.readFile(harness.file)).range === flushRange } catch (e) { return false }
+      }) && landed()
+      var flushAfter = JSON.parse(harness.readFile(harness.file))
+      // Malformed JSON landing right before flush is NEVER overwritten either.
+      service.persist({ range: flushStood.range }, true)
+      otherWriter.path = ""
+      otherWriter.path = harness.file
+      otherWriter.setText("{broken")
+      service.flushSave()
+      var brokenNoticed = within(4000, function() { return service.listsUnreadable })
+      var brokenKept = harness.readFile(harness.file) === "{broken"
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', beforeFlushRace)
+      within(3000, function() { return !service.listsUnreadable && service.allSymbols.indexOf("GOOG") < 0 && service.range === flushStood.range && !service.saving })
+      harness.check("a debounced flush keeps an unheard external save and never overwrites malformed JSON",
+        flushSettled && flushAfter.note === "idle-elsewhere" && flushAfter.symbols.indexOf("GOOG") >= 0
+          && flushAfter.range === flushRange && !service.saveFailed && brokenNoticed && brokenKept,
+        JSON.stringify({ flushSettled: flushSettled, note: flushAfter.note || "", hasGoog: flushAfter.symbols.indexOf("GOOG") >= 0,
+          range: flushAfter.range, failed: service.saveFailed, brokenNoticed: brokenNoticed, brokenKept: brokenKept }))
+
+      // Replacing the lists file via mv with a 0644 file then saving restores 0600.
+      var beforeMode = harness.readFile(harness.file)
+      var modeRange = JSON.parse(beforeMode).range === "6M" ? "1M" : "6M"
+      sh('printf %s "$3" > "$1.644" && chmod 644 "$1.644" && mv "$1.644" "$1"', beforeMode.replace(/"range": "[^"]+"/, '"range": "' + modeRange + '"'))
+      var modeReloaded = within(3000, function() { return service.range === modeRange && sh('stat -c %a "$1"') === "644" })
+      service.setRange(JSON.parse(beforeMode).range)
+      var modeRestored = landed() && within(3000, function() { return !service.saving && sh('stat -c %a "$1"') === "600" })
+      harness.check("an external 0644 replacement returns to 0600 on the next save",
+        modeReloaded && modeRestored, [modeReloaded, modeRestored, sh('stat -c %a "$1"')].join(" | "))
+
       // Lists a hand edit named oddly keep unknown keys under free names.
       var odd = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT", "NVDA"], range: "3M", lists: [
         { name: "Tech", symbols: ["MSFT", "NVDA"], order: "manual", reversed: false },
@@ -307,10 +354,12 @@ Harness {
       var refusals = [
         ["over 128 KiB", 'sed "\\$d" "$1" > "$1.new" && { printf \',"note": "\'; head -c 131072 /dev/zero | tr "\\0" x; printf \'"\\n}\\n\'; } >> "$1.new" && mv "$1.new" "$1"', 'md5sum < "$1"'],
         ["not UTF-8", 'printf \'{"symbols": ["CAF\\311"]}\\n\' > "$1.new" && mv "$1.new" "$1"', 'md5sum < "$1"'],
-        ["a folder", 'rm -f "$1" && mkdir "$1"', 'stat -c %F "$1" && ls -A "$1" | wc -l']
+        ["a folder", 'rm -f "$1" && mkdir "$1"', 'stat -c %F "$1" && ls -A "$1" | wc -l'],
+        ["a dangling link", 'rm -f "$1" && ln -s "$2/does-not-exist.json" "$1"', 'readlink "$1"']
       ].map(refused).filter(function(s) { return s !== "" })
-      harness.check("a file over 128 KiB, not UTF-8, or a folder in the file's place can't be read, the footer says so, and none is written over",
-        refusals.length === 0, refusals.join(" | "))
+      var danglingAbsent = sh('[ ! -e "$2/does-not-exist.json" ] && echo ok') === "ok"
+      harness.check("a file over 128 KiB, not UTF-8, a folder, or a dangling link can't be read, the footer says so, and none is written over",
+        refusals.length === 0 && danglingAbsent, refusals.concat(danglingAbsent ? [] : ["dangling target created"]).join(" | "))
 
       // After a save fails, an unreadable file put in its place is never overwritten.
       var big = 'sed "\\$d" "$1" > "$1.new" && { printf \',"note": "\'; head -c 131072 /dev/zero | tr "\\0" x; printf \'"\\n}\\n\'; } >> "$1.new" && mv "$1.new" "$1"'
@@ -418,8 +467,8 @@ Harness {
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
         surveyed && chimeFailed && chimed, [surveyed, chimeFailed, chimed].join(" | "))
 
-      // QuotesCache refuses a symlinked cache folder on write without chmodding its target,
-      // and serializes overlapping writeAsync writes at 0600.
+      // QuotesCache refuses both a symlinked cache folder and a symlinked target
+      // file without modifying or chmodding the target, and serializes overlapping writes.
       var cacheBase = Quickshell.env("XDG_CACHE_HOME")
       var symTarget = cacheBase + "/symlink-target"
       var symCacheDir = cacheBase + "/symlink-test"
@@ -435,6 +484,18 @@ Harness {
       sh('rm -rf "$3"', symCacheDir)
       sh('rm -rf "$3"', symTarget)
 
+      var fileSentinel = cacheBase + "/sentinel.txt"
+      var fileProbeDir = cacheBase + "/file-symlink-test"
+      sh('mkdir -p -m 700 "' + fileProbeDir + '" && printf "KEEP" > "' + fileSentinel + '" && chmod 644 "' + fileSentinel + '" && ln -sf "' + fileSentinel + '" "' + fileProbeDir + '/quotes.json"')
+      var fileSymCache = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuotesCache { pluginId: "file-symlink-test"; listsReady: true }', started)
+      var fileSymOk = null
+      fileSymCache.writeAsync(fileProbeDir + "/quotes.json", "REPLACED", function(ok) { fileSymOk = ok })
+      var fileSymSettled = within(3000, function() { return fileSymOk !== null })
+      var sentinelKept = harness.readFile(fileSentinel) === "KEEP" && sh('stat -c %a "$3"', fileSentinel) === "644"
+      fileSymCache.destroy()
+      sh('rm -rf "$3"', fileProbeDir)
+      sh('rm -f "$3"', fileSentinel)
+
       var asyncA = service.files.folder + "/async-a.txt"
       var asyncB = service.files.folder + "/async-b.txt"
       service.files.writeAsync(asyncA, "FIRST-ASYNC\n")
@@ -445,9 +506,10 @@ Harness {
       })
       sh('rm -f "$3"', asyncA)
       sh('rm -f "$3"', asyncB)
-      harness.check("QuotesCache refuses a symlinked cache folder without chmodding its target and serializes overlapping writeAsync writes",
-        symSettled && symWriteOk === false && !symMade && symTargetMode === "755" && bothAsync,
-        ["settled=" + symSettled, "writeOk=" + symWriteOk, "made=" + symMade, "mode=" + symTargetMode, "bothAsync=" + bothAsync].join(" | "))
+      harness.check("QuotesCache refuses symlinked cache folders and files without chmodding targets and serializes overlapping writeAsync writes",
+        symSettled && symWriteOk === false && !symMade && symTargetMode === "755" && fileSymSettled && fileSymOk === false && sentinelKept && bothAsync,
+        ["settled=" + symSettled, "writeOk=" + symWriteOk, "made=" + symMade, "mode=" + symTargetMode,
+          "fileSym=" + fileSymSettled + ":" + fileSymOk + ":" + sentinelKept, "bothAsync=" + bothAsync].join(" | "))
 
       // Opening a 0644 lists file or a dotfiles symlink leaves permissions untouched on read,
       // saves 0600 (keeping the symlink intact), and spawns no detached write on exit.
@@ -578,6 +640,12 @@ Harness {
       var gitGoodDir = harness.folder + "/plugins/grvc.stonks-gitok/.git"
       sh('mkdir -p "' + gitGoodDir + '" && printf "[remote \\"origin\\"]\\n\\turl = https://github.com/gmchande/omarchy-stonks.git\\n" > "' + gitGoodDir + '/config"')
       var updGood = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitok" }', started)
+      var manifestPath = String(Qt.resolvedUrl("plugin/manifest.json")).replace(/^file:\/\//, "")
+      var manifestOrig = harness.readFile(manifestPath)
+      otherWriter.path = ""
+      otherWriter.path = manifestPath
+      otherWriter.setText(manifestOrig)
+      wait(200)
       var deferredBeforeCheck = !updGood.gitChecked && !updGood.updatable
       updGood.check()
       var gitOk = within(3000, function() { return updGood.updatable })

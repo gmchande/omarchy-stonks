@@ -17,11 +17,15 @@ Item {
   property string mainVersion: ""
   readonly property string releasedVersion: Release.isNewer(mainVersion, runningVersion) ? mainVersion : ""
 
+  function rereadManifest() {
+    reread.tries = 0
+    readManifest()
+  }
+
   // Called when a panel or window opens: rereads manifest.json and lazily
   // checks .git/config on first open so cold boot does zero update I/O.
   function check() {
-    reread.tries = 0
-    readManifest()
+    rereadManifest()
     if (!root.gitChecked && root.pluginId !== "") {
       root.gitChecked = true
       gitConfig.path = Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId + "/.git/config"
@@ -84,7 +88,7 @@ Item {
     printErrors: false
     onLoaded: root.takeManifest(manifest.text())
     onLoadFailed: root.takeManifest("")
-    onFileChanged: root.check()
+    onFileChanged: root.rereadManifest()
   }
 
   FileView {
