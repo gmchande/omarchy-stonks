@@ -216,7 +216,7 @@ OverRows {
       takes: !root.naming
       onTaken: root.take(entry.choiceIndex)
 
-      Text {
+      StonksText {
         id: mark
         x: Style.space(10)
         width: Style.space(16)

@@ -1,73 +1,85 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
+import Quickshell
+import Quickshell.Io
+import "Commands.js" as Commands
 import "Quote.js" as Quote
-// The saved prices, quotes.json in the cache folder: read as the service
-// starts, handed to the quote feed once the lists file is in, and written
-// back as the feed's prices change. It is read outside the shell's thread
-// (`FileRead`) and written through `OwnerOnly`, which makes it its owner's
-// alone. The service says when to look at saving (`flush`).
+
+// Cached quotes (quotes.json) and owner-only async cache file writer over
+// native Quickshell FileView. Zero subprocess forks at boot: reads quotes.json
+// directly via async FileView, creates the 0700 cache folder lazily only when
+// a write happens, and runs one-shot chmod 600 only on first creation of a
+// cache file (subsequent atomicWrites preserve 0600 with zero forks).
 Item {
   id: root
 
-  // The keeper of Stonks' files (`OwnerOnly`), whose folder holds the file.
-  property var files: null
-  // The quote feed whose prices are saved, and which the saved ones start.
+  property string pluginId: ""
   property var quoteFeed: null
-  // The service, whose `now` times the saves.
   property var clock: null
-  // The lists file is in, so the feed holds its symbols.
   property bool listsReady: false
-  // A surface opening, whose prices a save would stall.
   property bool opening: false
-  // Whether the asks a save waits for can be answered: Yahoo isn't pausing
-  // Stonks and a screen is on.
   property bool answering: true
 
-  readonly property string path: files && files.folder ? files.folder + "/quotes.json" : ""
-  // 16 MiB: a stock's saved price is 8 KB, 12 KB at the most seen, so 150
-  // stocks' are about 1.2 MB.
+  readonly property string folder: pluginId ? (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/" + pluginId : ""
+  readonly property string path: folder ? folder + "/quotes.json" : ""
   readonly property int cap: 16777216
+
+  // Cache-folder & async-write state (also consumed by `Sounds` as `service.files`).
+  property bool made: false
+  property bool ready: true
+  property bool failed: false
+  readonly property var secured: ({})
+  property var heldAsync: Object.create(null)
+  property bool asyncWriting: false
+  property var asyncQueued: Object.create(null)
+  property var asyncCallbacks: []
+  property int asyncGen: 0
+  property var chmodQueue: []
+  property var chmodActive: []
+  property bool destroying: false
+
   property var savedAnswer: null
-  // The feed holds the saved prices.
   property bool seeded: false
 
-  FileRead {
-    id: reader
-    onDone: function(answer) {
-      root.savedAnswer = answer
-      root.seed()
-    }
+  Component.onDestruction: {
+    root.destroying = true
+    textStep.stop()
   }
-  property bool readStarted: false
-  function startRead() {
-    if (root.readStarted || root.seeded || !root.files || !root.files.ready || root.path === "") return
-    root.readStarted = true
-    if (!root.files.made) {
-      root.savedAnswer = { refused: true }
-      root.seed()
-      return
-    }
-    reader.read(root.path, root.cap)
-  }
-  Connections {
-    target: root.files
-    function onReadyChanged() { root.startRead() }
-  }
-  Component.onCompleted: root.startRead()
-  onFilesChanged: root.startRead()
-  onPathChanged: root.startRead()
 
-  // Once both the file and the lists are in.
+  // ---- Boot seed read (zero OS forks)
+
+  FileView {
+    id: reader
+    path: root.path
+    preload: true
+    blockLoading: false
+    printErrors: false
+    onLoaded: {
+      if (root.destroying) return
+      var bytes = reader.data().byteLength
+      var text = bytes <= root.cap ? String(reader.text() || "") : ""
+      root.savedAnswer = { text: text }
+      reader.path = ""
+      root.seed()
+    }
+    onLoadFailed: {
+      if (root.destroying) return
+      root.savedAnswer = { text: "" }
+      reader.path = ""
+      root.seed()
+    }
+  }
+
   function seed() {
-    if (!root.listsReady || root.savedAnswer === null || root.seeded) return
+    if (!root.listsReady || root.savedAnswer === null || root.seeded || !root.quoteFeed) return
     var text = root.savedAnswer.text || ""
     root.savedAnswer = null
     root.quoteFeed.seed(root.parseSaved(text))
-    // What the seed put in is what the file holds.
     root.unsaved = false
     root.seeded = true
   }
 
-  // { symbol: { quote, receivedAt } }
   function parseSaved(text) {
     try {
       var parsed = JSON.parse(text)
@@ -77,29 +89,170 @@ Item {
     }
   }
 
-  // At most every 10 minutes, and only once an answer has come, so quotes
-  // from an earlier session are never written back as they are. It waits
-  // while a surface opens or a chart draws in, and for the runs out and asks
-  // due when it fell due (`waitsFor`): a long list's file is a megabyte,
-  // written on the shell's thread, which would stall an open's prices.
+  // ---- Serialized async FileView writer (shared with Sounds)
+
+  function queueAsync(map, filePath, data, callbacks) {
+    var entry = map[filePath]
+    if (entry) {
+      entry.data = data
+      entry.callbacks = entry.callbacks.concat(callbacks)
+    } else {
+      map[filePath] = { data: data, callbacks: callbacks.slice() }
+    }
+  }
+
+  function writeAsync(filePath, data, done) {
+    if (root.destroying || root.folder === "") {
+      if (done) done(false)
+      return
+    }
+    startOrQueueAsync(filePath, data, done ? [done] : [])
+  }
+
+  function startOrQueueAsync(filePath, data, callbacks) {
+    if (!root.made) {
+      queueAsync(root.heldAsync, filePath, data, callbacks)
+      makeFolder()
+      return
+    }
+    if (root.asyncWriting) {
+      queueAsync(root.asyncQueued, filePath, data, callbacks)
+      return
+    }
+    root.asyncWriting = true
+    root.asyncGen++
+    root.failed = false
+    root.asyncCallbacks = callbacks.slice()
+    asyncFile.path = ""
+    asyncFile.path = filePath
+    if (typeof data === "string") asyncFile.setText(data)
+    else asyncFile.setData(data)
+  }
+
+  function finishAsync(gen) {
+    if (root.destroying || root.asyncGen !== gen) return
+    root.asyncWriting = false
+    var queued = Object.keys(root.asyncQueued)
+    if (queued.length === 0) {
+      asyncFile.path = ""
+      return
+    }
+    var nextPath = queued[0]
+    var nextEntry = root.asyncQueued[nextPath]
+    delete root.asyncQueued[nextPath]
+    startOrQueueAsync(nextPath, nextEntry.data, nextEntry.callbacks)
+  }
+
+  function ensurePrivate(filePath) {
+    if (!filePath || root.secured[filePath] || root.chmodQueue.indexOf(filePath) >= 0) return
+    root.chmodQueue = root.chmodQueue.concat([filePath])
+    nextChmod()
+  }
+
+  function nextChmod() {
+    if (chmodProc.running || root.chmodQueue.length === 0) return
+    root.chmodActive = root.chmodQueue
+    root.chmodQueue = []
+    chmodProc.code = -1
+    chmodProc.running = true
+  }
+
+  function makeFolder() {
+    if (root.folder === "" || makeProc.running || root.made) return
+    makeProc.code = -1
+    makeProc.running = true
+  }
+
+  FileView {
+    id: asyncFile
+    preload: false
+    blockWrites: false
+    atomicWrites: true
+    onSaved: {
+      var savedPath = asyncFile.path
+      var gen = root.asyncGen
+      var cbs = root.asyncCallbacks
+      root.asyncCallbacks = []
+      if (savedPath) root.ensurePrivate(savedPath)
+      for (var i = 0; i < cbs.length; i++) cbs[i](true)
+      Qt.callLater(function() { root.finishAsync(gen) })
+    }
+    onSaveFailed: {
+      var failedPath = asyncFile.path
+      var gen = root.asyncGen
+      var cbs = root.asyncCallbacks
+      root.asyncCallbacks = []
+      if (failedPath) delete root.secured[failedPath]
+      root.failed = true
+      for (var i = 0; i < cbs.length; i++) cbs[i](false)
+      Qt.callLater(function() { root.finishAsync(gen) })
+    }
+  }
+
+  Process {
+    id: makeProc
+    property int code: -1
+    command: root.folder !== ""
+      ? Commands.bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && mkdir -p -m 700 -- \"$1\" && [ ! -L \"$1\" ] && [ -d \"$1\" ] && chmod 700 -- \"$1\"", "sh", root.folder])
+      : []
+    onExited: function(code) { makeProc.code = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      root.made = makeProc.code === 0
+      var waiting = root.heldAsync
+      root.heldAsync = Object.create(null)
+      if (!root.made) {
+        console.warn("stonks: can't make " + root.folder + " yours alone; writing nothing there")
+        for (var fp in waiting) {
+          var fcbs = waiting[fp].callbacks
+          for (var i = 0; i < fcbs.length; i++) fcbs[i](false)
+        }
+        return
+      }
+      for (var ap in waiting) root.startOrQueueAsync(ap, waiting[ap].data, waiting[ap].callbacks)
+    }
+  }
+
+  Process {
+    id: chmodProc
+    property int code: -1
+    command: root.chmodActive.length > 0
+      ? Commands.bounded(5, ["chmod", "600", "--"].concat(root.chmodActive))
+      : []
+    onExited: function(code) { chmodProc.code = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      if (chmodProc.code === 0) {
+        for (var i = 0; i < root.chmodActive.length; i++) root.secured[root.chmodActive[i]] = true
+      }
+      root.nextChmod()
+    }
+  }
+
+  // ---- Periodic quote cache serialization (4 ms chunks)
+
   property bool unsaved: false
   property int savedAt: 0
   property var waitsFor: null
-  // What came is saved, though every price may have failed since.
   property bool answeredOnce: false
+
   Connections {
     target: root.quoteFeed
     function onQuotesChanged() { root.unsaved = true }
     function onEntriesChanged() {
-      if (!root.answeredOnce) root.answeredOnce = Object.keys(root.quoteFeed.entries).some(function(s) { return root.quoteFeed.entries[s].status === "ok" })
+      if (!root.answeredOnce) {
+        root.answeredOnce = Object.keys(root.quoteFeed.entries).some(function(s) {
+          return root.quoteFeed.entries[s].status === "ok"
+        })
+      }
     }
   }
   onOpeningChanged: if (root.opening) root.waitsFor = null
 
   function flush() {
     var feed = root.quoteFeed
-    var now = root.clock.now
-    if (!root.unsaved || (root.savedAt && now - root.savedAt < 10 * 60)) return
+    var now = root.clock ? root.clock.now : 0
+    if (!feed || !root.unsaved || (root.savedAt && now - root.savedAt < 10 * 60)) return
     if (!root.answeredOnce || root.opening || feed.holding) return
     if (!root.waitsFor) root.waitsFor = { runs: feed.landing.slice(), asked: Object.assign({}, feed.asked) }
     var waits = root.waitsFor
@@ -111,10 +264,6 @@ Item {
     root.write()
   }
 
-  // Each of All's quotes as the file's text, made by a save for a quote
-  // changed since the last, a few milliseconds a turn: the whole file in
-  // one JSON.stringify took 40 ms of the shell's thread for 150 stocks.
-  // `quoteTexts` doesn't notify.
   readonly property var quoteTexts: ({ by: {} })
   Timer {
     id: textStep
@@ -122,10 +271,8 @@ Item {
     onTriggered: root.write()
   }
 
-  // Written in a turn of its own once every text is made: the text
-  // JSON.stringify makes of { version: 1, quotes: { symbol: { quote,
-  // receivedAt } } }, in All's order, as the quotes stand then.
   function write() {
+    if (root.destroying || !root.quoteFeed || root.path === "") return
     var until = Date.now() + 4
     var by = root.quoteTexts.by
     var quotes = root.quoteFeed.quotes
@@ -144,6 +291,6 @@ Item {
       return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0) + "}"
     })
     root.quoteTexts.by = kept
-    root.files.writeAsync(root.path, '{"version":1,"quotes":{' + saved.join(",") + "}}\n")
+    root.writeAsync(root.path, '{"version":1,"quotes":{' + saved.join(",") + "}}\n")
   }
 }

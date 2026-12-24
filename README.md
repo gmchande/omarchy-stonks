@@ -406,32 +406,24 @@ of both and gives no investment advice.
 <details>
 <summary>The commands it runs, the sites it asks, and the files it writes</summary>
 
-**Commands**, all of which Omarchy ships:
+**Commands**, all of which Omarchy ships (market requests and local file
+reads/writes run in-process with zero external commands):
 
-- `curl` for every request, with a time limit and a size cap, and `stdbuf`
-  with `head` to stop what it hands on at that cap.
-- `sh`, `mkdir`, `chmod`, `stat`, `readlink`, `mktemp`, `ln`, `mv` and `rm`,
-  to make and save its files readable only by you and confirm your lists
-  file hasn't changed while replacing it.
-- `sh` with `dd` (and `stat` and `readlink` for your lists), to read
-  your lists, the last prices, your theme's colours and the settings it reads
-  from Omarchy and Omasnap: only an ordinary file, and only up to a size cap
-  far above what a real one holds.
-- `timeout`, to stop every command that should end if it hangs, and
-  `setpriv`, so that if the shell stops a command outright, what the
-  command started stops with it.
+- `sh`, `mkdir` and `chmod`, once when creating your cache folder or a new
+  lists/cache file so it stays readable only by you (`0600` / `0700`).
+- `timeout`, to stop finite commands if they hang, and `setpriv` on shell
+  pipelines so stopping a command stops everything it started.
 - When you paste into search or a list's name: `bash` with `wl-paste` and
   `head`, to read what you copied. A paste over 4 KB, or one that takes
   over 2 seconds, pastes nothing. When you select text there with the
   pointer, `wl-copy`, so a middle-click elsewhere pastes it.
-- With sounds on: `pw-play` for each sound; `pw-cat` playing silence while
-  you move along the chart, so each chime plays at once; as the bell is
-  due, `bash` with `omarchy-shell notifications isDnd` and `pw-dump`, to
-  check Do Not Disturb and that no app is recording; and `sh` with
-  `md5sum` and `head`, once a run, to check its saved sounds.
-- For a screenshot: `sh` with `sed`, `tail`, `date`, `head`, `mktemp`,
-  `ln`, `dd` and `rm` to find your screenshots folder and save the file
-  without replacing another, `wl-copy` for the clipboard, and
+- With sounds on: `pw-play` for each sound; `pw-cat` with `dd` playing
+  silence while you move along the chart, so each chime plays at once; as
+  the bell is due, `bash` with `omarchy-shell notifications isDnd` and
+  `pw-dump`, to check Do Not Disturb and that no app is recording; and `sh`
+  with `md5sum` and `head`, once a run, to check its saved sounds.
+- For a screenshot: `sh` with `mkdir` and `date` to find your screenshots
+  folder and pick an unused filename, `wl-copy` for the clipboard, and
   `omarchy-notification-send`. A click on the notification opens the
   picture in `omasnap`, or without it in `tensaku-edit` or the editor
   `OMARCHY_SCREENSHOT_EDITOR` names.

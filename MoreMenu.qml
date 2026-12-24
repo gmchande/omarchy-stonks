@@ -63,7 +63,7 @@ OverRows {
     HoverHandler {
       onHoveredChanged: if (hovered && !root.choosingBar) root.cursor = root.actions.indexOf(line)
     }
-    Text {
+    StonksText {
       x: root.pad
       anchors.verticalCenter: parent.verticalCenter
       text: line.label
@@ -72,7 +72,7 @@ OverRows {
       color: root.look.foreground
     }
   }
-  component Detail: Text {
+  component Detail: StonksText {
     anchors.right: parent.right
     anchors.rightMargin: root.pad
     anchors.verticalCenter: parent.verticalCenter

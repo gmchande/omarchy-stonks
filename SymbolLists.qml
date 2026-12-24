@@ -285,7 +285,7 @@ OverRows {
             color: entry.ticked ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
             borderSpec: Border.controlSpec(entry.ticked ? "selected" : "normal", root.look.foreground, Commons.Color.accent)
 
-            Text {
+            StonksText {
               id: checkMark
               anchors.centerIn: parent
               property real check: entry.ticked ? 1 : 0

@@ -68,9 +68,14 @@ feed_tree() {
   root="$work/config"
   mkdir -p "$root"
   cp "$here/$1" "$root/shell.qml"
-  cp "$here/HarnessExit.qml" "$here/Harness.qml" "$here/Steps.qml" "$root/"
+  cp "$here/HarnessExit.qml" "$here/Harness.qml" "$here/Steps.qml" "$here/MockHttp.js" "$root/"
   shift
   for file in "$@"; do cp "$plugin/$file" "$root/"; done
+  if [ -f "$root/Http.js" ]; then
+    printf '.import "Http.js" as Http\n.import "MockHttp.js" as MockHttp\nfunction install(h) { return MockHttp.install(Http, h) }\n' > "$root/MockBridge.js"
+  else
+    printf 'function install() { return null }\n' > "$root/MockBridge.js"
+  fi
 }
 
 # plugin_tree HARNESS: copies of the whole plugin beside the shell's Ui and
@@ -87,7 +92,8 @@ plugin_tree() {
   cp -r "$plugin/sounds" "$root/plugin/"
   ln -s "$shell/Ui" "$shell/Commons" "$root/"
   cp "$here/$1" "$root/shell.qml"
-  cp "$here/HarnessExit.qml" "$here/Harness.qml" "$here/Steps.qml" "$root/"
+  cp "$here/HarnessExit.qml" "$here/Harness.qml" "$here/Steps.qml" "$here/MockHttp.js" "$root/"
+  printf '.import "plugin/Http.js" as Http\n.import "MockHttp.js" as MockHttp\nfunction install(h) { return MockHttp.install(Http, h) }\n' > "$root/MockBridge.js"
 }
 
 # card_window: the panel's card in CardWindow.qml, a plain window, as the

@@ -47,8 +47,8 @@ Item {
   property real morph: 1
   // A replay's place, 0..1, or -1 without one: the ink draws in behind it.
   property real replayX: -1
-  // The dot ripples while the market trades, as Apple's does: three times as a
-  // new price arrives or the surface opens, then it rests.
+  // The dot ripples while the market trades: three pulses when a new price
+  // arrives or the surface opens, then it rests.
   property bool live: false
   property string newestPrice: ""
   property string initialPlayedFor: ""

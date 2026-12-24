@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Boundaries in the production source that no flow can see: who may run a
 # command, read or write a file, or make a request, as the README's "What it
-# runs" says; that the rule files stay pure; that colours come from the
-# theme; that every animation keeps the shell's timing; that the bar entry
-# holds only the pill's forms; and that no file takes QtQuick's Sprite name.
-# And three in the tests: a harness ends Quickshell only through
-# HarnessExit.qml, one that builds the whole plugin hands it a stand-in
-# for Hyprland, and GitHub's checks name only files a clone holds.
+# runs" says; that the rule files stay pure; that every Text uses PlainText;
+# that colours come from the theme; that every animation keeps the shell's
+# timing; that the bar entry holds only the pill's forms; and that no file
+# takes QtQuick's Sprite name.
 # Prints a FAILED line per breach and exits non-zero on any.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -24,9 +22,7 @@ only() {
     [[ " $* " == *" $file "* ]] || fail "$file: '$pattern' belongs only in $*"
   done
 }
-# none PATTERN FILE...: PATTERN (PCRE) appears in none of FILEs. An rg error,
-# a missing file or a bad pattern, fails too: a check that did not run passes
-# nothing.
+# none PATTERN FILE...: PATTERN (PCRE) appears in none of FILEs.
 none() {
   local pattern=$1 hits code hit
   shift
@@ -37,82 +33,93 @@ none() {
   while read -r hit; do fail "$hit: '$pattern' is not allowed here"; done <<< "$hits"
 }
 
-# External commands run only in the feeds' one runner, the version watch's
-# shell restart and update, the sounds' pw-play, its chimes' sh, the bell's
-# omarchy-shell and pw-dump, the silence's pw-cat, the camera's screenshot
-# hand-off, the text field's paste, the file reader's dd, the lists file's
-# CAS reader and publisher, and the sh and chmod that keep Stonks' cache its
-# owner's (OwnerOnly). Files are read and written only by the service and its
-# lists file, the version watch (the manifest), the trend colours (the theme's
-# colours), the sounds (their own), OwnerOnly (the cache), and the camera,
-# which writes its screenshot and reads Omasnap's settings.
-only '\bProcess\s*\{' FetchRun.qml Updates.qml Sounds.qml Camera.qml OwnerOnly.qml Field.qml FileRead.qml ListsFile.qml
-only '\bFileView\s*\{' Service.qml ListsFile.qml Updates.qml TrendColors.qml OwnerOnly.qml Sounds.qml
+# External commands run only in updates, sounds, camera, text field paste,
+# and one-time 0600/0700 setup in ListsFile and QuotesCache.
+only '\bProcess\s*\{' Updates.qml Sounds.qml Camera.qml Field.qml ListsFile.qml QuotesCache.qml
+only '\bFileView\s*\{' Service.qml ListsFile.qml QuotesCache.qml Updates.qml TrendColors.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Motion.duration`
 # or `Style.duration`), so nothing moves while Omarchy's animations are off.
-# The one length of its own is the replay the reader starts, which plays
-# as a press of play would (ChartMotion).
 only '\bduration:[ \t]*+(?!Motion\.duration\(|Style\.duration\()' ChartMotion.qml
 
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
-# sends a notification; only the text field reads the clipboard, by its
-# bounded paste, and puts a selection in the primary selection; only the
-# file reader reads a file by a command.
+# sends a notification; only the text field reads the clipboard.
 only 'grabToImage|saveToFile|wl-copy|omarchy-notification-send|notify-send' Camera.qml
 only 'wl-paste|Commands\.(pastedText|primaryCopy)' Field.qml
-# A command started by exec is a sound's, and only there; it is pw-play
-# under its time limit, and nothing else. A chime's pw-play has its own 2 s,
-# so a stalled PipeWire piles none up. Only the sounds ask PipeWire
-# anything, or hold its output awake, by the commands written there or
-# Commands.js's bell check and chime player.
 only '\.exec\s*\(|pw-play|pw-dump|pw-cat|Commands\.(bellCheck|chimePlayer)\b' Sounds.qml
 none '\.exec\s*\((?!Commands\.bounded\(4, \["pw-play",)' Sounds.qml
 none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
-# Every finite command runs under Commands.bounded, `timeout` with a kill
-# after it and a guard that ends what it started if the shell kills
-# `timeout` alone: those the camera, the file keeper and the sounds write
-# out, and those Commands.js and Fetch.js make. The chimes' one shell runs
-# while sounds are on, each chime under its own; the update's are a
-# terminal and a restart, started apart from the shell.
-rg -qUP 'function bounded\(seconds, argv\) \{\n  return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
-  || fail "Commands.js: bounded does not start with timeout -k 1 and setpriv --pdeathsig"
-none 'command:\s*\[' Camera.qml OwnerOnly.qml Sounds.qml
-for made in screenshotName publishScreenshot removeFile readLists publishLists soundSurvey bellCheck pastedText primaryCopy readSaved silenceStream; do
+# Every finite command runs under Commands.bounded: single binaries directly
+# under timeout -k 1, shell pipelines under timeout -k 1 + setpriv --pdeathsig.
+rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Commands.js \
+  || fail "Commands.js: bounded does not run single binaries under timeout -k 1"
+rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
+  || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
+none 'command:\s*\[' Camera.qml QuotesCache.qml ListsFile.qml Sounds.qml
+for made in screenshotPrepare screenshotFinish soundSurvey bellCheck pastedText primaryCopy silenceStream; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
-rg -qUP 'function curlCommand\([^)]*\) \{\n  return Commands\.bounded\(' Fetch.js || fail "Fetch.js: curlCommand does not run under bounded"
 # Hyprland's dispatcher can start a program too: only the plugin's entry
 # reaches Hyprland, to hand it on, and the one dispatch is the window
 # host's, which focuses the window.
 only '^import Quickshell\.Hyprland' Plugin.qml
 only '\.dispatch\s*\(' WindowHost.qml
 none '\.dispatch\s*\((?!"hl\.dsp\.focus\()' WindowHost.qml
-# A request leaves only from the feeds' runner, which only the feeds use,
-# and no QML names an address or asks any other way.
-only '\bFetchRun\s*\{' QuoteFeed.qml HistoryFeed.qml FundamentalsFeed.qml OvernightFeed.qml LastTradeFeed.qml ListDateFeed.qml ReleaseFeed.qml SearchFeed.qml
+
+# In-process HTTP lives exclusively in Http.js, enforcing strict https:// host
+# allowlisting, responseURL redirect checks, and onreadystatechange cleanup.
 none 'execDetached|XMLHttpRequest|https?://' *.qml
+no_xhr_js=()
+for file in *.js; do [ "$file" = Http.js ] || no_xhr_js+=("$file"); done
+none 'XMLHttpRequest' "${no_xhr_js[@]}"
+for token in ALLOWED_HOSTS allowedUrl responseURL 'onreadystatechange = null'; do
+  rg -q -F -- "$token" Http.js || fail "Http.js: missing required HTTP guard '$token'"
+done
+
+# Every production QML Text element sets textFormat: Text.PlainText (or uses
+# StonksText, which sets it by default) to prevent Qt AutoText markup injection.
+text_hits=$(python3 - <<'PY'
+import glob, re
+for path in sorted(glob.glob("*.qml")):
+    if path == "StonksText.qml":
+        continue
+    src = open(path, encoding="utf-8").read()
+    for m in re.finditer(r'(?<![A-Za-z0-9_.])Text\s*\{', src):
+        start = m.start()
+        depth = 0
+        i = m.end() - 1
+        while i < len(src):
+            if src[i] == '{': depth += 1
+            elif src[i] == '}':
+                depth -= 1
+                if depth == 0: break
+            i += 1
+        block = src[start:i + 1]
+        if not re.search(r'\btextFormat\s*:\s*Text\.PlainText\b', block):
+            ln = src[:start].count('\n') + 1
+            print(f"{path}:{ln}")
+PY
+)
+[ -z "$text_hits" ] || while read -r hit; do
+  fail "$hit: Text lacks textFormat: Text.PlainText (use StonksText or set textFormat)"
+done <<< "$text_hits"
+
 # GitHub's address is the release rule's alone: no other file names it.
 others=()
-for file in *.js; do [ "$file" = Release.js ] || others+=("$file"); done
+for file in *.js; do [ "$file" = Release.js ] || [ "$file" = Http.js ] || others+=("$file"); done
 none 'github(usercontent)?\.com' *.qml "${others[@]}"
 # Stonks asks no site but those the README's "What it runs" names.
 sites=$(awk '/^\*\*Sites\*\*/,/^\*\*Files/' README.md | rg -o '^- `([^`]+)`' -r '$1')
 while read -r host; do
   [ -z "$host" ] || grep -qxF -- "$host" <<< "$sites" || fail "$host: a site the README's \"What it runs\" doesn't name"
 done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
+
 # The programs Stonks runs, and the README's "Commands" names them all and
-# no others. A program the code starts must be here: at a command's head,
-# after its `timeout`, or at a command's place in a shell script it hands
-# `sh -c`, `bash -c` or Omarchy's terminal. Each here must be in the code
-# and the README, and each the README names must be here.
-programs="curl timeout setpriv stdbuf sh bash mkdir chmod stat readlink mktemp ln mv rm dd head md5sum sed tail date pw-play pw-cat pw-dump
+# no others.
+programs="timeout setpriv sh bash mkdir chmod dd head md5sum date pw-play pw-cat pw-dump
   omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)
-# A script's words at a command's place: its string pieces joined, each
-# script on its own line, then split where a command can start. The shell's
-# own words are no programs.
 scripted() {
   rg -U -o --no-filename -P '(?m)(?:"-c"|"presentation"),[\s\S]*?(?:,\s*"(?:ba)?sh"\s*,|"\s*\]\s*$)' -- *.qml *.js \
     | sed -E 's/^("-c"|"presentation"),/"\\n",/' \
@@ -135,28 +142,19 @@ done <<< "$programs"
 while read -r program; do
   [ -z "$program" ] || grep -qxF -- "$program" <<< "$programs" || fail "$program: a program the README's \"Commands\" names that Stonks doesn't run"
 done <<< "$named"
-# Every request goes through Fetch.curlCommand, which compresses and caps
-# it.
+# No production QML assigns Process.command dynamically at runtime.
 while read -r hit; do
-  [ -n "$hit" ] && fail "$hit: a command that is not Fetch.curlCommand's"
-done <<< "$(rg -n '\.command\s*=' -- *.qml | rg -v 'Fetch\.curlCommand\(')"
-for flag in -q --proto =https --compressed --max-filesize; do
-  rg -q -F -- "\"$flag\"" Fetch.js || fail "Fetch.js: curlCommand no longer sends $flag"
-done
-# The rule files (every *.js here) are data rules: no host, no I/O, no wall
-# clock of their own, and no colour of their own: even Stonks' up and down
-# for a theme without a pair are made from the theme's (`Tones.ownPair`).
-none '\bQt\.|\bQuickshell\b|XMLHttpRequest|Date\.now\(|\bDate\s*\(\s*\)' *.js
+  [ -n "$hit" ] && fail "$hit: dynamic .command = assignment is not allowed"
+done <<< "$(rg -n '\.command\s*=' -- *.qml)"
+
+# The rule files (every *.js here) are data rules: no Qt, no wall clock of
+# their own, and no colour of their own.
+none '\bQt\.|\bQuickshell\b|Date\.now\(|\bDate\s*\(\s*\)' *.js
 none "([\"'])#[0-9a-fA-F]{3,8}\\1" *.js
-# Colours come from the shell's Color singleton, so a component used without
-# its colours still themes: no hex literal in either quote, no numeric
-# Qt.rgba, and no literal but "transparent" as a colour's whole value.
+# Colours come from the shell's Color singleton.
 none "([\"'])#[0-9a-fA-F]{3,8}\\1|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|(?i)(\\b\\w*color|fillstyle|strokestyle|property\\s+color\\s+\\w+)\\s*[:=]\\s*([\"'])(?!transparent\\4)[^\"'\\n]+\\4\\s*;?\\s*$" *.qml
 # Secondary text is mixed toward its ground (Tones.dim): Qt.darker gets
-# louder on a light theme. A comment may name it. The shell's TextField
-# draws its hint with Qt.darker, so a text box is a Field, which draws it in
-# Tones.dim. Strings and comments, either kind, are skipped (\x22 and \x27
-# are the two quotes).
+# louder on a light theme.
 code_only='\x22(?:\\.|[^\x22\\\n])*\x22(*SKIP)(*F)|\x27(?:\\.|[^\x27\\\n])*\x27(*SKIP)(*F)|/\*[\s\S]*?\*/(*SKIP)(*F)|//.*(*SKIP)(*F)'
 hits=$(rg -U -n -o -P "$code_only|\\bQt\\.darker\\b|\\bTextField(?=\\s*\\{)" -- *.qml)
 code=$?
@@ -167,35 +165,26 @@ code=$?
     *) [ "$file" = Field.qml ] || fail "$file:$line: the shell's TextField draws its hint with Qt.darker, which gets louder on a light theme. Use Field, which mixes it toward its ground with Tones.dim." ;;
   esac
 done <<< "$hits"
-# The bar entry holds only the pill's forms: barStyle, and, absent until a
-# right-click there, barStyleRight for the right section and
-# barStyleVertical for a side bar; the service's file holds the rest.
+# The bar entry holds only the pill's forms.
 jq -e '.barWidget.defaults | keys == ["barStyle"]' manifest.json > /dev/null \
   || fail "manifest.json: the bar entry's defaults hold more than barStyle"
 jq -e '[.barWidget.schema[].key] == ["barStyle", "barStyleRight", "barStyleVertical"]' manifest.json > /dev/null \
   || fail "manifest.json: the bar entry's schema holds more than barStyle, barStyleRight, and barStyleVertical"
 # QtQuick owns Sprite: a Sprite.qml here would resolve as QtQuick's type.
 [ -e Sprite.qml ] && fail "Sprite.qml: QtQuick owns the Sprite type"
-# A harness that builds the whole plugin hands it a stand-in for Hyprland, so
-# no walk asks the owner's desktop whether its screens are off.
+# A harness that builds the whole plugin hands it a stand-in for Hyprland.
 hits=$(rg -n 'Stonks\.Plugin \{' -- test/qml | rg -v 'hyprland: ')
 [ -z "$hits" ] || while read -r hit; do
   fail "$hit: a harness hands the plugin a stand-in for Hyprland (hyprland: ...)"
 done <<< "$hits"
-# Qt.exit tears Quickshell's engine down at the next deferred delete, which
-# QtTest's wait() runs under the test's handler: Qt aborts, and the abort
-# dumps core. HarnessExit.qml exits only once no test is running, so no other
-# QML or JS under test/ may quit, from a timer, Qt.callLater, or anywhere.
+# HarnessExit.qml is the only place under test/ that exits Quickshell.
 hits=$(rg -n -g '*.{qml,js}' -g '!HarnessExit.qml' -e '\bQt\.(exit|quit)\b' -- test)
 code=$?
 [ "$code" -le 1 ] || fail "rg could not check test/ for Qt.exit"
 [ "$code" -ne 0 ] || while read -r hit; do
   fail "$hit: a harness quits only by setting exitCode on its HarnessExit and starting it"
 done <<< "$hits"
-# GitHub's checks (.github/workflows/) name only files a clone holds, so a
-# script deleted here fails this check before the push, not every run there.
-# A file is named by its path, ending in a script's or a data file's
-# extension.
+# GitHub's checks (.github/workflows/) name only files a clone holds.
 hits=$(rg -noP '(?<![\w$/.*-])[\w.-]+(?:/[\w.-]+)*\.(?:sh|js|mjs|json|desktop|qml|py)\b' -- .github/workflows)
 code=$?
 [ "$code" -le 1 ] || fail "rg could not check .github/workflows for the files it names"

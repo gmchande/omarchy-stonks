@@ -8,8 +8,8 @@ import "Figures.js" as Figures
 import "Freshness.js" as Freshness
 import "Format.js" as Format
 import "Motion.js" as Motion
-// A row, set as Apple's Stocks sets one: symbol over name, price over
-// change, the day line between.
+// A compact quote row: symbol over name on the left, price over change on the
+// right, and the day line between them.
 Rectangle {
   id: row
   objectName: "watchlistRow"

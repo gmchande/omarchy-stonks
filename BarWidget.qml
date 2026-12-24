@@ -375,7 +375,7 @@ BarWidget {
       }
 
       // Its tilt is the size of today's move: flat at zero, 45° past 5%.
-      Text {
+      StonksText {
         id: arrow
         visible: root.barStyle === "arrow"
         anchors.verticalCenter: parent.verticalCenter

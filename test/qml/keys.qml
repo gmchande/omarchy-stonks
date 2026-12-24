@@ -70,7 +70,7 @@ Harness {
   function logged(name) {
     return readFile(Quickshell.env("STONKS_FAKE_STATE") + "/" + name).split("\n").filter(function(line) { return line !== "" })
   }
-  function sparks() { return logged("requests.log").filter(function(line) { return line.indexOf("spark ") === 0 }).length }
+  function sparks() { return harness.mockHttp.requests.filter(function(line) { return line.indexOf("spark ") === 0 }).length }
 
   // The wall's clock, and as far ahead of it as a step has set: prices this
   // fresh are asked for again only ten seconds on.

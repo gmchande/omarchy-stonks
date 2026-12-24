@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "ChartSound.js" as ChartSound
+import "Feeds.js" as Feeds
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
 import "Fundamentals.js" as Fundamentals
@@ -1389,12 +1390,51 @@ Item {
     onPointerMoved: root.landingPointed = false
   }
 
-  SearchFeed {
+  QtObject {
     id: searchFeed
-    gate: root.service ? root.service.yahooGate : null
-    mayAsk: root.service ? function() { return root.onScreen && root.service.screensClear() } : null
-    active: !!root.search && root.search.active
-    wanted: root.search ? root.search.searchText.trim() : ""
+    property var gate: root.service ? root.service.yahooGate : null
+    property bool active: !!root.search && root.search.active
+    property string wanted: root.search ? root.search.searchText.trim() : ""
+    property bool out: false
+    property var core: null
+    signal asked()
+    signal ended()
+    signal answered(string query, var found, string why)
+
+    function ensureCore() {
+      if (core) return core
+      if (!root.service) return null
+      core = Feeds.createSearchFeed({
+        host: root.service.feedHost(),
+        gate: root.service.yahooGateCore(),
+        mayAsk: function() { return root.onScreen && root.service && root.service.screensClear() },
+        onAsked: function() { searchFeed.out = true; searchFeed.asked() },
+        onEnded: function() { searchFeed.out = false; searchFeed.ended() },
+        onAnswered: function(query, found, why) { searchFeed.answered(query, found, why) }
+      })
+      core.setActive(active)
+      core.setWanted(wanted)
+      return core
+    }
+    onGateChanged: {
+      if (core) { core.destroy(); core = null }
+      if (active) ensureCore()
+    }
+    onActiveChanged: {
+      var c = core || (active ? ensureCore() : null)
+      if (c) c.setActive(active)
+    }
+    onWantedChanged: {
+      var c = core || (wanted !== "" ? ensureCore() : null)
+      if (c) c.setWanted(wanted)
+    }
+    function askSoon() { var c = ensureCore(); if (c) c.askSoon() }
+    function ask() { var c = ensureCore(); if (c) c.ask() }
+    function askAgain() { var c = ensureCore(); if (c) c.askAgain() }
+    function sendWaiting() { if (core) core.sendWaiting() }
+    function forget() { if (core) core.forget() }
+    function drop() { if (core) core.drop() }
+    Component.onDestruction: if (core) { core.destroy(); core = null }
   }
 
   Loader {

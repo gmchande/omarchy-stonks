@@ -1,14 +1,13 @@
 import QtQuick
+import Quickshell.Io
 import qs.Commons as Commons
 import "Tones.js" as Tones
-// Up and down for a surface's own ground (`Tones.trend`), as a light bar under
-// a dark panel takes the other pair. The shell's Color keeps only five roles,
-// so the green is read from the theme's colors.toml here (`FileRead`), at
-// most 64 KiB: Omarchy's own are under 1 KB.
+
+// Up and down for a surface's own ground (`Tones.trend`), reading the theme's
+// green asynchronously from colors.toml via native FileView (zero OS forks).
 Item {
   id: root
 
-  // As colors.toml spells it, "" when the theme has none.
   property string green: ""
 
   function upOn(ground) { return Tones.trend(green, Commons.Color.urgent, ground).up }
@@ -16,27 +15,30 @@ Item {
 
   readonly property string path: Commons.Color.currentThemePath + "/colors.toml"
   property bool readQueued: false
-  function read() { colors.read(root.path, 65536) }
   function queueRead() {
     if (readQueued) return
     readQueued = true
     Qt.callLater(function() {
       root.readQueued = false
-      root.read()
+      colors.reload()
     })
   }
-  FileRead {
-    id: colors
-    onDone: function(answer) { root.green = answer.text !== undefined ? Tones.themeColor(answer.text, ["green", "color2"]) : "" }
-  }
-  Component.onCompleted: root.read()
-  onPathChanged: root.queueRead()
 
-  // A theme switch puts the theme's files in place before it hands the shell
-  // its palette and shell.toml (`Color.loadColors`, `Color.loadShell`), so
-  // either is the cue to read the file again. The shell reassigns its values
-  // on every theme applied, so a theme whose colours match the last one's is
-  // read too. Coalesced into one read per turn.
+  FileView {
+    id: colors
+    path: root.path
+    preload: true
+    blockLoading: false
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      root.green = colors.data().byteLength <= 65536
+        ? Tones.themeColor(String(colors.text() || ""), ["green", "color2"]) : ""
+    }
+    onLoadFailed: root.green = ""
+    onFileChanged: root.queueRead()
+  }
+
   Connections {
     target: Commons.Color
     function onForegroundChanged() { root.queueRead() }

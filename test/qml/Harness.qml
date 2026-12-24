@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "MockBridge.js" as MockBridge
 
 // The root every flow harness stands on. A harness is
 // `Harness { id: harness; marker: "LISTS DONE" ... }` and calls these
@@ -14,6 +15,38 @@ ShellRoot {
   // maker checks nothing, and says so.
   property bool walk: true
   property int checked: 0
+
+  // Installed at root initialization before any child Service starts fetching.
+  readonly property var mockHttp: MockBridge.install(harness)
+
+  function env(name) { return String(Quickshell.env(name) || "") }
+
+  // Lightweight pooled one-shot deferral for MockHttp async XHR delivery.
+  property var _deferPool: []
+  function defer(ms, fn) {
+    var timer = _deferPool.length > 0 ? _deferPool.pop()
+      : Qt.createQmlObject('import QtQuick; Timer { repeat: false }', harness)
+    var done = false
+    var fire = function() {
+      if (done) return
+      done = true
+      timer.triggered.disconnect(fire)
+      if (_deferPool.length < 32) _deferPool.push(timer)
+      else timer.destroy()
+      fn()
+    }
+    timer.triggered.connect(fire)
+    timer.interval = Math.max(0, ms)
+    timer.start()
+    return function() {
+      if (done) return
+      done = true
+      timer.stop()
+      timer.triggered.disconnect(fire)
+      if (_deferPool.length < 32) _deferPool.push(timer)
+      else timer.destroy()
+    }
+  }
 
   function check(label, ok, detail) {
     console.log((ok ? "PASS " : "FAIL ") + label + (!ok && detail !== undefined ? " — " + detail : ""))
@@ -73,14 +106,23 @@ ShellRoot {
     return text
   }
 
+  function fileExists(path) {
+    var view = Qt.createQmlObject('import Quickshell.Io; FileView { blockLoading: true; printErrors: false }', harness)
+    view.path = path
+    view.text()
+    var ok = view.loaded
+    view.destroy()
+    return ok
+  }
+
   // The tree's manifest (plugin_tree), as the shell hands it to the plugin.
   function pluginManifest() {
     return JSON.parse(readFile(String(Qt.resolvedUrl("plugin/manifest.json")).replace(/^file:\/\//, "")))
   }
 
-  // How many times the fake curl answered `name` (STONKS_FAKE_STATE).
+  // How many times the mock HTTP transport answered `name`.
   function calls(name) {
-    return Number(readFile(Quickshell.env("STONKS_FAKE_STATE") + "/" + name + ".calls").trim() || "0")
+    return mockHttp ? mockHttp.calls(name) : 0
   }
 
   function finish() {

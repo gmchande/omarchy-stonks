@@ -8,7 +8,7 @@ import qs.Ui
 import "Motion.js" as Motion
 import "Search.js" as Search
 // Search's field and results. Yahoo's lookup is its feed's
-// (`SearchFeed.qml`). A FocusScope, so that hiding it takes the keys from
+// (`Feeds.createSearchFeed`). A FocusScope, so that hiding it takes the keys from
 // the field: a hidden field keeps them otherwise.
 OverRows {
   id: root
@@ -300,8 +300,8 @@ OverRows {
   NumberAnimation { id: scrollGlide; target: resultsScroll; property: "contentY"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
 
   // Yahoo's lookup, which the surface holds.
-  property SearchFeed feed
-  // Why the answer on screen failed (`SearchFeed.answered`). Set by the
+  property var feed
+  // Why the answer on screen failed (`feed.answered`). Set by the
   // answer that lands, so a run stopped or overtaken by typing never changes
   // what the answer on screen says.
   property string failure: ""

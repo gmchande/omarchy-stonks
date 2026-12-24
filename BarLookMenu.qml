@@ -100,14 +100,14 @@ Item {
           visible: line.modelData === "stacked"
           x: Style.space(24)
           y: root.inset
-          Text {
+          StonksText {
             text: stacked.visible ? Format.stackedSymbol(root.symbol).join("\n") : ""
             color: root.look.foreground
             font.family: root.look.fontFamily
             font.pixelSize: Style.font.bodySmall
             font.bold: true
           }
-          Text {
+          StonksText {
             text: !stacked.visible || !root.stock ? "…" : (root.changeMode === "abs"
               ? Format.stackedMoney(root.stock.abs, root.quote.priceDigits)
               : Format.stackedPct(root.stock.pct)).lines.join("\n")
@@ -153,7 +153,7 @@ Item {
     }
     }
     PanelSeparator { foreground: root.look.foreground }
-    Text {
+    StonksText {
       width: contents.width
       height: Style.space(28)
       text: "Drag it in the bar to move it"

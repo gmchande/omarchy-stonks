@@ -1,0 +1,549 @@
+import { test, expect, describe } from "bun:test"
+import { load } from "./load.js"
+import { requestUrl } from "./request-url.js"
+
+const Http = load("Http.js")
+const Feeds = load("Feeds.js")
+
+// Controllable fake clock + timer queue so feed controllers run deterministically
+// in milliseconds without wall-clock sleeps.
+function makeClock(startSec = 1790000000) {
+  let ms = startSec * 1000
+  let nextId = 1
+  const timers = []
+  return {
+    now: () => Math.floor(ms / 1000),
+    nowMs: () => ms,
+    after: (delay, fn) => {
+      const entry = { id: nextId++, at: ms + Math.max(0, delay), fn, cancelled: false }
+      timers.push(entry)
+      return () => { entry.cancelled = true }
+    },
+    advance(deltaMs) {
+      const target = ms + deltaMs
+      for (;;) {
+        let next = null
+        for (const t of timers) {
+          if (!t.cancelled && t.at <= target && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t
+        }
+        if (!next) break
+        next.cancelled = true
+        ms = next.at
+        next.fn()
+      }
+      ms = target
+    },
+    flush(maxSteps = 200) {
+      for (let i = 0; i < maxSteps; i++) {
+        let next = null
+        for (const t of timers) {
+          if (!t.cancelled && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t
+        }
+        if (!next) return
+        next.cancelled = true
+        ms = next.at
+        next.fn()
+      }
+    }
+  }
+}
+
+// Controllable mock XMLHttpRequest factory. `handler(xhr, url)` either resolves
+// immediately or stores `xhr` for manual step-by-step state transitions.
+function makeTransport(handler) {
+  const created = []
+  const factory = () => {
+    const headers = {}
+    const reqHeaders = {}
+    const xhr = {
+      readyState: 0,
+      status: 0,
+      responseText: "",
+      responseURL: "",
+      onreadystatechange: null,
+      aborted: false,
+      method: "",
+      url: "",
+      reqHeaders,
+      open(method, url) { this.method = method; this.url = url; this.readyState = 1 },
+      setRequestHeader(k, v) { reqHeaders[k] = v },
+      getResponseHeader(k) {
+        const lower = String(k).toLowerCase()
+        for (const key of Object.keys(headers)) if (key.toLowerCase() === lower) return headers[key]
+        return ""
+      },
+      setResponseHeaders(map) { Object.assign(headers, map) },
+      abort() { this.aborted = true },
+      emit(state, props = {}) {
+        Object.assign(this, props)
+        if (props.headers) this.setResponseHeaders(props.headers)
+        this.readyState = state
+        if (typeof this.onreadystatechange === "function") this.onreadystatechange()
+      },
+      send() {
+        created.push(this)
+        handler(this, this.url)
+      }
+    }
+    return xhr
+  }
+  factory.created = created
+  return factory
+}
+
+function chartPayload(symbol, price = 200, prev = 195) {
+  const t0 = 1790000000
+  return JSON.stringify({
+    chart: {
+      result: [{
+        meta: {
+          symbol,
+          shortName: symbol + " Corp",
+          instrumentType: "EQUITY",
+          exchangeName: "NMS",
+          currency: "USD",
+          priceHint: 2,
+          regularMarketPrice: price,
+          regularMarketTime: t0 + 300,
+          chartPreviousClose: prev,
+          currentTradingPeriod: { regular: { start: t0, end: t0 + 23400 } }
+        },
+        timestamp: [t0, t0 + 300],
+        indicators: { quote: [{ open: [prev, price], close: [prev, price], high: [price, price], low: [prev, prev], volume: [100, 100] }] }
+      }]
+    }
+  })
+}
+
+function sparkPayload(symbols) {
+  const t0 = 1790000000
+  return JSON.stringify({
+    spark: {
+      result: symbols.map((symbol, i) => ({
+        symbol,
+        response: [{
+          meta: {
+            symbol,
+            shortName: symbol + " Corp",
+            instrumentType: "EQUITY",
+            exchangeName: "NMS",
+            currency: "USD",
+            priceHint: 2,
+            regularMarketPrice: 100 + i,
+            regularMarketTime: t0 + 300,
+            chartPreviousClose: 100,
+            currentTradingPeriod: { regular: { start: t0, end: t0 + 23400 } }
+          },
+          timestamp: [t0, t0 + 300],
+          indicators: { quote: [{ close: [100, 100 + i] }] }
+        }]
+      }))
+    }
+  })
+}
+
+describe("Http.js transport security and bounds", () => {
+  test("strict HTTPS host allowlist accepts only the 6 public endpoints and rejects everything else", () => {
+    for (const ok of [
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=5m&includePrePost=true",
+      "https://QUERY2.FINANCE.YAHOO.COM/v1/finance/search?q=AAPL&quotesCount=10&newsCount=0",
+      "https://fc.yahoo.com",
+      "https://api.robinhood.com/instruments/?symbols=AAPL",
+      "https://bonfire.robinhood.com/test",
+      "https://raw.githubusercontent.com/gmchande/omarchy-stonks/main/manifest.json"
+    ]) expect(Http.allowedUrl(ok), ok).toBe(true)
+
+    for (const bad of [
+      "",
+      "http://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://evil.test/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com.evil.test/",
+      "https://user:pass@query1.finance.yahoo.com/",
+      "https://query1.finance.yahoo.com:443/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/AA PL",
+      'https://query1.finance.yahoo.com/v8/finance/chart/AAPL"',
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL\nX-Injected: 1",
+      "https://query1.finance.yahoo.com/v8/finance/chart/<AAPL>",
+      "https://query1.finance.yahoo.com/" + "a".repeat(4100)
+    ]) expect(Http.allowedUrl(bad), bad).toBe(false)
+
+    const clock = makeClock()
+    const transport = makeTransport(() => { throw new Error("must not open XHR") })
+    let got = null
+    Http.send("https://evil.test/steal", { after: clock.after, transport }, r => { got = r })
+    clock.flush()
+    expect(transport.created.length).toBe(0)
+    expect(got.kind).toBe("bad")
+  })
+
+  test("aborts immediately at HEADERS_RECEIVED (2), LOADING (3), and DONE (4) if a redirect leaves the allowlist", () => {
+    const clock = makeClock()
+    for (const state of [2, 3, 4]) {
+      let lastXhr = null
+      let got = null
+      const transport = makeTransport(xhr => {
+        lastXhr = xhr
+        xhr.emit(state, { status: 200, responseURL: "https://evil.example/redirected", responseText: '{"ok":true}' })
+      })
+      Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", { after: clock.after, transport }, r => { got = r })
+      expect([state, got.kind, got.body, lastXhr.aborted, lastXhr.onreadystatechange]).toEqual([state, "bad", "", true, null])
+    }
+
+    // Redirect staying inside the allowlist succeeds and sends Stonks' User-Agent.
+    let okXhr = null
+    let okGot = null
+    const okTransport = makeTransport(xhr => {
+      okXhr = xhr
+      xhr.emit(2, { status: 200, responseURL: "https://query2.finance.yahoo.com/v8/finance/chart/AAPL", headers: { "Content-Length": "12" } })
+      xhr.emit(4, { status: 200, responseURL: "https://query2.finance.yahoo.com/v8/finance/chart/AAPL", responseText: '{"ok":true}!' })
+    })
+    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", { after: clock.after, transport: okTransport, cap: 64 }, r => { okGot = r })
+    expect(okGot.kind).toBe("ok")
+    expect(okGot.body).toBe('{"ok":true}!')
+    expect(okXhr.reqHeaders["User-Agent"]).toBe(Http.USER_AGENT)
+    expect(okXhr.onreadystatechange).toBeNull()
+  })
+
+  test("enforces per-endpoint byte caps at HEADERS_RECEIVED (Content-Length), LOADING (streaming), and DONE", () => {
+    const clock = makeClock()
+
+    // Content-Length cap at HEADERS_RECEIVED
+    let hXhr = null, hGot = null
+    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
+      cap: 100,
+      after: clock.after,
+      transport: makeTransport(xhr => {
+        hXhr = xhr
+        xhr.emit(2, { headers: { "Content-Length": "101" } })
+      })
+    }, r => { hGot = r })
+    expect([hGot.kind, hXhr.aborted, hXhr.onreadystatechange]).toEqual(["bad", true, null])
+
+    // Streaming chunked body cap at LOADING (no Content-Length)
+    let lXhr = null, lGot = null
+    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
+      cap: 100,
+      after: clock.after,
+      transport: makeTransport(xhr => {
+        lXhr = xhr
+        xhr.emit(2, {})
+        xhr.emit(3, { responseText: "x".repeat(50) })
+        expect(lGot).toBeNull()
+        xhr.emit(3, { responseText: "x".repeat(101) })
+      })
+    }, r => { lGot = r })
+    expect([lGot.kind, lXhr.aborted, lXhr.onreadystatechange]).toEqual(["bad", true, null])
+
+    // Final DONE cap check
+    let dXhr = null, dGot = null
+    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
+      cap: 100,
+      after: clock.after,
+      transport: makeTransport(xhr => {
+        dXhr = xhr
+        xhr.emit(4, { status: 200, responseText: "x".repeat(101) })
+      })
+    }, r => { dGot = r })
+    expect([dGot.kind, dGot.body, dXhr.onreadystatechange]).toEqual(["bad", "", null])
+  })
+
+  test("aborts and clears onreadystatechange on timeout and on explicit cancel", () => {
+    const clock = makeClock()
+    let stuck = null, timedOut = null
+    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
+      timeoutMs: 3000,
+      after: clock.after,
+      transport: makeTransport(xhr => { stuck = xhr })
+    }, r => { timedOut = r })
+    clock.advance(2999)
+    expect(timedOut).toBeNull()
+    clock.advance(1)
+    expect([timedOut.kind, stuck.aborted, stuck.onreadystatechange]).toEqual(["none", true, null])
+
+    // Explicit abort clears handler and ignores late replies.
+    let cancelled = null, lateCalled = false
+    const handle = Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
+      timeoutMs: 3000,
+      after: clock.after,
+      transport: makeTransport(xhr => { cancelled = xhr })
+    }, () => { lateCalled = true })
+    handle.abort()
+    expect([cancelled.aborted, cancelled.onreadystatechange]).toEqual([true, null])
+    cancelled.emit(4, { status: 200, responseText: "{}" })
+    clock.advance(5000)
+    expect(lateCalled).toBe(false)
+  })
+
+  test("sendBatch streams answers in order, stops immediately on 429/503, and updates the gate before onEnded", () => {
+    const clock = makeClock()
+    const gate = Feeds.createGate({ hostName: "Yahoo", host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 } })
+    const sentUrls = []
+    const streamed = []
+    let pausedAtOnEnded = null
+    const transport = makeTransport((xhr, url) => {
+      sentUrls.push(url)
+      if (sentUrls.length === 1) {
+        xhr.emit(4, { status: 200, responseText: '{"n":1}' })
+      } else if (sentUrls.length === 2) {
+        xhr.emit(4, { status: 429, responseText: "Too Many Requests", headers: { "Retry-After": "45" } })
+      } else {
+        throw new Error("must stop after 429 refusal")
+      }
+    })
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
+      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
+    ], { gate, after: clock.after, transport, streaming: true }, {
+      onAnswer: a => streamed.push([a.index, a.kind, a.retryAfter]),
+      onEnded: () => { pausedAtOnEnded = gate.state().pause }
+    })
+    expect(sentUrls.length).toBe(2)
+    expect(streamed).toEqual([[0, "ok", 0], [1, "refused", 45]])
+    expect(pausedAtOnEnded).toBe("refused")
+    expect(gate.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 45)
+  })
+})
+
+describe("Feeds.js controllers", () => {
+  test("gate.clearOffline clears offline ('none') pauses on network wake without ever overriding 429/503 refusals", () => {
+    const clock = makeClock()
+    const reopened = []
+    const gate = Feeds.createGate({
+      hostName: "Yahoo",
+      host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 },
+      onChange: (_snap, didReopen) => { if (didReopen) reopened.push(true) }
+    })
+    // Trigger offline ("none") pause (requires 2 consecutive silent batches).
+    gate.report(["none"], 0, gate.pauses())
+    gate.report(["none"], 0, gate.pauses())
+    expect(gate.state().pause).toBe("none")
+    expect(gate.clearOffline()).toBe(true)
+    expect(gate.state().pause).toBe("")
+    expect(reopened.length).toBe(1)
+
+    // Trigger server refusal (429): clearOffline MUST NOT override it.
+    gate.report(["refused"], 60, gate.pauses())
+    expect(gate.state().pause).toBe("refused")
+    expect(gate.clearOffline()).toBe(false)
+    expect(gate.state().pause).toBe("refused")
+  })
+
+  test("quoteFeed batches chart + spark with valid URLs, chunks landing, and retries transient failures", () => {
+    const clock = makeClock()
+    const urls = []
+    let failMsftOnce = true
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      urls.push(url)
+      if (url.includes("/chart/AAPL")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 210, 200) })
+      } else if (url.includes("/spark")) {
+        if (failMsftOnce) {
+          failMsftOnce = false
+          xhr.emit(4, { status: 502, responseText: "Bad Gateway" })
+        } else {
+          xhr.emit(4, { status: 200, responseText: sparkPayload(["MSFT", "NVDA"]) })
+        }
+      } else if (url.includes("/chart/MSFT")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("MSFT", 400, 395) })
+      } else {
+        xhr.emit(4, { status: 404, responseText: "" })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Yahoo", host })
+    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
+    feed.setFeatured("AAPL")
+    feed.setCharted(["AAPL"])
+    feed.setSymbols(["AAPL", "MSFT", "NVDA"])
+    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), false)
+    clock.flush()
+    expect(urls.some(u => u.includes("/v8/finance/chart/AAPL"))).toBe(true)
+    expect(urls.some(u => u.includes("/v7/finance/spark"))).toBe(true)
+    expect(feed.state.quotes.AAPL.price).toBe(210)
+    expect(feed.state.quotes.MSFT.price).toBe(100)
+    expect(feed.state.quotes.NVDA.price).toBe(101)
+    expect(feed.busy()).toBe(false)
+    feed.destroy()
+  })
+
+  test("fundamentalsFeed fetches cookie -> crumb -> quote, reuses crumb, and refreshes once on 401/403", () => {
+    const clock = makeClock()
+    const log = []
+    let staleOnce = true
+    let crumbVersion = 1
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      if (url === "https://fc.yahoo.com") {
+        log.push("cookie")
+        xhr.emit(4, { status: 404, responseText: "<html>404</html>" })
+      } else if (url.includes("/v1/test/getcrumb")) {
+        log.push("crumb:" + crumbVersion)
+        xhr.emit(4, { status: 200, responseText: "crumb-" + crumbVersion })
+      } else if (url.includes("/v7/finance/quote")) {
+        const sym = /symbols=([^&]+)/.exec(url)[1]
+        const crumb = /crumb=([^&]+)/.exec(url)[1]
+        log.push("quote:" + sym + ":" + crumb)
+        if (sym === "MSFT" && staleOnce) {
+          staleOnce = false
+          crumbVersion = 2
+          xhr.emit(4, { status: 401, responseText: '{"finance":{"error":{"code":"Unauthorized"}}}' })
+          return
+        }
+        xhr.emit(4, {
+          status: 200,
+          responseText: JSON.stringify({
+            quoteResponse: { result: [{ symbol: sym, quoteType: "EQUITY", currency: "USD", regularMarketPrice: 200, marketCap: 3e12, trailingPE: 30 }], error: null }
+          })
+        })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Yahoo", host })
+    const ff = Feeds.createFundamentalsFeed({ host, gate })
+    // Cold fetch for AAPL: cookie -> crumb -> quote
+    ff.setWanted(["AAPL"])
+    clock.flush()
+    expect(ff.state.entries.AAPL.status).toBe("ok")
+    expect(ff.state.entries.AAPL.fundamentals.cap.value).toBe(3e12)
+    expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1"])
+
+    // Reuse crumb for NVDA: 1 request only
+    ff.setWanted(["NVDA"])
+    clock.flush()
+    expect(ff.state.entries.NVDA.status).toBe("ok")
+    expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1", "quote:NVDA:crumb-1"])
+
+    // Stale crumb on MSFT (401): refreshes cookie -> crumb-2 -> quote once, Yahoo gate stays open
+    ff.setWanted(["MSFT"])
+    clock.flush()
+    expect(ff.state.entries.MSFT.status).toBe("ok")
+    expect(gate.state().paused).toBe(false)
+    expect(log).toEqual([
+      "cookie", "crumb:1", "quote:AAPL:crumb-1",
+      "quote:NVDA:crumb-1",
+      "quote:MSFT:crumb-1", "cookie", "crumb:2", "quote:MSFT:crumb-2"
+    ])
+    ff.destroy()
+  })
+
+  test("batchFeed splits >75 Robinhood symbols into valid <=75 batches and retries transient errors", () => {
+    const clock = makeClock()
+    const batchSizes = []
+    let failFirst = true
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      const syms = /symbols=([^&]+)/.exec(url)[1].split(",")
+      batchSizes.push(syms.length)
+      if (failFirst) {
+        failFirst = false
+        xhr.emit(4, { status: 502, responseText: "Bad Gateway" })
+        return
+      }
+      xhr.emit(4, {
+        status: 200,
+        responseText: JSON.stringify({ results: syms.map(symbol => ({ symbol, last_non_reg_trade_price: "150.00", venue_last_non_reg_trade_time: "2026-10-08T05:00:00Z" })) })
+      })
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Robinhood", host })
+    const bf = Feeds.createBatchFeed({ mode: "lastTrade", host, gate, retryAfter: 500 })
+    const syms = Array.from({ length: 80 }, (_, i) => "SYM" + i)
+    bf.fetch(syms, clock.now())
+    clock.flush()
+    expect(batchSizes.every(n => n <= 75)).toBe(true)
+    expect(batchSizes).toEqual([75, 5, 75])
+    expect(Object.keys(bf.state.entries).length).toBe(80)
+    expect(bf.state.entries.SYM0.status).toBe("ok")
+    bf.destroy()
+  })
+
+  test("searchFeed debounces typing, caches answered queries (including 'constructor'), and aborts stale in-flight queries", () => {
+    const clock = makeClock()
+    const pending = []
+    const asked = []
+    const answers = []
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      const q = new URL(url).searchParams.get("q")
+      asked.push(q)
+      pending.push({ xhr, q })
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Yahoo", host })
+    const sf = Feeds.createSearchFeed({
+      host, gate, debounceMs: 250,
+      onAnswered: (q, found, why) => answers.push({ q, count: found ? found.results.length : -1, why: found ? "" : why })
+    })
+    sf.setActive(true)
+    sf.setWanted("cons")
+    sf.askSoon()
+    clock.advance(100)
+    expect(asked).toEqual([])
+    sf.setWanted("constructor")
+    sf.askSoon()
+    clock.advance(250)
+    expect(asked).toEqual(["constructor"])
+
+    // Typing a new query while "constructor" is in flight aborts the old XHR and asks the new one.
+    sf.setWanted("aapl")
+    sf.ask()
+    expect(pending[0].xhr.aborted).toBe(true)
+    clock.advance(0)
+    expect(asked).toEqual(["constructor", "aapl"])
+    pending[1].xhr.emit(4, { status: 200, responseText: JSON.stringify({ quotes: [{ symbol: "AAPL", shortname: "Apple Inc.", quoteType: "EQUITY", exchDisp: "NASDAQ" }] }) })
+    expect(answers[answers.length - 1]).toEqual({ q: "aapl", count: 1, why: "" })
+
+    // Re-asking cached "aapl" answers immediately without another network call.
+    sf.setWanted("aapl")
+    sf.askSoon()
+    expect(asked).toEqual(["constructor", "aapl"])
+    expect(answers.length).toBe(2)
+
+    // askAgain clears the cache and forces a new request.
+    sf.askAgain()
+    expect(asked).toEqual(["constructor", "aapl", "aapl"])
+    sf.destroy()
+  })
+
+  test("releaseFeed stays silent at boot until ready, then fetches manifest and retries only when unanswered", () => {
+    const clock = makeClock()
+    const asked = []
+    let offlineOnce = true
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      asked.push(url)
+      if (offlineOnce) {
+        offlineOnce = false
+        xhr.emit(4, { status: 0, responseText: "" })
+      } else {
+        xhr.emit(4, { status: 200, responseText: JSON.stringify({ version: "1.6.0" }) })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "GitHub", host })
+    const versions = []
+    const rf = Feeds.createReleaseFeed({ host, gate, onChange: v => versions.push(v) })
+
+    // Before first open (`ready === false`): zero network requests.
+    rf.sendWaiting()
+    expect(asked.length).toBe(0)
+
+    // First panel/window open sets ready=true: offline attempt leaves version empty.
+    rf.setReady(true)
+    expect(asked.length).toBe(1)
+    expect(rf.state.version).toBe("")
+
+    // Yahoo recovery (or networkOnline clearing offline pause) calls askAgain(): retries and picks up 1.6.0.
+    gate.clearOffline()
+    rf.askAgain()
+    expect(asked.length).toBe(2)
+    expect(versions).toEqual(["1.6.0"])
+
+    // Once answered, another askAgain() inside 24h does nothing.
+    rf.askAgain()
+    expect(asked.length).toBe(2)
+    rf.destroy()
+  })
+})

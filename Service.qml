@@ -3,6 +3,7 @@ import Quickshell.Io
 import "Asks.js" as Asks
 import "Calendar.js" as Calendar
 import "Chart.js" as Chart
+import "Feeds.js" as Feeds
 import "Freshness.js" as Freshness
 import "History.js" as History
 import "Overnight.js" as Overnight
@@ -297,7 +298,7 @@ Item {
     if (!root.heldOrder) return
     var out = feed.landing.length > 0 || overnightFeed.busy || listDateFeed.busy || lastTradeFeed.busy
     var waiting = out || feed.busy || !!root.overnightWanted()
-    if (out || (waiting && !yahooGate.paused && !robinhoodGate.paused)) return
+    if (out || (waiting && !yahooGateObj.paused && !robinhoodGateObj.paused)) return
     root.heldOrder = null
   }
   onOrderChanged: root.heldOrder = null
@@ -649,6 +650,224 @@ Item {
 
   // ---- The feeds
 
+  // Pooled single-shot Timer scheduler shared by every pure-JS feed controller.
+  property bool tearingDown: false
+  property var timerPool: []
+  Item { id: timerHost }
+  Component { id: timerComp; Timer {} }
+  function scheduleAfter(ms, fn) {
+    if (root.tearingDown) return function() {}
+    var t = root.timerPool.length > 0 ? root.timerPool.pop() : timerComp.createObject(timerHost)
+    var active = true
+    var handler = null
+    handler = function() {
+      t.triggered.disconnect(handler)
+      if (!active) return
+      active = false
+      if (!root.tearingDown && root.timerPool.length < 32) root.timerPool.push(t)
+      else t.destroy()
+      if (!root.tearingDown) fn()
+    }
+    t.interval = Math.max(0, ms)
+    t.repeat = false
+    t.triggered.connect(handler)
+    t.start()
+    return function() {
+      if (!active) return
+      active = false
+      t.stop()
+      t.triggered.disconnect(handler)
+      if (!root.tearingDown && root.timerPool.length < 32) root.timerPool.push(t)
+      else t.destroy()
+    }
+  }
+  function feedHost() {
+    return {
+      now: function() { return root.wallSecond() },
+      nowMs: function() { return Date.now() },
+      after: root.scheduleAfter,
+      warn: function(msg) { console.warn(msg) }
+    }
+  }
+  function yahooGateCore() { return yahooGateObj.ensureCore() }
+
+  component GateAdapter: QtObject {
+    id: g
+    required property var owner
+    property string host: ""
+    property int capacity: 80
+    property real perMinute: 40
+    property int reserve: 10
+    property string pause: ""
+    property bool paused: false
+    property int pausedUntil: 0
+    property bool loneOut: false
+    property bool warned: false
+    property int silences: 0
+    property int pauses: 0
+    property int budgetDueAt: 0
+    property var core: null
+    signal reopened()
+
+    function sync(snap, didReopen) {
+      if (g.owner.tearingDown) return
+      g.pause = snap.pause
+      g.paused = snap.paused
+      g.pausedUntil = snap.pausedUntil
+      g.loneOut = snap.loneOut
+      g.warned = snap.warned
+      g.silences = snap.silences
+      g.pauses = snap.pauses
+      g.budgetDueAt = snap.budgetDueAt
+      if (didReopen) g.reopened()
+    }
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createGate({
+        hostName: g.host,
+        capacity: g.capacity,
+        perMinute: g.perMinute,
+        reserve: g.reserve,
+        host: g.owner.feedHost(),
+        onChange: g.sync
+      })
+      return core
+    }
+    function now() { return g.owner.wallSecond() }
+    function take(count, bulk) { return ensureCore().take(count, bulk) }
+    function spare() { return ensureCore().spare() }
+    function report(kinds, retryAfter, sentUnder) { ensureCore().report(kinds, retryAfter, sentUnder) }
+    function retryNow() { ensureCore().retryNow() }
+    function clearOffline() { return ensureCore().clearOffline() }
+    function clearExpiredBudget(t) { if (core) core.clearExpiredBudget(t) }
+  }
+
+  component QuoteFeedAdapter: QtObject {
+    id: qf
+    required property var owner
+    property var symbols: []
+    property var watched: []
+    property string featured: ""
+    property var charted: []
+    property var reading: null
+    property bool holding: false
+    property var mayAsk: null
+    property var gate: null
+    property bool bulk: true
+    property var centExchanges: []
+    property var calendars: null
+    property var listDates: ({})
+    property var quotes: ({})
+    property var entries: ({})
+    property var asked: ({})
+    property var owed: ({})
+    property var asking: ({})
+    property bool userOut: false
+    property bool busy: false
+    property var firstRun: []
+    property var refreshRun: []
+    property var landing: []
+    property var toJudge: []
+    property bool syncing: false
+    property var core: null
+
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createQuoteFeed({
+        host: qf.owner.feedHost(),
+        gate: qf.gate ? qf.gate.ensureCore() : null,
+        bulk: qf.bulk,
+        reading: qf.reading,
+        mayAsk: qf.mayAsk,
+        onChange: function(ch) {
+          if (qf.owner.tearingDown) return
+          qf.syncing = true
+          try {
+            var s = core.state
+            if (ch.quotes && qf.quotes !== s.quotes) qf.quotes = s.quotes
+            if (ch.entries && qf.entries !== s.entries) qf.entries = s.entries
+            if (ch.asked && qf.asked !== s.asked) qf.asked = s.asked
+            if (ch.owed && qf.owed !== s.owed) qf.owed = s.owed
+            if (ch.asking && qf.asking !== s.asking) qf.asking = s.asking
+            qf.firstRun = s.firstRun
+            qf.refreshRun = s.refreshRun
+            qf.landing = s.landing
+            qf.toJudge = s.toJudge
+            qf.userOut = core.userOut()
+            qf.busy = core.busy()
+          } finally {
+            qf.syncing = false
+          }
+        }
+      })
+      core.setCalendars(qf.calendars, qf.centExchanges)
+      core.setListDates(qf.listDates)
+      core.setFeatured(qf.featured)
+      core.setWatched(qf.watched)
+      core.setHolding(qf.holding)
+      if (qf.symbols.length > 0) core.setSymbols(qf.symbols)
+      if (qf.charted.length > 0) core.setCharted(qf.charted)
+      return core
+    }
+    Component.onCompleted: ensureCore()
+    onSymbolsChanged: if (core) core.setSymbols(symbols)
+    onWatchedChanged: if (core) core.setWatched(watched)
+    onFeaturedChanged: if (core) core.setFeatured(featured)
+    onChartedChanged: if (core) core.setCharted(charted)
+    onHoldingChanged: if (core) core.setHolding(holding)
+    onCalendarsChanged: if (core) core.setCalendars(calendars, centExchanges)
+    onCentExchangesChanged: if (core) core.setCalendars(calendars, centExchanges)
+    onListDatesChanged: if (core) core.setListDates(listDates)
+    onQuotesChanged: if (!syncing && core && quotes !== core.state.quotes) core.setQuotesDirect(quotes)
+    function ask(list, at, user) { ensureCore().ask(list, at, user) }
+    function sendWaiting() { ensureCore().sendWaiting() }
+    function restore(symbol, quote, entry) { ensureCore().restore(symbol, quote, entry) }
+    function seed(saved) { ensureCore().seed(saved) }
+    function onHostPaused() { if (core) core.onHostPausedChanged() }
+    function destroyCore() { if (core) { core.destroy(); core = null } }
+  }
+
+  component BatchFeedAdapter: QtObject {
+    id: bf
+    required property var owner
+    property string mode: "overnight"
+    property var gate: null
+    property bool holding: false
+    property var entries: ({})
+    property bool busy: false
+    property int askedAt: 0
+    property bool syncing: false
+    property var core: null
+
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createBatchFeed({
+        mode: bf.mode,
+        host: bf.owner.feedHost(),
+        gate: bf.gate ? bf.gate.ensureCore() : null,
+        onChange: function(ch) {
+          if (bf.owner.tearingDown) return
+          bf.syncing = true
+          try {
+            var s = core.state
+            bf.askedAt = s.askedAt
+            if (ch.entries && bf.entries !== s.entries) bf.entries = s.entries
+            bf.busy = core.busy()
+          } finally {
+            bf.syncing = false
+          }
+        }
+      })
+      core.setHolding(bf.holding)
+      return core
+    }
+    onHoldingChanged: if (core) core.setHolding(holding)
+    onEntriesChanged: if (!syncing && core && entries !== core.state.entries) core.setEntriesDirect(entries)
+    function fetch(symbols, at) { ensureCore().fetch(symbols, at) }
+    function retryFailed() { if (core) core.retryFailed() }
+    function destroyCore() { if (core) { core.destroy(); core = null } }
+  }
+
   FileView {
     id: calendarFile
     path: Qt.resolvedUrl("calendars.json")
@@ -661,11 +880,17 @@ Item {
   }
   readonly property var centExchanges: Calendar.centExchanges(calendars)
 
-  Gate {
-    id: yahooGate
+  GateAdapter {
+    id: yahooGateObj
+    owner: root
     host: "Yahoo"
-    clock: root
-    onPausedChanged: root.releaseOrder()
+    onPausedChanged: {
+      feed.onHostPaused()
+      previewFeed.onHostPaused()
+      historyFeed.onGatePaused()
+      fundamentalsFeed.onGatePaused()
+      root.releaseOrder()
+    }
     onPausedUntilChanged: root.armClock()
     onBudgetDueAtChanged: root.armClock()
     // Yahoo answering again says the network is back.
@@ -677,12 +902,12 @@ Item {
     }
   }
   signal yahooBack()
-  readonly property alias yahooGate: yahooGate
+  readonly property alias yahooGate: yahooGateObj
   // Stonks asks a few times a minute: the budget only stops a runaway.
-  Gate {
-    id: robinhoodGate
+  GateAdapter {
+    id: robinhoodGateObj
+    owner: root
     host: "Robinhood"
-    clock: root
     capacity: 40
     perMinute: 20
     onPausedChanged: root.releaseOrder()
@@ -694,16 +919,17 @@ Item {
       Qt.callLater(root.askOvernight)
     }
   }
-  Gate {
-    id: githubGate
+  GateAdapter {
+    id: githubGateObj
+    owner: root
     host: "GitHub"
-    clock: root
     onPausedUntilChanged: root.armClock()
     onBudgetDueAtChanged: root.armClock()
   }
 
-  QuoteFeed {
+  QuoteFeedAdapter {
     id: feed
+    owner: root
     symbols: root.ready ? root.allSymbols : []
     watched: root.watched
     featured: root.openSurfaces.length ? root.view.featured : root.barSymbol
@@ -712,10 +938,8 @@ Item {
     holding: root.drawing.length > 0
     onBusyChanged: Qt.callLater(root.releaseOrder)
     onLandingChanged: Qt.callLater(root.releaseOrder)
-    now: root.now
-    clock: root
     mayAsk: function() { return !root.opening && root.screensClear() }
-    gate: yahooGate
+    gate: yahooGateObj
     centExchanges: root.centExchanges
     calendars: root.calendars
     listDates: listDateFeed.entries
@@ -728,40 +952,77 @@ Item {
   }
   // Those waiting on Yahoo, from when: freshness's overdue counts from it.
   readonly property var owed: mergedMaps(feed.owed, previewFeed.owed)
-  // Those asked under `Freshness.ASKED_GRACE` ago (`QuoteFeed.asking`).
+  // Those asked under `Freshness.ASKED_GRACE` ago.
   readonly property var asking: mergedMaps(feed.asking, previewFeed.asking)
 
-  HistoryFeed {
+  QtObject {
     id: historyFeed
-    gate: yahooGate
-    mayAsk: function() { return root.screensClear() }
-    clock: root
-    centExchanges: root.centExchanges
-    inUse: root.chartsInUse
-    quoteFor: function(s) { return feed.quotes[s] || previewFeed.quotes[s] || null }
-    calendars: root.calendars
-    holding: root.drawing.length > 0
+    property var entries: ({})
+    property var wanted: null
+    property var job: null
+    property int attempts: 0
+    property bool waitingForBudget: false
+    property bool busy: false
+    readonly property int keep: 40
+    property var inUse: root.chartsInUse
+    property bool holding: root.drawing.length > 0
+    property var core: null
+
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createHistoryFeed({
+        host: root.feedHost(),
+        gate: yahooGateObj.ensureCore(),
+        mayAsk: function() { return root.screensClear() },
+        quoteFor: function(s) { return feed.quotes[s] || previewFeed.quotes[s] || null },
+        onChange: function(ch) {
+          if (root.tearingDown) return
+          var s = core.state
+          historyFeed.wanted = s.wanted
+          historyFeed.job = s.job
+          historyFeed.attempts = s.attempts
+          historyFeed.waitingForBudget = s.waitingForBudget
+          historyFeed.busy = core.busy()
+          if (ch.entries && historyFeed.entries !== s.entries) historyFeed.entries = s.entries
+        },
+        onIdle: function() { if (!root.tearingDown) root.fetchAhead() },
+        onMissed: function(key) {
+          if (root.tearingDown) return
+          var missed = Object.assign({}, root.aheadMissed)
+          missed[key] = true
+          root.aheadMissed = missed
+        }
+      })
+      core.setCalendars(root.calendars, root.centExchanges)
+      core.setInUse(historyFeed.inUse)
+      core.setHolding(historyFeed.holding)
+      return core
+    }
+    onInUseChanged: if (core) core.setInUse(inUse)
+    onHoldingChanged: if (core) core.setHolding(holding)
     onEntriesChanged: {
       var next = Asks.nextHistory(root.historyCharts(), root.view.range, historyFeed.entries, root.historyOwed)
       if (next) historyFeed.request(next.symbol, root.view.range, next.force)
     }
-    onIdle: root.fetchAhead()
-    onMissed: function(key) {
-      var missed = Object.assign({}, root.aheadMissed)
-      missed[key] = true
-      root.aheadMissed = missed
-    }
+    function keyFor(symbol, range) { return History.historyKey(symbol, range) }
+    function request(symbol, range, force) { ensureCore().request(symbol, range, force) }
+    function requestAhead(symbols, range) { ensureCore().requestAhead(symbols, range) }
+    function clear() { if (core) core.clear() }
+    function sendWaiting() { if (core) core.sendWaiting() }
+    function onGatePaused() { if (core) core.onGatePausedChanged() }
+    function syncCalendars() { if (core) core.setCalendars(root.calendars, root.centExchanges) }
+    function destroyCore() { if (core) { core.destroy(); core = null } }
   }
   readonly property var histories: historyFeed.entries
   readonly property var fundamentals: fundamentalsFeed.entries
-  QuoteFeed {
+
+  QuoteFeedAdapter {
     id: previewFeed
+    owner: root
     symbols: root.previewRests && root.previewSymbol !== "" && root.allSymbols.indexOf(root.previewSymbol) < 0
       ? [root.previewSymbol] : []
-    now: root.now
-    clock: root
     mayAsk: function() { return root.previewShown && root.screensClear() }
-    gate: yahooGate
+    gate: yahooGateObj
     centExchanges: root.centExchanges
     calendars: root.calendars
     listDates: listDateFeed.entries
@@ -779,23 +1040,56 @@ Item {
     var charted = root.chartedOnShow()
     return charted.length > 0 ? Asks.fundamentalsWanted(charted, feed.quotes, previewFeed.quotes) : []
   }
-  FundamentalsFeed {
+  QtObject {
     id: fundamentalsFeed
-    wanted: root.fundamentalsWanted
-    now: root.now
-    clock: root
-    gate: yahooGate
-    mayAsk: function() { return root.screensClear() }
+    property var entries: ({})
+    property var wanted: root.fundamentalsWanted
+    property bool waitingForBudget: false
+    property bool syncing: false
+    property var core: null
+
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createFundamentalsFeed({
+        host: root.feedHost(),
+        gate: yahooGateObj.ensureCore(),
+        mayAsk: function() { return root.screensClear() },
+        onChange: function(ch) {
+          if (root.tearingDown) return
+          fundamentalsFeed.syncing = true
+          try {
+            var s = core.state
+            fundamentalsFeed.waitingForBudget = s.waitingForBudget
+            if (ch.entries && fundamentalsFeed.entries !== s.entries) fundamentalsFeed.entries = s.entries
+          } finally {
+            fundamentalsFeed.syncing = false
+          }
+        }
+      })
+      return core
+    }
+    onWantedChanged: if (wanted.length > 0 || core) ensureCore().setWanted(wanted)
+    onEntriesChanged: if (!syncing && core && entries !== core.state.entries) core.setEntriesDirect(entries)
+    function tick() { if (core) core.tick() }
+    function retry() { if (core) core.retry() }
+    function sendWaiting() { if (core) core.sendWaiting() }
+    function onGatePaused() { if (core) core.onGatePausedChanged() }
+    function destroyCore() { if (core) { core.destroy(); core = null } }
   }
-  ListDateFeed {
+
+  BatchFeedAdapter {
     id: listDateFeed
-    gate: robinhoodGate
+    owner: root
+    mode: "listDates"
+    gate: robinhoodGateObj
     onEntriesChanged: Qt.callLater(root.askOvernight)
     onBusyChanged: Qt.callLater(root.releaseOrder)
   }
-  OvernightFeed {
+  BatchFeedAdapter {
     id: overnightFeed
-    gate: robinhoodGate
+    owner: root
+    mode: "overnight"
+    gate: robinhoodGateObj
     holding: root.drawing.length > 0
     onEntriesChanged: {
       if (root.seedPending && root.openSurfaces.length === 0)
@@ -807,9 +1101,11 @@ Item {
     }
     onBusyChanged: Qt.callLater(root.releaseOrder)
   }
-  LastTradeFeed {
+  BatchFeedAdapter {
     id: lastTradeFeed
-    gate: robinhoodGate
+    owner: root
+    mode: "lastTrade"
+    gate: robinhoodGateObj
     holding: root.drawing.length > 0
     onEntriesChanged: {
       var before = root.nights
@@ -833,6 +1129,7 @@ Item {
     if (joined.nights !== root.nights) root.nights = joined.nights
   }
   onCalendarsChanged: {
+    historyFeed.syncCalendars()
     if (root.seedPending && root.openSurfaces.length === 0) {
       updateOvernightSets([root.barSymbol])
       root.seedIndex = 0
@@ -926,13 +1223,26 @@ Item {
     })
   }
 
-  ReleaseFeed {
+  QtObject {
     id: releaseFeed
-    ready: root.ready && root.fileSettings.updateCheck && root.updatable
-    now: root.now
-    clock: root
-    mayAsk: function() { return root.screensClear() }
-    gate: githubGate
+    property string version: ""
+    property bool ready: root.ready && root.fileSettings.updateCheck && root.updatable
+    property var core: null
+
+    function ensureCore() {
+      if (core) return core
+      core = Feeds.createReleaseFeed({
+        host: root.feedHost(),
+        gate: githubGateObj.ensureCore(),
+        mayAsk: function() { return root.screensClear() },
+        onChange: function(v) { if (!root.tearingDown) releaseFeed.version = v }
+      })
+      return core
+    }
+    onReadyChanged: if (ready || core) ensureCore().setReady(ready)
+    function sendWaiting() { if (core) core.sendWaiting() }
+    function askAgain() { if (core) core.askAgain() }
+    function destroyCore() { if (core) { core.destroy(); core = null } }
   }
   // "" until GitHub names one.
   readonly property alias mainVersion: releaseFeed.version
@@ -1002,12 +1312,12 @@ Item {
     if (!open && (listDateFeed.busy || overnightFeed.busy || lastTradeFeed.busy)) return
     // After a pause one request goes alone. While it is out, the other asks
     // wait for its answer rather than fail unasked and wait five minutes.
-    if (robinhoodGate.loneOut) return
+    if (robinhoodGateObj.loneOut) return
     if (asks) {
       listDateFeed.fetch(asks.listDates, root.now)
-      if (robinhoodGate.loneOut) return
+      if (robinhoodGateObj.loneOut) return
       overnightFeed.fetch(asks.trades, root.now)
-      if (robinhoodGate.loneOut) return
+      if (robinhoodGateObj.loneOut) return
     }
     lastTradeFeed.fetch(lastTrades, root.now)
   }
@@ -1042,7 +1352,7 @@ Item {
       listDates: listDateFeed.entries,
       nights: overnightFeed.entries,
       lastTrades: lastTradeFeed.entries,
-      probe: robinhoodGate.paused && !robinhoodGate.loneOut && root.now >= robinhoodGate.pausedUntil,
+      probe: robinhoodGateObj.paused && !robinhoodGateObj.loneOut && root.now >= robinhoodGateObj.pausedUntil,
       interval: root.refreshIntervalSec,
       now: root.now,
       calendars: root.calendars
@@ -1161,8 +1471,8 @@ Item {
   property bool refreshOwed: false
   function refresh() {
     if (!root.ready) return
-    yahooGate.retryNow()
-    robinhoodGate.retryNow()
+    yahooGateObj.retryNow()
+    robinhoodGateObj.retryNow()
     var now = root.wallSecond()
     feed.ask(Asks.refreshQuotes(root.watched, feed.entries, now), now, true)
     fundamentalsFeed.retry()
@@ -1181,8 +1491,8 @@ Item {
     root.showHistory(true)
     var trades = Asks.refreshTrades(root.withPill(root.chartsOnShow()), root.overnightSymbols, overnightFeed.askedAt, now,
       root.rowsInSight(), overnightFeed.entries)
-    if (trades.length > 0 && !robinhoodGate.loneOut) overnightFeed.fetch(trades, now)
-    if (robinhoodGate.loneOut) return
+    if (trades.length > 0 && !robinhoodGateObj.loneOut) overnightFeed.fetch(trades, now)
+    if (robinhoodGateObj.loneOut) return
     var entries = lastTradeFeed.entries
     var lastTrades = Asks.lastTradeListings(root.robinhoodAsking()).filter(function(s) {
       return !entries[s] || entries[s].status === "failed" || now - entries[s].at > Asks.REFRESH_AGAIN
@@ -1221,7 +1531,7 @@ Item {
   readonly property string historyRequest: historyFeed.wanted && !historyFeed.wanted.ahead
     ? historyFeed.wanted.charts[0].key : ""
   function retryHistory(symbol) {
-    yahooGate.retryNow()
+    yahooGateObj.retryNow()
     historyFeed.request(symbol, view.range, true)
   }
 
@@ -1298,7 +1608,7 @@ Item {
   // What a run leaves goes when the feed is idle again, or on the clock.
   function fetchAhead() {
     aheadDebounce.stop()
-    if (!root.ready || historyFeed.busy || root.screensOff || !yahooGate.spare()) return
+    if (!root.ready || historyFeed.busy || root.screensOff || !yahooGateObj.spare()) return
     var range = root.view.range
     var charts = Asks.aheadCharts(root.aheadRows(), range, historyFeed.entries, root.aheadMissed)
     if (charts.length === 0 || !root.screensClear()) return
@@ -1307,23 +1617,18 @@ Item {
 
   // ---- The saved prices
 
-  // The one keeper of the cache; the sounds write through it too.
-  OwnerOnly { id: ownerOnly; pluginId: root.pluginId }
-  readonly property alias files: ownerOnly
-
-  // Their reading, their handing to the feed and their writing are
-  // `QuotesCache`'s. The service says when a save may be due: once a turn
-  // the quotes changed in is over, and on each step of the clock, after
-  // what it asks.
+  // Their reading, their handing to the feed and their async writing live in
+  // `QuotesCache` (which also serves as the cache writer for `Sounds`).
   QuotesCache {
     id: quotesCache
-    files: ownerOnly
+    pluginId: root.pluginId
     quoteFeed: feed
     clock: root
     listsReady: root.ready
     opening: root.opening
-    answering: !yahooGate.paused && !root.screensOff
+    answering: !yahooGateObj.paused && !root.screensOff
   }
+  readonly property alias files: quotesCache
   // The feed holds the saved prices, so what of them is due is asked.
   readonly property bool seeded: quotesCache.seeded
   onSeededChanged: if (seeded) askDue()
@@ -1428,8 +1733,8 @@ Item {
     var nowMs = root.wallClock ? root.wallSecond() * 1000 : Date.now()
     clock.interval = Asks.clockWait(root.openSurfaces.length > 0, nowMs, root.now,
       [root.dueAt, root.lastTradeDueAt, root.overnightDueAt,
-        yahooGate.pausedUntil, robinhoodGate.pausedUntil, githubGate.pausedUntil,
-        yahooGate.budgetDueAt, robinhoodGate.budgetDueAt, githubGate.budgetDueAt,
+        yahooGateObj.pausedUntil, robinhoodGateObj.pausedUntil, githubGateObj.pausedUntil,
+        yahooGateObj.budgetDueAt, robinhoodGateObj.budgetDueAt, githubGateObj.budgetDueAt,
         Freshness.overdueAt(root.owed, root.now),
         Freshness.staleAt(feed.quotes, visible, root.now, calendars),
         root.newestStaleAt(visible, root.now),
@@ -1450,11 +1755,15 @@ Item {
     }
   }
   onNowChanged: {
-    if (yahooGate.budgetDueAt > 0 && root.now >= yahooGate.budgetDueAt) yahooGate.budgetDueAt = 0
+    yahooGateObj.clearExpiredBudget(root.now)
+    feed.sendWaiting()
+    previewFeed.sendWaiting()
     if (historyFeed.waitingForBudget) historyFeed.sendWaiting()
+    fundamentalsFeed.tick()
     if (fundamentalsFeed.waitingForBudget) fundamentalsFeed.sendWaiting()
-    if (robinhoodGate.budgetDueAt > 0 && root.now >= robinhoodGate.budgetDueAt) robinhoodGate.budgetDueAt = 0
-    if (githubGate.budgetDueAt > 0 && root.now >= githubGate.budgetDueAt) githubGate.budgetDueAt = 0
+    robinhoodGateObj.clearExpiredBudget(root.now)
+    githubGateObj.clearExpiredBudget(root.now)
+    releaseFeed.sendWaiting()
     stepDayClock()
     askOvernight()
     if (!root.opening && ((root.dueAt > 0 && root.now >= root.dueAt) || Math.floor(root.now / 60) !== root.askedMinute)) askDue()
@@ -1469,6 +1778,56 @@ Item {
     }
     quotesCache.flush()
   }
+
+  // Post-suspend or timezone resync (called via IPC `resync`).
+  function resync() {
+    if (!root.ready) return
+    root.tick()
+    root.stepDayClock()
+    root.askDue()
+    root.askOvernight()
+    root.refreshRange()
+    root.armClock()
+  }
+
+  // Instant post-wake recovery when Quickshell.Networking reaches Full:
+  // clears offline ("none") pauses without touching server 429/503 refusals.
+  function networkOnline() {
+    if (!root.ready) return
+    var yCleared = yahooGateObj.clearOffline()
+    var rCleared = robinhoodGateObj.clearOffline()
+    githubGateObj.clearOffline()
+    if (yCleared || rCleared || root.openSurfaces.length > 0 || root.pillInBar) {
+      root.tick()
+      root.askDue()
+      feed.sendWaiting()
+      previewFeed.sendWaiting()
+      root.askOvernight()
+      root.showHistory(false)
+      fundamentalsFeed.retry()
+      releaseFeed.askAgain()
+      if (yCleared) root.yahooBack()
+    }
+  }
+
+  // Feature-probe Quickshell.Networking at runtime so Omarchy 4.0.6 compiles
+  // cleanly without a hard top-level import.
+  property var netProbe: null
+  function attachNetworking() {
+    try {
+      var probe = Qt.createQmlObject(
+        'import QtQuick; import Quickshell.Networking; QtObject {'
+        + ' readonly property bool full: Networking.connectivity === NetworkConnectivity.Full;'
+        + ' signal online();'
+        + ' onFullChanged: if (full) online()'
+        + ' }', root, "netProbe")
+      if (probe) {
+        root.netProbe = probe
+        root.netProbe.online.connect(root.networkOnline)
+      }
+    } catch (e) {}
+  }
+
   property int prunedMinute: -1
   // The clock five minutes at a time, which turns 1D's day at the open and
   // carries the hours after its close on to now (`Day.dayChart`,
@@ -1492,5 +1851,19 @@ Item {
     stepDayClock()
     armClock()
   }
-  Component.onCompleted: stepDayClock()
+  Component.onCompleted: {
+    stepDayClock()
+    attachNetworking()
+  }
+  Component.onDestruction: {
+    root.tearingDown = true
+    feed.destroyCore()
+    previewFeed.destroyCore()
+    historyFeed.destroyCore()
+    fundamentalsFeed.destroyCore()
+    overnightFeed.destroyCore()
+    lastTradeFeed.destroyCore()
+    listDateFeed.destroyCore()
+    releaseFeed.destroyCore()
+  }
 }

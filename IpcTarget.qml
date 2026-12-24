@@ -62,6 +62,7 @@ Item {
     function toggleWindow(): void { if (root.windowHost) root.windowHost.toggle() }
     function openWindow(payloadJson: string): void { if (root.windowHost) root.windowHost.open(payloadJson) }
 
+    function resync(): void { if (root.service) root.service.resync() }
     function restartIfSaved(): void { root.restartIfSaved() }
   }
 }

@@ -12,7 +12,7 @@ const root = join(import.meta.dir, "..")
 process.env.TZ = "America/New_York"
 // Every rule file's names, under one name. A name two files define is read
 // from its file (test/load.js).
-const M = rules(["Format", "Fetch", "Quote", "Calendar", "Market", "CarriedClose", "Overnight", "Day", "History", "Fundamentals", "Figures", "Freshness",
+const M = rules(["Format", "Http", "Quote", "Calendar", "Market", "CarriedClose", "Overnight", "Day", "History", "Fundamentals", "Figures", "Freshness",
   "Chart", "Tones", "Settings", "Rows", "KeySheet", "Search", "Cells", "Share", "Asks", "Gate", "Release", "Undo", "Layout"])
 
 const calendars = JSON.parse(readFileSync(join(root, "calendars.json"), "utf8"))
@@ -696,91 +696,68 @@ test("an unknown chart direction stays unset, and a flat day draws no animal", (
   expect(M.animalKind(M.rowModel(openDay(110, 100), 0, "pct"))).toBe("bull")
 })
 
-test("a run's output splits into its answers, each said by what came back", () => {
-  const trailer = (i, status, exit, retry = "") => `\n@@stonks ${i} ${status} ${exit} ${retry}\n`
-  const text = '{"chart":1}' + trailer(0, 200, 0)
-    + '{"e":"Not Found"}' + trailer(1, 404, 0)
-    + "Too Many Requests" + trailer(2, 429, 0, "30")
-    + trailer(3, "000", 6)
-    + '{"x":"aaa' + trailer(4, 200, 63)
-    + "<html>" + trailer(5, 502, 0)
-    + '{"chart":2}' + trailer(7, 200, 0)
-  const got = M.answers(text).map(a => [a.index, a.kind, a.body, a.retryAfter])
-  expect(got).toEqual([
-    [0, "ok", '{"chart":1}', 0],
-    [1, "missing", '{"e":"Not Found"}', 0],
-    [2, "refused", "Too Many Requests", 30],
-    [3, "none", "", 0],
-    [4, "bad", '{"x":"aaa', 0],
-    [5, "bad", "<html>", 0],
-    // The run never reached 6: it has no answer.
-    [7, "ok", '{"chart":2}', 0]
-  ])
-  expect(M.answerKind(503, 0)).toBe("refused")
-  // A run stopped mid-answer: the cut answer has no trailer, so none.
-  expect(M.answers('{"a":1}' + trailer(0, 200, 0) + '{"b":').length).toBe(1)
-  // Read as it comes, each answer once: what arrived first, then the rest
-  // from where that read left off, gives the run's answers.
-  const half = text.indexOf("Too Many")
-  const early = M.answers(text.slice(0, half + 3))
-  const rest = M.answers(text, early[early.length - 1].end)
-  expect(early.concat(rest).map(a => [a.index, a.kind, a.body, a.retryAfter])).toEqual(got)
-  // A Retry-After may be a date, as HTTP allows: the seconds until then,
-  // none once it's past, and none for words that are neither.
+test("HTTP status codes and Retry-After headers classify into Stonks answer kinds", () => {
+  expect([
+    M.answerKind(200, false),
+    M.answerKind(404, false),
+    M.answerKind(401, false),
+    M.answerKind(429, false),
+    M.answerKind(503, false),
+    M.answerKind(502, false),
+    M.answerKind(0, false),
+    M.answerKind(200, true)
+  ]).toEqual(["ok", "missing", "missing", "refused", "refused", "bad", "none", "bad"])
+  // Retry-After may be integer seconds or an RFC 9110 GMT date; past dates
+  // and unrecognized strings return 0.
   const date = Date.parse("Wed, 21 Oct 2026 07:28:00 GMT") / 1000
-  const dated = retry => M.answers(trailer(0, 429, 0, retry), 0, date - 90)[0].retryAfter
-  expect([dated("Wed, 21 Oct 2026 07:28:00 GMT"), dated("Wed, 21 Oct 2026 07:20:00 GMT"), dated("soon")]).toEqual([90, 0, 0])
-  // A line that starts like a mark and runs on in digits, as a broken host
-  // could send, holds no answer until it ends, and reads at once.
-  const began = performance.now()
-  expect(M.answers("\n@@stonks 0 200 " + "1".repeat(100000))).toEqual([])
-  expect(performance.now() - began).toBeLessThan(500)
-  // Line-by-line streaming (`parseMarkLine` + `makeAnswer`, as SplitParser
-  // feeds FetchRun) matches `answers()` on single-line, multi-line, trailing
-  // newline, empty-body, and adjacent-blank-line payloads.
-  const stream = raw => {
-    // Emulate Quickshell SplitParser's "\n" splitting: folds consecutive "\n"
-    // after the first into leading "\n"s on the next line.
-    const lines = []
-    let pos = 0
-    while (pos < raw.length) {
-      let nl = raw.indexOf("\n", pos)
-      if (nl < 0) { lines.push(raw.slice(pos)); break }
-      let piece = raw.slice(pos, nl)
-      if (piece === "" && lines.length > 0) {
-        let extra = "\n"
-        pos = nl + 1
-        while (pos < raw.length && raw[pos] === "\n") { extra += "\n"; pos++ }
-        const nextNl = raw.indexOf("\n", pos)
-        if (nextNl < 0) { lines.push(extra + raw.slice(pos)); break }
-        lines.push(extra + raw.slice(pos, nextNl))
-        pos = nextNl + 1
-      } else {
-        lines.push(piece)
-        pos = nl + 1
+  expect([
+    M.retrySeconds("30", date),
+    M.retrySeconds("Wed, 21 Oct 2026 07:28:00 GMT", date - 90),
+    M.retrySeconds("Wed, 21 Oct 2026 07:20:00 GMT", date - 90),
+    M.retrySeconds("soon", date)
+  ]).toEqual([30, 90, 0, 0])
+})
+
+test("settled FX and Globex rows wait for Sunday's New York open across both clock changes", () => {
+  const fx = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX" }
+  const gold = { symbol: "GC=F", instrumentType: "FUTURE", exchange: "COMEX" }
+  const es = { symbol: "ES=F", instrumentType: "FUTURE", exchange: "CME" }
+  const utc = time => Date.parse(time + ":00Z") / 1000
+  const quiet = (quote, receivedAt, now) => M.quietUntil(quote, receivedAt, now, M.calendarsAt(calendars, now)(quote))
+  for (const [close, sunday] of [
+    [utc("2026-03-06T22:00"), utc("2026-03-08T21:00")],
+    [utc("2026-10-30T21:00"), utc("2026-11-01T22:00")]
+  ]) {
+    const settled = close + M.SETTLED
+    for (const [quote, open] of [[fx, sunday], [gold, sunday + 3600], [es, sunday + 3600]]) {
+      for (const now of [settled, close + 86400, open - 1]) {
+        expect(quiet(quote, settled - 1, now)).toBe(0)
+        expect(quiet(quote, settled, now)).toBe(open)
       }
+      expect(quiet(quote, settled, open)).toBe(0)
     }
-    const out = []
-    let chunks = []
-    for (const line of lines) {
-      const mark = M.parseMarkLine(line)
-      if (!mark) { chunks.push(line); continue }
-      const body = chunks.length > 0
-        ? chunks.join("\n") + (mark.leading > 0 ? "\n".repeat(mark.leading) : "")
-        : (mark.leading > 1 ? "\n".repeat(mark.leading - 1) : "")
-      chunks = []
-      const a = M.makeAnswer(body, mark, 0)
-      out.push([a.index, a.kind, a.body, a.retryAfter])
-    }
-    return out
   }
-  const complex = trailer(0, 429, 0, "60")
-    + '{"a":1}\n' + trailer(1, 200, 0)
-    + '{\n\n"b":2}\n' + trailer(2, 200, 0)
-    + trailer(3, "000", 6)
-    + '{"c":3}' + trailer(4, 200, 0) + "truncated"
-  expect(stream(text)).toEqual(got)
-  expect(stream(complex)).toEqual(M.answers(complex).map(a => [a.index, a.kind, a.body, a.retryAfter]))
+})
+
+test("Globex rests after the settled close until 18:00, while FX keeps trading", () => {
+  const fx = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX" }
+  const es = { symbol: "ES=F", instrumentType: "FUTURE", exchange: "CME" }
+  const utc = time => Date.parse(time + ":00Z") / 1000
+  const quiet = (quote, receivedAt, now) => M.quietUntil(quote, receivedAt, now, M.calendarsAt(calendars, now)(quote))
+  const answered = t => ({ status: "ok", receivedAt: t, answeredAt: t })
+  const close = utc("2026-12-22T22:00")
+  const open = close + 3600
+  const settled = close + M.SETTLED
+  const rows = { fx, es }
+  const due = (now, last) => M.quotesDue(["fx", "es"], { fx: answered(now - 60), es: answered(last) },
+    {}, rows, [], "", now, 60, M.calendarsAt(calendars, now))
+  expect(due(close - 1, close - 61).due).toEqual(["fx", "es"])
+  expect(due(settled, close).due).toEqual(["fx", "es"])
+  expect(quiet(es, settled - 1, open - 1)).toBe(0)
+  expect(quiet(es, settled, settled)).toBe(open)
+  expect(due(open - 1, settled)).toEqual({ due: ["fx"], next: open })
+  expect(due(open, settled).due).toEqual(["fx", "es"])
+  expect(due(open + 60, open).due).toEqual(["fx", "es"])
 })
 
 test("a spark day keeps the last chart's verdict, and a jump past it waits for a chart", () => {

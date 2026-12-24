@@ -21,6 +21,8 @@ Harness {
   readonly property string state: Quickshell.env("STONKS_FAKE_STATE")
 
   function lines(name) {
+    if (name === "requests.log") return harness.mockHttp.requests.slice()
+    if (name === "runs.log") return harness.mockHttp.runs.slice()
     return readFile(harness.state + "/" + name).split("\n").filter(function(line) { return line !== "" })
   }
 

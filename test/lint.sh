@@ -28,7 +28,6 @@ declare -A listed=(
   ["StonksBody.qml id-shadows-member motion"]=2
   ["StonksBody.qml id-shadows-member watchlist"]=2
   ["WindowHost.qml id-shadows-member app"]=2
-  ["Service.qml id-shadows-member yahooGate"]=2
 )
 
 # The house baseline, what qmllint cannot see in the installed shell: these

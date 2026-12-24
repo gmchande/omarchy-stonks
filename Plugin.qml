@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import "Settings.js" as Settings
 
 // The manifest's service entry. The pills and the panel reach its parts
 // through `serviceFor(id)`. Its id and name are the manifest's, which the
@@ -21,7 +22,8 @@ Item {
   property var hyprland: Hyprland
   property var input: idle
   property var wallClock: null
-  readonly property string pluginId: manifest && manifest.id ? String(manifest.id) : ""
+  readonly property string pluginId: manifest && manifest.id && Settings.validPluginId(String(manifest.id))
+    ? String(manifest.id) : ""
   readonly property string name: manifest && manifest.name ? String(manifest.name) : ""
 
   readonly property alias service: dataService

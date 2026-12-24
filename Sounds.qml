@@ -102,7 +102,7 @@ Item {
     if (!turnedOn) return
     replayOwner = null
     var lead = starting() > 0
-    if (lead && files.made) {
+    if (lead && files) {
       var file = fileOf(voice, name, leadIn)
       if (madeThisRun[file]) {
         playGen++
@@ -328,9 +328,12 @@ Item {
         if (root.folder !== "" && !survey.running) survey.running = true
         return
       }
-      // The files ahead wait for the folder to be private (`OwnerOnly.made`),
-      // which starts them again.
-      if (!root.files.made) return stop()
+      // The files ahead wait for the folder to be private (`QuotesCache.made`),
+      // which starts them again once lazily created.
+      if (!root.files.made) {
+        root.files.makeFolder()
+        return stop()
+      }
       if (root.aheadWriting) return
       var look = root.voice
       var due = root.aheadOf(look).filter(function(f) { return !root.madeThisRun[root.fileOf(look, f[0], f[1])] })

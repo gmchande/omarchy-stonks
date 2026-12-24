@@ -5,56 +5,44 @@ import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
 import "Settings.js" as Settings
-// The lists file, ~/.config/omarchy/<id>.json: one single-flight loop
-// (`idle` / `reading` / `writing`) over one confirmed disk snapshot and one
-// bounded queue of pending edit operations. Reads and publishes run off the
-// shell's thread (`Commands.readLists`, `Commands.publishLists`), never
-// changing permissions on read and exchanging a 0600 temp file into place only
-// when the displaced file still matches the confirmed revision. A file that
-// can't be read or whose revision moved is never written over.
+
+// The lists file, ~/.config/omarchy/<id>.json, read and written asynchronously
+// via native Quickshell FileView (atomicWrites: true, watchChanges: true).
+// Never overwrites an unreadable file, keeps unknown JSON keys, replays queued
+// local edits over hand edits, and runs one-shot `chmod 600` only on first
+// creation (subsequent atomic writes preserve 0600 with zero forks).
 Item {
   id: root
 
-  // The plugin's id, which names the file: "" until the shell hands it over.
   property string pluginId: ""
-  // What the file holds: the defaults until its first read, and what was
-  // last asked of it where a write hasn't landed.
   property var fileSettings: Settings.fileSettings(null)
-  // The first read is in: `fileSettings` is the file's, or the defaults.
   signal started()
   signal saveChecked(bool saved)
 
   readonly property string path: pluginId ? Quickshell.env("HOME") + "/" + Settings.listsFile(pluginId) : ""
-  // 128 KiB read cap; saves leave 128 bytes for "STONKS_TEXT=" and NUL inside
-  // Linux's 128 KiB env-entry limit. A lists file of 150 stocks in 12 lists is 8 KB.
   readonly property int cap: 131072
-  readonly property int saveCap: cap - 128
   readonly property int maxPending: 256
   property bool ready: false
   property bool unreadable: false
-  // A change made while the file can't be read: only memory holds it.
   property bool editsUnsaved: false
   onUnreadableChanged: if (!unreadable) editsUnsaved = false
-  // A save didn't land: write error, over-cap size, queue cap, or churn past retries.
   property bool saveFailed: false
-  // A change not yet confirmed on disk.
   readonly property bool saving: pending.length > 0 || inFlight.length > 0
 
-  // Confirmed disk snapshot, plus the last valid text (so an over-cap change
-  // survives an unreadable -> original-file cycle and yields to any other edit).
-  property var disk: ({ status: "unknown", text: "", settings: null, rev: "", writable: true })
+  property var disk: ({ status: "unknown", text: "", settings: null })
   property string lastGoodText: ""
   property var pending: []
   property var inFlight: []
+  property var writeJob: null
 
-  // Single-flight I/O state.
+  // Single-flight I/O state: "idle" | "reading" | "writing".
   property string busy: "idle"
   property bool watchDirty: false
   property bool needRead: false
   property bool savePaused: false
   property bool userRetry: false
-  property int conflicts: 0
-  property int deferred: 0
+  property bool secured: false
+  property bool destroying: false
 
   function appendOp(list, op) {
     if (!op) return { ops: list, overflow: false }
@@ -90,7 +78,7 @@ Item {
   }
 
   function tooLarge(settings) {
-    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.saveCap
+    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.cap
   }
 
   function persist(values, settles) {
@@ -99,8 +87,6 @@ Item {
     root.store(next, { patch: patch }, settles, next !== root.fileSettings)
   }
 
-  // Applies a pure transform `fn(settings)` in memory and queues it to be
-  // replayed onto any external edit that lands before the write.
   function save(fn) {
     var next = fn(root.fileSettings)
     if (!Settings.settingsEqual(next, root.fileSettings)) root.store(next, { apply: fn }, false, true)
@@ -123,92 +109,81 @@ Item {
       root.fileSettings = next
     }
     root.savePaused = false
-    root.conflicts = 0
-    root.deferred = 0
-    retryTimer.stop()
     if (settles) { settleWrite.restart(); return }
     settleWrite.stop()
     root.step()
   }
 
-  // The pill's wheel and view switches wait briefly before writing.
   Timer { id: settleWrite; interval: 400; onTriggered: root.step() }
-  // Deferred retry after rapid external churn exhausts immediate CAS retries.
-  Timer { id: retryTimer; interval: 500; onTriggered: { root.needRead = true; root.step() } }
 
-  // Flush any pending delayed save at once (surface close, update restart).
   function flush() {
     if (!settleWrite.running) return
     settleWrite.stop()
     root.step()
   }
 
-  // The footer's try again.
   function saveAgain() {
     settleWrite.stop()
-    retryTimer.stop()
-    root.conflicts = 0
-    root.deferred = 0
     root.savePaused = false
     root.userRetry = true
     root.needRead = true
     root.step()
   }
 
-  // Stop timers on exit; never spawn a detached write after teardown.
   Component.onDestruction: {
+    root.destroying = true
     settleWrite.stop()
-    retryTimer.stop()
   }
 
-  FileView {
-    path: root.path
-    watchChanges: true
-    preload: false
-    printErrors: false
-    onFileChanged: {
-      root.watchDirty = true
-      if (root.busy === "idle" && !retryTimer.running) root.step()
+  onPathChanged: {
+    root.secured = false
+    root.watchDirty = false
+    root.needRead = false
+    if (root.path !== "") {
+      root.busy = "reading"
+      fileView.path = root.path
+    } else {
+      fileView.path = ""
     }
   }
 
-  Component.onCompleted: root.step()
-  onPathChanged: { root.watchDirty = true; root.step() }
+  property bool stepScheduled: false
+  function scheduleStep() {
+    if (root.stepScheduled || root.destroying) return
+    root.stepScheduled = true
+    Qt.callLater(function() {
+      root.stepScheduled = false
+      root.step()
+    })
+  }
 
-  // The single transition function: every read and publish starts here.
   function step() {
-    if (root.path === "" || root.busy !== "idle") return
+    if (root.destroying || root.path === "" || root.busy !== "idle") return
     if (!root.ready || root.watchDirty || root.needRead) {
       root.watchDirty = false
       root.needRead = false
-      root.readCode = -1
       root.busy = "reading"
-      readerProc.running = true
+      fileView.reload()
       return
     }
-    if (root.unreadable || root.pending.length === 0 || settleWrite.running || retryTimer.running) return
+    if (root.unreadable || root.pending.length === 0 || settleWrite.running) return
     if (root.savePaused && !root.userRetry) return
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
-    if (Commands.fileBytes(body) > root.saveCap) { root.failSave(); return }
+    if (Commands.fileBytes(body) > root.cap) { root.failSave(); return }
     if (root.disk.status === "ok" && body === root.disk.text) {
       root.pending = []
-      root.conflicts = 0
-      root.deferred = 0
       root.saveFailed = false
       root.savePaused = false
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
-    if (root.disk.status === "ok" && !root.disk.writable) {
-      var note = String(pubErr.text || "").trim()
-      if (note !== "") console.warn(note)
-      console.warn("stonks: failed to write " + root.path)
-      root.failSave()
-      return
-    }
-    root.startPublish(root.disk.status === "missing" ? "create" : "replace", body, merged)
+    root.busy = "writing"
+    root.inFlight = root.pending
+    root.pending = []
+    root.writeJob = { body: body, settings: merged, created: root.disk.status === "missing" }
+    fileView.setText(body)
   }
 
   function failSave() {
@@ -217,22 +192,6 @@ Item {
     root.savePaused = true
     root.userRetry = false
     if (notify) root.saveChecked(false)
-  }
-
-  function deferRetry() {
-    root.conflicts = 0
-    if (root.pending.length === 0) {
-      if (!retryTimer.running) { retryTimer.interval = 500; retryTimer.start() }
-      return
-    }
-    if (root.deferred < 2) {
-      root.deferred += 1
-      retryTimer.interval = root.deferred * 500
-      retryTimer.restart()
-      return
-    }
-    console.warn("stonks: " + root.path + " kept changing; keeping your changes until a save can land")
-    root.failSave()
   }
 
   function adopt(settings) {
@@ -244,7 +203,6 @@ Item {
     if (!root.unreadable) console.warn("stonks: " + root.path + " can't be read; saving nothing until it can")
     var keepingOverCap = root.saveFailed && root.tooLarge(root.fileSettings)
     if (settleWrite.running) { settleWrite.stop(); root.editsUnsaved = true }
-    retryTimer.stop()
     if (!keepingOverCap) {
       if (root.pending.length > 0 && !root.savePaused) root.editsUnsaved = true
       root.pending = []
@@ -256,80 +214,25 @@ Item {
     if (!root.ready) root.adopt(root.fileSettings)
   }
 
-  // ---- Off-thread read, publish, and first-run shell.json migration
-
-  property int readCode: -1
-  Process {
-    id: readerProc
-    command: root.path !== "" ? Commands.readLists(root.path, root.cap) : []
-    stdout: StdioCollector { id: readOut }
-    stderr: StdioCollector { id: readMeta }
-    onExited: function(code) { root.readCode = code }
-    onRunningChanged: {
-      if (running) return
-      var answer = Commands.readListsAnswer(root.readCode, readOut.data.byteLength, readOut.text, readMeta.text, root.cap)
-      root.busy = "idle"
-      root.onReadDone(answer)
-    }
-  }
-
-  function onReadDone(answer) {
-    if (answer.kind === "changed" || root.watchDirty) {
-      root.watchDirty = false
-      if (root.savePaused) { retryTimer.interval = 1000; retryTimer.restart(); return }
-      if (root.conflicts < 3) { root.conflicts += 1; root.needRead = true; root.step(); return }
-      root.deferRetry()
-      return
-    }
-    if (answer.kind === "refused") {
-      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
+  function onReadText(text, bytes) {
+    if (bytes > root.cap || !Commands.wholeText(text, bytes)) {
+      root.disk = { status: "unreadable", text: "", settings: null }
       root.takeUnreadable()
       return
     }
-    if (answer.kind === "missing") {
-      root.disk = { status: "missing", text: "", settings: null, rev: "", writable: true }
-      root.unreadable = false
-      if (!root.ready) {
-        shellReader.read(Quickshell.env("HOME") + "/.config/omarchy/shell.json", 1048576)
-        return
-      }
-      if (root.pending.length > 0) {
-        if (root.saveFailed && root.tooLarge(root.fileSettings)) {
-          root.pending = []
-          root.saveFailed = false
-          root.savePaused = false
-          root.adopt(Settings.fileSettings(null))
-          return
-        }
-        var mergedMissing = root.replayOps(Settings.fileSettings(null), root.pending)
-        if (!Settings.settingsEqual(mergedMissing, root.fileSettings)) root.adopt(mergedMissing)
-        root.step()
-        return
-      }
-      root.saveFailed = false
-      root.savePaused = false
-      root.conflicts = 0
-      root.deferred = 0
-      if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
-      root.adopt(Settings.fileSettings(null))
-      return
-    }
-    if (root.ready && root.disk.status === "ok" && answer.rev === root.disk.rev
-        && answer.text === root.disk.text && answer.writable === root.disk.writable && root.pending.length === 0) {
-      root.conflicts = 0
-      root.deferred = 0
+    if (root.ready && root.disk.status === "ok" && text === root.disk.text && root.pending.length === 0) {
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
-    var parsed = Settings.readListsFile(answer.text)
+    var parsed = Settings.readListsFile(text)
     if (!parsed) {
-      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
+      root.disk = { status: "unreadable", text: "", settings: null }
       root.takeUnreadable()
       return
     }
-    var sameAsGood = answer.text === root.lastGoodText
-    root.disk = { status: "ok", text: answer.text, settings: parsed, rev: answer.rev, writable: answer.writable }
-    root.lastGoodText = answer.text
+    var sameAsGood = text === root.lastGoodText
+    root.disk = { status: "ok", text: text, settings: parsed }
+    root.lastGoodText = text
     root.unreadable = false
     if (root.pending.some(function(op) { return !!op.init })) {
       root.pending = root.pending.filter(function(op) { return !op.init })
@@ -346,23 +249,125 @@ Item {
       }
       var merged = root.replayOps(parsed, root.pending)
       if (!root.ready || !Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
-      root.step()
+      root.scheduleStep()
       return
     }
     root.saveFailed = false
     root.savePaused = false
-    root.conflicts = 0
-    root.deferred = 0
     if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
     if (!root.ready || !Settings.settingsEqual(parsed, root.fileSettings)) root.adopt(parsed)
   }
 
-  // On a first start with no lists file, the bar's own entry in shell.json,
-  // where an older Stonks kept its symbols, starts it.
-  FileRead {
-    id: shellReader
-    onDone: function(answer) { root.takeShell(answer.text) }
+  function onReadMissing() {
+    root.secured = false
+    root.disk = { status: "missing", text: "", settings: null }
+    root.unreadable = false
+    if (!root.ready) {
+      shellView.path = Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+      return
+    }
+    if (root.pending.length > 0) {
+      if (root.saveFailed && root.tooLarge(root.fileSettings)) {
+        root.pending = []
+        root.saveFailed = false
+        root.savePaused = false
+        root.adopt(Settings.fileSettings(null))
+        return
+      }
+      var mergedMissing = root.replayOps(Settings.fileSettings(null), root.pending)
+      if (!Settings.settingsEqual(mergedMissing, root.fileSettings)) root.adopt(mergedMissing)
+      root.scheduleStep()
+      return
+    }
+    root.saveFailed = false
+    root.savePaused = false
+    if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
+    root.adopt(Settings.fileSettings(null))
   }
+
+  FileView {
+    id: fileView
+    path: root.path
+    preload: true
+    blockLoading: false
+    blockWrites: false
+    atomicWrites: true
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      if (root.destroying) return
+      var text = String(fileView.text() || "")
+      var bytes = fileView.data().byteLength
+      root.busy = "idle"
+      root.onReadText(text, bytes)
+      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
+    }
+    onLoadFailed: function(error) {
+      if (root.destroying) return
+      root.busy = "idle"
+      if (error === FileViewError.FileNotFound) {
+        root.onReadMissing()
+      } else {
+        root.disk = { status: "unreadable", text: "", settings: null }
+        root.takeUnreadable()
+      }
+      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
+    }
+    onFileChanged: {
+      if (root.destroying) return
+      root.watchDirty = true
+      if (root.busy === "idle") root.scheduleStep()
+    }
+    onSaved: {
+      if (root.destroying) return
+      root.busy = "idle"
+      var job = root.writeJob
+      root.inFlight = []
+      root.writeJob = null
+      if (job) {
+        root.disk = { status: "ok", text: job.body, settings: job.settings }
+        root.lastGoodText = job.body
+        if ((job.created || !root.secured) && !chmodProc.running) {
+          root.secured = true
+          chmodProc.running = true
+        }
+      }
+      root.saveFailed = false
+      root.savePaused = false
+      root.userRetry = false
+      root.saveChecked(true)
+      root.scheduleStep()
+    }
+    onSaveFailed: function(error) {
+      if (root.destroying) return
+      root.busy = "idle"
+      var sent = root.inFlight
+      root.inFlight = []
+      root.writeJob = null
+      root.pending = root.concatOps(sent, root.pending).ops
+      console.warn("stonks: failed to write " + root.path)
+      root.failSave()
+    }
+  }
+
+  // First-run migration from an older Stonks' bar entry in shell.json.
+  FileView {
+    id: shellView
+    path: ""
+    preload: true
+    blockLoading: false
+    printErrors: false
+    onLoaded: {
+      var text = shellView.data().byteLength <= 1048576 ? String(shellView.text() || "") : ""
+      shellView.path = ""
+      root.takeShell(text)
+    }
+    onLoadFailed: {
+      shellView.path = ""
+      root.takeShell("")
+    }
+  }
+
   function takeShell(text) {
     if (root.ready || root.disk.status !== "missing") return
     var shell = null
@@ -378,57 +383,14 @@ Item {
     root.step()
   }
 
-  property var pubJob: null
-  property int pubCode: -1
-  readonly property var pubEnv: root.pubJob ? ({ STONKS_TEXT: root.pubJob.body, STONKS_REV: root.pubJob.rev || "" }) : ({})
-  function startPublish(mode, body, settings) {
-    root.busy = "writing"
-    root.inFlight = root.pending
-    root.pending = []
-    root.pubCode = -1
-    root.pubJob = { mode: mode, body: body, settings: settings, rev: root.disk.rev }
-    pubProc.running = true
+  // One-time 0600 on creation (or first write of an existing 0644 file);
+  // Quickshell's atomicWrites preserves 0600 on every later save with 0 forks.
+  Process {
+    id: chmodProc
+    command: root.path !== "" ? Commands.bounded(5, ["chmod", "600", "--", root.path]) : []
   }
 
-  Process {
-    id: pubProc
-    command: root.pubJob ? Commands.publishLists(root.path, root.pubJob.mode) : []
-    environment: root.pubEnv
-    stdout: StdioCollector { id: pubOut }
-    stderr: StdioCollector { id: pubErr }
-    onExited: function(code) { root.pubCode = code }
-    onRunningChanged: {
-      if (running) return
-      root.busy = "idle"
-      var sent = root.inFlight
-      var job = root.pubJob
-      root.inFlight = []
-      root.pubJob = null
-      if (root.pubCode === 0 && job) {
-        var rev = Commands.readPublishedLists(pubOut.text)
-        root.disk = { status: "ok", text: job.body, settings: job.settings, rev: rev, writable: true }
-        root.lastGoodText = job.body
-        if (rev === "") root.needRead = true
-        root.conflicts = 0
-        root.deferred = 0
-        root.saveFailed = false
-        root.savePaused = false
-        root.userRetry = false
-        root.saveChecked(true)
-        root.step()
-        return
-      }
-      var restored = root.concatOps(sent, root.pending)
-      root.pending = restored.ops
-      if (root.pubCode === 2) {
-        if (root.conflicts < 3) { root.conflicts += 1; root.needRead = true; root.step(); return }
-        root.deferRetry()
-        return
-      }
-      var note = String(pubErr.text || "").trim()
-      if (note !== "") console.warn(note)
-      console.warn("stonks: failed to write " + root.path)
-      root.failSave()
-    }
+  Component.onCompleted: {
+    if (root.path !== "") root.busy = "reading"
   }
 }

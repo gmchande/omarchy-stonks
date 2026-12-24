@@ -2,7 +2,7 @@
 # Every check a pull request needs, one after another: the rule tests
 # (test/unit.sh), the source boundaries, QML lint, the font's glyphs, the
 # manifest and the launcher entry, and the walks through the real plugin:
-# keys, mouse, saving, fetching, what a long list costs, and the
+# keys, mouse, saving, what a long list costs, and the
 # screenshot. The walks draw offscreen, but need Quickshell, Omarchy's
 # shell, and a display for Qt's GTK theme.
 # How Stonks looks is for the pictures (test/qml/render.sh), and how it
@@ -45,7 +45,6 @@ checks() {
   check keys "keys walk" bash test/qml/keys.sh
   check mouse "mouse walk" bash test/qml/mouse.sh
   check saving "saving walk" bash test/qml/saving.sh
-  check fetching "fetching walk" bash test/qml/fetching.sh
   check cost "cost walk" bash test/qml/cost.sh
   check camera "camera harness" env QT_SCALE_FACTOR=1 bash test/qml/camera.sh
   # On a scale-2 screen too, and on 1.75, where 2400 pixels are no whole

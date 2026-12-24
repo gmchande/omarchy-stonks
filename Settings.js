@@ -434,3 +434,10 @@ function movedSymbols(symbols, from, to) {
   list.splice(to, 0, item)
   return list
 }
+
+var VALID_PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+function validPluginId(id) {
+  if (typeof id !== "string" || !VALID_PLUGIN_ID.test(id)) return false
+  return id.indexOf("..") < 0
+}

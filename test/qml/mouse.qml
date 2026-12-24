@@ -956,7 +956,7 @@ Harness {
       // A newer Stonks out: the footer offers it, and a click runs the update.
       var runs = function() {
         return harness.readFile(Quickshell.env("STONKS_FAKE_STATE") + "/omarchy.log").split("\n")
-          .filter(function(line) { return line.indexOf("plugin update grvc.stonks") >= 0 }).length
+          .filter(function(line) { return line.indexOf("plugin update ") >= 0 && line.indexOf("grvc.stonks") >= 0 }).length
       }
       var ran = runs()
       updates.mainVersion = "99.0.0"
