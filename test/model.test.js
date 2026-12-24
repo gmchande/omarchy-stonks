@@ -598,10 +598,12 @@ test("formatting", () => {
     .toEqual(["999K", "1.0M", "999.9M", "1.0B", "999.9B", "1T", "4.9T", "33.82T", "100T", "400.1T", "1000T", "12346T"])
 })
 
-test("the change arrow points with the day's move and stays flat at zero", () => {
-  expect(M.arrowAngle(2.5)).toBeGreaterThan(0)
-  expect(M.arrowAngle(-2.5)).toBeLessThan(0)
-  expect(M.arrowAngle(0)).toBe(0)
+test("the change arrow tilts plainly on any move, fully at 3%, and lies level beside 0.00%", () => {
+  expect([0, 0.004, null].map(M.arrowAngle)).toEqual([0, 0, 0])
+  expect(M.arrowAngle(0.01)).toBeGreaterThan(25)
+  expect(M.arrowAngle(-0.01)).toBeLessThan(-25)
+  expect([1, 2].map(M.arrowAngle).every(angle => angle < 45)).toBe(true)
+  expect([3, 12, -3, -12].map(M.arrowAngle)).toEqual([45, 45, -45, -45])
 })
 
 test("each look has one sign language", () => {

@@ -23,8 +23,8 @@
       "barStyle": "sparkline"
     },
     "schema": [
-      { "key": "barStyle", "type": "enum", "label": "Pill", "options": ["sparkline", "full", "arrow", "text", "icon"], "defaultValue": "sparkline", "description": "How the pill looks in the center or left section of a top or bottom bar. Right-click the pill to change it." },
-      { "key": "barStyleRight", "type": "enum", "label": "Pill on the right", "options": ["sparkline", "full", "arrow", "text", "icon"], "defaultValue": "icon", "description": "How the pill looks on the right or in the tray of a top or bottom bar. Right-click the pill there to change it." },
+      { "key": "barStyle", "type": "enum", "label": "Pill", "options": ["icon", "arrow", "sparkline", "text", "full"], "defaultValue": "sparkline", "description": "How the pill looks in the center or left section of a top or bottom bar. Right-click the pill to change it." },
+      { "key": "barStyleRight", "type": "enum", "label": "Pill on the right", "options": ["icon", "arrow", "sparkline", "text", "full"], "defaultValue": "icon", "description": "How the pill looks on the right or in the tray of a top or bottom bar. Right-click the pill there to change it." },
       { "key": "barStyleVertical", "type": "enum", "label": "Pill on a side bar", "options": ["icon", "stacked"], "defaultValue": "icon", "description": "How the pill looks on a bar at the side of the screen: an icon for the day's move, or the symbol over its change. Right-click the pill there to switch." }
     ]
   }

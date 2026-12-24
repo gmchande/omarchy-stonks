@@ -345,13 +345,11 @@ Harness {
       var savesBefore = harness.entrySaves
       for (var rc = 0; rc < 5; rc++) mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
       var pillStyleSaved = within(1500, function() { return harness.entrySaves >= savesBefore + 5 && pill.barStyle === "sparkline" })
-      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
-      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
-      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
-      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      for (rc = 0; rc < 3; rc++) mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
       var iconHeldWhileHovered = pill.barStyle === "icon" && pill.width >= startPillW
       mouseMove(pBody, 2, 2)
       var iconSettledOnExit = within(1000, function() { return pill.barStyle === "icon" && pill.width === Style.bar.iconSlot })
+      mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       within(1000, function() { return pill.barStyle === "sparkline" })
       panel.open()

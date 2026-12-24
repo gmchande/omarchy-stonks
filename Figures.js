@@ -9,9 +9,11 @@
 // What a quote shows on screen, in rows, the hero, the info lines and the
 // pill. Knows nothing of how the quote was parsed or when markets open.
 
+// The bar's arrow lies level only beside 0.00%. Any other move tilts it at
+// least 25°, enough to see its way, and 3% or more the full 45°.
 function arrowAngle(pctChange) {
-  if (!Format.isFiniteNumber(pctChange)) return 0
-  return Format.clamp(pctChange / 5, -1, 1) * 45
+  if (Format.changeTone({ pct: pctChange }, "pct") === "flat") return 0
+  return Math.sign(pctChange) * Math.min(45, 25 + Math.abs(pctChange) * 20 / 3)
 }
 
 // The exchange and unit share their own line, even if the name above is cut.

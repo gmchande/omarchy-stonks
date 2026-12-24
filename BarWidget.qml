@@ -4,10 +4,8 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Cells.js" as Cells
 import "Chart.js" as Chart
 import "Figures.js" as Figures
-import "Quote.js" as Quote
 import "Market.js" as Market
 import "Format.js" as Format
 import "Layout.js" as Layout
@@ -46,7 +44,6 @@ BarWidget {
     var d = Chart.lineDay(featuredSymbol, featuredQuote, service.nights, service.calendars, service.dayClock)
     return d ? { day: d, geometry: d.points.length ? Chart.chartGeometry(d, service.calendars) : null } : null
   }
-  readonly property var lineDay: barLineData ? barLineData.day : null
   readonly property var lineGeometry: barLineData ? barLineData.geometry : null
   // The right section, among the bar's bare icons, and a side bar each keep
   // a form of their own, the icon until a right-click picks another, as the
@@ -86,12 +83,6 @@ BarWidget {
   function reshowTooltip() {
     if (button.tooltipHovered && button.bar) button.bar.showTooltip(button, button.tooltipText)
   }
-  // Up and down for the bar's own ground (`Look.TrendColors`).
-  readonly property color upColor: plugin && plugin.trendColors ? plugin.trendColors.upOn(barGround) : button.foreground
-  readonly property color downColor: plugin && plugin.trendColors ? plugin.trendColors.downOn(barGround) : Commons.Color.urgent
-  readonly property color trendColor: toneColor(featured ? featured.tone : "")
-  readonly property color dayTrendColor: toneColor(featured ? featured.dayTone : "")
-  function toneColor(tone) { return tone === "up" ? upColor : tone === "down" ? downColor : dimColor }
   // The animal turns only for a price crossing on the same symbol's day
   // (`Animals.Bar.turnTo`), never for another symbol, day or change mode. Read
   // in the handler, never a binding, so it can't lag `featured`.
@@ -104,8 +95,8 @@ BarWidget {
   onFeaturedChanged: {
     var kind = Figures.animalKind(featured)
     var day = animalDay()
-    if (day !== "" && day === shownDay) animal.turnTo(kind, shownKind)
-    else animal.settle()
+    if (day !== "" && day === shownDay) face.animal.turnTo(kind, shownKind)
+    else face.animal.settle()
     shownDay = day
     shownKind = kind
   }
@@ -134,7 +125,14 @@ BarWidget {
   Component.onDestruction: if (heldService && heldShown) heldService.pillShown(root, false, false)
   // On a clear bar over a light wallpaper, the light ground its text was chosen for.
   readonly property color barGround: Layout.barGround(!!bar && bar.transparent === true, bar && bar.barForeground, bar && bar.foreground, Commons.Color.bar.background)
-  readonly property color dimColor: Layout.dim(button.foreground, barGround)
+  readonly property Look look: Look {
+    retro: root.retro
+    fontFamily: button.fontFamily
+    foreground: button.foreground
+    ground: root.barGround
+    upColor: root.plugin && root.plugin.trendColors ? root.plugin.trendColors.upOn(root.barGround) : button.foreground
+    downColor: root.plugin && root.plugin.trendColors ? root.plugin.trendColors.downOn(root.barGround) : Commons.Color.urgent
+  }
   // The bar is the surface most trusted at a glance, so a failed or overdue
   // refresh marks the pill too. Overdue names no source: not every reader
   // knows Yahoo.
@@ -143,31 +141,6 @@ BarWidget {
   }
   readonly property string moveText: featured ? Format.lookSigns(featured.changeLine, retro) : pendingMove(freshness && freshness.state)
   readonly property string changeText: featured && warns ? "! " + moveText : moveText
-  // A side bar's stacked form: the symbol over the move, four characters a
-  // line at most, in the rows' unit. The "!" takes a short line of its own
-  // before the move, kept empty without one, and a percent's dash keeps the
-  // "%"'s line empty, so a missing move never changes the pill's height.
-  readonly property var stackedMove: !featured ? { lines: warns ? [] : ["…"], sign: 0 }
-    : service.changeMode === "abs" ? Format.stackedMoney(featured.abs, featuredQuote.priceDigits)
-    : featured.pct === null ? { lines: ["—", ""], sign: 0 } : Format.stackedPct(featured.pct)
-  readonly property var stackedLines: Format.stackedSymbol(featuredSymbol || "ST")
-    .map(function(t) { return { text: t, move: false, warning: false } })
-    .concat(featured ? [{ text: warns ? "!" : "", move: false, warning: true }]
-      : warns ? [{ text: "!", move: false, warning: false }] : [])
-    .concat(stackedMove.lines.map(function(t) { return { text: t, move: true, warning: false } }))
-    .concat(featured && featured.unit === "abs" && featured.abs !== null && Quote.treasuryYield(featuredQuote)
-      ? [{ text: "PTS", move: true, warning: false }] : [])
-  // The "!"'s ink and 2 px each side.
-  readonly property int stackedWarningHeight: Math.ceil(stackedWarningMetrics.tightBoundingRect("!").height) + 2 * 2
-  readonly property int stackedHeight: stackedLines.reduce(function(sum, line) {
-    return sum + (line.warning ? stackedWarningHeight : Style.bar.iconSlot)
-  }, 0)
-  FontMetrics {
-    id: stackedWarningMetrics
-    font.family: button.fontFamily
-    font.pixelSize: Math.max(1, Math.round(button.fontSize))
-  }
-
   // A high-resolution wheel sends a notch as several small ticks; a notch is
   // one symbol. Hold the pill's width while wheeling so a narrower stock
   // never slips out from under the pointer mid-scroll, then settle on exit.
@@ -212,7 +185,8 @@ BarWidget {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
 
-  readonly property var barStyles: vertical ? ["stacked", "icon"] : ["sparkline", "full", "arrow", "text", "icon"]
+  // From the least shown to the most.
+  readonly property var barStyles: vertical ? ["icon", "stacked"] : ["icon", "arrow", "sparkline", "text", "full"]
   function cycleBarStyle() {
     if (!vertical && button.tooltipHovered) wheelHeldWidth = Math.max(wheelHeldWidth, button.width)
     root.persistBarStyle(barStyles[(barStyles.indexOf(barStyle) + 1) % barStyles.length])
@@ -234,7 +208,7 @@ BarWidget {
   function close() { if (panel) panel.close() }
   function togglePanel() { var p = ensurePanel(); if (p) p.toggle() }
 
-  readonly property real openPanelIndicatorWidth: content.implicitWidth
+  readonly property real openPanelIndicatorWidth: face.implicitWidth
   readonly property real openPanelIndicatorHeight: Math.max(Style.space(10), Math.round(Style.bar.iconSlot * 0.55))
 
   readonly property bool popoutSwitchClosing: panel ? panel.popoutSwitchClosing === true : false
@@ -280,11 +254,11 @@ BarWidget {
     hasVisualContent: true
     onTooltipHoveredChanged: if (!tooltipHovered) root.wheelHeldWidth = 0
     fixedWidth: root.vertical ? -1
-      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : content.implicitWidth + Style.space(17))
+      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : face.implicitWidth + Style.space(17))
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
-    fixedHeight: root.vertical ? (root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(iconForm.implicitHeight) + 2)
-      : root.stackedHeight) : -1
+    fixedHeight: !root.vertical ? -1 : root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(face.implicitHeight) + 2)
+      : face.implicitHeight
     // Only what the pill can't say, on one line: the icon form's symbol and
     // change, or on a
     // listing's first day from its IPO price, the pill's note ("overnight ·
@@ -314,201 +288,25 @@ BarWidget {
     // icons do (BarIconButton): held down, it gives a little, while the hit
     // area and the bar's layout hold still. Omarchy 4.0's bar icons don't
     // give, and its button has no `pressScale`.
-    Row {
-      id: content
+    PillFace {
+      id: face
       scale: button.pressScale || 1
       x: Math.round((parent.width - width) / 2)
       anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(6)
-      visible: !root.vertical || root.iconOnly
-
-      Loader {
-        id: lineLoader
-        visible: root.hasLine
-        active: visible && !root.barHidden
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(40)
-        height: Style.space(12)
-        sourceComponent: root.retro ? pillRetroChart : pillSmoothChart
-      }
-
-      Component {
-        id: pillSmoothChart
-        SmoothChart.Sparkline {
-          geometry: root.lineGeometry
-          lineColor: root.dayTrendColor
-          baselineColor: Util.alpha(button.foreground, 0.25)
-          greyColor: root.dimColor
-          lineWidth: 1.5
-        }
-      }
-
-      // The rows' histogram at pill size, its stems solid: faint ones read as
-      // a dotted line here.
-      Component {
-        id: pillRetroChart
-        RetroChart {
-          geometry: root.lineGeometry
-          upColor: root.dayTrendColor
-          downColor: root.dayTrendColor
-          baselineColor: Util.alpha(button.foreground, 0.25)
-          greyAside: true
-          greyColor: root.dimColor
-          pixel: 2
-          gap: 1
-          solid: true
-        }
-      }
-
-      // Its tilt is the size of today's move: flat at zero, 45° past 5%.
-      StonksText {
-        id: arrow
-        visible: root.barStyle === "arrow"
-        anchors.verticalCenter: parent.verticalCenter
-        text: "➜"
-        color: root.newestOld ? root.dimColor : root.trendColor
-        font.family: button.fontFamily
-        font.pixelSize: Style.font.icon
-        rotation: root.featured ? -Figures.arrowAngle(root.featured.pct) : 0
-        Behavior on rotation { enabled: root.barStyle === "arrow" && !root.vertical && !root.barHidden; NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
-      }
-
-      // The day's animal, the same in both looks, one cell a pixel. Without
-      // one, a flat day lies level in the dim of a flat change, and before the
-      // first quote the text form's dim "…" waits.
-      Item {
-        id: iconForm
-        visible: root.iconOnly
-        anchors.verticalCenter: parent.verticalCenter
-        // A side bar is barely wider than the animal, so a "!" goes under it,
-        // in room kept whether it shows or not.
-        readonly property int warningGap: 2
-        readonly property rect warningInk: warningMetrics.tightBoundingRect("!")
-        implicitWidth: animal.implicitWidth
-        implicitHeight: animal.implicitHeight + (root.vertical ? warningGap + warningInk.height : 0)
-
-        Animals.Bar {
-          id: animal
-          kind: Figures.animalKind(root.featured)
-          upColor: root.upColor
-          downColor: root.downColor
-          cell: Math.max(1, Math.floor(Style.bar.iconCanvas / rows))
-        }
-
-        Rectangle {
-          visible: !!root.featured && animal.kind === ""
-          y: Math.round((animal.height - height) / 2)
-          width: animal.width
-          height: Cells.RULE_THICKNESS
-          color: root.dimColor
-        }
-
-        Text {
-          visible: !root.featured && !root.warns
-          anchors.centerIn: animal
-          textFormat: Text.PlainText
-          text: "…"
-          color: root.dimColor
-          font.family: button.fontFamily
-          font.pixelSize: button.fontSize
-        }
-
-        // Right of the animal on a top or bottom bar, under it on a side bar.
-        // A badge on its corner, as Tailscale's icon wears, blurs into the
-        // cells at this size.
-        Text {
-          id: warning
-          readonly property bool under: root.vertical && !!root.featured
-          visible: root.warns
-          x: Math.round(under ? (animal.width - iconForm.warningInk.width) / 2 - iconForm.warningInk.x
-            : root.featured ? animal.width + 1 : (animal.width - width) / 2)
-          y: Math.round(under ? animal.height + iconForm.warningGap - baselineOffset - iconForm.warningInk.y
-            : (animal.height - height) / 2)
-          textFormat: Text.PlainText
-          text: "!"
-          color: button.foreground
-          font.family: button.fontFamily
-          font.pixelSize: button.fontSize
-          font.bold: true
-        }
-        FontMetrics { id: warningMetrics; font: warning.font }
-      }
-
-      Text {
-        id: ticker
-        visible: !root.iconOnly
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        text: root.featuredSymbol || "STONKS"
-        color: button.foreground
-        font.family: button.fontFamily
-        font.pixelSize: button.fontSize
-        font.bold: true
-      }
-
-      // The text and full forms show the price too. An old night's
-      // price and move dim, as on the panel and rows (`Hero.newestOld`).
-      Text {
-        visible: root.hasPrice && !!root.featured
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        text: root.featured ? root.featured.priceText : ""
-        color: root.newestOld ? root.dimColor : button.foreground
-        font.family: button.fontFamily
-        font.pixelSize: button.fontSize
-      }
-
-      Row {
-        layoutDirection: Qt.RightToLeft
-        visible: !root.iconOnly
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 0
-
-        Text {
-          id: move
-          objectName: "pillMove"
-          textFormat: Text.PlainText
-          text: root.moveText
-          // With no price, trouble is in the bar's ink, as the header says it.
-          color: root.featured ? (root.newestOld ? root.dimColor : root.trendColor) : root.warns ? button.foreground : root.dimColor
-          font.family: button.fontFamily
-          font.pixelSize: button.fontSize
-        }
-
-        // Trouble stays in the bar's ink in every pill style, never the move's.
-        Text {
-          objectName: "pillWarning"
-          visible: !!root.featured && root.warns
-          textFormat: Text.PlainText
-          text: "! "
-          color: button.foreground
-          font.family: button.fontFamily
-          font.pixelSize: button.fontSize
-        }
-      }
-    }
-
-    // As Omarchy's clock draws a vertical bar: a line to an icon slot, 90% at
-    // four characters.
-    Column {
-      scale: button.pressScale || 1
-      visible: root.vertical && !root.iconOnly
-      anchors.centerIn: parent
-
-      Repeater {
-        model: root.vertical && !root.iconOnly ? root.stackedLines : []
-
-        OpticalGlyph {
-          required property var modelData
-          width: button.width
-          height: modelData.warning ? root.stackedWarningHeight : Style.bar.iconSlot
-          text: modelData.move ? Format.lookSigns(modelData.text, root.retro) : modelData.text
-          fontFamily: button.fontFamily
-          fontSize: modelData.text.length > 3 ? button.fontSize * 0.9 : button.fontSize
-          color: !modelData.move ? button.foreground : root.newestOld ? root.dimColor : root.stackedMove.sign > 0 ? root.upColor
-            : root.stackedMove.sign < 0 ? root.downColor : root.dimColor
-        }
-      }
+      width: form === "stacked" ? parent.width : implicitWidth
+      height: implicitHeight
+      form: root.vertical && !root.iconOnly ? "stacked" : root.barStyle
+      look: root.look
+      fontSize: button.fontSize
+      symbol: root.featuredSymbol || (root.vertical ? "ST" : "STONKS")
+      quote: root.featuredQuote
+      stock: root.featured
+      geometry: root.lineGeometry
+      waiting: root.moveText
+      old: root.newestOld
+      warns: root.warns
+      onSide: root.vertical
+      hidden: root.barHidden
     }
   }
 }
