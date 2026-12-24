@@ -1220,6 +1220,7 @@ Item {
     arrival: motion.arrival
     crossing: motion.stockSwitch ? motion.crossing : 1
     moreOpen: root.moreOpen
+    onStyleRequested: function(v) { root.setStyle(v) }
     onMoreRequested: root.moreOpen = true
     onScreenshotRequested: root.takeScreenshot()
     onReplayRequested: root.replay()
@@ -1692,7 +1693,6 @@ Item {
       newest: root.featuredNewest
       changeMode: root.changeMode
       calendars: root.calendars
-      onStyleRequested: function(style) { root.setStyle(style) }
       onSoundsRequested: root.toggleSounds()
       onHelpRequested: root.toggleHelp()
       onDismissed: root.moreOpen = false

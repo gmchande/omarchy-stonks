@@ -81,13 +81,13 @@ every_state() (
   # next open after its pill widened (popup-anchor.qml checks the rest):
   # placement is the same in both looks.
   for look in smooth retro; do
-    for pose in join crossing dragwheel scroll endremove notefade neutral; do
+    for pose in join crossing dragwheel scroll endremove notefade look neutral; do
       states="$states popup-motion-$pose-$look"
     done
   done
   states="$states min-window-lists-refused-menu-smooth min-window-lists-refused-manage-smooth"
   states="$states popup-anchor-left-open-smooth popup-anchor-center-open-smooth popup-anchor-center-next-smooth popup-anchor-right-open-smooth"
-  for control in range list orderword orderarrow unit manualorder more camera footer done symbol search remove; do
+  for control in range list orderword orderarrow unit manualorder look more camera footer done symbol search remove; do
     states="$states popup-controls-$control-hover-smooth popup-controls-$control-press-smooth"
   done
   states="$states popup-lists-lift-smooth popup-lists-lift-retro"

@@ -299,12 +299,11 @@ Harness {
         wait(0)
         press("↓")
       }
-      var oldStyle = service.retro
+      var oldSounds = service.soundsOn
       press("Space")
-      var styled = within(1500, function() { return service.retro !== oldStyle && s.body.moreOpen })
+      var sounded = within(1500, function() { return service.soundsOn !== oldSounds && s.body.moreOpen })
       press("Space")
       press("j")
-      press("↓")
       if (s.name === "popup") {
         press("⏎")
         wait(0)
@@ -321,8 +320,8 @@ Harness {
         press("↓")
       }
       press("⏎")
-      harness.check(s.name + " More switches style in place and opens shortcuts",
-        styled && service.retro === oldStyle && s.body.showingHelp && !s.body.moreOpen, service.retro)
+      harness.check(s.name + " More toggles sounds in place and opens shortcuts",
+        sounded && service.soundsOn === oldSounds && s.body.showingHelp && !s.body.moreOpen, service.soundsOn)
       base(s)
       press("o")
       tryVerify(function() { return s.body.orderMenuOpen }, 1500)

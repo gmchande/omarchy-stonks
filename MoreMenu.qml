@@ -21,14 +21,13 @@ OverRows {
   property string changeMode
   property int room
   property int previewTop
-  signal styleRequested(string style)
   signal soundsRequested()
   signal helpRequested()
   signal dismissed()
 
   readonly property int inset: Style.space(4)
   readonly property int pad: Style.space(10)
-  readonly property var actions: [windowLine, chartLine, soundLine, barLine, keysLine].filter(function(line) { return line.visible })
+  readonly property var actions: [windowLine, soundLine, barLine, keysLine].filter(function(line) { return line.visible })
   readonly property var names: ({ sparkline: "Sparkline", full: "Sparkline & price", arrow: "Arrow",
     text: "Price", icon: "Icon", stacked: "Symbol & change" })
   property int cursor: 0
@@ -54,7 +53,6 @@ OverRows {
     else if (step) cursor = Math.max(0, Math.min(actions.length - 1, cursor + step))
     else if (take) actions[cursor].taken()
     else if (actions[cursor] === barLine && (left || right)) choosingBar = true
-    else if (actions[cursor] === chartLine && (left || right)) root.styleRequested(left ? "smooth" : "retro")
   }
 
   component Line: MenuLine {
@@ -107,46 +105,6 @@ OverRows {
       }
     }
     PanelSeparator { visible: windowLine.visible; foreground: root.look.foreground }
-    Line {
-      id: chartLine
-      objectName: "chartStyle"
-      label: "Chart style"
-      onTaken: root.styleRequested(root.look.retro ? "smooth" : "retro")
-      Row {
-        anchors.right: parent.right
-        anchors.rightMargin: root.pad
-        anchors.verticalCenter: parent.verticalCenter
-        Repeater {
-          model: ["Smooth", "Retro"]
-          Rectangle {
-            id: option
-            required property string modelData
-            required property int index
-            readonly property bool selected: root.look.retro === (index === 1)
-            objectName: "style-" + modelData
-            width: Style.space(52)
-            height: Style.space(21)
-            radius: root.look.retro ? 0 : Style.cornerRadius
-            color: selected ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-            Text {
-              anchors.centerIn: parent
-              text: option.modelData
-              color: option.selected || styleMouse.containsMouse ? root.look.foreground : root.look.dim
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: option.selected
-            }
-            MouseArea {
-              id: styleMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.styleRequested(option.modelData.toLowerCase())
-            }
-          }
-        }
-      }
-    }
     Line {
       id: soundLine
       objectName: "soundToggle"

@@ -37,6 +37,7 @@ Item {
   property real arrival: 1
   property real crossing: 1
 
+  signal styleRequested(string style)
   signal screenshotRequested()
   signal moreRequested()
   signal replayRequested()
@@ -44,6 +45,7 @@ Item {
   signal rang(bool woke)
 
   function settle() {
+    lookIcon.settle()
     slot.settle()
     lensAnim.stop()
     lensBloom = cameraLit ? 1 : 0
@@ -313,7 +315,7 @@ Item {
     id: camera
     objectName: "camera"
     readonly property bool lit: root.cameraLit
-    anchors.right: more.left
+    anchors.right: lookIcon.left
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
     cell: root.cell
@@ -326,6 +328,28 @@ Item {
       objectName: "cameraButton"
       tip: "Take a screenshot"
       onClicked: root.screenshotRequested()
+    }
+  }
+
+  // The look a click switches to: the chart already shows the current one.
+  LookIcon {
+    id: lookIcon
+    objectName: "lookIcon"
+    anchors.right: more.left
+    anchors.rightMargin: Style.space(14)
+    anchors.verticalCenter: parent.verticalCenter
+    retro: root.look.retro
+    seen: root.seen
+    still: root.still
+    pixel: root.cell - 1
+    color: lookPress.containsMouse ? root.look.foreground : root.look.dim
+    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
+
+    HeaderPress {
+      id: lookPress
+      objectName: "lookToggle"
+      tip: root.look.retro ? "Switch to smooth" : "Switch to retro"
+      onClicked: root.styleRequested(root.look.retro ? "smooth" : "retro")
     }
   }
 

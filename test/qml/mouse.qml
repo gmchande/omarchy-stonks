@@ -729,10 +729,10 @@ Harness {
       service.setRange("1D")
 
       var retro = service.retro, sounds = service.soundsOn
+      click("lookToggle")
+      var looked = within(1500, function() { return service.retro === !retro })
       click("moreButton")
       var standalone = !at("openWindow").visible && !at("inTheBar").visible
-      click(retro ? "style-Smooth" : "style-Retro")
-      var looked = within(1500, function() { return service.retro === !retro })
       click("soundToggle")
       var sounded = within(1500, function() { return service.soundsOn === !sounds })
       click("moreButton")
@@ -743,7 +743,7 @@ Harness {
       var sheet = within(1500, function() { return body.showingHelp && !body.moreOpen })
       click("moreButton")
       click("shortcuts")
-      harness.check("More in the window keeps style and sound together, opens shortcuts and leaves the camera one click away",
+      harness.check("Header switches style and takes screenshots in one click while More holds sound and shortcuts",
         standalone && looked && sounded && shot && sheet && within(1500, function() { return !body.showingHelp }),
         [standalone, looked, sounded, shot, sheet, body.showingHelp].join(" "))
 

@@ -93,7 +93,7 @@ Harness {
   readonly property var anchorState: /^popup-anchor-(left|center|right)-(open|held|next)-(smooth|retro)$/.exec(stateName)
   FileView { id: anchorPoses; path: Quickshell.env("STONKS_ANCHOR_POSES"); blockLoading: true }
   readonly property var anchorPose: anchorState ? JSON.parse(anchorPoses.text())[anchorState[1] + "-" + anchorState[2]] : null
-  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|neutral)-(smooth|retro)$/.exec(stateName)
+  readonly property var motionPose: /^popup-motion-(join|crossing|dragwheel|scroll|endremove|notefade|look|neutral)-(smooth|retro)$/.exec(stateName)
   readonly property var refusedList: /^min-window-lists-refused-(menu|manage)-(smooth|retro)$/.exec(stateName)
   readonly property bool interactivePicture: !!controlState || !!anchorState || !!motionPose || !!refusedList
     || !!(overnight && overnight.held)
@@ -1815,6 +1815,9 @@ Harness {
             root.failures++
           }
           one("noteTime").shown = 0.5
+        } else if (pose === "look") {
+          one("lookIcon").still = true
+          one("lookIcon").cells = 0.5
         } else if (pose === "neutral") {
           var unknown = Object.assign({}, stub.quotes[stub.featuredSymbol], {prevClose: null})
           stub.quotes = Object.assign({}, stub.quotes, {[stub.featuredSymbol]: unknown})
@@ -1888,6 +1891,7 @@ Harness {
       else if (control === "orderarrow") target = one("orderChevron")
       else if (control === "unit") { body.openOrderMenu(); waitForRendering(body); target = one("unit-abs") }
       else if (control === "manualorder") { stub.order = "manual"; target = one("orderLabel") }
+      else if (control === "look") target = one("lookIcon")
       else if (control === "more") target = one("moreButton")
       else if (control === "camera") target = one("cameraButton")
       else if (control === "footer") target = one("footerText")
