@@ -381,7 +381,7 @@ Harness {
       var origGood = good
       var paddedObj = JSON.parse(good)
       paddedObj.note = ""
-      var padBytes = 131040 - (JSON.stringify(paddedObj, null, 2) + "\n").length
+      var padBytes = 130900 - (JSON.stringify(paddedObj, null, 2) + "\n").length
       paddedObj.note = new Array(padBytes + 1).join("x")
       var paddedText = JSON.stringify(paddedObj, null, 2) + "\n"
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)

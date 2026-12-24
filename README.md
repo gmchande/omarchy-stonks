@@ -407,8 +407,8 @@ of both and gives no investment advice.
 <summary>The commands it runs, the sites it asks, and the files it writes</summary>
 
 **Commands**, all of which Omarchy ships (market requests and local file
-reads run in-process with zero external commands at startup or during
-polling):
+reads run in-process without external commands during live polling or normal
+startup):
 
 - When you save a change to your lists, or write a cached file: `sh` with
   `mkdir`, `chmod`, `stat`, `readlink`, `sha256sum`, `mktemp`, `ln`, `mv`,

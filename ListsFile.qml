@@ -21,6 +21,8 @@ Item {
 
   readonly property string path: pluginId ? Quickshell.env("HOME") + "/" + Settings.listsFile(pluginId) : ""
   readonly property int cap: 131072
+  // Leave room for the STONKS_TEXT= env name and NUL terminator under Linux's 128 KiB MAX_ARG_STRLEN.
+  readonly property int saveCap: cap - 128
   readonly property int maxPending: 256
   readonly property int maxConflicts: 4
   property bool ready: false
@@ -79,7 +81,7 @@ Item {
   }
 
   function tooLarge(settings) {
-    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.cap
+    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.saveCap
   }
 
   function persist(values, settles) {
@@ -174,7 +176,7 @@ Item {
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
-    if (Commands.fileBytes(body) > root.cap) { root.failSave(); return }
+    if (Commands.fileBytes(body) > root.saveCap) { root.failSave(); return }
     if (root.disk.status === "ok" && body === root.disk.text) {
       root.pending = []
       root.saveFailed = false

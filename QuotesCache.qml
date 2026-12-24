@@ -194,7 +194,7 @@ Item {
       root.asyncCallbacks = []
       if (savedPath) root.ensurePrivate(savedPath)
       for (var i = 0; i < cbs.length; i++) cbs[i](true)
-      Qt.callLater(function() { root.finishAsync(gen) })
+      Qt.callLater(function() { if (root) root.finishAsync(gen) })
     }
     onSaveFailed: {
       var failedPath = asyncFile.path
@@ -207,7 +207,7 @@ Item {
       }
       root.failed = true
       for (var i = 0; i < cbs.length; i++) cbs[i](false)
-      Qt.callLater(function() { root.finishAsync(gen) })
+      Qt.callLater(function() { if (root) root.finishAsync(gen) })
     }
   }
 
