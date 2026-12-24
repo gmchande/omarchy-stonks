@@ -320,7 +320,7 @@ Item {
   }
 
   function start(file) {
-    player.exec(Commands.bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", file]))
+    player.exec(Commands.play(file))
   }
 
   Process { id: player }
@@ -343,7 +343,7 @@ Item {
   Process {
     id: silence
     property int code: -1
-    command: root.silencePath !== "" ? Commands.bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", root.silencePath]) : []
+    command: Commands.play(root.silencePath)
     onExited: function(exitCode) { silence.code = exitCode }
     onRunningChanged: {
       if (running) {

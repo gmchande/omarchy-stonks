@@ -437,7 +437,7 @@ Item {
 
     Process {
       id: restartShell
-      command: ["omarchy", "restart", "shell"]
+      command: Commands.restartShell()
     }
 
     Process {

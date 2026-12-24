@@ -1,0 +1,55 @@
+import { test, expect } from "bun:test"
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+// Exercise the actual gate, including its exit status, on disposable sources.
+test("boundaries catch unsafe bindings and fail when either Bun check cannot run", () => {
+  const root = join(import.meta.dir, "..")
+  const cwd = mkdtempSync(join(tmpdir(), "boundaries-"))
+  const run = (setup = "") => {
+    const result = Bun.spawnSync(["bash", "-c", setup + "\nbash test/boundaries.sh"], { cwd })
+    return { code: result.exitCode, report: result.stdout.toString() }
+  }
+  try {
+    mkdirSync(join(cwd, "test/qml"), { recursive: true })
+    mkdirSync(join(cwd, ".github/workflows"), { recursive: true })
+    const sources = readdirSync(root).filter(f => /\.(js|qml)$/.test(f))
+    for (const path of [...sources, "README.md", "manifest.json", "test/boundaries.sh", "test/load.js"])
+      copyFileSync(join(root, path), join(cwd, path))
+
+    const probe = join(cwd, "Probe.qml")
+    writeFileSync(probe, 'Text { text: "Image { }"; /* } */ textFormat: Text.PlainText }')
+    expect(run()).toEqual({ code: 0, report: "" })
+    const broken = run("bun() { return 1; }; export -f bun")
+    expect(broken.code).toBe(1)
+    expect(broken.report).toContain("QML check failed")
+    expect(broken.report).toContain("host check failed")
+
+    const cases = [
+      'Text { /* textFormat: Text.PlainText */ }',
+      'Text { Text { textFormat: Text.PlainText } }',
+      'Text { text: "textFormat: Text.PlainText" }',
+      'Text { textFormat: Text.PlainText || Text.RichText }',
+      'Text { child.textFormat: Text.PlainText }',
+      'Controls.Label {}', 'Label {}', 'TextArea {}', 'TextEdit {}', 'Image {}', 'BorderImage {}', 'AnimatedImage {}',
+    ]
+    writeFileSync(probe, cases.join("\n") + "\nComponent.onCompleted: runner.startDetached()")
+    const bindings = [
+      'command: ok ? ["unexpected"] : []',
+      'command: getCommand()',
+      'command: Commands.dndCheck()\n  , ["unexpected"]',
+      'command: Commands.dndCheck() || ["unexpected"]',
+      'command: Commands.bounded(4, ok ? ["unexpected"] : [])',
+      'command: Commands.dndCheck()\n  ? ["unexpected"] : []'
+    ]
+    writeFileSync(join(cwd, "Camera.qml"), bindings.join("\n") + "\n", { flag: "a" })
+    const unsafe = run()
+    expect(unsafe.code).toBe(1)
+    expect(unsafe.report).toContain("startDetached")
+    cases.forEach((source, i) => expect(unsafe.report, source).toContain("Probe.qml:" + (i + 1) + ":"))
+    expect(unsafe.report.match(/Camera.qml:\d+: .*command/g)?.length).toBe(bindings.length)
+  } finally {
+    rmSync(cwd, { recursive: true })
+  }
+})

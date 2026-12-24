@@ -34,7 +34,8 @@ none() {
 }
 
 # External commands run only in updates, sounds, camera,
-# and one-time 0600/0700 setup in ListsFile and QuotesCache.
+# and 0600/0700 setup in Storage.
+only '\.startDetached\s*\(' Plugin.qml
 only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml
 only '\bFileView\s*\{' Service.qml Storage.qml Plugin.qml Look.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
@@ -45,8 +46,8 @@ only '\bduration:[ \t]*+(?!Layout\.duration\(|Style\.duration\()' ChartMotion.qm
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
 # sends a notification.
 only 'grabToImage|saveToFile|wl-copy|omarchy-notification-send|notify-send' Camera.qml
-only '\.exec\s*\(|pw-play|Commands\.(dndCheck|chimePlayer)\b' Sounds.qml
-none '\.exec\s*\((?!Commands\.bounded\(4, \["pw-play",)' Sounds.qml
+only '\.exec\s*\(|pw-play|Commands\.(dndCheck|chimePlayer|play)\b' Sounds.qml
+none '\.exec\s*\((?!Commands\.play\(file\)\)\s*$)' Sounds.qml
 none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
 # Every finite command runs under Commands.bounded: single binaries directly
 # under timeout -k 1, shell pipelines under timeout -k 1 + setpriv --pdeathsig.
@@ -54,8 +55,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
   || fail "Commands.js: bounded does not run single binaries under timeout -k 1"
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
-none 'command:\s*\[' Camera.qml Storage.qml Sounds.qml
-for made in screenshotPrepare screenshotFinish screenshotDiscard dndCheck; do
+for made in screenshotPrepare screenshotFinish screenshotDiscard dndCheck privateCache privateLists play; do
   rg -qUP "function $made\\([^)]*\\) \\{(?:\\n  if [^\\n]+)?\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -75,30 +75,39 @@ for token in ALLOWED_HOSTS allowedUrl responseURL 'onreadystatechange = null'; d
   rg -q -F -- "$token" Http.js || fail "Http.js: missing required HTTP guard '$token'"
 done
 
-# Every production QML Text element sets textFormat: Text.PlainText (or uses
-# StonksText, which sets it by default) to prevent Qt AutoText markup injection.
-text_hits=$(bun -e '
+# Ignore comments and quoted text, keeping line numbers. A nested Text
+# cannot supply its parent's format. Process bindings must be a single
+# command builder call with simple arguments, never arbitrary expressions.
+qml_hits=$(bun -e '
 import fs from "fs";
-for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml") && f !== "StonksText.qml").sort()) {
-  const src = fs.readFileSync(path, "utf8");
-  const re = /(?<![A-Za-z0-9_.])Text\s*\{/g;
-  for (let m; (m = re.exec(src)); ) {
-    let depth = 0, i = m.index + m[0].length - 1;
-    for (; i < src.length; i++) {
-      if (src[i] === "{") depth++;
-      else if (src[i] === "}") { depth--; if (depth === 0) break; }
-    }
-    const block = src.slice(m.index, i + 1);
-    if (!/\btextFormat\s*:\s*Text\.PlainText\b/.test(block)) {
-      const ln = src.slice(0, m.index).split("\n").length;
-      console.log(`${path}:${ln}`);
+const quoted = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\\])*\x60/g;
+const command = /^Commands\.(?:privateLists|privateCache|screenshotPrepare|screenshotDiscard|screenshotFinish|play|dndCheck|chimePlayer|restartShell|update)\([\w., \t]*\)$/;
+for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
+  const code = fs.readFileSync(path, "utf8").replace(quoted, s => s.replace(/[^\n]/g, s.startsWith("/") ? " " : "#"));
+  const report = (at, reason) => console.log(path + ":" + code.slice(0, at).split("\n").length + ": " + reason);
+  const stack = [];
+  for (const match of code.matchAll(/\b(\w+)\s*\{|[{}]|\b(command|textFormat)\s*:\s*/g)) {
+    const [token, type, key] = match;
+    if (token.endsWith("{")) {
+      if (/^(Label|TextEdit|TextArea|Image|AnimatedImage|BorderImage)$/.test(type))
+        report(match.index, type + " is not allowed");
+      stack.push({ type, at: match.index });
+    } else if (token === "}") {
+      const block = stack.pop();
+      if (block?.type === "Text" && !block.plain) report(block.at, "Text lacks textFormat: Text.PlainText");
+    } else {
+      const rest = code.slice(match.index + token.length);
+      const value = rest.match(/^[^;\n}]*/)[0].trimEnd();
+      const ended = /^\s*(?:[;}]|$|\w)/.test(rest.slice(value.length));
+      if (key === "command" && (!ended || !command.test(value))) report(match.index, "unsafe command binding");
+      if (key === "textFormat" && stack.length && !code.slice(0, match.index).trimEnd().endsWith("."))
+        stack.at(-1).plain = ended && value === "Text.PlainText";
     }
   }
 }
 ')
-[ -z "$text_hits" ] || while read -r hit; do
-  fail "$hit: Text lacks textFormat: Text.PlainText (use StonksText or set textFormat)"
-done <<< "$text_hits"
+[ $? -eq 0 ] || fail "Bun QML check failed"
+[ -z "$qml_hits" ] || while IFS= read -r hit; do fail "$hit"; done <<< "$qml_hits"
 
 # GitHub's address is the release rule's alone: no other file names it.
 others=()
@@ -108,6 +117,7 @@ none 'github(usercontent)?\.com' *.qml "${others[@]}"
 # and every host in Http.ALLOWED_HOSTS is documented there too.
 sites=$(awk '/^## Data and updates/,0' README.md | rg -o '`([a-z0-9.-]+\.[a-z]{2,})`' -r '$1' | sort -u)
 allowed_hosts=$(bun -e 'import { load } from "./test/load.js"; for (const h of Object.keys(load("Http.js").ALLOWED_HOSTS).sort()) console.log(h)')
+[ $? -eq 0 ] || fail "Bun host check failed"
 while read -r host; do
   [ -z "$host" ] || grep -qxF -- "$host" <<< "$sites" || fail "$host: a site README.md's \"Data and updates\" doesn't name"
 done <<< "$( { rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js; echo "$allowed_hosts"; } | sort -u)"
@@ -131,12 +141,14 @@ scripted() {
 }
 started=$( { rg -o --no-filename -P '(?:command:\s*|return\s+|\.exec\s*\(|bounded\([^,\[]+,\s*)\["([a-z][a-z0-9-]*)"' -r '$1' -- *.qml *.js
   rg -o --no-filename -P '"timeout", "-k", "1", String\([^)]*\)\)?, "([a-z][a-z0-9-]*)"' -r '$1' -- *.qml *.js
+  # The notification launches the selected editor.
+  rg -o --no-filename -P 'editor=(?:\$\{OMARCHY_SCREENSHOT_EDITOR:-)?([a-z][a-z0-9-]*)' -r '$1' Commands.js
   scripted; } | sort -u)
 while read -r program; do
   [ -z "$program" ] || grep -qxF -- "$program" <<< "$programs" || fail "$program: a program the code starts that boundaries.sh's list doesn't name"
 done <<< "$started"
 while read -r program; do
-  rg -qw -- "$program" *.qml *.js || fail "$program: a program in boundaries.sh's list that no code runs"
+  grep -qxF -- "$program" <<< "$started" || fail "$program: a program in boundaries.sh's list that no code runs"
 done <<< "$programs"
 # No production QML assigns Process.command dynamically at runtime.
 while read -r hit; do

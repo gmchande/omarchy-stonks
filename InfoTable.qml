@@ -27,13 +27,13 @@ Item {
 
   function settle() { rule.settle() }
 
-  component Label: Text {
+  component Caption: Text {
     textFormat: Text.PlainText
     color: root.look.dim
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
   }
-  component Value: Label {
+  component Value: Caption {
     y: root.valueTop
     color: root.look.foreground
     font.bold: true
@@ -46,7 +46,7 @@ Item {
     visible: !!root.range && root.range.low !== null && root.range.high !== null
     width: root.yearWidth
     height: root.height
-    Label { id: label; text: "52 weeks" }
+    Caption { id: label; text: "52 weeks" }
     Value {
       id: lowPrice
       text: root.range ? root.range.lowText : ""
@@ -83,7 +83,7 @@ Item {
     required property string value
     visible: value !== ""
     height: root.height
-    Label {
+    Caption {
       anchors.right: parent.right
       text: figure.heading
     }

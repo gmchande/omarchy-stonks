@@ -178,9 +178,18 @@ function dndCheck() {
   return bounded(3, ["omarchy-shell", "notifications", "isDnd"])
 }
 
+function play(file) {
+  if (!file) return []
+  return bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", file])
+}
+
 function chimePlayer(names, folder) {
   return ["sh", "-c", "while read -r name; do case $name in " + names + ") "
     + "( timeout -k 1 2 pw-play --media-role Notification --latency 30ms \"$1/$name\" & ) ;; esac; done", "sh", folder]
+}
+
+function restartShell() {
+  return ["omarchy", "restart", "shell"]
 }
 
 // Updates the plugin in Omarchy's floating presentation terminal, validating
