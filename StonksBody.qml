@@ -1517,8 +1517,7 @@ Item {
     onNoteInChanged: if (noteInAnim.running && noteIn > 0.99) { noteInAnim.stop(); noteIn = 1 }
     NumberAnimation { id: noteInAnim; target: footerItem; property: "noteIn"; to: 1; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
 
-    readonly property bool hovered: addMouse.containsMouse || addButtonHovered
-    property bool addButtonHovered: false
+    readonly property alias hovered: noteMouse.containsMouse
     property real noteOpacity: 1
     property real coveredOpacity: 1
     function fadeIn() { coveredIn.restart() }
@@ -1554,15 +1553,15 @@ Item {
 
     Rectangle { anchors.fill: parent; color: footerItem.look.ground }
 
-    // Outlined add button via qs.Ui.Button when no note or notice covers it.
+    // Its words stay centred as Undo or an update takes room beside it. A note
+    // or a notice stands in its place, on the left and without a box.
     Button {
-      id: addButton
+      objectName: "footerAdd"
       z: 1
       visible: footerItem.acts
       anchors.fill: parent
       anchors.rightMargin: footerItem.wordsRoom
       bordered: true
-      leftAlign: true
       radius: footerItem.look.retro ? 0 : Style.cornerRadius
       foreground: footerItem.look.foreground
       fontFamily: footerItem.look.fontFamily
@@ -1570,14 +1569,13 @@ Item {
       horizontalPadding: Style.space(10)
       verticalPadding: 0
       opacity: footerItem.coveredOpacity
-      text: ""
-      onHovered: function(h) { footerItem.addButtonHovered = h }
+      text: footerItem.label
       onClicked: footerItem.clicked()
     }
 
-    // Words shown over addButton (when acting) or directly on ground (note/notice).
     Item {
       z: 2
+      visible: !footerItem.acts
       anchors.fill: parent
       anchors.rightMargin: footerItem.wordsRoom
 
@@ -1585,12 +1583,11 @@ Item {
         id: footerWords
         objectName: "footerText"
         anchors.left: parent.left
-        anchors.leftMargin: footerItem.acts ? Style.space(10) : 0
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.max(0, footerItem.width - footerItem.undoRoom - (footerItem.acts ? Style.space(20) : 0)
+        width: Math.max(0, footerItem.width - footerItem.undoRoom
           - (noticeButton.visible ? noticeButton.width + Style.space(10) : 0))
         elide: Text.ElideRight
-        text: footerItem.note || (footerItem.notice ? footerItem.notice + (footerItem.detail ? "\n" + footerItem.detail : "") : footerItem.label)
+        text: footerItem.note || footerItem.notice + (footerItem.detail ? "\n" + footerItem.detail : "")
         color: footerItem.look.foreground
         opacity: footerItem.note ? footerItem.noteOpacity * footerItem.noteIn : footerItem.coveredOpacity
         font.family: footerItem.look.fontFamily
@@ -1598,8 +1595,7 @@ Item {
       }
 
       MouseArea {
-        id: addMouse
-        visible: !footerItem.acts
+        id: noteMouse
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.ArrowCursor

@@ -506,7 +506,7 @@ Harness {
       harness.check("Search rises from the button over the rows and can turn back in flight",
         startsAtButton && rising && reversed, [homeY, turnY, fieldY(), startsAtButton, rising, reversed].join(" "))
       tryVerify(function() { return footer.visible })
-      click(body, "footerText")
+      click(body, "footerAdd")
       var searchPrefilled = within(1500, function() {
         return body.adding && !!body.search && body.search.full && body.search.shown.length === allList.length
           && body.search.shown[0].symbol !== allList[0]
@@ -524,7 +524,7 @@ Harness {
       if (actions.length > 1) click(body.search, actions[1])
       var committed = within(2000, function() { return !body.adding && footer.visible && service.symbols.indexOf(clickSym) >= 0 })
       // Search live query via MockHttp and cancel with Esc.
-      click(body, "footerText")
+      click(body, "footerAdd")
       within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
       var sf = harness.find(body, "searchField")
       sf.forceActiveFocus()
@@ -534,7 +534,7 @@ Harness {
       keyClick(Qt.Key_Escape)
       var searchClosed = within(1500, function() { return !body.adding && footer.visible && harness.find(body, "listControl").visible })
       // Show action on an already-in-list symbol features it and closes search.
-      click(body, "footerText")
+      click(body, "footerAdd")
       within(1500, function() { return body.adding && !!body.search && body.search.full && body.search.shown.length >= 2 })
       var alreadyIdx = body.search.shown.map(function(r) { return r.symbol }).indexOf(allList[0])
       var alreadyActs = harness.findAll(body.search, "searchAction")
