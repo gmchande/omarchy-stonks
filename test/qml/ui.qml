@@ -276,13 +276,25 @@ Harness {
           scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, noBlinkOnToggle: noBlinkOnToggle, noBlinkBack: noBlinkBack,
           unitToggled: unitToggled, pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
 
-      // 4. Bar pill right-click style cycle & wheel walk, plus Panel More -> inline "In the bar" drill-in.
+      // 4. Bar pill right-click style cycle (5 clicks in place without shrinking icon out from under pointer) & wheel walk, plus Panel More -> inline "In the bar" drill-in.
       var beforeWheel = service.barSymbol
       mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
       var pillWheeled = within(1500, function() { return service.barSymbol !== beforeWheel })
+      var startPillW = pill.width
+      var clickX = Math.max(Style.bar.iconSlot + 10, startPillW - 8)
+      mouseMove(pill, clickX, pill.height / 2)
       var savesBefore = harness.entrySaves
+      for (var rc = 0; rc < 5; rc++) mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      var pillStyleSaved = within(1500, function() { return harness.entrySaves >= savesBefore + 5 && pill.barStyle === "sparkline" })
+      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      var iconHeldWhileHovered = pill.barStyle === "icon" && pill.width >= startPillW
+      mouseMove(pBody, 2, 2)
+      var iconSettledOnExit = within(1000, function() { return pill.barStyle === "icon" && pill.width === Style.bar.iconSlot })
       mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
-      var pillStyleSaved = within(1500, function() { return harness.entrySaves > savesBefore })
+      within(1000, function() { return pill.barStyle === "sparkline" })
       panel.open()
       tryVerify(function() { return pBody.surfaceOpen }, 3000)
       click(pBody, "moreButton")
@@ -296,8 +308,9 @@ Harness {
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
       harness.check("bar pill wheel/right-click and Panel More inline In the bar drill-in work",
-        pillWheeled && pillStyleSaved && pMoreOpened && barSubShown && barMoreSaved,
-        [pillWheeled, pillStyleSaved, pMoreOpened, barSubShown, barMoreSaved].join(" "))
+        pillWheeled && pillStyleSaved && iconHeldWhileHovered && iconSettledOnExit && pMoreOpened && barSubShown && barMoreSaved,
+        JSON.stringify({ pillWheeled: pillWheeled, pillStyleSaved: pillStyleSaved, iconHeldWhileHovered: iconHeldWhileHovered,
+          iconSettledOnExit: iconSettledOnExit, pMoreOpened: pMoreOpened, barSubShown: barSubShown, barMoreSaved: barMoreSaved }))
 
       // 5. Open App window: combined [ Sort | % ] menu (Change ranks by % vs Amount) + Sounds lazy activation.
       plugin.windowHost.open("{}")
@@ -651,6 +664,9 @@ Harness {
       var savedOk = landed()
       var mode = ""
       within(3000, function() { mode = sh('stat -c %a "$1"'); return mode === "600" })
+      var cachePath = (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/grvc.stonks/quotes.json"
+      var cacheMode = ""
+      within(3000, function() { cacheMode = sh('stat -c %a "$3"', cachePath); return cacheMode === "600" })
       var goodText = harness.readFile(harness.listsPath)
       var brokenText = '{"symbols": ["AAPL",\n'
       sh('printf %s "$3" > "$1"', brokenText)
@@ -700,10 +716,10 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
       harness.check("Storage enforces 0600, refuses unreadable JSON, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
-        savedOk && mode === "600" && noticedBad && keptBroken && mended && flushOk
+        savedOk && mode === "600" && cacheMode === "600" && noticedBad && keptBroken && mended && flushOk
           && afterFlush.note === "external-key" && afterFlush.symbols.indexOf("GOOG") >= 0
           && flushBrokenRefused && histOk,
-        JSON.stringify({ savedOk: savedOk, mode: mode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
+        JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 
       // 10. 154-stock real priced list: all 154 quotes land, ListView virtualizes delegates across scroll, and refresh stays batched.

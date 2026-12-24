@@ -514,7 +514,7 @@ Item {
       id: dirProc
       property bool retrying: false
       property int code: -1
-      command: quotesCache.folder !== "" ? Commands.bounded(5, ["sh", "-c", "mkdir -p -m 700 -- \"$1\" && chmod 700 -- \"$1\"", "sh", quotesCache.folder]) : []
+      command: quotesCache.folder !== "" ? Commands.bounded(5, ["sh", "-c", "mkdir -p -m 700 -- \"$1\" && chmod 700 -- \"$1\" && { [ ! -f \"$2\" ] || chmod 600 -- \"$2\"; }", "sh", quotesCache.folder, quotesCache.path]) : []
       onExited: function(code) { dirProc.code = code }
       onRunningChanged: {
         if (running || quotesCache.destroying || !dirProc.retrying) return
