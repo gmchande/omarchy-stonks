@@ -525,7 +525,7 @@ Item {
   // A turn later, so a view closing as another opens hands the keys across.
   onOwnsKeysChanged: if (!ownsKeys) Qt.callLater(function() { if (!root.ownsKeys) root.keysReleased() })
 
-  readonly property var keySheet: KeySheet.sheet(switchesPanels)
+  readonly property var keySheet: KeySheet.sheet()
 
   function closeViews() {
     cancelAdding()
@@ -1630,9 +1630,11 @@ Item {
       still: !root.surfaceOpen
       active: root.listMenuOpen && root.surfaceOpen
       x: root.margins
-      readonly property bool above: root.rowsFit.listMenuRoom < leastHeight
+      readonly property int aboveRoom: listHeader.y - root.fit.listMenuGap - root.margins
+      readonly property int enoughBelow: Math.min(contentHeight, leastHeight + 3 * itemHeight)
+      readonly property bool above: root.rowsFit.listMenuRoom < enoughBelow && aboveRoom > root.rowsFit.listMenuRoom
       y: above ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
-      maxHeight: above ? listHeader.y - root.fit.listMenuGap - root.margins : root.rowsFit.listMenuRoom
+      maxHeight: above ? aboveRoom : root.rowsFit.listMenuRoom
       choices: root.lists
       current: root.listName
       look: root.look
@@ -1678,9 +1680,6 @@ Item {
       objectName: "moreMenu"
       x: root.width - root.margins - width
       y: header.y + header.height + Style.space(6)
-      room: header.width
-      // Leave the after-hours line intact above the bar previews.
-      previewTop: heroBand.y + heroBand.chartItem.y - Math.floor(heroBand.bandGap / 2)
       look: root.look
       open: root.moreOpen
       active: root.moreOpen && root.surfaceOpen

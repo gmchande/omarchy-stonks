@@ -18,6 +18,17 @@ OverRows {
   signal closeRequested()
 
   readonly property var groups: sheet.groups
+  readonly property int split: {
+    var lines = function(group) { return group.rows.length + 1 }
+    var total = 0
+    for (var i = 0; i < groups.length; i++) total += lines(groups[i])
+    var taken = 0
+    for (var j = 0; j < groups.length; j++) {
+      if (taken + lines(groups[j]) / 2 > total / 2) return Math.max(1, j)
+      taken += lines(groups[j])
+    }
+    return groups.length
+  }
   readonly property bool twoColumns: width >= Style.space(420)
   readonly property int columnWidth: twoColumns ? Math.floor((width - columns.spacing) / 2) : width
   readonly property int contentHeight: title.height + scroll.contentHeight
@@ -109,7 +120,7 @@ OverRows {
         id: columns
         spacing: Style.space(20)
         Repeater {
-          model: root.twoColumns ? [root.groups.slice(0, 2), root.groups.slice(2)] : [root.groups]
+          model: root.twoColumns ? [root.groups.slice(0, root.split), root.groups.slice(root.split)] : [root.groups]
           Column {
             id: side
             required property var modelData

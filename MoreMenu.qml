@@ -19,8 +19,6 @@ OverRows {
   property var newest
   property var calendars
   property string changeMode
-  property int room
-  property int previewTop
   signal soundsRequested()
   signal helpRequested()
   signal dismissed()
@@ -33,7 +31,7 @@ OverRows {
   property int cursor: 0
   property bool choosingBar: false
   width: Style.space(232)
-  height: contents.implicitHeight + 2 * inset
+  height: root.choosingBar && flyout.implicitHeight > 0 ? flyout.implicitHeight : contents.implicitHeight + 2 * inset
 
   Keys.onPressed: function(event) {
     var k = event.key
@@ -63,10 +61,7 @@ OverRows {
     look: root.look
     isCursor: root.actions[root.cursor] === line
     HoverHandler {
-      onHoveredChanged: if (hovered) {
-        root.cursor = root.actions.indexOf(line)
-        if (line !== barLine) root.choosingBar = false
-      }
+      onHoveredChanged: if (hovered && !root.choosingBar) root.cursor = root.actions.indexOf(line)
     }
     Text {
       x: root.pad
@@ -89,6 +84,7 @@ OverRows {
   MenuSurface { look: root.look }
   Column {
     id: contents
+    visible: !root.choosingBar
     x: root.inset
     y: root.inset
     width: parent.width - 2 * root.inset
@@ -150,9 +146,7 @@ OverRows {
   Loader {
     id: flyout
     active: root.choosingBar
-    x: -width - root.inset
-    y: Math.max(barLine.y, root.previewTop - root.y)
-    width: root.room - root.width - root.inset
+    width: root.width
     sourceComponent: BarLookMenu {
       objectName: "barLookMenu"
       look: root.look
@@ -163,6 +157,7 @@ OverRows {
       newest: root.newest
       calendars: root.calendars
       changeMode: root.changeMode
+      onBackRequested: root.choosingBar = false
       onChosen: function(style) {
         root.barPill.persistBarStyle(style)
         root.choosingBar = false

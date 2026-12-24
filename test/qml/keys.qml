@@ -307,12 +307,11 @@ Harness {
       if (s.name === "popup") {
         press("⏎")
         wait(0)
+        var more = harness.find(s.body, "moreMenu")
         var previews = harness.find(s.body, "barLookMenu")
-        var hero = harness.find(s.body, "hero")
-        harness.check("the bar previews clear the words below the price and fit beside More",
-          previews && previews.mapToItem(hero, 0, 0).y >= hero.height
-            && previews.mapToItem(s.body, 0, 0).x >= 0
-            && previews.mapToItem(harness.find(s.body, "moreMenu"), previews.width, 0).x < 0)
+        harness.check("In the bar drills in inside More on the right half of the panel",
+          previews && more && previews.width === more.width
+            && more.mapToItem(s.body, 0, 0).x >= s.body.width - more.width - s.body.margins - 1)
         press("j")
         press("Space")
         harness.check("the bar flyout saves a choice and returns to More",

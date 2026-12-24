@@ -185,16 +185,22 @@ BarWidget {
   }
 
   // A high-resolution wheel sends a notch as several small ticks; a notch is
-  // one symbol.
+  // one symbol. Hold the pill's width while wheeling so a narrower stock
+  // never slips out from under the pointer mid-scroll, then settle on exit.
   property real wheelRemainder: 0
+  property real wheelHeldWidth: 0
 
   readonly property bool pinned: !!service && service.pinned !== ""
-  onPinnedChanged: wheelRemainder = 0
+  onPinnedChanged: { wheelRemainder = 0; wheelHeldWidth = 0 }
+  onBarStyleChanged: wheelHeldWidth = 0
   function walk(angleDelta) {
     if (!service || pinned) return
     var notches = Util.wheelSteps(wheelRemainder, angleDelta)
     wheelRemainder = notches.remainder
-    if (notches.steps !== 0) service.featureStep(-notches.steps)
+    if (notches.steps !== 0) {
+      wheelHeldWidth = Math.max(wheelHeldWidth, button.width)
+      service.featureStep(-notches.steps)
+    }
   }
 
   function acknowledgeRefresh() {
@@ -279,56 +285,6 @@ BarWidget {
     }
   }
 
-  // Centre the row at its natural spacing inside the widest pill the
-  // wheel can reach. Only the stock whose price changed needs measuring.
-  FontMetrics { id: symbolMetrics; font: ticker.font }
-  FontMetrics { id: figureMetrics; font: move.font }
-  readonly property var measured: ({ key: "", rows: ({}) })
-  readonly property real widestRow: {
-    if (!service || vertical || iconOnly || barHidden || pinned) return 0
-    var font = figureMetrics.font
-    var key = [font.family, font.pixelSize, retro, service.changeMode].join("|")
-    var symbols = service.symbols
-    if (measured.key !== key || measured.symbols !== symbols) {
-      measured.key = key
-      measured.symbols = symbols
-      measured.rows = {}
-    }
-    // Service already pairs the quote and newest trade once per stock.
-    // Its record keeps its identity until an input changes.
-    var prices = service.newestFrom
-    var entries = service.entries
-    var owed = service.owed
-    var failed = service.nightFailed
-    var widest = 0
-    var gap = content.spacing
-    for (var i = 0; i < symbols.length; i++) {
-      var s = symbols[i]
-      var price = prices[s]
-      var cached = measured.rows[s]
-      if (!cached || cached.priceFrom !== price) {
-        var row = price ? Figures.rowModel(price.quote, 0, service.changeMode, price.newest) : null
-        cached = measured.rows[s] = {
-          priceFrom: price,
-          symbol: symbolMetrics.advanceWidth(s),
-          price: row ? figureMetrics.advanceWidth(row.priceText) : 0,
-          move: figureMetrics.advanceWidth(row ? Format.lookSigns(row.changeLine, retro) : "…")
-        }
-      }
-      var moveWidth = cached.move
-      if (owed[s] || failed[s] || (entries[s] && entries[s].status === "failed")) {
-        var fresh = Freshness.freshness(entries[s], price && price.quote, service.now, owed[s], false,
-          price && price.newest, failed[s], service.calendars)
-        if (Freshness.freshnessWarns(fresh)) moveWidth = price ? moveWidth + figureMetrics.advanceWidth("! ")
-          : figureMetrics.advanceWidth(pendingMove(fresh.state))
-      }
-      var priceWidth = hasPrice && cached.price ? cached.price + gap : 0
-      widest = Math.max(widest, cached.symbol + gap + priceWidth + moveWidth)
-    }
-    var graphic = hasLine ? lineLoader.width : barStyle === "arrow" ? arrow.implicitWidth : 0
-    return Math.ceil(widest + (graphic ? graphic + gap : 0))
-  }
-
   WidgetButton {
     id: button
     objectName: "pillButton"
@@ -336,8 +292,9 @@ BarWidget {
     bar: root.bar
     labelVisible: false
     hasVisualContent: true
+    onTooltipHoveredChanged: if (!tooltipHovered) root.wheelHeldWidth = 0
     fixedWidth: root.vertical ? -1 : root.iconOnly ? Style.bar.iconSlot
-      : Math.max(root.widestRow, content.implicitWidth) + Style.space(17)
+      : Math.max(root.wheelHeldWidth, content.implicitWidth + Style.space(17))
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
     fixedHeight: root.vertical ? (root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(iconForm.implicitHeight) + 2)

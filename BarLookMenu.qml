@@ -17,6 +17,7 @@ Item {
   property var newest
   property var calendars
   property string changeMode
+  signal backRequested()
   signal chosen(string style)
 
   readonly property var styles: pill.barStyles
@@ -27,8 +28,8 @@ Item {
   property int cursor: Math.max(0, styles.indexOf(pill.barStyle))
   implicitHeight: contents.implicitHeight + 2 * inset
 
-  function move(step) { cursor = Math.max(0, Math.min(styles.length - 1, cursor + step)) }
-  function choose() { root.chosen(styles[cursor]) }
+  function move(step) { cursor = Math.max(-1, Math.min(styles.length - 1, cursor + step)) }
+  function choose() { if (cursor < 0) root.backRequested(); else root.chosen(styles[cursor]) }
 
   component Word: Text {
     anchors.verticalCenter: parent.verticalCenter
@@ -38,13 +39,30 @@ Item {
     font.pixelSize: Style.font.bodySmall
   }
 
-  MenuSurface { look: root.look }
   Column {
     id: contents
     x: root.inset
     y: root.inset
     width: parent.width - 2 * root.inset
-    Repeater {
+    spacing: root.inset
+    MenuLine {
+      objectName: "barLookBack"
+      width: contents.width
+      height: Style.space(28)
+      look: root.look
+      isCursor: root.cursor === -1
+      onTaken: root.backRequested()
+      HoverHandler { onHoveredChanged: if (hovered) root.cursor = -1 }
+      Word {
+        x: Style.space(10)
+        text: "‹  In the bar"
+        color: root.look.dim
+      }
+    }
+    PanelSeparator { foreground: root.look.foreground }
+    Column {
+      width: contents.width
+      Repeater {
       model: root.styles
       MenuLine {
         id: line
@@ -132,6 +150,7 @@ Item {
           }
         }
       }
+    }
     }
     PanelSeparator { foreground: root.look.foreground }
     Text {
