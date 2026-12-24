@@ -184,9 +184,9 @@ Removing a stock from All removes it everywhere. Stonks asks first if
 another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
 until you change a list again.
 
-Click **Sort** to put **Gainers first**, **Losers first** or sort **A to Z**
-by symbol. Gainers and losers rank by percent, even when the rows show
-amounts. Choose **Manual** to drag rows yourself. Hold one
+Click **Sort** to sort by **Change** (high to low or low to high) or by
+**Symbol** (**A to Z** or **Z to A**). Change always ranks by percent,
+even when the rows show amounts. Choose **Manual** to drag rows yourself. Hold one
 at either edge to scroll. Drag lists in Manage lists to reorder them.
 All stays first.
 

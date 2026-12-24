@@ -80,7 +80,7 @@ Item {
   readonly property real orderRoom: {
     var font = metrics.font
     var room = metrics.advanceWidth("Sort")
-    for (var sort of Rows.SORTS) room = Math.max(room, metrics.advanceWidth(sort.label))
+    for (var sort of Rows.SORTS) room = Math.max(room, metrics.advanceWidth(sort.button))
     return Math.ceil(room) + orderButton.extra
   }
   Trigger {

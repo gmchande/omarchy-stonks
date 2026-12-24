@@ -1168,7 +1168,7 @@ test("the data file reads as written and repairs hand edits", () => {
   // An order an older build saved by the amount reads as % change, on All
   // and on a list, each keeping its direction and members.
   expect(M.fileSettings({ symbols: ["SPY"], changeMode: "open", order: "name", reversed: true }))
-    .toMatchObject({ changeMode: "pct", order: "symbol", reversed: false })
+    .toMatchObject({ changeMode: "pct", order: "symbol", reversed: true })
   const byAmount = M.fileSettings({ symbols: ["AAPL", "MSFT"], order: "abs", reversed: true,
     lists: [{ name: "Yen", symbols: ["MSFT"], order: "abs" }] })
   expect([byAmount.order, byAmount.reversed]).toEqual(["pct", true])
@@ -1297,10 +1297,10 @@ test("membership across several lists", () => {
   expect(M.listReversed(M.withManualOrder(losers, ["IRIS", "BO"]))).toBe(false)
 })
 
-test("the order label names the sort and its direction, including percent change in either direction", () => {
+test("the order label names the sort and its direction, including percent change and symbol in either direction", () => {
   expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["Sort", "A to Z", "Gainers first"])
-  expect(M.orderLabel("pct", true)).toBe("Losers first")
+    .toEqual(["Sort", "A–Z", "↓ Change"])
+  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["Z–A", "↑ Change"])
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1497,8 +1497,8 @@ test("sorting ranks the rows as a view over the manual list", () => {
   expect(M.sortedSymbols(manual, quotes, "manual")).toEqual(manual)
   expect(M.sortedSymbols(manual, quotes, "symbol")).toEqual(["DN", "FL", "UP", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "pct")).toEqual(["UP", "FL", "DN", "NEW"])
-  // Only the change sort reverses. A symbol without a quote stays last.
-  expect(M.sortedSymbols(manual, quotes, "symbol", true)).toEqual(["DN", "FL", "UP", "NEW"])
+  // Both symbol and change sorts reverse. A symbol without a quote stays last.
+  expect(M.sortedSymbols(manual, quotes, "symbol", true)).toEqual(["UP", "FL", "DN", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "pct", true)).toEqual(["DN", "FL", "UP", "NEW"])
   expect(M.sortedSymbols(manual, quotes, "manual", true)).toEqual(manual)
   // A tie keeps the manual order, whichever way the sort runs.

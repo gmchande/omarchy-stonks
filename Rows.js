@@ -7,19 +7,19 @@
 // list's, kept by `Settings.js`.
 
 var SORTS = [
-  { label: "Manual", order: "manual", reversed: false },
-  { label: "Gainers first", order: "pct", reversed: false },
-  { label: "Losers first", order: "pct", reversed: true },
-  { label: "A to Z", order: "symbol", reversed: false }
+  { label: "Manual", button: "Sort", order: "manual", reversed: false },
+  { label: "Change: high to low", button: "↓ Change", order: "pct", reversed: false },
+  { label: "Change: low to high", button: "↑ Change", order: "pct", reversed: true },
+  { label: "Symbol: A to Z", button: "A–Z", order: "symbol", reversed: false },
+  { label: "Symbol: Z to A", button: "Z–A", order: "symbol", reversed: true }
 ]
 
 function sortIndex(order, reversed) {
-  return order === "pct" ? (reversed ? 2 : 1) : order === "symbol" ? 3 : 0
+  return order === "pct" ? (reversed ? 2 : 1) : order === "symbol" ? (reversed ? 4 : 3) : 0
 }
 
 function orderLabel(order, reversed) {
-  var index = sortIndex(order, reversed)
-  return index ? SORTS[index].label : "Sort"
+  return SORTS[sortIndex(order, reversed)].button
 }
 
 // `newest`: each symbol's newest trade since the close
@@ -32,7 +32,7 @@ function sortedSymbols(symbols, quotes, order, reversed, newest) {
     var q = quotes[symbols[i]]
     keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null) : null })
   }
-  var first = order === "pct" && !reversed ? 1 : -1
+  var first = (order === "pct") !== !!reversed ? 1 : -1
   keyed.sort(function(a, b) {
     if (a.key === null && b.key === null) return a.index - b.index
     if (a.key === null) return 1

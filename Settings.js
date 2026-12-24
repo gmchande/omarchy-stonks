@@ -58,7 +58,7 @@ function normalizeRange(value) {
 }
 
 function normalizeReversed(order, value) {
-  return normalizeOrder(order) === "pct" && value === true
+  return normalizeOrder(order) !== "manual" && value === true
 }
 
 // A hand edit can give a section as an object with a length, as for the
