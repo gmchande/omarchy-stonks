@@ -620,18 +620,21 @@ Harness {
       var rode = true
       var off = ""
       var trackGlide = function() {
-        if (!trackedRow || !fill) return
-        var y = trackedRow.y
+        var cur = tracked ? row(tracked) : null
+        if (!cur || !fill) return
+        var y = cur.y + cur.shift
         if (Math.min(fromY, toY) + 1 < y && y < Math.max(fromY, toY) - 1) glided = true
         Qt.callLater(function() {
-          if (!trackedRow || !fill) return
-          if (!fill.visible || Math.abs(fill.y - trackedRow.y) >= 0.5) {
+          var nowRow = tracked ? row(tracked) : null
+          if (!nowRow || !fill) return
+          var actualY = nowRow.y + nowRow.shift
+          if (!fill.visible || Math.abs(fill.y - actualY) >= 0.5) {
             rode = false
-            off = [fill.visible, fill.y.toFixed(1), trackedRow.y.toFixed(1)].join("/")
+            off = [fill.visible, fill.y.toFixed(1), actualY.toFixed(1)].join("/")
           }
         })
       }
-      if (trackedRow) trackedRow.yChanged.connect(trackGlide)
+      if (fill) fill.yChanged.connect(trackGlide)
       function chooseOrder(name) {
         click("orderLabel")
         tryVerify(function() { return body.orderMenuOpen && !!harness.find(body, "order-" + name) }, 1500)
@@ -640,7 +643,7 @@ Harness {
       chooseOrder("symbol")
       var ordered = within(1500, function() { return shown() === aToZ.join(",") })
       rest()
-      if (trackedRow) trackedRow.yChanged.disconnect(trackGlide)
+      if (fill) fill.yChanged.disconnect(trackGlide)
       if (!glided || !rode) fillOff.push("a sort (" + [glided, rode, off].join(" ") + ")")
       fillFollows("a sort")
       chooseOrder("symbol-reversed")
@@ -1294,6 +1297,101 @@ Harness {
         noGhostClick && fastDrewIn && keptSliding && dragCleared,
         JSON.stringify({ noGhostClick: noGhostClick, featBefore: featBefore, featAfter: service.featuredSymbol,
           fastDrewIn: fastDrewIn, jumpMinReveal: jumpMinReveal, keptSliding: keptSliding, dragCleared: dragCleared }))
+
+      // Regression checks: originY-safe pointer/Delete/Home after off-screen removal,
+      // manual drag surviving an earlier row removal, scrolled sort glide, and
+      // clean list-switch cancellation with zero animation carry-over.
+      service.setOrder("manual", false)
+      rest()
+      list.takeOver()
+      list.setScrollY(10 * list.rowPitch)
+      rest()
+      var goneAbove = list.displayedSymbols[1]
+      service.removeSymbol(goneAbove)
+      within(1500, function() { return list.displayedSymbols.indexOf(goneAbove) < 0 && !list.listAnimating })
+      rest()
+      var topSymAfterRemove = null
+      var topYAfterRemove = 9999
+      var itemsAfter = list.rowItems()
+      for (var ak in itemsAfter) {
+        var ar = itemsAfter[ak]
+        if (!ar || !ar.visible || ar.parent === null) continue
+        var ay = ar.mapToItem(list, 0, 0).y
+        if (ay >= -1 && ay < topYAfterRemove) { topYAfterRemove = ay; topSymAfterRemove = ak }
+      }
+      mouseMove(list, 130, 12)
+      mouseMove(list, 150, 20)
+      var pointerMatchedRendered = list.cursorRow === topSymAfterRemove
+      list.moveCursorTo(0)
+      within(1500, function() { return !list.settling })
+      rest()
+      var firstAtHome = row(list.displayedSymbols[0])
+      var homeFlush = !!firstAtHome && Math.abs(firstAtHome.mapToItem(list, 0, 0).y) < 1
+      service.undoRemoval(goneAbove)
+      within(1500, function() { return list.displayedSymbols.indexOf(goneAbove) >= 0 })
+      rest()
+      // Dragging row 5 to slot 8 while row 0 disappears must move row 5's stock, not row 6's.
+      list.takeOver()
+      list.setScrollY(0)
+      rest()
+      var draggedSym = list.displayedSymbols[5]
+      var removedDuringDrag = list.displayedSymbols[0]
+      var dragStartY = 5.5 * list.rowPitch
+      var dragEndY = 8.5 * list.rowPitch
+      mousePress(list, 170, dragStartY)
+      mouseMove(list, 170, dragStartY + 15)
+      mouseMove(list, 170, dragEndY)
+      service.removeSymbol(removedDuringDrag)
+      within(1500, function() { return list.displayedSymbols.indexOf(removedDuringDrag) < 0 })
+      mouseRelease(list, 170, dragEndY)
+      within(1500, function() { return list.reorder.lifted === "" && !list.settling })
+      var draggedSavedAt8 = service.symbols[8] === draggedSym
+      service.undoRemoval(removedDuringDrag)
+      within(1500, function() { return service.symbols.indexOf(removedDuringDrag) >= 0 })
+      rest()
+      // Scrolled sort must glide visible rows smoothly, and switching lists mid-sort must land flat at 0.
+      var scrolledFeat = list.displayedSymbols[14]
+      service.feature(scrolledFeat)
+      list.takeOver()
+      list.setScrollY(10 * list.rowPitch)
+      rest()
+      var beforeSortY = row(scrolledFeat) ? row(scrolledFeat).mapToItem(list, 0, 0).y : -1
+      service.setOrder("symbol", false)
+      var sortRow = row(scrolledFeat)
+      var scrolledSortGlided = !!sortRow && Math.abs(sortRow.shift) > 1
+      within(1500, function() { return list.rowResting(scrolledFeat) })
+      service.setOrder("manual", false)
+      list.takeOver()
+      list.setScrollY(0)
+      rest()
+      service.setMembership(rows[0], "Tech", true)
+      service.setMembership(rows[1], "Tech", true)
+      service.setOrder("symbol", false)
+      wait(40)
+      service.switchList("Tech")
+      waitForRendering(body)
+      var techFirst = row(list.displayedSymbols[0])
+      var switchFlat = !!techFirst && Math.abs(techFirst.mapToItem(list, 0, 0).y) < 0.5 && Math.abs(techFirst.shift) < 0.5
+      // Empty search preview in a named list survives a background quotes refresh.
+      click("footerText")
+      within(1500, function() { return body.adding && !!body.search && body.search.shown.length >= 3 })
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Down)
+      var chosenBeforeTick = body.search.chosenSymbol
+      service.feeds.quotes.quotes = Object.assign({}, service.feeds.quotes.quotes)
+      waitForRendering(body)
+      var searchKeptChoice = chosenBeforeTick !== "" && body.search.chosenSymbol === chosenBeforeTick
+      body.closeViews()
+      service.switchList("")
+      service.setOrder("manual", false)
+      service.setMembership(rows[0], "Tech", false)
+      service.setMembership(rows[1], "Tech", false)
+      within(1500, function() { return service.listName === "" })
+      harness.check("off-screen removal keeps pointer and Home aligned, drag survives earlier removal, scrolled sort glides and cancels on list switch, and search keeps preview on refresh",
+        pointerMatchedRendered && homeFlush && draggedSavedAt8 && scrolledSortGlided && switchFlat && searchKeptChoice,
+        JSON.stringify({ pointerMatchedRendered: pointerMatchedRendered, cursor: list.cursorRow, rendered: topSymAfterRemove,
+          homeFlush: homeFlush, draggedSavedAt8: draggedSavedAt8, slot8: service.symbols[8], draggedSym: draggedSym,
+          beforeSortY: beforeSortY, scrolledSortGlided: scrolledSortGlided, switchFlat: switchFlat, searchKeptChoice: searchKeptChoice }))
 
       // Unticking All in Choose lists asks before removing a stock held by another list.
       var multiSym = rows[0]

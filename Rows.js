@@ -116,7 +116,7 @@ function syncModelInPlace(model, role, keys) {
     if (model.count > 0) model.clear()
     return
   }
-  while (model.count > keys.length) model.remove(model.count - 1)
+  if (model.count > keys.length) model.remove(keys.length, model.count - keys.length)
   for (var i = 0; i < keys.length; i++) {
     if (i < model.count) {
       if (model.get(i)[role] !== keys[i]) model.setProperty(i, role, keys[i])

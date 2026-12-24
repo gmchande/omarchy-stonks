@@ -169,6 +169,12 @@ PickerSheet {
     cursor = Math.min(cursor, choices.length - 1)
   }
 
+  function beginDrag(name, y) {
+    if (renaming || naming || confirming) return false
+    stopScroll()
+    return dragCtl.begin(name, y)
+  }
+
   readonly property alias reorder: dragCtl
   QtObject {
     id: dragCtl

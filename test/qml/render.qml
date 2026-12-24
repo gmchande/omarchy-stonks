@@ -1422,7 +1422,18 @@ Harness {
           settings: ({id: "grvc.stonks", barStyle: "text"})
         }
       }
-      Item { id: anchorProbe; property var pill: anchorPill; visible: false }
+      Item {
+        id: anchorProbe
+        property Item pill: anchorPill
+        readonly property var barWindow: pill ? pill.QsWindow.window : null
+        parent: barWindow ? barWindow.contentItem : null
+        visible: false
+        function hold() {
+          if (!pill || !parent) return
+          var at = pill.mapToItem(parent, 0, 0)
+          x = at.x; y = at.y; width = pill.width; height = pill.height
+        }
+      }
       BorderSurface {
         visible: !!root.anchorState
         x: content.x - content.inset

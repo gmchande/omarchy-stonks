@@ -29,20 +29,55 @@ Rectangle {
   property Look look
   property bool lifted: false
   property real liftedY: 0
+  property real originY: 0
   property real dragShift: 0
   property bool dragShiftAnim: false
+  property real shift: 0
   property bool listAnimating: false
   property real menuCovers: 0
   property real scrubX: -1
   property real reveal: 1
   property var calendars: null
 
-  readonly property bool moving: lifted || listAnimating || dragShift !== 0
-  z: lifted ? 100 : folding ? -1 : listAnimating ? 1 : 0
+  readonly property bool moving: lifted || listAnimating || dragShift !== 0 || shiftAnim.running || sortArriveAnim.running || Math.abs(shift) >= 0.5
+  z: lifted ? 100 : folding ? -1 : moving ? 1 : 0
 
   Behavior on dragShift {
     enabled: row.dragShiftAnim && Motion.duration(Style, 160) > 0
     NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+  }
+
+  NumberAnimation { id: shiftAnim; target: row; property: "shift"; to: 0; easing.type: Easing.OutCubic }
+  ParallelAnimation {
+    id: sortArriveAnim
+    NumberAnimation { target: row; property: "shift"; to: 0; duration: Motion.duration(Style, 220); easing.type: Easing.OutCubic }
+    NumberAnimation { target: row; property: "opacity"; to: 1; duration: Motion.duration(Style, 220); easing.type: Easing.OutCubic }
+  }
+  NumberAnimation { id: joinAnim; target: row; property: "opacity"; from: 0; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+
+  function carry(fromShift, ms) {
+    var d = Motion.duration(Style, ms || 160)
+    shiftAnim.stop(); sortArriveAnim.stop()
+    if (d <= 0 || Math.abs(fromShift) < 0.5) { shift = 0; return }
+    shift = fromShift
+    shiftAnim.duration = d
+    shiftAnim.restart()
+  }
+  function sortGlide(fromShift) { carry(fromShift, 220) }
+  function sortArrive(fromShift) {
+    var d = Motion.duration(Style, 220)
+    shiftAnim.stop(); sortArriveAnim.stop(); joinAnim.stop()
+    if (d <= 0) { shift = 0; opacity = 1; return }
+    shift = fromShift
+    opacity = 0
+    sortArriveAnim.restart()
+  }
+  function join() {
+    var d = Motion.duration(Style, 160)
+    joinAnim.stop(); sortArriveAnim.stop()
+    if (d <= 0) { opacity = 1; return }
+    opacity = 0
+    joinAnim.restart()
   }
 
   // Folding removal: 120 ms bottom-up collapse while ListView.delayRemove holds the delegate.
@@ -50,7 +85,7 @@ Rectangle {
   property real folded: 1
   transform: [
     Scale { yScale: row.folded },
-    Translate { y: row.lifted ? row.liftedY - row.y : row.dragShift }
+    Translate { y: row.lifted ? (row.originY + row.liftedY) - row.y : row.dragShift + row.shift }
   ]
 
   // Cached last rendered snapshot so a row folding out after Service drops
@@ -83,6 +118,11 @@ Rectangle {
 
   function settle() {
     endFold()
+    shiftAnim.stop()
+    sortArriveAnim.stop()
+    joinAnim.stop()
+    shift = 0
+    opacity = 1
     drawIn.stop()
     reveal = 1
     removeFade.stop()
@@ -90,6 +130,9 @@ Rectangle {
   }
   function pause() {
     if (foldAnim.running) foldAnim.pause()
+    if (shiftAnim.running) shiftAnim.pause()
+    if (sortArriveAnim.running) sortArriveAnim.pause()
+    if (joinAnim.running) joinAnim.pause()
     if (drawIn.running) drawIn.pause()
     if (removeFade.running) removeFade.pause()
   }

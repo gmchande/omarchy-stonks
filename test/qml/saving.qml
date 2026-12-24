@@ -591,10 +591,15 @@ Harness {
       sounds.play("add")
       var leadMade = within(3000, function() { return sh('[ -f "$3" ] && echo ok', leadAdd) === "ok" })
       sounds.turnedOn = false
+      var micActive = sounds.micRecording([{ isStream: true, isSink: false, name: "obs", audio: { muted: false } }])
+      var micMuted = !sounds.micRecording([{ isStream: true, isSink: false, name: "obs", audio: { muted: true } }])
+      var micMeter = !sounds.micRecording([{ isStream: true, isSink: false, name: "quickshell", audio: { muted: false } }])
       harness.check("Updates defers .git/config until check(), and Updates, QuotesCache, and Sounds keep FileView I/O off the shell thread",
-        updFileViews === 2 && updBlocking === 0 && deferredBeforeCheck && gitOk && cacheBlocking === 0 && soundsBlocking === 0 && leadMade,
+        updFileViews === 2 && updBlocking === 0 && deferredBeforeCheck && gitOk && cacheBlocking === 0 && soundsBlocking === 0 && leadMade
+          && micActive && micMuted && micMeter,
         ["updFV=" + updFileViews, "updBlk=" + updBlocking, "deferred=" + deferredBeforeCheck, "gitOk=" + gitOk,
-          "cacheBlk=" + cacheBlocking, "soundsBlk=" + soundsBlocking, "leadMade=" + leadMade].join(" | "))
+          "cacheBlk=" + cacheBlocking, "soundsBlk=" + soundsBlocking, "leadMade=" + leadMade,
+          "mic=" + [micActive, micMuted, micMeter].join(",")].join(" | "))
 
       app.close()
       harness.finish()

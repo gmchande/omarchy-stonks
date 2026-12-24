@@ -82,22 +82,28 @@ PickerSheet {
     for (var j = 0; j < added.length; j++) push(added[j])
     return out
   }
-  function showEmpty() {
-    chosenSymbol = ""
+  function showEmpty(keepChosen) {
+    var keep = keepChosen ? chosenSymbol : ""
     results = emptyResults()
     note = ""
     answer = results.length > 0 ? "results" : ""
     resultsQuery = ""
-    choose(0)
+    var at = keep !== "" ? results.map(function(r) { return r.symbol }).indexOf(keep) : -1
+    if (at >= 0) {
+      resultIndex = at
+    } else {
+      chosenSymbol = ""
+      choose(0)
+    }
   }
   function addedOne(symbol) {
     var result = shown.filter(function(r) { return r.symbol === symbol })[0] || { symbol: symbol, name: "", exchange: "" }
     added = added.filter(function(r) { return r.symbol !== symbol }).concat([{ symbol: result.symbol, name: result.name, exchange: result.exchange }])
     searchField.text = ""
-    if (searchText.trim() === "") showEmpty()
+    if (searchText.trim() === "") showEmpty(false)
   }
-  onPutBackChanged: if (searchText.trim() === "" && active) showEmpty()
-  onAvailableChanged: if (searchText.trim() === "" && active) showEmpty()
+  onPutBackChanged: if (searchText.trim() === "" && active) showEmpty(false)
+  onAvailableChanged: if (searchText.trim() === "" && active) showEmpty(true)
 
   readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption })
   readonly property int buttonWidth: Math.ceil(Math.max(addMetrics.advanceWidth, showMetrics.advanceWidth,

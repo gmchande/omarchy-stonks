@@ -44,12 +44,17 @@ Item {
   property real wokeAt: 0
   property real awakeAt: 0
 
-  PwObjectTracker { objects: Pipewire.defaultAudioSource ? [Pipewire.defaultAudioSource] : [] }
-
-  function micRecording() {
-    var src = Pipewire.defaultAudioSource
-    if (!src || (src.audio && src.audio.muted)) return false
+  readonly property var captureStreams: {
     var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+    var out = []
+    for (var i = 0; i < nodes.length; i++)
+      if (nodes[i] && nodes[i].isStream && nodes[i].isSink === false) out.push(nodes[i])
+    return out
+  }
+  PwObjectTracker { objects: root.captureStreams }
+
+  function micRecording(nodeList) {
+    var nodes = nodeList !== undefined ? nodeList : (Pipewire.nodes ? Pipewire.nodes.values : [])
     var audioNodes = Commons.AudioNodes
     var names = []
     for (var i = 0; i < nodes.length; i++)

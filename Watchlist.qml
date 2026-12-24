@@ -49,7 +49,7 @@ ListView {
   property string scrolledUnder: ""
   property var displayedSymbols: []
   property var arrangedView: null
-  property bool animateList: false
+  property bool animateRemovals: false
   property int transitionMs: 160
   property bool switching: false
   property var seenLines: ({})
@@ -62,15 +62,29 @@ ListView {
   readonly property int rowPitch: rowHeight + rowGap
   function rowSize() { return { pitch: rowPitch, height: rowHeight } }
   function rowsLength() { return Math.max(0, displayedSymbols.length * rowPitch - rowGap) }
-  function clampY(y) { return Math.max(0, Math.min(rowsLength() - height, y)) }
-  function snappedY(y) { return clampY(Math.round(y / rowPitch) * rowPitch) }
-  function snapToRow() { takeOver(); contentY = snappedY(contentY) }
+  // All row/cursor/scroll math stays 0-based relative to row 0; originY is
+  // translated strictly at the ListView contentY boundary so model removals
+  // above the viewport never misalign pointer hits, Home, or sight ranges.
+  readonly property real maxScroll: Math.max(0, rowsLength() - height)
+  readonly property real scrollY: contentY - originY
+  function clampScroll(y) { return Math.max(0, Math.min(maxScroll, y)) }
+  function clampY(y) { return originY + clampScroll(y) }
+  function snappedScroll(y) { return clampScroll(Math.round(y / rowPitch) * rowPitch) }
+  function setScrollY(y) { contentY = originY + clampScroll(y) }
+  function snapToRow() { takeOver(); setScrollY(snappedScroll(scrollY)) }
   function pageRows() { return Math.max(1, Math.floor((sightHeight + rowGap) / rowPitch) - 1) }
   function wholeInSight(index, top) { return Rows.rowWhole(index, rowSize(), top, sightHeight) }
   function restingTopFor(index, top) { return Rows.restingTop(index, rowSize(), top, sightHeight, rowsLength()) }
   function sameList(a, b) {
     if (!a || !b || a.length !== b.length) return false
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
+  function sameMembers(a, b) {
+    if (!a || !b || a.length !== b.length) return false
+    var seen = Object.create(null)
+    for (var i = 0; i < a.length; i++) seen[a[i]] = true
+    for (var j = 0; j < b.length; j++) if (!seen[b[j]]) return false
     return true
   }
 
@@ -84,7 +98,7 @@ ListView {
       lastPitch = rowPitch
       forceLayout()
       takeOver()
-      contentY = clampY(top * rowPitch)
+      setScrollY(top * rowPitch)
       cursorSymbol = own
       keepCursorInSight()
       keepingCursor = false
@@ -96,7 +110,10 @@ ListView {
   // cursor back into sight before `cursorRow` re-evaluates.
   onRowHeightChanged: syncPitch()
   onRowPitchChanged: syncPitch()
-  readonly property real headedY: glide.running ? glide.to : contentY
+  property real glideTargetScroll: 0
+  readonly property real headedY: glide.running ? glideTargetScroll : scrollY
+  onOriginYChanged: if (glide.running) glideTo(glideTargetScroll)
+  onScrollYChanged: if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + scrollY)
   onSightHeightChanged: keepCursorInSight()
   readonly property string cursorRow: Rows.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
     rowSize(), headedY, sightHeight)
@@ -118,7 +135,7 @@ ListView {
       var own = cursorSymbol
       var to = restingTopFor(at, headedY)
       takeOver()
-      contentY = to
+      setScrollY(to)
       cursorSymbol = own
       keepingCursor = prevKeeping
     }
@@ -201,7 +218,7 @@ ListView {
     endClick()
     var from = headedY
     takeOver()
-    contentY = clampY(from + by)
+    setScrollY(from + by)
     pointAtPointer(headedY !== from)
     return true
   }
@@ -215,16 +232,18 @@ ListView {
   }
   function takeOver() { glide.stop() }
   function glideTo(y) {
-    var target = clampY(y)
+    var s = clampScroll(y)
+    var target = originY + s
     glide.stop()
-    if (target === contentY) return
+    if (Math.abs(target - contentY) < 0.5) return
+    glideTargetScroll = s
     glide.from = contentY
     glide.to = target
     glide.start()
   }
   function scrollToRow(index) {
     var at = Rows.topShowing(index, rowSize(), headedY, height)
-    if (at !== headedY) glideTo(snappedY(at))
+    if (at !== headedY) glideTo(snappedScroll(at))
   }
 
   PointerMoveGate { id: pointerGate; referenceItem: root; threshold: 2 }
@@ -344,7 +363,7 @@ ListView {
   function rowResting(symbol) {
     if (displayedSymbols.indexOf(symbol) < 0) return false
     var row = rowItem(symbol)
-    return !listAnimating && (!row || !row.lifted)
+    return !listAnimating && (!row || (!row.lifted && !row.moving && Math.abs(row.shift) < 0.5))
   }
   function syncFolding() {
     var out = []
@@ -352,27 +371,106 @@ ListView {
     if (!sameList(out, foldingSymbols)) foldingSymbols = out
   }
 
-  function display(next, animate, ms, targetY) {
+  function display(next, animate, ms, targetScroll) {
     if (sameList(displayedSymbols, next)) return
-    var anim = !!animate && visible && seen && !switching && Motion.duration(Style, ms || 160) > 0
-    animateList = anim
-    transitionMs = ms || 160
-    displayedSymbols = next.slice()
-    var keepY = targetY !== undefined ? targetY : contentY
+    var dur = ms || 160
+    var anim = !!animate && visible && seen && !switching && Motion.duration(Style, dur) > 0
+    var sameSet = sameMembers(displayedSymbols, next)
+    var oldTop = contentY
+    var oldBottom = oldTop + sightHeight
+    var wasViewY = Object.create(null)
+    var wasSeen = Object.create(null)
+    var wasSet = Object.create(null)
     if (anim) {
-      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
-      contentY = clampY(keepY)
-      listAnimTimer.restart()
-    } else {
-      // Reset to top before shrinking/growing rowModel so ListView never
-      // removes items above contentY and shifts originY negative.
-      if (contentY > 0) contentY = 0
+      for (var i = 0; i < displayedSymbols.length; i++) {
+        var sym = displayedSymbols[i]
+        wasSet[sym] = true
+        var existing = liveDelegates[sym]
+        var at = existing && existing.parent !== null ? existing.y + existing.shift : originY + i * rowPitch
+        wasViewY[sym] = at - oldTop
+        wasSeen[sym] = at + rowHeight > oldTop && at < oldBottom
+      }
+    }
+    var anyRemovedInSight = false
+    if (anim && !sameSet) {
+      var nextSet = Object.create(null)
+      for (var ns = 0; ns < next.length; ns++) nextSet[next[ns]] = true
+      for (var os = 0; os < displayedSymbols.length; os++) {
+        var oldSym = displayedSymbols[os]
+        if (!nextSet[oldSym]) {
+          var oldRow = liveDelegates[oldSym]
+          if (oldRow && oldRow.parent !== null && oldRow.inSight) { anyRemovedInSight = true; break }
+        }
+      }
+    }
+    var keepScroll = targetScroll !== undefined ? targetScroll : scrollY
+    displayedSymbols = next.slice()
+    if (!anim) {
+      animateRemovals = false
+      if (scrollY > 0 && next.length < rowModel.count) contentY = originY
       Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      contentY = clampY(keepY)
+      setScrollY(keepScroll)
       forceLayout()
       listAnimTimer.stop()
+      for (var k in liveDelegates) {
+        var row = liveDelegates[k]
+        if (row && row.parent !== null && !row.lifted) row.settle()
+      }
+    } else if (!anyRemovedInSight && dragCtl.lifted === "") {
+      // Pure reorder, addition, or off-screen removal: update in place for zero
+      // originY drift and animate visible movers / additions via WatchlistRow.
+      animateRemovals = false
+      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+      setScrollY(keepScroll)
+      forceLayout()
+      var newTop = contentY
+      var newBottom = newTop + sightHeight
+      var moved = false
+      for (var j = 0; j < displayedSymbols.length; j++) {
+        var s2 = displayedSymbols[j]
+        var r2 = liveDelegates[s2]
+        if (!r2 || r2.parent === null || r2.lifted) continue
+        var inViewNow = r2.y + rowHeight > newTop && r2.y < newBottom
+        if (!wasSet[s2] && inViewNow) {
+          r2.join()
+          moved = true
+        } else if (wasSeen[s2] && inViewNow) {
+          var d2 = wasViewY[s2] - (r2.y - newTop)
+          if (Math.abs(d2) >= 0.5) { r2.carry(d2, dur); moved = true }
+          else r2.settle()
+        } else {
+          r2.settle()
+        }
+      }
+      if (moved) { transitionMs = dur; listAnimTimer.restart() }
+      else listAnimTimer.stop()
+    } else {
+      // Membership change (add/remove, or change while dragging): keep delegate
+      // identity so folding removals and active MouseArea grabs stay attached.
+      animateRemovals = true
+      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
+      if (targetScroll !== undefined) setScrollY(keepScroll)
+      forceLayout()
+      var topNow = contentY
+      var bottomNow = topNow + sightHeight
+      var anyMoved = false
+      for (var m = 0; m < displayedSymbols.length; m++) {
+        var s3 = displayedSymbols[m]
+        var r3 = liveDelegates[s3]
+        if (!r3 || r3.parent === null || r3.lifted) continue
+        var seenNow = r3.y + rowHeight > topNow && r3.y < bottomNow
+        if (!wasSet[s3] && seenNow) {
+          r3.join()
+          anyMoved = true
+        } else if (wasSeen[s3] && seenNow) {
+          var d3 = wasViewY[s3] - (r3.y - topNow)
+          if (Math.abs(d3) >= 0.5) { r3.carry(d3, dur); anyMoved = true }
+        }
+      }
+      if (anyMoved || foldingSymbols.length > 0) { transitionMs = dur; listAnimTimer.restart() }
+      else listAnimTimer.stop()
     }
-    if (glide.running && glide.to > clampY(glide.to)) glideTo(glide.to)
+    if (glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
   }
 
   function pauseRows() {
@@ -381,18 +479,13 @@ ListView {
     if (highlightSlide.running) highlightSlide.pause()
   }
   function settleRows() {
-    animateList = false
+    animateRemovals = false
     listAnimTimer.stop()
     forceLayout()
-    var baseY = originY
     for (var s in liveDelegates) {
       var r = liveDelegates[s]
       if (!r) continue
       r.settle()
-      if (r.parent !== null && !r.lifted) {
-        r.opacity = 1
-        if (r.index >= 0) r.y = baseY + r.index * rowPitch
-      }
       if (r.inSight && !!r.geometry) { r.lineSeen = true; seenLines[r.symbol] = true }
     }
     highlightSlide.stop()
@@ -410,12 +503,13 @@ ListView {
 
   function commitManualOrder(next) {
     if (!manualOrder) return
-    var keepY = contentY
+    var keepScroll = scrollY
     displayedSymbols = next.slice()
-    animateList = false
+    animateRemovals = false
     listAnimTimer.stop()
     Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-    contentY = clampY(keepY)
+    setScrollY(keepScroll)
+    forceLayout()
     manualOrderRequested(next)
   }
   function moveSymbol(symbol, delta) {
@@ -437,32 +531,32 @@ ListView {
     id: dragCtl
     property string lifted: ""
     property real liftedY: 0
-    property int fromIndex: -1
+    readonly property int fromIndex: lifted !== "" ? root.displayedSymbols.indexOf(lifted) : -1
     property int slot: -1
     property real offset: 0
     property real pointer: 0
     property real topAnchor: 0
     property real bottomAnchor: 0
-    readonly property real reach: Math.max(0, root.rowsLength() - root.height)
+    readonly property real reach: root.maxScroll
     readonly property real topEdge: Math.min(root.rowPitch, topAnchor)
     readonly property real bottomEdge: Math.max(root.sightHeight - root.rowPitch, bottomAnchor)
     readonly property real depth: pointer < topEdge ? pointer - topEdge : pointer > bottomEdge ? pointer - bottomEdge : 0
-    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? root.contentY > 0 : depth > 0 && root.contentY < reach)
+    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? root.scrollY > 0 : depth > 0 && root.scrollY < reach)
 
     function begin(symbol, y) {
       var from = root.displayedSymbols.indexOf(symbol)
       if (from < 0) return false
       dropGlide.stop()
       offset = y - from * root.rowPitch
-      pointer = y - root.contentY
+      pointer = y - root.scrollY
       topAnchor = pointer; bottomAnchor = pointer
       liftedY = from * root.rowPitch
-      fromIndex = from; slot = from; lifted = symbol
+      slot = from; lifted = symbol
       return true
     }
     function moveTo(y) {
       if (lifted === "") return
-      pointer = y - root.contentY
+      pointer = y - root.scrollY
       if (pointer > topAnchor) topAnchor = pointer
       if (pointer < bottomAnchor) bottomAnchor = pointer
       liftedY = Math.max(0, Math.min((root.displayedSymbols.length - 1) * root.rowPitch, y - offset))
@@ -470,18 +564,16 @@ ListView {
     }
     function end() {
       var from = fromIndex, to = slot
-      if (from < 0 || to < 0) { cancel(); return }
-      if (from !== to) {
-        fromIndex = to
+      if (from < 0 || to < 0 || to >= root.displayedSymbols.length) { cancel(); return }
+      if (from !== to)
         root.commitManualOrder(Settings.movedSymbols(root.displayedSymbols, from, to))
-      }
       dropGlide.to = to * root.rowPitch
       dropGlide.start()
     }
     function cancel() {
       dropGlide.stop()
       if (lifted === "") return
-      lifted = ""; fromIndex = -1; slot = -1
+      lifted = ""; slot = -1
     }
   }
   FrameAnimation {
@@ -489,17 +581,16 @@ ListView {
     onTriggered: {
       var by = 8 * Math.max(-2, Math.min(2, dragCtl.depth / root.rowPitch)) * root.rowPitch * Math.min(frameTime, 0.05)
       root.takeOver()
-      root.contentY = Math.max(0, Math.min(dragCtl.reach, root.contentY + by))
+      root.setScrollY(root.scrollY + by)
     }
   }
-  onContentYChanged: if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + contentY)
   NumberAnimation {
     id: dropGlide
     target: dragCtl; property: "liftedY"
     duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic
     onFinished: {
       var at = root.displayedSymbols.indexOf(dragCtl.lifted)
-      dragCtl.lifted = ""; dragCtl.fromIndex = -1; dragCtl.slot = -1
+      dragCtl.lifted = ""; dragCtl.slot = -1
       if (at >= 0) root.scrollToRow(at)
     }
   }
@@ -517,40 +608,65 @@ ListView {
   function focusFeatured() {
     cursorSymbol = ""
     var at = displayedSymbols.indexOf(featuredSymbol)
-    if (at < 0 || sightHeight < rowHeight || wholeInSight(at, contentY)) return
+    if (at < 0 || sightHeight < rowHeight || wholeInSight(at, scrollY)) return
     takeOver()
-    contentY = restingTopFor(at, contentY)
+    setScrollY(restingTopFor(at, scrollY))
   }
   function reorderRows() {
     var next = view.shown.slice()
     if (sameList(next, displayedSymbols) || !seen || !visible || Motion.duration(Style, 220) <= 0) {
       layOut(); focusFeatured(); settleRows(); return
     }
-    var baseY = contentY
-    var at = next.indexOf(featuredSymbol)
-    var targetY = baseY
-    if (at >= 0 && sightHeight >= rowHeight && !wholeInSight(at, baseY))
-      targetY = Rows.restingTop(at, rowSize(), baseY, sightHeight, Math.max(0, next.length * rowPitch - rowGap))
-    cursorSymbol = ""
+    var oldTop = contentY
+    var oldBottom = oldTop + sightHeight
+    var wasViewY = Object.create(null)
+    var wasSeen = Object.create(null)
+    var wasIndex = Object.create(null)
+    for (var i = 0; i < displayedSymbols.length; i++) {
+      var s = displayedSymbols[i]
+      wasIndex[s] = i
+      var r = liveDelegates[s]
+      var at = r && r.parent !== null ? r.y + r.shift : originY + i * rowPitch
+      wasViewY[s] = at - oldTop
+      wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
+    }
     highlightSlide.stop()
     highlightShift = 0
+    animateRemovals = false
     displayedSymbols = next.slice()
-    // Keep ListView originY === 0: animated model.move only at top (contentY === 0
-    // and staying at 0); scrolled sorts update in place without originY drift.
-    if (baseY === 0 && targetY === 0) {
-      animateList = true
+    // Sync in place so scrolled sorts keep originY steady and glide visible
+    // rows smoothly across viewport-relative positions, while settleRows() can
+    // cancel every animation synchronously on list switch.
+    Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+    focusFeatured()
+    forceLayout()
+    forgetGoneCursor()
+    var newTop = contentY
+    var newBottom = newTop + sightHeight
+    var moved = false
+    for (var j = 0; j < next.length; j++) {
+      var sym = next[j]
+      var row = liveDelegates[sym]
+      if (!row || row.parent === null) continue
+      var toSeen = row.y + rowHeight > newTop && row.y < newBottom
+      if (wasSeen[sym] && toSeen) {
+        var delta = wasViewY[sym] - (row.y - newTop)
+        if (Math.abs(delta) >= 0.5) { row.sortGlide(delta); moved = true }
+        else row.settle()
+      } else if (!wasSeen[sym] && toSeen) {
+        var prevAt = wasIndex[sym] !== undefined ? wasIndex[sym] : j
+        row.sortArrive(prevAt < j ? -0.4 * rowPitch : 0.4 * rowPitch)
+        moved = true
+      } else {
+        row.settle()
+      }
+    }
+    if (moved) {
       transitionMs = 220
-      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
       listAnimTimer.restart()
     } else {
-      animateList = false
       listAnimTimer.stop()
-      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      takeOver()
-      contentY = clampY(targetY)
-      forceLayout()
     }
-    forgetGoneCursor()
   }
 
   onViewChanged: {
@@ -592,9 +708,9 @@ ListView {
     switching = true
     layOut()
     var featuredAt = displayedSymbols.indexOf(featuredSymbol)
-    if (featuredAt >= 0 && !wholeInSight(featuredAt, contentY)) {
+    if (featuredAt >= 0 && !wholeInSight(featuredAt, scrollY)) {
       takeOver()
-      contentY = restingTopFor(featuredAt, contentY)
+      setScrollY(restingTopFor(featuredAt, scrollY))
     }
     settleRows()
     switching = false
@@ -607,17 +723,6 @@ ListView {
     sightSymbols = sightSymbolsNow
   }
 
-  // Native ListView transitions (detached when !animateList so settleRows
-  // cancels any queued or in-flight transition cleanly).
-  Transition { id: moveTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, root.transitionMs); easing.type: Easing.OutCubic } }
-  Transition { id: moveDispTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, root.transitionMs); easing.type: Easing.OutCubic } }
-  Transition { id: dispTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic } }
-  Transition { id: addTrans; NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) } }
-  move: animateList ? moveTrans : null
-  moveDisplaced: animateList ? moveDispTrans : null
-  displaced: animateList ? dispTrans : null
-  add: animateList ? addTrans : null
-
   // Sliding selection highlight inside ListView.contentItem.
   readonly property WatchlistRow featuredItem: delegateRev >= 0 ? rowItem(featuredSymbol) : null
   property string highlightedSymbol: ""
@@ -625,12 +730,12 @@ ListView {
   onFeaturedSymbolChanged: {
     var from = rowItem(highlightedSymbol)
     var to = rowItem(featuredSymbol)
-    var was = from ? from.y + highlightShift : 0
+    var was = from ? from.y + from.shift + from.dragShift + highlightShift : 0
     highlightedSymbol = featuredSymbol
     highlightSlide.stop()
     highlightShift = 0
     if (!seen || !from || !to || from === to || !from.visible || !to.visible || !from.inSight || !to.inSight || to.moving) return
-    highlightShift = was - to.y
+    highlightShift = was - (to.y + to.shift + to.dragShift)
     highlightSlide.start()
   }
   NumberAnimation { id: highlightSlide; target: root; property: "highlightShift"; to: 0; duration: Motion.duration(Style, Motion.SWITCH_MS); easing.type: Easing.OutCubic }
@@ -645,7 +750,7 @@ ListView {
     z: moving ? row.z - 0.25 : -1
     width: row ? row.width : 0
     height: row ? row.height : 0
-    y: row ? row.y + (moving ? 0 : root.highlightShift) : 0
+    y: row ? row.y + row.shift + row.dragShift + (moving ? 0 : root.highlightShift) : 0
     opacity: row ? row.opacity : 1
     radius: root.look.retro ? 0 : Style.cornerRadius
     color: Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
@@ -665,17 +770,18 @@ ListView {
     scrollWidth: scrollBar.visible ? scrollBar.width : 0
     calendars: root.calendars
     look: root.look
+    originY: root.originY
     lifted: symbol === dragCtl.lifted
     liftedY: dragCtl.liftedY
     dragShiftAnim: dragCtl.lifted !== "" && !dropGlide.running
-    dragShift: dragCtl.lifted === "" || lifted ? 0
+    dragShift: dragCtl.lifted === "" || lifted || dragCtl.fromIndex < 0 ? 0
       : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.rowPitch
         : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.rowPitch : 0)
     listAnimating: root.listAnimating
     lineSeen: root.seenLines[symbol] === true
     ListView.delayRemove: lifted || folding
     ListView.onRemove: {
-      if (root.animateList && root.seen && root.visible && !lifted && Motion.duration(Style, 120) > 0) startFold()
+      if (root.animateRemovals && root.seen && root.visible && !lifted && inSight && Motion.duration(Style, 120) > 0) startFold()
     }
     property string registeredSym: ""
     function syncRegistration() {
@@ -686,6 +792,7 @@ ListView {
     }
     onSymbolChanged: {
       if (registeredSym !== "") {
+        settle()
         hadLine = true
         reveal = 1
       }
@@ -738,8 +845,8 @@ ListView {
       if (root.takeClick(symbol, x, y, armed)) root.removeRequested(symbol)
     }
     onListsRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.listsRequested(symbol) }
-    onDragStarted: function(y) { root.beginDrag(symbol, y) }
-    onDragMoved: function(y) { dragCtl.moveTo(y) }
+    onDragStarted: function(y) { root.beginDrag(symbol, y - root.originY) }
+    onDragMoved: function(y) { dragCtl.moveTo(y - root.originY) }
     onDragEnded: dragCtl.end()
     onDragCanceled: dragCtl.cancel()
   }

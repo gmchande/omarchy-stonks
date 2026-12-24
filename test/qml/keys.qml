@@ -156,7 +156,7 @@ Harness {
       // The second row in sight: an open brings the featured last row into
       // sight, and a cursor of your own is one in sight.
       b.watchlist.takeOver()
-      b.watchlist.contentY = 0
+      b.watchlist.setScrollY(0)
       b.watchlist.cursorSymbol = rows[1]
       tryVerify(function() { return b.watchlist.cursorRow === rows[1] }, 1000)
       s.focusKeys()
@@ -375,14 +375,14 @@ Harness {
       // sight.
       base(s)
       var list = s.body.watchlist
-      var last = list.displayedSymbols[Math.floor((list.contentY + list.sightHeight + 0.5) / list.rowPitch) - 1]
+      var last = list.displayedSymbols[Math.floor((list.scrollY + list.sightHeight + 0.5) / list.rowPitch) - 1]
       list.cursorSymbol = last
       var size = Style.fontBaseSize
       var rows = []
       var heard = function() { rows.push(list.cursorRow) }
       list.cursorRowChanged.connect(heard)
       Style.fontBaseSize = size * 2
-      var shown = within(1500, function() { return list.wholeInSight(list.displayedSymbols.indexOf(last), list.contentY) })
+      var shown = within(1500, function() { return list.wholeInSight(list.displayedSymbols.indexOf(last), list.scrollY) })
       list.cursorRowChanged.disconnect(heard)
       Style.fontBaseSize = size
       harness.check("in the " + s.name + ", a bigger text size keeps keys on the row you chose, in sight, at every moment",
@@ -472,7 +472,7 @@ Harness {
       }
       base(s)
       var rows = list.displayedSymbols.slice()
-      var seen = function(i) { return i * list.rowPitch < list.contentY + list.sightHeight && i * list.rowPitch + list.rowHeight > list.contentY }
+      var seen = function(i) { return i * list.rowPitch < list.scrollY + list.sightHeight && i * list.rowPitch + list.rowHeight > list.scrollY }
       var wrong = []
       ;[0, Math.floor(rows.length / 2), rows.length - 1].forEach(function(from) {
         keys.forEach(function(key) {
@@ -481,7 +481,7 @@ Harness {
           var to = paged(list, rows.length, from, key)
           press(key)
           var landed = within(1500, function() {
-            return list.cursorRow === rows[to] && !list.settling && list.wholeInSight(to, list.contentY) && (key.indexOf("Page") < 0 || seen(from))
+            return list.cursorRow === rows[to] && !list.settling && list.wholeInSight(to, list.scrollY) && (key.indexOf("Page") < 0 || seen(from))
           })
           if (!landed) wrong.push(key + " from " + from + " gave " + list.displayedSymbols.indexOf(list.cursorRow) + ", wanted " + to)
         })
@@ -494,7 +494,7 @@ Harness {
       // pages until the rows have scrolled.
       list.select(rows[0])
       within(1500, function() { return !list.settling })
-      for (var page = 0; page < 3 && list.contentY === 0; page++) {
+      for (var page = 0; page < 3 && list.scrollY === 0; page++) {
         press("PageDown")
         within(1500, function() { return !list.settling })
       }
@@ -506,12 +506,12 @@ Harness {
         return b.featuredSymbol === picked && !list.settling && !!fill && fill.visible && Math.abs(fill.y - shown.y) < 0.5
       }
       var there = within(1500, onPicked)
-      var top = list.contentY
-      for (page = 0; page < 3 && list.contentY === top; page++) {
+      var top = list.scrollY
+      for (page = 0; page < 3 && list.scrollY === top; page++) {
         press("PageUp")
         within(1500, function() { return !list.settling })
       }
-      var stays = list.contentY < top && within(1500, onPicked)
+      var stays = list.scrollY < top && within(1500, onPicked)
       harness.check("in the " + s.name + ", Enter after PgDn slides the selected row's fill to that row, and it stays on it as PgUp scrolls the rows",
         top > 0 && there && stays, [picked, top, there, stays].join(" "))
 

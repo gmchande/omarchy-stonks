@@ -1064,7 +1064,7 @@ test("syncOrderedModel and syncModelInPlace keep ListModel keys exact without co
       get count() { return items.length },
       get(i) { return items[i] },
       clear() { items.length = 0 },
-      remove(i) { items.splice(i, 1) },
+      remove(i, n = 1) { items.splice(i, n) },
       move(from, to, n) { const cut = items.splice(from, n); items.splice(to, 0, ...cut) },
       insert(i, row) { items.splice(i, 0, row) },
       append(row) { items.push(row) },
