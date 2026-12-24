@@ -8,19 +8,19 @@ import "Chart.js" as Chart
 import "Figures.js" as Figures
 import "Format.js" as Format
 import "History.js" as History
-import "Quote.js" as Quote
+import "Market.js" as Market
 // A 1200 × 675 layout drawn at twice that in screen pixels on any display.
 // The price and move follow the panel. The card dates them and names the
-// chart's span and dashed line, so the reader needs no other context.
+// chart's span and dashed line, so the reader needs no other context, and it
+// says each thing once.
 Rectangle {
   id: root
 
   property string symbol: ""
-  // As the surface has them; `marks` is a range's high and low.
+  // As the surface has them.
   property var quote: null
   property var day: null
   property var history: null
-  property var marks: null
   property var latest: null
   property var view: null
   property int scrubT: 0
@@ -67,7 +67,6 @@ Rectangle {
     return tone === "up" ? upColor : tone === "down" ? downColor : look.dim
   }
 
-  readonly property real small: 24 * u
   readonly property real tiny: 22 * u
 
   width: 1200 * u
@@ -79,7 +78,7 @@ Rectangle {
     visible: text !== ""
     color: root.look.dim
     font.family: root.fontFamily
-    font.pixelSize: root.small
+    font.pixelSize: 24 * root.u
   }
 
   Word {
@@ -93,41 +92,16 @@ Rectangle {
   }
   Word {
     x: symbolText.x + symbolText.implicitWidth + 20 * root.u
-    width: Math.max(0, Math.min(implicitWidth, animal.x - 48 * root.u - x))
+    width: Math.max(0, Math.min(implicitWidth, root.width - root.margin - x))
     anchors.baseline: symbolText.baseline
     text: root.quote ? String(root.quote.name || "") : ""
     elide: Text.ElideRight
     font.pixelSize: 28 * root.u
   }
-  Animals.Sprite {
-    id: animal
-    visible: root.animalKind !== ""
-    x: root.width - root.margin - width
-    y: 46 * root.u
-    width: 80 * root.u
-    height: 56 * root.u
-    pixels: Cells.spriteFor(root.animalKind !== "bear", root.asleep ? 2 : 0)
-    pixelRatio: root.dpr
-    color: root.animalKind === "plain" ? root.look.dim : root.animalKind === "bull" ? root.upColor : root.downColor
-  }
-  Animals.Sprite {
-    visible: animal.visible && root.asleep
-    columns: 3
-    rows: 5
-    x: animal.x - width - 4 * root.u
-    y: animal.y - 4 * root.u
-    width: 12 * root.u
-    height: 20 * root.u
-    pixels: Cells.spritePixels(Cells.SLEEP_Z)
-    pixelRatio: root.dpr
-    color: root.look.dim
-  }
 
   readonly property real headBase: 192 * u
   readonly property real headSize: 92 * u
   readonly property var move: Figures.units(Format.lookSigns(lines.move, retro)).split(" ")
-  readonly property bool points: !!quote && quote.instrumentType === "INDEX" && !Quote.treasuryYield(quote)
-  readonly property var extra: Figures.extraMove(view, lines.close)
   readonly property string dashed: Figures.baseline(quote, history, view, lines.close, legend, now, calendars)
 
   // Fit both numbers together. Only the digits use blocks, even in amounts.
@@ -140,9 +114,10 @@ Rectangle {
     required property string figure
     required property string unit
     required property color ink
-    readonly property real unitWidth: unit ? unitText.implicitWidth + 16 * root.u : 0
+    readonly property real unitWidth: unit ? unitText.implicitWidth + 18 * root.u : 0
     readonly property real naturalWidth: root.retro ? digits.grid.columns * root.headSize * 0.73 / 5 : measure.advanceWidth * root.px
-    width: (root.retro ? digits.width : letters.implicitWidth) + unitWidth
+    // To the last digit's ink, so a move with no unit ends on the margin.
+    width: (root.retro ? digits.width - root.px : measure.tightBoundingRect.width * root.headScale * root.px) + unitWidth
 
     TextMetrics {
       id: measure
@@ -195,46 +170,42 @@ Rectangle {
     id: change
     x: root.width - root.margin - width
     figure: root.move[0]
-    unit: root.move[1] || (root.points && root.view && root.view.unit === "abs" && root.view.pct !== null ? "points" : "")
+    // The price beside it already names the money.
+    unit: root.move[1] && root.move[1] !== price.unit ? root.move[1] : ""
     ink: root.toneColor(root.view ? root.view.tone : "flat")
   }
 
+  // Under the price, when it was, and in which session unless the move's own
+  // words say so.
+  readonly property string span: !view || view.pct === null ? "" : scrubT ? "By then" : Figures.span(lines.caption.label, history)
+  readonly property string session: !scrubT && view && view.newest ? Market.phaseLabel(view.newest.phase) : ""
   Word {
     x: root.margin
-    y: 248 * root.u - baselineOffset
-    text: root.words ? root.words.when : ""
-    width: moveLine.x - x - 24 * root.u
+    y: 250 * root.u - baselineOffset
+    text: (root.session !== "" && root.session !== root.span ? root.session + " · " : "") + (root.words ? root.words.when : "")
+    width: over.x - x - 24 * root.u
     fontSizeMode: Text.HorizontalFit
   }
+  // Under the move, what it's over, after its percent where an amount leads.
   Row {
-    id: moveLine
+    id: over
     x: root.width - root.margin - width
-    y: 248 * root.u - amount.baselineOffset
+    y: 250 * root.u - percent.baselineOffset
     spacing: 12 * root.u
     Word {
-      text: root.words && root.view && root.view.pct !== null ? Figures.span(root.lines.caption.label, root.history, root.words.pin) : ""
-      font.bold: true
-    }
-    Word {
-      id: amount
-      readonly property string move: root.lines.caption.changeText
-      text: Figures.units(Format.lookSigns(move, root.retro)) + (root.points && move && root.view.unit !== "abs" ? " points" : "")
+      id: percent
+      text: root.span !== "" && root.view.unit === "abs" ? Format.lookSigns(root.lines.caption.changeText, root.retro) : ""
       color: root.toneColor(root.lines.caption.tone)
       font.bold: true
     }
-    Word { text: root.extra ? "· " + Figures.stripLabel(root.extra.label) : "" }
-    Word {
-      text: root.extra ? Figures.units(Format.lookSigns(root.extra.changeText, root.retro)) : ""
-      color: root.toneColor(root.extra ? root.extra.tone : "flat")
-      font.bold: true
-    }
+    Word { text: percent.visible ? root.span.charAt(0).toLowerCase() + root.span.slice(1) : root.span }
   }
 
   Item {
     x: root.margin
-    y: 296 * root.u
+    y: 292 * root.u
     width: root.width - root.margin * 2
-    height: 234 * root.u
+    height: 272 * root.u
 
     SmoothChart {
       id: smoothChart
@@ -275,78 +246,16 @@ Rectangle {
       still: true
     }
 
-    // Each over its own point.
-    Item {
-      id: marksIn
-      parent: marksIn.look.underScrub
-      anchors.fill: parent
-      readonly property var look: root.retro ? retroChart : smoothChart
-      readonly property var marks: root.history ? root.marks : Figures.dayMarks(root.shownDay, root.quote, root.geometry, root.calendars)
-      readonly property real line: root.scrubX < 0 ? -1 : look.xAt(root.scrubX)
-      Repeater {
-        model: marksIn.marks ? [marksIn.marks.high, marksIn.marks.low] : []
-        Item {
-          id: one
-          required property var modelData
-          required property int index
-          objectName: index === 0 ? "highMark" : "lowMark"
-          readonly property real cap: 17 * root.u
-          readonly property real gap: 9 * root.u
-          readonly property var ink: marksIn.look.inkExtentIn(x - 4 * root.u, x + width + 4 * root.u, true)
-          readonly property real dash: root.retro ? retroChart.grid.baseRow * retroChart.pixel + retroChart.pixel / 2 : smoothChart.baselinePx
-          width: markPrice.implicitWidth + 9 * root.u + markDate.implicitWidth
-          height: cap
-          x: {
-            var at = Math.max(0, Math.min(marksIn.width - width, marksIn.look.xAt(modelData.x) - width / 2))
-            var line = marksIn.line
-            var clear = 10 * root.u
-            if (line < 0 || line <= at - clear || line >= at + width + clear) return at
-            return line - width - clear < 0 ? line + clear : line - width - clear
-          }
-          y: {
-            var at = index === 0 ? ink.top - gap - cap : ink.bottom + gap
-            if (marksIn.look.hasBaseline && dash > at - 6 * root.u && dash < at + cap + 6 * root.u)
-              return index === 0 ? dash - gap - cap : dash + gap
-            return at
-          }
-          // Where the whole day stays on one side of the close, the
-          // nearest label can fall inside the shaded columns.
-          Rectangle {
-            anchors.fill: parent
-            anchors.margins: -4 * root.u
-            visible: root.retro && (one.index === 0 ? one.y > one.dash : one.y < one.dash)
-            color: root.ground
-            opacity: 0.88
-          }
-          Word {
-            id: markPrice
-            objectName: "markPrice"
-            y: one.cap - baselineOffset
-            text: one.modelData.price
-            color: root.foreground
-            font.pixelSize: root.tiny
-            font.bold: true
-          }
-          Word {
-            id: markDate
-            objectName: "markDate"
-            x: markPrice.implicitWidth + 9 * root.u
-            y: one.cap - baselineOffset
-            text: Format.sentenceCase(one.modelData.date)
-            font.pixelSize: root.tiny
-          }
-        }
-      }
-      // What came after the moment steps back.
-      Rectangle {
-        visible: marksIn.line >= 0
-        x: marksIn.line
-        y: -40 * root.u
-        width: parent.width - x + root.u
-        height: parent.height + 80 * root.u
-        color: root.ground
-        opacity: 0.62
-      }
+    // What came after the moment steps back.
+    Rectangle {
+      readonly property var chart: root.retro ? retroChart : smoothChart
+      parent: chart.underScrub
+      visible: root.scrubX >= 0
+      x: visible ? chart.xAt(root.scrubX) : 0
+      width: chart.width - x + root.u
+      height: chart.height
+      color: root.ground
+      opacity: 0.62
     }
     // Beside a lone trade it stands in the other half, as the panel's does.
     Rectangle {
@@ -370,33 +279,6 @@ Rectangle {
     }
   }
 
-  Word {
-    id: startText
-    x: root.margin
-    y: 584 * root.u - baselineOffset
-    visible: !pin.visible || pin.x > x + implicitWidth + 24 * root.u
-    font.pixelSize: root.tiny
-    text: root.words ? root.words.start : ""
-  }
-  Word {
-    id: endText
-    x: root.width - root.margin - implicitWidth
-    y: startText.y
-    visible: !pin.visible || pin.x + pin.implicitWidth < x - 24 * root.u
-    font.pixelSize: root.tiny
-    text: root.words ? root.words.end : ""
-  }
-  Word {
-    id: pin
-    visible: marksIn.line >= 0
-    x: Math.max(root.margin, Math.min(root.width - root.margin - implicitWidth, root.margin + marksIn.line - implicitWidth / 2))
-    y: startText.y
-    color: root.foreground
-    font.pixelSize: root.tiny
-    font.bold: true
-    text: root.words ? root.words.pin : ""
-  }
-
   // The dashed line's name, and whose picture it is.
   Row {
     x: root.margin
@@ -416,12 +298,13 @@ Rectangle {
     spacing: 11 * root.u
     Animals.Sprite {
       readonly property real cell: 2 * root.u
+      visible: root.animalKind !== ""
       y: signed.baselineOffset - height
       width: columns * cell
       height: rows * cell
-      pixels: Cells.spriteFor(true, 0)
+      pixels: Cells.spriteFor(root.animalKind !== "bear", root.asleep ? 2 : 0)
       pixelRatio: root.dpr
-      color: root.foreground
+      color: root.animalKind === "plain" ? root.look.dim : root.animalKind === "bull" ? root.upColor : root.downColor
     }
     Word { id: signed; text: "Stonks"; font.pixelSize: root.tiny; font.bold: true; color: root.foreground }
     Word { text: "for Omarchy"; font.pixelSize: root.tiny }

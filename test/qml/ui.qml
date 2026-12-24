@@ -246,9 +246,11 @@ Harness {
         && harness.sameBytes(harness.readBytes(harness.fakeState + "/wl-copy." + (copiesBefore + 1)), harness.readBytes(shotFile))
       var otherRows = service.allSymbols.filter(function(s) { return s !== pBody.featuredSymbol })
       var leaked = cardSeen ? cardSeen.texts.filter(function(t) { return otherRows.indexOf(t) >= 0 }) : ["no-card"]
-      harness.check("camera saves a 2400x1350 widescreen screenshot, copies PNG, notifies, and leaks no list rows",
-        shotDone && shotSize === "2400x1350" && sh('stat -c %a "$3"', shotFile) === "600" && copiedOk && leaked.length === 0,
-        JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, shotFile: shotFile }))
+      var repeated = cardSeen ? cardSeen.texts.filter(function(t, i, all) { return all.indexOf(t) !== i }) : ["no-card"]
+      harness.check("camera saves a 2400x1350 widescreen screenshot, copies PNG, notifies, says each thing once and leaks no list rows",
+        shotDone && shotSize === "2400x1350" && sh('stat -c %a "$3"', shotFile) === "600" && copiedOk && leaked.length === 0
+          && repeated.length === 0,
+        JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, repeated: repeated, shotFile: shotFile }))
 
       if (harness.scaleOnly) {
         panel.close()

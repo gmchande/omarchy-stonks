@@ -2224,9 +2224,9 @@ test("in every phase, a stock that has traded since its close shows that newest 
       return [range, M.historyScrubForms(history, bar)[0], load("Figures.js").barDate(history, bar), M.historyRowModel(history, at.quotes.NBIS, bar.t).changeText,
         geometry.points[0].p === raw.baseline, grid.levels[0] === grid.baseRow, scrubbed, M.retroColumn(grid, geometry.points[1].x), replayed]
     }
-    for (const [range, words, picture] of [["1W", "4 NOV 16:00 · 141.52", "4 NOV 16:00 EST"], ["1M", "9 OCT 16:00 · 221.07", "9 OCT 16:00 EDT"],
-      ["3M", "11 AUG · 193.23", "11 AUG"], ["6M", "11 MAY · 186.10", "11 MAY"],
-      ["YTD", "CLOSE BEFORE 2 JAN · 83.71", "CLOSE BEFORE 2 JAN"], ["1Y", "CLOSE BEFORE 12 NOV 2025 · 102.22", "CLOSE BEFORE 12 NOV 2025"],
+    for (const [range, words, picture] of [["1W", "4 NOV 16:00 · 141.52", "4 NOV 2026, 16:00 EST"], ["1M", "9 OCT 16:00 · 221.07", "9 OCT 2026, 16:00 EDT"],
+      ["3M", "11 AUG · 193.23", "11 AUG 2026"], ["6M", "11 MAY · 186.10", "11 MAY 2026"],
+      ["YTD", "CLOSE BEFORE 2 JAN · 83.71", "CLOSE BEFORE 2 JAN 2026"], ["1Y", "CLOSE BEFORE 12 NOV 2025 · 102.22", "CLOSE BEFORE 12 NOV 2025"],
       ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
       ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
       expect(start(range)).toEqual([range, words, picture, "0.00%", true, true, 0, 1, true])
@@ -2247,7 +2247,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     const gap = topsAt("gap-2026-11-01-2148")
     const raw = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
     const history = M.viewChart("NBIS", "1W", gap.quotes, {}, { "NBIS|1W": { status: "ok", history: raw } }, gap.nights, calendars).history
-    expect([M.historyScrubForms(history, history.bars.at(-1))[1], load("Figures.js").barDate(history, history.bars.at(-1))]).toEqual(["1 NOV 21:40", "1 NOV 21:40 EST"])
+    expect([M.historyScrubForms(history, history.bars.at(-1))[1], load("Figures.js").barDate(history, history.bars.at(-1))]).toEqual(["1 NOV 21:40", "1 NOV 2026, 21:40 EST"])
     const peak = (Math.ceil(M.periodStats(raw).high.p * 100) + 100) / 100
     const night = [{ t: at("2026-11-01", "23:30"), p: peak, s: "overnight" }]
     for (const quote of [gap.quotes.NBIS, topsAt("watch-2026-10-26-2005").quotes.NBIS]) {
@@ -2858,7 +2858,6 @@ test("without night trades, 1D covers the regular session and the extended hours
     const friday = M.chartGeometry(brk.day)
     expect(M.chartSpan(brk.day)).toMatchObject({ start: at("2026-10-23", "09:30"), end: at("2026-10-23", "16:00") })
     expect([friday.points.length, friday.points[0].x, friday.points.at(-1).x, friday.ticks]).toEqual([61, 0, 1, []])
-    expect(load("Figures.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00 EDT" })
   }
   const psix = notAllDay("watch-2026-10-27-0350", "psix", "PSIX", answeredAt("watch-2026-10-27-0350")).day
   expect([M.chartSpan(psix).start, M.chartSpan(psix).end, psix.points[0].t]).toEqual([at("2026-10-26", "09:30"), psix.points.at(-1).t, at("2026-10-26", "09:30")])
@@ -3108,27 +3107,16 @@ test("a screenshot says when its price is from, a close as the close, and an ind
   const Share = load("Figures.js")
   const words = Share.words({ quote: btc, day: M.dayChart(btc, null, calendars).day, history: null, scrubT: 0, calendars })
   expect(words.when).toBe("Sat 12 Sep 2026, 18:32 UTC")
-  expect([words.start, words.end]).toEqual(["00:00", "18:32 UTC"])
   expect([Share.subject("BTC-USD", "1D", words.said), Share.fileSymbol("BTC-USD")]).toEqual(["BTC-USD at 18:32 UTC", "btc-usd"])
   const scrubbed = (day, quote, t) => Share.words({ quote, day, history: null, scrubT: t, calendars }).when
   const spy = M.parseChart(fixture("spy-2026-09-11-day-prepost.json"))
-  const spyWords = Share.words({ quote: spy, day: spy, history: null, scrubT: 0, calendars })
-  expect([spyWords.start, spyWords.end]).toEqual(["04:00", "19:59 EDT"])
-  const sunNight = topsAt("watch-2026-10-25-2335")
-  const sunWords = Share.words({ quote: sunNight.quotes.NBIS, day: dayAt("watch-2026-10-25-2335", "nbis").day, history: null,
-    newest: sunNight.newest.NBIS, scrubT: 0, calendars })
-  expect([sunWords.start, sunWords.end]).toEqual(["Fri 04:00", "Sun 23:30 EDT"])
-  const coinDay = M.dayChart(M.parseChart(fixture("moments/coin-2026-10-25-2005/btc-usd.json"), cents), null, calendars).day
-  const coinWords = Share.words({ quote: coinDay, day: coinDay, history: null, scrubT: 0, calendars })
-  expect([coinWords.start, coinWords.end]).toEqual(["Sun 00:05", "Mon 00:05 UTC"])
   expect(["07:30", "12:00", "18:10"].map(clock => scrubbed(spy, spy, at("2026-09-11", clock))))
     .toEqual(["Fri 11 Sep 2026, 07:30 EDT", "Fri 11 Sep 2026, 12:00 EDT", "Fri 11 Sep 2026, 18:10 EDT"])
   const night = dayAt("night", "nest")
   expect(scrubbed(night.day, night.quote, at("2026-10-01", "21:30"))).toBe("Thu 1 Oct 2026, 21:30 EDT")
   const ranged = (file, range, q) => Share.words({ quote: q, day: q, history: M.parseHistory(fixture("history/" + file + ".json"), range),
     latest: null, scrubT: 0, calendars })
-  const year = ranged("aapl-1y", "1Y", quote)
-  expect([year.when, year.start, year.end]).toEqual(["Tue 1 Sep 2026, close 16:00 EDT", "12 Sep 2025", "11 Sep 2026"])
+  expect(ranged("aapl-1y", "1Y", quote).when).toBe("Tue 1 Sep 2026, close 16:00 EDT")
   const yHist = M.parseHistory(fixture("history/aapl-1y.json"), "1Y")
   const yBar = yHist.bars[10]
   const yScrub = Share.words({ quote, day: quote, history: yHist, latest: null, scrubT: yBar.t, calendars })

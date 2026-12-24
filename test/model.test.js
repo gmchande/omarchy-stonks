@@ -829,15 +829,14 @@ test("a screenshot's file name carries only its symbol's letters, digits, dots, 
   expect(M.fileSymbol("A".repeat(500)).length).toBe(32)
 })
 
-test("a shared quarter dates the price and counts the move to its last month", () => {
+test("a shared quarter dates the price, and ALL counts the move from its first year", () => {
   const quote = { priceDigits: 2, currency: "USD" }
   const times = ["1986-03", "2008-12", "2026-09"].map(m => Date.parse(m + "-01T05:00Z") / 1000)
   const history = M.parseHistory(historyBody({ meta: { dataGranularity: "3mo" }, timestamp: times }), "All")
   const share = load("Figures.js")
   const words = share.words({ quote, history, scrubT: times[1] })
-  expect(words).toMatchObject({ when: "Dec 2008–Feb 2009", pin: "Feb 2009", start: "Mar–May 1986", end: "Sep–Nov 2026" })
-  expect(share.span("ALL", history, words.pin)).toBe("By Feb 2009")
-  expect(share.span("ALL", history, "")).toBe("Since 1986")
+  expect(words.when).toBe("Dec 2008–Feb 2009")
+  expect(share.span("ALL", history)).toBe("Since 1986")
 })
 
 function historyBody(overrides) {

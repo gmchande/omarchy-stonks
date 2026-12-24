@@ -565,10 +565,10 @@ function moment(o) {
 
 // As its scrub names it (`History.historyScrubForms`), a time always with its
 // zone, and without the price, which the picture shows large.
-function barDate(history, bar, fullDate) {
-  var day = History.barDay(history, bar, fullDate)
+function barDate(history, bar) {
+  var day = History.barDay(history, bar, true)
   var clock = day.clock
-  return clock ? day.date + (fullDate ? ", " : " ") + Format.hhmm(bar.t, clock.offset) + " " + (clock.zone || Format.offsetName(clock.offset)) : day.date
+  return clock ? day.date + ", " + Format.hhmm(bar.t, clock.offset) + " " + (clock.zone || Format.offsetName(clock.offset)) : day.date
 }
 
 function sentenceMonths(text) {
@@ -594,61 +594,31 @@ function barSaid(history, bar) {
   return "on " + sentenceMonths(day.date)
 }
 
-// The price's date, the chart ends and the moment the scrub stops at.
-// Only the notification (said) follows the reader's clock preferences.
+// What a picture says of its price: when it was (`when`), the same for the
+// notification in the reader's own clock (`said`), and its currency.
 function words(o) {
   var quote = o.quote
   var at = moment(o)
   var history = o.history
-  var out = { when: "", start: "", end: "", pin: "", said: "",
+  var out = { when: "", said: "",
     currency: quote.instrumentType === "INDEX" ? "" : currencyLabel(String(quote.currency || "")) }
   if (at.bar) {
-    out.when = stripLabel(barDate(history, at.bar, true))
+    out.when = stripLabel(barDate(history, at.bar))
     out.said = barSaid(history, at.bar)
-    if (o.scrubT) out.pin = stripLabel(barDate(history, at.bar)).replace(/^Week of /, "").replace(/^.*–/, "")
   } else if (at.t) {
     out.when = Format.sentenceCase(dateOf(quote, at.t, o.calendars)) + (at.close ? ", close " : ", ") + clockOf(quote, at.t, o.calendars)
     out.said = at.close ? "at the close" : "at " + Market.tradeTime(quote, at.t, o.calendars)
-    if (o.scrubT) out.pin = local(quote, at.t, o.calendars).clock
-  }
-  if (history) {
-    var bars = history.bars
-    if (bars.length) {
-      out.start = axisDate(history, bars[0])
-      out.end = axisDate(history, bars[bars.length - 1])
-    }
-  } else if (o.day.points.length) {
-    var axis = Chart.chartSpan(pictureDay(o.day))
-    var first = local(o.day, axis.start, o.calendars)
-    var last = local(o.day, axis.end, o.calendars)
-    var acrossDays = last.y !== first.y || last.m !== first.m || last.d !== first.d
-    out.start = (acrossDays ? Format.WEEKDAYS[first.weekday] + " " : "") + first.clock
-    out.end = (acrossDays ? Format.WEEKDAYS[last.weekday] + " " : "") + last.clock + " " + last.zone
   }
   return out
 }
 
-function axisDate(history, bar) {
-  return Format.sentenceCase(History.barDay(history, bar).date.replace(/^WEEK OF /, ""))
-}
-
-function span(label, history, pin) {
-  if (pin) return "By " + pin
+function span(label, history) {
   if (label === "ALL" && history.bars.length) return "Since " + History.historyDateParts(history, history.bars[0].t).year
   if (label.indexOf("SINCE ") === 0) return stripLabel(label)
   var names = { TODAY: "Today", OVERNIGHT: "Overnight", "PRE-MARKET": "Pre-market", "24H": "In 24 hours",
     "1W": "In a week", "1M": "In a month", "3M": "In 3 months", "6M": "In 6 months", "1Y": "In a year",
     "5Y": "In 5 years", YTD: "This year" }
   return names[label] || (label ? "On " + Format.sentenceCase(label) : "")
-}
-
-// The day before a joined night, or the part of today's move after the bell.
-function extraMove(view, close) {
-  if (!close) return null
-  if (close.since) return close.since
-  if (view.newest && view.newest.joined && close.changeText)
-    return { label: close.label.replace(/ CLOSE$/, ""), changeText: close.changeText, tone: close.tone }
-  return !view.newest && close.time && close.changeText ? close : null
 }
 
 function baseline(quote, history, view, close, legend, now, calendars) {

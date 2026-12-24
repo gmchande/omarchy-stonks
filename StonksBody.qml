@@ -796,7 +796,7 @@ Item {
     shotRequested = false
     shareLoader.setSource("ShareCard.qml", {
       symbol: chartSymbol || featuredSymbol, quote: featuredQuote, day: featuredDay,
-      history: historyShown ? history : null, marks: rangeMarks, latest: motion.latest,
+      history: historyShown ? history : null, latest: motion.latest,
       view: featured, scrubT: scrubShown, legend: scrubShown ? baselineText : "",
       changeMode: changeMode, range: historyShown ? chartRange : "1D", now: now,
       calendars: calendars, retro: retro, animalKind: Figures.headerAnimal(featured),
