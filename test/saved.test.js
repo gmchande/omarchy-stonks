@@ -3163,4 +3163,49 @@ test("a screenshot says when its price is from, a close as the close, and an ind
     newest: tops.newest.NBIS, scrubT: 0, calendars }).when)).toEqual(["Mon 26 Oct 2026, 17:58 EDT", "Mon 26 Oct 2026, 17:58 EDT"])
   const noon = at("2026-10-26", "12:00")
   expect(M.stripLabel(M.scrubLegend(nbis.day, noon, M.exchangeDay(nbis.day, noon), calendars))).toBe("┄ Fri close 158.74")
+
+  // Pre-market ShareCard baseline names the session day of the close printed (Thu close), matching Hero.
+  const preNow = at("2026-10-23", "06:00")
+  const preQuote = savedDay("night-2026-10-23-0600", "aapl")
+  const preNight = traded("night-2026-10-23-0600", ["AAPL"]).AAPL
+  const preDay = M.dayChart(preQuote, preNight, calendars, preNow)
+  const preNewest = M.newestTrade(preQuote, preDay.latest, calendars, preDay.day)
+  expect(preNewest.phase).toBe("pre")
+  expect(preNewest.stepped).toBe(true)
+  const preView = M.rowModel(preQuote, 0, "pct", preNewest)
+  const preLines = M.heroLines(preQuote, preView, preDay.latest, preNow, preDay.day, calendars, "pct", false)
+  const closePrice = M.priceText(preQuote, M.regularClose(preQuote))
+  expect(preLines.close.label).toBe("THU CLOSE")
+  expect(Share.baseline(preQuote, null, preView, preLines.close, "", preNow, calendars)).toBe("Thu close " + closePrice)
+})
+
+test("in US pre-market when Yahoo has no morning bars yet, Robinhood keeps polling every 5 min and fills in until Yahoo emits a bar", () => {
+  const preNow = at("2026-10-23", "05:50")
+  const full = savedDay("night-2026-10-23-0600", "aapl")
+  const preStart = at("2026-10-23", "04:00")
+  const noMorningBars = { ...full, points: full.points.filter(p => p.t < preStart) }
+  const noNextEither = { ...noMorningBars, next: null }
+  const rh = traded("night-2026-10-23-0600", ["AAPL"]).AAPL
+  const cal = M.overnightMarket(calendars)
+  expect(M.preMissing(noMorningBars, cal, preNow)).toBe(true)
+  expect(M.preMissing(noNextEither, cal, preNow)).toBe(true)
+  expect(M.preMissing(full, cal, preNow)).toBe(false)
+  expect(M.preMissing(noMorningBars, cal, at("2026-10-23", "09:30"))).toBe(false)
+  // Even with an empty quote.next, beside lets Robinhood's pre-market bars stand in until Yahoo emits a morning bar.
+  const emptyNextTrades = M.allTrades(noMorningBars, rh.bars)
+  expect(emptyNextTrades.some(b => b.t >= preStart && b.s === "pre")).toBe(true)
+  const askedAt = at("2026-10-23", "05:45")
+  const nights = { AAPL: { status: "ok", bars: rh.bars, through: askedAt, at: askedAt } }
+  const listDates = { AAPL: { status: "ok", listDate: "1980-12-12", at: askedAt } }
+  const quoteEntries = { AAPL: { status: "ok", receivedAt: preNow, answeredAt: preNow } }
+  const state = (quote, open, now) => ({
+    open, pill: true, featured: "AAPL", quoteEntries, quotes: { AAPL: quote },
+    overnightSymbols: ["AAPL"], allSymbols: ["AAPL"], inSight: ["AAPL"],
+    preview: "", previewShown: false, previewQuote: null, listDates, nights, now, calendars
+  })
+  expect(M.overnightAsks(state(noMorningBars, true, at("2026-10-23", "05:49")))).toBeNull()
+  expect(M.overnightNext(state(noMorningBars, true, at("2026-10-23", "05:49")))).toBe(at("2026-10-23", "05:50"))
+  expect(M.overnightAsks(state(noMorningBars, true, preNow))).toEqual({ listDates: [], trades: ["AAPL"] })
+  expect(M.overnightAsks(state(noNextEither, false, preNow))).toEqual({ listDates: [], trades: ["AAPL"] })
+  expect(M.overnightAsks(state(full, true, preNow))).toBeNull()
 })

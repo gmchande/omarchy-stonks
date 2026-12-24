@@ -39,7 +39,7 @@ export function requestUrl(raw) {
         if (!(q.range in intervals)) throw new Error('unknown history range')
         parameters({range:q.range,interval:intervals[q.range]})
       } else parameters({interval:'5m',includePrePost:'true'}, {range:days})
-    } else if (u.pathname === '/v7/finance/spark') parameters({interval:'5m',includePrePost:'true'}, {symbols,range:days})
+    } else if (u.pathname === '/v7/finance/spark') parameters({interval:'5m',includePrePost:'true'}, {symbols,range:days,_:epoch})
     else if (u.pathname === '/v1/test/getcrumb') {
       if (u.search) throw new Error('unexpected parameters')
     } else if (u.pathname === '/v7/finance/quote') {

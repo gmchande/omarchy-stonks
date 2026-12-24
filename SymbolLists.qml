@@ -287,7 +287,7 @@ PickerSheet {
       }
       StonksText {
         width: parent.width
-        text: "Removes it from all " + root.heldCount + " lists."
+        text: root.heldCount === 2 ? "Removes it from both lists." : "Removes it from all " + root.heldCount + " lists."
         wrapMode: Text.Wrap
         color: root.look.dim
         font.family: root.look.fontFamily

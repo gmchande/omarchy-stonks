@@ -97,13 +97,23 @@ Rectangle {
   // Cached last rendered snapshot so a row folding out after Service drops
   // its quote keeps its price, detail, and sparkline for all 120 ms.
   property var heldSnapshot: null
-  onViewChanged: if (quote && view && !folding) heldSnapshot = { quote: quote, day: day, view: view, status: status, freshness: freshness }
+  function captureSnapshot() {
+    if (!overlay && !folding && quote && view)
+      heldSnapshot = { quote: quote, day: day, view: view, status: status, freshness: freshness, newestOld: newestOld, scrubX: scrubX }
+  }
+  onQuoteChanged: captureSnapshot()
+  onViewChanged: captureSnapshot()
+  onDayChanged: captureSnapshot()
+  onFreshnessChanged: captureSnapshot()
 
   function startFold() {
     if (folding || lifted) return
-    var snap = quote && view ? { quote: quote, day: day, view: view, status: status, freshness: freshness } : heldSnapshot
+    var snap = quote && view
+      ? { quote: quote, day: day, view: view, status: status, freshness: freshness, newestOld: newestOld, scrubX: scrubX }
+      : heldSnapshot
     if (snap) {
       quote = snap.quote; day = snap.day; view = snap.view; status = snap.status; freshness = snap.freshness
+      newestOld = snap.newestOld; scrubX = snap.scrubX
     }
     folding = true
     foldAnim.restart()

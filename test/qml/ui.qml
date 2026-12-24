@@ -229,10 +229,15 @@ Harness {
       var scrubbed = within(1000, function() { return pBody.scrubT !== 0 })
       keyInPanel(Qt.Key_Escape)
       var escClearedScrub = within(1000, function() { return pBody.scrubT === 0 && pBody.surfaceOpen })
+      var pHero = harness.find(pBody, "heroBand")
+      var chartBeforeToggle = pHero ? pHero.smoothChart : null
       keyInPanel(Qt.Key_S)
-      var styleToggled = within(1000, function() { return service.retro })
+      var noBlinkOnToggle = !!pHero && !!chartBeforeToggle && pHero.lookWiping && pHero.smoothChart === chartBeforeToggle
+      var styleToggled = within(1000, function() { return service.retro && !!pHero && !pHero.lookWiping && !!pHero.retroChart && pHero.smoothChart === null })
+      var retroBeforeBack = pHero ? pHero.retroChart : null
       keyInPanel(Qt.Key_S)
-      within(1000, function() { return !service.retro })
+      var noBlinkBack = !!pHero && !!retroBeforeBack && pHero.lookWiping && pHero.retroChart === retroBeforeBack
+      within(1000, function() { return !service.retro && !!pHero && !pHero.lookWiping && !!pHero.smoothChart && pHero.retroChart === null })
       keyInPanel(Qt.Key_U)
       var unitToggled = within(1000, function() { return service.changeMode === "abs" })
       keyInPanel(Qt.Key_U)
@@ -245,7 +250,11 @@ Harness {
       var helpOpened = within(1500, function() {
         var h = harness.find(pBody, "helpSheet")
         var credit = harness.find(pBody, "helpCredit")
-        return pBody.showingHelp && !!h && h.visible && !!credit && credit.text.indexOf(harness.pluginManifest().version) >= 0
+        if (!pBody.showingHelp || !h || !h.visible || !credit || credit.text.indexOf(harness.pluginManifest().version) < 0) return false
+        var keys = []
+        for (var gi = 0; gi < h.groups.length; gi++)
+          for (var ri = 0; ri < h.groups[gi].rows.length; ri++) keys.push(h.groups[gi].rows[ri].key)
+        return keys.indexOf("m") >= 0 && keys.indexOf("Ctrl+↑ ↓") >= 0 && keys.indexOf("Esc") >= 0
       })
       keyInPanel(Qt.Key_Escape)
       var helpClosed = within(1000, function() { return !pBody.showingHelp && pBody.surfaceOpen })
@@ -261,11 +270,11 @@ Harness {
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
       harness.check("panel keys navigate, feature, scrub/Esc, toggle style/unit/pin, show ? sheet with version, delete/undo, and Ctrl-move",
-        movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled
+        movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled && noBlinkOnToggle && noBlinkBack
           && unitToggled && pinnedOk && helpOpened && helpClosed && deleted && undone && reorderedByKey,
         JSON.stringify({ movedDown: movedDown, featuredByEnter: featuredByEnter, rangeMoved: rangeMoved, rangeBack: rangeBack,
-          scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, unitToggled: unitToggled,
-          pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
+          scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, noBlinkOnToggle: noBlinkOnToggle, noBlinkBack: noBlinkBack,
+          unitToggled: unitToggled, pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
 
       // 4. Bar pill right-click style cycle & wheel walk, plus Panel More -> inline "In the bar" drill-in.
       var beforeWheel = service.barSymbol
@@ -489,6 +498,8 @@ Harness {
       var askedAll = within(1500, function() {
         var box = harness.find(sl, "symbolRemoveConfirm")
         return !!box && box.visible && service.allSymbols.indexOf(multiSym) >= 0
+          && sl.heldCount === 2 && harness.texts(box).indexOf("Removes it from both lists.") >= 0
+          && body.rowMenuLines(multiSym).some(function(l) { return l.label === "Remove from both lists" })
       })
       click(sl, "symbolRemoveCancel")
       var cancelKept = within(1500, function() { return !sl.confirming && service.allSymbols.indexOf(multiSym) >= 0 })
@@ -515,11 +526,17 @@ Harness {
       rest(body)
       var foldDel = list.displayedSymbols[0]
       var belowSym = list.displayedSymbols[3]
+      var incomingIdx = Math.ceil(Math.max(list.sightHeight, list.height) / list.rowPitch)
+      var incomingSym = incomingIdx < list.displayedSymbols.length ? list.displayedSymbols[incomingIdx] : ""
       var belowStart = list.rowItem(belowSym) ? list.rowItem(belowSym).mapToItem(list, 0, 0).y : -1
       service.removeSymbol(foldDel)
-      wait(50)
+      wait(40)
+      var foldGhost = list.foldingRows[foldDel] || null
+      var foldKeptData = !!foldGhost && !!foldGhost.quote && foldGhost.detail !== "Loading…" && !!foldGhost.geometry
       var belowMid = list.rowItem(belowSym) ? list.rowItem(belowSym).mapToItem(list, 0, 0).y : -1
       var glidedDuringFold = belowMid < belowStart - 2 && belowMid > belowStart - list.rowPitch + 1
+      var incRow = incomingSym !== "" ? list.rowItem(incomingSym) : null
+      var incomingGlided = !!incRow && incRow.shift > 1
       rest(body)
       service.undoRemoval(foldDel)
       within(1500, function() { return list.displayedSymbols.indexOf(foldDel) >= 0 })
@@ -622,10 +639,10 @@ Harness {
         within(1500, function() { return Style.fontBaseSize === savedBase })
       }
       harness.check("Watchlist ListView glides on delete/sort, cancels on switch, survives drag+offscreen removal/Delete/Home, and anchors 16px watchScroll flush right",
-        glidedDuringFold && liftedStayedDrawn && offscreenPtrOk && deletedPainted && homeFlush
+        foldKeptData && glidedDuringFold && incomingGlided && liftedStayedDrawn && offscreenPtrOk && deletedPainted && homeFlush
           && dragSurvivedRemoval && sortGliding && switchFlat && barRightOk,
-        JSON.stringify({ belowStart: belowStart, belowMid: belowMid, glidedDuringFold: glidedDuringFold,
-          liftedStayedDrawn: liftedStayedDrawn, offscreenPtrOk: offscreenPtrOk, deletedPainted: deletedPainted,
+        JSON.stringify({ foldKeptData: foldKeptData, belowStart: belowStart, belowMid: belowMid, glidedDuringFold: glidedDuringFold,
+          incomingGlided: incomingGlided, liftedStayedDrawn: liftedStayedDrawn, offscreenPtrOk: offscreenPtrOk, deletedPainted: deletedPainted,
           homeFlush: homeFlush, dragSurvivedRemoval: dragSurvivedRemoval, sortGliding: sortGliding,
           switchFlat: switchFlat, barFound: !!bar, barRightOk: barRightOk }))
 

@@ -54,6 +54,7 @@ Item {
   property string newestPrice: ""
   property string initialPlayedFor: ""
   signal played(string price)
+  property bool inkPainted: false
   property bool surfaceOpen: true
   property bool seen: true
   // Closing: the live mark stops where it is, and blinks again as the surface
@@ -249,6 +250,7 @@ Item {
       objectName: "ink"
       width: root.width
       height: root.height
+      onPainted: root.inkPainted = true
       onPaint: {
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)

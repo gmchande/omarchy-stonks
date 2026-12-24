@@ -12,6 +12,14 @@
 // GitHub release checks. Each takes a `host` ({ now, nowMs, after, warn,
 // transport }) so QML supplies its Timer pool while Bun runs with fake clocks.
 
+// Monotonic positive-integer query buster for Yahoo's edge-cached spark endpoint.
+var lastSparkBust = 0
+function nextSparkBust(host) {
+  var nowMs = host && host.nowMs ? host.nowMs() : 0
+  lastSparkBust = Math.max(nowMs, lastSparkBust + 1)
+  return lastSparkBust
+}
+
 function defaultHost(host) {
   var h = host || {}
   return {
@@ -326,7 +334,8 @@ function createQuoteFeed(cfg) {
     state.landing = state.landing.concat([{ first: first, requests: run, answers: [], read: 0, ended: false, retry: [], back: [] }])
     markOwed(runSymbols.filter(function(s) { return s in state.asked }))
     var urls = run.map(function(req) {
-      return req.spark ? Quote.sparkUrl(req.symbols, req.symbols.some(twoDays)) : Quote.chartUrl(req.symbols[0], twoDays(req.symbols[0]))
+      return req.spark ? Quote.sparkUrl(req.symbols, req.symbols.some(twoDays), nextSparkBust(host))
+        : Quote.chartUrl(req.symbols[0], twoDays(req.symbols[0]))
     })
     var caps = run.map(function(req) { return req.spark ? Http.SPARK_CAP : Http.DAY_CAP })
     emit({ busy: true, landing: true })

@@ -43,8 +43,9 @@ function chartUrl(symbol, twoDays) {
   return CHART_URL + encodeURIComponent(symbol) + "?range=" + (twoDays ? "2d" : "1d") + "&interval=" + BAR / 60 + "m&includePrePost=true"
 }
 
-function sparkUrl(symbols, twoDays) {
+function sparkUrl(symbols, twoDays, bust) {
   return SPARK_URL + "?symbols=" + symbols.map(encodeURIComponent).join(",") + "&range=" + (twoDays ? "2d" : "1d") + "&interval=" + BAR / 60 + "m&includePrePost=true"
+    + (bust ? "&_=" + encodeURIComponent(String(bust)) : "")
 }
 
 // Yahoo leaves out a symbol it doesn't know.
@@ -610,6 +611,21 @@ function coinDay(points, bars) {
     figuresDay: day[0].t,
     session: { pre: null, regular: { start: day[0].t, end: newest.t }, post: null }
   }
+}
+
+// Whether `answered` carries an older market time or newest bar than
+// `previous` (such as a stale edge-cache answer arriving out of order).
+function olderQuote(previous, answered) {
+  if (!previous || !answered) return false
+  var pm = Format.isFiniteNumber(previous.marketTime) ? previous.marketTime : null
+  var am = Format.isFiniteNumber(answered.marketTime) ? answered.marketTime : null
+  var pp = previous.points && previous.points.length ? previous.points[previous.points.length - 1].t : null
+  var ap = answered.points && answered.points.length ? answered.points[answered.points.length - 1].t : null
+  if (pm !== null && am !== null) {
+    if (am < pm) return true
+    if (am > pm) return false
+  }
+  return pp !== null && ap !== null && ap < pp
 }
 
 // Compared as values, never written out as text, which for a long list's

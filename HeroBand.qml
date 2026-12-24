@@ -105,16 +105,44 @@ Item {
   property string retroPlayedFor: ""
 
   // Left-to-right column-pitch wipe on smooth ↔ retro, synced with LookIcon.
+  // Keep the outgoing chart painted on top until the newly loaded incoming
+  // chart finishes its first paint, so look toggles never flash a blank frame.
+  property bool settledRetro: false
+  property bool wipeReady: false
   property real lookWipe: 1
-  readonly property bool lookWiping: lookWipe < 1
+  readonly property bool lookPending: root.look ? root.look.retro !== root.settledRetro : false
+  readonly property bool lookWiping: lookWipe < 1 || lookPending
+  readonly property bool keepSmooth: !root.look || !root.look.retro || !root.settledRetro || root.lookWiping
+  readonly property bool keepRetro: !!root.look && (root.look.retro || root.settledRetro || root.lookWiping)
+  readonly property var incomingChart: root.look && root.look.retro ? root.retroChart : root.smoothChart
+  readonly property bool incomingReady: !!incomingChart && incomingChart.inkPainted
   readonly property real wipeX: {
     if (!lookWiping) return heroChart.width
+    if (!wipeReady) return 0
     var grid = pixelGridNow()
     return Math.min(heroChart.width, Math.round(lookWipe * grid.columns) * grid.pitch)
   }
+  function beginWipe() {
+    wipeFallback.stop()
+    if (!lookWiping || wipeReady) return
+    wipeReady = true
+    lookWipe = 0
+    lookWipeAnim.restart()
+  }
   function settleLook() {
+    wipeFallback.stop()
     lookWipeAnim.stop()
+    wipeReady = false
     lookWipe = 1
+    if (root.look) root.settledRetro = root.look.retro
+  }
+  onLookChanged: if (root.look && !lookWipeAnim.running && !wipeFallback.running) root.settledRetro = root.look.retro
+  Component.onCompleted: if (root.look) root.settledRetro = root.look.retro
+  onIncomingReadyChanged: if (incomingReady && lookWiping && !wipeReady && !root.still) beginWipe()
+  Timer {
+    id: wipeFallback
+    interval: 50
+    onTriggered: if (root.lookWiping && !root.wipeReady && !root.still) root.beginWipe()
   }
   Connections {
     target: root.look
@@ -124,9 +152,13 @@ Item {
         root.settleLook()
         return
       }
+      wipeFallback.stop()
       lookWipeAnim.stop()
+      root.settledRetro = !root.look.retro
+      root.wipeReady = false
       root.lookWipe = 0
-      lookWipeAnim.start()
+      if (root.incomingReady) root.beginWipe()
+      else wipeFallback.restart()
     }
   }
   Connections {
@@ -143,6 +175,10 @@ Item {
     to: 1
     duration: Layout.duration(Style, 240)
     easing.type: Easing.Linear
+    onFinished: {
+      root.wipeReady = false
+      if (root.look) root.settledRetro = root.look.retro
+    }
   }
   // The market opened: the live dot blooms on the bell's beat.
   function opened() {
@@ -210,16 +246,24 @@ Item {
 
       Item {
         id: smoothWrap
-        visible: !root.look.retro || root.lookWiping
-        x: root.lookWiping && root.look.retro ? root.wipeX : 0
+        readonly property bool outgoing: root.lookWiping && root.look.retro
+        visible: root.keepSmooth
+        z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
+        x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
         y: -rangeMarks.lift
-        width: root.lookWiping ? (root.look.retro ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
+        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
         height: parent.height + rangeMarks.lift * 2
-        clip: root.lookWiping
+        clip: root.lookWiping && root.wipeReady
+
+        Rectangle {
+          anchors.fill: parent
+          visible: smoothWrap.outgoing && !root.wipeReady
+          color: root.look.ground
+        }
 
         Loader {
           id: smoothLoader
-          active: !root.look.retro || root.lookWiping
+          active: root.keepSmooth
           x: -parent.x
           y: rangeMarks.lift
           width: heroChart.width
@@ -253,16 +297,24 @@ Item {
 
       Item {
         id: retroWrap
-        visible: root.look.retro || root.lookWiping
-        x: root.lookWiping && !root.look.retro ? root.wipeX : 0
+        readonly property bool outgoing: root.lookWiping && !root.look.retro
+        visible: root.keepRetro
+        z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
+        x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
         y: -rangeMarks.lift
-        width: root.lookWiping ? (!root.look.retro ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
+        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
         height: parent.height + rangeMarks.lift * 2
-        clip: root.lookWiping
+        clip: root.lookWiping && root.wipeReady
+
+        Rectangle {
+          anchors.fill: parent
+          visible: retroWrap.outgoing && !root.wipeReady
+          color: root.look.ground
+        }
 
         Loader {
           id: retroLoader
-          active: root.look.retro || root.lookWiping
+          active: root.keepRetro
           x: -parent.x
           y: rangeMarks.lift
           width: heroChart.width
@@ -300,7 +352,7 @@ Item {
         parent: rangeMarks.chart ? rangeMarks.chart.underScrub : heroChart
         anchors.fill: parent
         marks: root.rangeMarks
-        chart: root.look.retro ? root.retroChart : root.smoothChart
+        chart: (root.lookWiping && !root.wipeReady ? root.settledRetro : root.look.retro) ? root.retroChart : root.smoothChart
         look: root.look
       }
 

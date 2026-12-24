@@ -657,7 +657,12 @@ function baseline(quote, history, view, close, legend, now, calendars) {
     return (history.offered ? "IPO price " + price : price + " at the start") + (spec && spec.scale === "log" ? " · log scale" : "")
   }
   if (legend) return legend.replace(/^┄ /, "")
-  var from = view.newest && view.newest.joined ? close : closeCountedFrom(quote, view, exchangeDay(quote, now), calendars)
+  if (view.newest && view.newest.stepped) {
+    var named = closeLabel(quote, exchangeDay(quote, now), calendars)
+    var steppedPrice = Quote.priceText(quote, view.close)
+    return steppedPrice ? stripLabel(named.label) + (named.time ? " " + named.time : "") + " " + steppedPrice : ""
+  }
+  var from = closeCountedFrom(quote, view, exchangeDay(quote, now), calendars)
   if (!from || !from.price) return ""
   return from.label === "24H AGO" ? from.price + " 24 hours ago" : stripLabel(from.label) + " " + from.price
 }

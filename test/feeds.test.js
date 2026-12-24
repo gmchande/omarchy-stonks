@@ -483,6 +483,93 @@ describe("Feeds.js controllers", () => {
     feed.destroy()
   })
 
+  test("quoteFeed busts Yahoo spark edge cache on every refresh and never overwrites a newer quote with an older one", () => {
+    const clock = makeClock()
+    const t0 = 1790000000
+    const sparkUrls = []
+    const makeSpark = (sym, price, marketTime, bars) => JSON.stringify({
+      spark: {
+        result: [{
+          symbol: sym,
+          response: [{
+            meta: {
+              symbol: sym, shortName: sym + " Corp", instrumentType: "EQUITY",
+              exchangeName: "LSE", currency: "GBp", priceHint: 2,
+              regularMarketPrice: price, regularMarketTime: marketTime,
+              chartPreviousClose: 3800,
+              currentTradingPeriod: { regular: { start: t0, end: t0 + 23400 } }
+            },
+            timestamp: bars.map(b => b[0]),
+            indicators: { quote: [{ close: bars.map(b => b[1]) }] }
+          }]
+        }]
+      }
+    })
+    let step = 0
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      if (url.includes("/chart/AAPL")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 210, 200) })
+      } else if (url.includes("/spark")) {
+        sparkUrls.push(url)
+        step++
+        if (step === 1) {
+          // Fresh answer at 10:44 with bar at t0 + 600
+          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
+        } else if (step === 2) {
+          // Stale edge answer going backwards on marketTime (10:40 < 10:44)
+          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3836.5, t0 + 600, [[t0, 3810], [t0 + 600, 3836.5]]) })
+        } else if (step === 3) {
+          // Equal marketTime with newer extended bar (t0 + 900)
+          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840]]) })
+        } else if (step === 4) {
+          // Stale answer with equal marketTime but older newest bar (t0 + 600 < t0 + 900)
+          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
+        } else {
+          // Genuine newer trade (t0 + 1200)
+          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3845, t0 + 1200, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840], [t0 + 1200, 3845]]) })
+        }
+      } else {
+        xhr.emit(4, { status: 404, responseText: "" })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Yahoo", host })
+    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
+    feed.setFeatured("AAPL")
+    feed.setCharted(["AAPL"])
+    feed.setSymbols(["AAPL", "SHEL.L", "NVDA"])
+    const refresh = () => {
+      clock.advance(60000)
+      feed.ask(["SHEL.L", "NVDA"], clock.now(), false)
+      clock.flush()
+    }
+    feed.ask(["AAPL", "SHEL.L", "NVDA"], clock.now(), false)
+    clock.flush()
+    expect(feed.state.quotes["SHEL.L"].price).toBe(3837)
+    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 840)
+
+    refresh() // step 2: older marketTime rejected
+    expect(feed.state.quotes["SHEL.L"].price).toBe(3837)
+    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 840)
+
+    refresh() // step 3: newer extended bar accepted
+    expect(feed.state.quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
+
+    refresh() // step 4: older newest bar rejected
+    expect(feed.state.quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
+
+    refresh() // step 5: newer marketTime accepted
+    expect(feed.state.quotes["SHEL.L"].price).toBe(3845)
+    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 1200)
+
+    // Every spark URL had a strictly increasing numeric `_` cache-buster.
+    const busts = sparkUrls.map(u => Number(new URL(u).searchParams.get("_")))
+    expect(busts.length).toBe(5)
+    for (let i = 1; i < busts.length; i++) expect(busts[i]).toBeGreaterThan(busts[i - 1])
+    feed.destroy()
+  })
+
   test("fundamentalsFeed fetches cookie -> crumb -> quote, reuses crumb, and refreshes once on 401/403", () => {
     const clock = makeClock()
     const log = []

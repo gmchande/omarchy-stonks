@@ -81,7 +81,10 @@ function validateUrl(raw) {
         err = checkParams(q, { interval: "5m", includePrePost: "true" }, { range: function(s) { return s === "1d" || s === "2d" } })
       }
     } else if (u.pathname === "/v7/finance/spark") {
-      err = checkParams(q, { interval: "5m", includePrePost: "true" }, { symbols: validSyms, range: function(s) { return s === "1d" || s === "2d" } })
+      err = checkParams(q, { interval: "5m", includePrePost: "true" }, {
+        symbols: validSyms, range: function(s) { return s === "1d" || s === "2d" },
+        _: function(s) { return /^\d+$/.test(s) && Number(s) > 0 }
+      })
     } else if (u.pathname === "/v1/test/getcrumb") {
       if (u.search !== "") err = "unexpected parameters"
     } else if (u.pathname === "/v7/finance/quote") {

@@ -509,6 +509,27 @@ function preHole(quote, pre) {
   return last
 }
 
+function preAt(cal, t) {
+  if (!cal || !cal.pre) return null
+  var date = Calendar.dateStringOf(Calendar.localDate(t, cal))
+  var segs = Calendar.segmentsOn(cal, date)
+  if (!segs.length) return null
+  var start = Calendar.epochAt(cal, date, cal.pre.open)
+  var end = segs[0].start
+  return t >= start && t < end ? { start: start, end: end } : null
+}
+
+// An open US pre-market where Yahoo has sent no morning bar yet (`04:00..09:30`):
+// Robinhood's pre-market bars stand in (`beside`), so keep polling every
+// OVERNIGHT_INTERVAL until Yahoo emits a morning bar or the regular open arrives.
+function preMissing(quote, cal, now) {
+  if (!quote || !cal || !cal.pre) return false
+  var pre = preAt(cal, now)
+  if (!pre || now < pre.start + OVERNIGHT_LAG) return false
+  var last = Quote.lastTradeTime(quote)
+  return last === null || last < pre.start
+}
+
 // The trades in hand may stop at the night's end, short of Yahoo's empty
 // stretch. Asked once Robinhood's bar for its last slot is in; a failed
 // answer is asked again OVERNIGHT_INTERVAL later.
@@ -519,7 +540,7 @@ function holeDue(hole, entry, now) {
 }
 
 function beside(quote, t) {
-  var yahooAgain = Quote.tailStart(quote)
+  var yahooAgain = Quote.tailDay(quote) ? Quote.tailStart(quote) : null
   return (t < Quote.dayStart(quote) || t >= Quote.dayEnd(quote)) && (yahooAgain === null || t < yahooAgain)
 }
 

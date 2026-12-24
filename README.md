@@ -1,7 +1,7 @@
 # Stonks
 
 Stonks puts a live stock watchlist in the Omarchy 4 bar, with charts,
-named lists, and 24/5 US overnight trading.
+named lists, and overnight US prices.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66% beside Apple and SPY on the watchlist, with its chart climbing to 216.57 after hours.">
 
@@ -14,11 +14,11 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
 - **In the bar:** Scroll over the ticker to walk through your watchlist,
   right-click to switch bar styles, middle-click for a tiled window, or
   press `p` to pin one stock to the bar while browsing others.
-- **Charts and overnight trading:** Switch across nine ranges from `1D`
+- **Charts and overnight prices:** Switch across nine ranges from `1D`
   to `ALL`. On `1D`, point at the chart to see what the other stocks
   showed then. Click the bull or bear to replay the chart. When a US stock
-  trades overnight, the closed day dims and tonight joins past the dashed
-  close.
+  trades overnight, the closed day dims and tonight's prices carry on from
+  it. The dashed line is the close.
 - **Lists, search, and sorting:** Organize stocks, ETFs, indexes,
   currencies, futures, and crypto into named lists, press `a` or `/` to
   find and preview symbols, and sort by `Manual` (drag rows), `Change`
@@ -27,8 +27,9 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
   using your Omarchy theme colors, with optional market-bell and chart
   sounds in the `⋯` menu.
 - **Widescreen screenshots:** Click the camera button to grab a 16:9 card
-  with equal-size price and move and the date and time you pointed to,
-  copied to your clipboard and saved to your screenshots folder.
+  with the price, its change, and the time (use `←` `→` to pick a moment
+  before clicking the camera). Stonks copies it to your clipboard and
+  saves it to your screenshots folder.
 
 ## Shortcuts
 
@@ -52,11 +53,11 @@ reads public market data from `query1.finance.yahoo.com`,
 `query2.finance.yahoo.com`, `fc.yahoo.com`, `api.robinhood.com`, and
 `bonfire.robinhood.com`, and checks for new releases on
 `raw.githubusercontent.com`. Quotes show each listing's currency and
-exchange time without guessing or converting (Yahoo's ratios and scaled
-market cap are the only derived figures).
+exchange time without guessing or converting. Yahoo's ratios stay as
+sent, and Stonks moves the market cap with the price.
 
 Your lists live in `~/.config/omarchy/grvc.stonks.json` and cached prices
-live in `~/.cache/omarchy/grvc.stonks/`. Update with
+live in `~/.cache/grvc.stonks/`. Update with
 `omarchy plugin update grvc.stonks`.
 
 MIT License.

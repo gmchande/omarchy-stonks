@@ -183,6 +183,11 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
   var retry = [], back = [], warnings = []
   var show = function(symbol, answered) {
     var previous = held.quotes[symbol]
+    if (Quote.olderQuote(previous, answered)) {
+      var prevEntry = held.entries[symbol]
+      entries[symbol] = { status: "ok", receivedAt: prevEntry && prevEntry.receivedAt > 0 ? prevEntry.receivedAt : now, answeredAt: now }
+      return false
+    }
     var carried = Chart.carryClose(previous, answered, calendars, now)
     // It keeps the listing date its quote was given (`Overnight.withListDates`),
     // so an unchanged answer stays the same quote.
@@ -195,6 +200,7 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
       quotes[symbol] = quote
     }
     entries[symbol] = { status: "ok", receivedAt: now, answeredAt: now }
+    return true
   }
   var heard = function(answer, request, symbol) {
     // Removed while its run was out.
@@ -209,8 +215,8 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
     if (!request.spark) toJudge = toJudge.filter(function(s) { return s !== symbol })
     if (verdict === "unchanged") return
     if (verdict === "show") {
-      if (outcome.unjudged && toJudge.indexOf(symbol) < 0) toJudge.push(symbol)
-      show(symbol, outcome.quote)
+      var accepted = show(symbol, outcome.quote)
+      if (accepted && outcome.unjudged && toJudge.indexOf(symbol) < 0) toJudge.push(symbol)
       if (judging && held.entries[symbol]) entries[symbol].answeredAt = held.entries[symbol].answeredAt
     } else if (verdict === "retry") {
       tries[symbol] = (tries[symbol] || 0) + 1
@@ -363,12 +369,18 @@ function overnightAsks(s) {
   var holeDue = function(x) {
     return hole !== null && Overnight.tradesAtNight(s.nights[x], cal) && Overnight.holeDue(hole, s.nights[x], s.now)
   }
+  var preMissingDue = function(x, at) {
+    var entry = s.nights[x]
+    if (!entry || !Overnight.tradesAtNight(entry, cal)) return false
+    var q = x === s.preview && previewing ? s.previewQuote : s.quotes && s.quotes[x]
+    return Overnight.preMissing(q, cal, s.now) && at - entry.at >= Overnight.OVERNIGHT_INTERVAL
+  }
   var tradesDue = function(x, at) {
     var entry = s.nights[x]
     if (!entry) return true
     // At the clock's own second, not `at`: Robinhood's bars for the stretch
     // must be in.
-    if (holeDue(x)) return true
+    if (holeDue(x) || preMissingDue(x, at)) return true
     if (!kept) return false
     if (entry.status === "failed" && (entry.retry || s.probe)) return true
     // One Robinhood doesn't carry, once a day, as its listing date is, in
@@ -454,6 +466,7 @@ function overnightNext(s) {
   var cal = Overnight.overnightMarket(s.calendars)
   var tonight = cal ? Overnight.nightAt(cal, s.now) : null
   var nightOpen = !!tonight && tonight.open
+  var pre = cal ? Overnight.preAt(cal, s.now) : null
   var shown = shownListings(s)
   var listings = s.open ? shown.listings : (s.overnightSymbols.indexOf(s.featured) >= 0 ? [s.featured] : [])
   var next = 0
@@ -461,9 +474,14 @@ function overnightNext(s) {
   for (var i = 0; i < listings.length; i++) {
     var x = listings[i]
     var entry = s.nights[x]
+    var q = x === s.preview && shown.previewing ? s.previewQuote : s.quotes && s.quotes[x]
     if (entry) {
       if (Overnight.uncarried(entry)) take(entry.at + Overnight.LIST_DATE_INTERVAL)
-      else if (entry.status === "failed" || nightOpen) take(entry.at + Overnight.OVERNIGHT_INTERVAL)
+      else if (entry.status === "failed" || nightOpen
+          || (Overnight.tradesAtNight(entry, cal) && Overnight.preMissing(q, cal, s.now)))
+        take(entry.at + Overnight.OVERNIGHT_INTERVAL)
+      else if (pre && s.now < pre.start + Overnight.OVERNIGHT_LAG && Overnight.tradesAtNight(entry, cal))
+        take(pre.start + Overnight.OVERNIGHT_LAG)
     }
     var ld = s.listDates[x]
     if (ld && !Overnight.listDateSettled(ld, s.now))

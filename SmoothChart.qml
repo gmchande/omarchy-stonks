@@ -49,6 +49,7 @@ Item {
   property string newestPrice: ""
   property string initialPlayedFor: ""
   signal played(string price)
+  property bool inkPainted: false
   property bool surfaceOpen: true
   property bool seen: true
   // Closing: the live mark stops where it is, and ripples again as the surface
@@ -325,6 +326,7 @@ Item {
         drawnMoving = style.moving
         root.lastShown = root.shown
       }
+      onPainted: root.inkPainted = true
     }
   }
 

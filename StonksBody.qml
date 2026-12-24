@@ -571,7 +571,10 @@ Item {
 
   function rowMenuLines(symbol) {
     var held = listsHolding(symbol)
-    var everywhere = { label: held > 1 ? "Remove from all " + held + " lists" : "Remove from All", everywhere: true }
+    var everywhere = {
+      label: held === 2 ? "Remove from both lists" : held > 2 ? "Remove from all " + held + " lists" : "Remove from All",
+      everywhere: true
+    }
     return listName !== "" ? [{ label: "Remove from " + listName, everywhere: false }, everywhere] : [everywhere]
   }
   function openRowMenu(symbol, point) {
@@ -1602,6 +1605,7 @@ Item {
         { key: "PgUp PgDn", does: "Move a screenful" },
         { key: "Home End", does: "First or last row" },
         { key: "Enter", does: "Show the row's chart" },
+        { key: "Ctrl+↑ ↓", does: "Move a row or list" },
         { key: "p", does: "Pin to bar or unpin" },
         { key: "a /", does: "Find or add a symbol" },
         { key: "Del ⌫", does: "Remove the row" },
@@ -1613,10 +1617,12 @@ Item {
         { key: "[ ]", does: "Change the range" },
         { key: "s", does: "Switch chart style" }
       ]},
-      { title: "Lists", rows: [
+      { title: "Lists & menus", rows: [
         { key: "w", does: "Open the list menu" },
         { key: "o", does: "Open Sort" },
-        { key: "u", does: "Switch % and ±" }
+        { key: "u", does: "Switch % and ±" },
+        { key: "m", does: "Open More" },
+        { key: "Esc", does: "Close" }
       ]}
     ]
     readonly property int split: 1

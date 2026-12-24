@@ -390,6 +390,10 @@ ListView {
       prev.endFold()
       prev.destroy()
     }
+    var snap = oldRow.quote && oldRow.view
+      ? { quote: oldRow.quote, day: oldRow.day, view: oldRow.view, status: oldRow.status, freshness: oldRow.freshness,
+        newestOld: oldRow.newestOld, scrubX: oldRow.scrubX }
+      : oldRow.heldSnapshot
     var ghost = foldGhostComponent.createObject(root.contentItem, {
       symbol: sym,
       y: oldRow.y + oldRow.shift,
@@ -398,11 +402,14 @@ ListView {
       scrollWidth: oldRow.scrollWidth,
       calendars: root.calendars,
       look: root.look,
-      quote: oldRow.quote,
-      day: oldRow.day,
-      view: oldRow.view,
-      status: oldRow.status,
-      freshness: oldRow.freshness,
+      quote: snap ? snap.quote : oldRow.quote,
+      day: snap ? snap.day : oldRow.day,
+      view: snap ? snap.view : oldRow.view,
+      status: snap ? snap.status : oldRow.status,
+      freshness: snap ? snap.freshness : oldRow.freshness,
+      newestOld: snap ? snap.newestOld : oldRow.newestOld,
+      scrubX: snap ? snap.scrubX : oldRow.scrubX,
+      minuteNow: oldRow.minuteNow,
       reveal: oldRow.reveal,
       lineSeen: true,
       pinned: oldRow.pinned,
@@ -434,8 +441,9 @@ ListView {
     if (sameList(displayedSymbols, next)) return
     var dur = ms || 160
     var anim = !!animate && visible && seen && !switching && Layout.duration(Style, dur) > 0
+    var viewH = Math.max(sightHeight, height)
     var oldTop = contentY
-    var oldBottom = oldTop + sightHeight
+    var oldBottom = oldTop + viewH
     var wasViewY = Object.create(null)
     var wasSeen = Object.create(null)
     var wasSet = Object.create(null)
@@ -474,7 +482,7 @@ ListView {
       setScrollY(keepScroll)
       forceLayout()
       var newTop = contentY
-      var newBottom = newTop + sightHeight
+      var newBottom = newTop + viewH
       var moved = false
       for (var j = 0; j < displayedSymbols.length; j++) {
         var s2 = displayedSymbols[j]
@@ -484,10 +492,15 @@ ListView {
         if (!wasSet[s2] && inViewNow) {
           r2.join()
           moved = true
-        } else if (wasSeen[s2] && inViewNow) {
+        } else if (inViewNow) {
           var d2 = wasViewY[s2] - (r2.y - newTop)
-          if (Math.abs(d2) >= 0.5) { r2.carry(d2, dur); moved = true }
-          else r2.settle()
+          if (Math.abs(d2) >= 0.5) {
+            if (wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
+            else r2.sortArrive(d2 < 0 ? -0.4 * rowPitch : 0.4 * rowPitch)
+            moved = true
+          } else {
+            r2.settle()
+          }
         } else {
           r2.settle()
         }
@@ -642,8 +655,9 @@ ListView {
     if (sameList(next, displayedSymbols) || !seen || !visible || Layout.duration(Style, 220) <= 0) {
       layOut(); focusFeatured(); settleRows(); return
     }
+    var viewH = Math.max(sightHeight, height)
     var oldTop = contentY
-    var oldBottom = oldTop + sightHeight
+    var oldBottom = oldTop + viewH
     var wasViewY = Object.create(null)
     var wasSeen = Object.create(null)
     var wasIndex = Object.create(null)
@@ -865,6 +879,7 @@ ListView {
     }
     onSymbolChanged: {
       if (registeredSym !== "") {
+        heldSnapshot = null
         settle()
         hadLine = true
         reveal = 1
