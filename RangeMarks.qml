@@ -22,7 +22,8 @@ Item {
   property real fontSize: Style.font.caption
   property real letterSpacing: 1
   property real spacing: Style.effectiveSpacingScale
-  readonly property real lift: root.space(4)
+  readonly property real clearance: look.retro ? root.space(2) : 0
+  readonly property real lift: root.space(4) + clearance
 
   // `n` of the panel's pixels at text size 12, as `Style.space` rounds them.
   function space(n) { return Math.max(1, Math.round(n * root.spacing)) }
@@ -62,7 +63,7 @@ Item {
           var under = root.chart.inkExtentIn(mark.x + left, mark.x + left + word.implicitWidth)
           var top = word.baselineOffset + ink.tightBoundingRect.y
           return mark.index === 0 ? top + ink.tightBoundingRect.height - under.top
-            : under.bottom - (root.height - mark.height + top)
+            : under.bottom + root.clearance - (root.height - mark.height + top)
         }
 
         TextMetrics { id: priceInk; font: priceText.font; text: priceText.text }

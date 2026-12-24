@@ -297,23 +297,25 @@ function closeLabel(quote, today, calendars) {
 // The close before the price on top, which the price on top no longer is,
 // and its day's move: CLOSE 171.99 −5.68%, or MON CLOSE once that day is
 // past. Where the price on top is that close, counted from the same close
-// (`shown`), it would only repeat it: no price, no move.
+// (`shown`), it would only repeat it, except when it explains a flat
+// after-hours move.
 function closeLine(quote, today, changeMode, shown, calendars) {
   var row = rowModel(quote, 0, changeMode === "abs" ? "abs" : "pct")
-  var same = row.priceText === shown.priceText && row.close === shown.close
+  var same = shown.newest.phase !== "post" && row.priceText === shown.priceText && row.close === shown.close
   var named = closeLabel(quote, today, calendars)
   return { label: named.label, time: named.time, price: same ? "" : row.priceText, changeText: same ? "" : row.changeText,
     tone: same ? "flat" : row.tone, stale: false }
 }
 
 // The part of a day's move since its close, while the price on top is a
-// trade after its bell: AFTER HOURS +1.35%. None where it rounds to nothing.
+// trade after its bell. A move that rounds to zero still names its session.
 function sinceClose(quote, newest, changeMode) {
   var unit = changeMode === "abs" ? "abs" : "pct"
   var since = Quote.change({ prevClose: Quote.regularClose(quote) }, newest.p, quote.priceDigits)
   var tone = Format.changeTone(since, unit, quote.priceDigits)
-  return tone === "flat" ? null
-    : { label: Market.phaseLabel(newest.phase).toUpperCase(), changeText: moveText(quote, since, unit), tone: tone }
+  if (since.pct === null) return null
+  var text = moveText(quote, since, unit)
+  return { label: Market.phaseLabel(newest.phase).toUpperCase(), changeText: tone === "flat" ? inMoney(quote, text, unit) : text, tone: tone }
 }
 
 // TODAY, or the day's name once it is past.
@@ -370,8 +372,7 @@ function closeCountedFrom(quote, view, today, calendars) {
 // (`extendedStack`). Under the move, its name and the same move in the
 // other unit (`view.unit`): TODAY +4.57 USD, OVERNIGHT −1.83 USD,
 // PRE-MARKET −5.74 USD, FRI −0.43 USD, 24H −795.72 USD, 1M −90.97 USD,
-// A scrubbed moment keeps its amount and a range's
-// name, and the legend of what it counts from takes the first line's place.
+// On a range or a scrub the dashed line's legend takes the first line's place.
 // Where the move isn't known, the first is the close it would count from, if
 // known, and the second a mode's or a range's name alone, or at an open
 // while the day's move waits on its close, FIRST TRADES · MOVE SOON.
@@ -381,17 +382,17 @@ function heroLines(quote, view, latest, now, day, calendars, changeMode, scrubbi
   var today = exchangeDay(quote, now)
   var newest = view.newest || null
   var period = view.periodLabel || ""
-  var from = closeCountedFrom(quote, view, today, calendars)
+  var rangeName = period === "24H" ? "" : period
+  var from = rangeName || scrubbing ? null : closeCountedFrom(quote, view, today, calendars)
   var close = null
-  if (!scrubbing && newest) close = closeLine(quote, today, changeMode, view, calendars)
-  else if (!scrubbing) close = extendedStack(quote, latest, now, day, changeMode, calendars) || closeOnly(from, quote.untraded)
+  if (!scrubbing && !rangeName) close = newest ? closeLine(quote, today, changeMode, view, calendars)
+    : extendedStack(quote, latest, now, day, changeMode, calendars) || closeOnly(from, quote.untraded)
   var whole = !!close && !!newest && newest.closed && !newest.joined
   if (whole && close.price === "") close = closeOnly(from) || close
   else if (whole && period === "") {
     close.since = sinceClose(quote, newest, changeMode)
     if (close.since) close.changeText = ""
   }
-  var rangeName = period === "24H" ? "" : period
   if (view.pct === null) return { close: close, caption: { label: !scrubbing && period === "" && moveAwaited(quote, view) ? "FIRST TRADES · MOVE SOON" : rangeName, changeText: "", tone: "flat" }, move: view.changeText }
   var label = scrubbing ? rangeName : period || moveName(quote, newest, from, today)
   var other = view.unit === "abs" ? "pct" : "abs"

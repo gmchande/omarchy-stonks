@@ -1774,6 +1774,16 @@ test("the close the day's move counts from is named by the trading day before, a
   // A scrub rests the line under the price, whose place the dashed line's
   // legend takes; the moment's move keeps its amount.
   expect(lines(at("2026-09-08", "12:00"), "pct", true)).toEqual({ close: null, caption: { label: "", changeText: "+2.50 USD", tone: "up" }, move: "+2.50%" })
+  const after = (p, mode, periodLabel = "") => {
+    const q = { ...quote, price: 342.43, prevClose: 341.54, marketTime: quote.session.regular.end }
+    const newest = { t: q.marketTime + 300, phase: "post", base: q.prevClose, closed: true, p }
+    const view = { ...M.rowModel(q, 0, mode, newest), periodLabel }
+    return M.heroLines(q, view, null, newest.t, q, calendars, mode, false).close
+  }
+  expect(after(342.42, "pct")).toMatchObject({ price: "342.43", changeText: "",
+    since: { label: "AFTER HOURS", changeText: "0.00%", tone: "flat" } })
+  expect(after(342.43, "abs").since).toEqual({ label: "AFTER HOURS", changeText: "0.00 USD", tone: "flat" })
+  expect(after(342.42, "pct", "1M")).toBeNull()
   // An unknown move is left out, with its day; the close it would count from stays.
   const unpriced = { ...quote, price: null, marketTime: null, points: [] }
   expect(M.heroLines(unpriced, M.rowModel(unpriced, 0, "pct"), null, at("2026-09-08", "12:00"), null, calendars, "pct", false))
@@ -2560,6 +2570,15 @@ test("cookie and crumb parsing keep only valid HTTP headers and safe tokens", ()
   expect([M.parseCrumb("98CA7ksr9d5\n"), M.parseCrumb("ab/CD.1-2_3+4=")]).toEqual(["98CA7ksr9d5", "ab/CD.1-2_3+4="])
   for (const bad of ["", "   ", "Too Many Requests", '{"finance":{"error":"Unauthorized"}}', "<html>401</html>", 'a"b', "a\\b", "a\nb", "a".repeat(129)])
     expect(M.parseCrumb(bad), bad).toBe("")
+})
+
+test("the 52-week prices agree with the year chart at a half-cent", () => {
+  const q = { symbol: "FIG", price: 20, priceDigits: 2, fiftyTwoWeekLow: 13.855, fiftyTwoWeekHigh: 23.855 }
+  const ends = { low: { t: 100, p: 13.8549995 }, high: { t: 200, p: 23.8549995 } }
+  for (const range of [M.yearLine(q).range, M.yearLine(q, null, ends).range])
+    expect(range).toMatchObject({ lowText: "13.86", highText: "23.86" })
+  const year = M.parseHistory(historyBody({}), "1Y")
+  expect(M.rangeMarks(year, ends, q)).toMatchObject({ low: { price: "13.86" }, high: { price: "23.86" } })
 })
 
 test("sub-unit currencies show their whole code on Mkt cap and accurate P/E", () => {

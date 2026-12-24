@@ -277,6 +277,18 @@ function infoRange(quote, low, high, price) {
   return Format.infoRange(low, high, price, function(value) { return priceText(quote, value) })
 }
 
+// Yahoo's year bars can give a half-cent as a single-precision float
+// (13.8549995 for 13.855). Round a tie as the quote does.
+function yearPrice(value, digits) {
+  if (!Format.isFiniteNumber(digits)) digits = Format.moneyDigits(Math.abs(value))
+  var scale = Math.pow(10, digits)
+  var lower = Math.floor(value * scale)
+  var half = (lower + 0.5) / scale
+  var tie = Math.fround(half)
+  if (tie !== Math.fround(lower / scale) && Math.fround(value) === tie) value = half
+  return Number(Format.fixed(value, digits))
+}
+
 function answerTick(meta, bars, centExchanges) {
   var price = knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
     : (bars.length ? bars[bars.length - 1].c : null)

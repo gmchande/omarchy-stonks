@@ -26,8 +26,7 @@ Item {
   // By which an overnight trade is old.
   property int now: 0
   property string symbol: ""
-  // The dashed line's legend, said in the strip while a scrub reads against
-  // it, where the extended-hours trade steps aside.
+  // The dashed line's legend on a range or while scrubbing.
   property string baselineText: ""
   property int priceSize: Style.font.displayLarge * 2
   // Another stock's figures change at once, where they stand, since numbers
@@ -346,7 +345,7 @@ Item {
 
   Text {
     id: baselineLegend
-    visible: root.scrubbing && root.baselineText !== ""
+    visible: (root.scrubbing || root.extended === null) && root.baselineText !== ""
     y: root.baselineY + root.captionDrop - baselineOffset
     textFormat: Text.PlainText
     text: root.baselineText

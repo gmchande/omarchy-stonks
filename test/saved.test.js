@@ -2492,7 +2492,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   // the price on top is the close itself, the close it counts from. Under
   // the move, its name and its amount.
   const phases = {
-    "watch-2026-10-25-1000": ["NBIS 158.74 −0.27% | THU CLOSE 159.17 | FRI −0.43 USD",
+    "watch-2026-10-25-1000": ["NBIS 158.74 −0.27% | FRI CLOSE 158.74 · AFTER HOURS 0.00% | FRI −0.43 USD",
       "JNJ 263.16 −1.66% | FRI CLOSE 263.81 · AFTER HOURS −0.25% | FRI −4.45 USD",
       "PSIX 45.69 −3.14% | FRI CLOSE 45.63 · AFTER HOURS +0.13% | FRI −1.48 USD"],
     "watch-2026-10-25-2335": ["NBIS 152.51 −3.92% | FRI CLOSE 158.74 −0.27% | OVERNIGHT −6.23 USD",
@@ -2505,9 +2505,9 @@ test("in every phase, a stock that has traded since its close shows that newest 
     "watch-2026-10-26-0700": ["NBIS 153.00 −3.62% | FRI CLOSE 158.74 −0.27% | PRE-MARKET −5.74 USD"],
     "watch-2026-10-26-1200": ["NBIS 163.31 +2.88% | FRI CLOSE 158.74 | TODAY +4.57 USD", "JNJ 265.78 +0.75% | FRI CLOSE 263.81 | TODAY +1.97 USD"],
     "watch-2026-10-26-1800": ["NBIS 155.34 −2.14% | CLOSE 153.27 · AFTER HOURS +1.35% | TODAY −3.40 USD",
-      "JNJ 266.42 +0.99% | CLOSE 266.30 · AFTER HOURS +0.05% | TODAY +2.61 USD", "PSIX 47.15 +3.33% | FRI CLOSE 45.63 | TODAY +1.52 USD",
+      "JNJ 266.42 +0.99% | CLOSE 266.30 · AFTER HOURS +0.05% | TODAY +2.61 USD", "PSIX 47.15 +3.33% | CLOSE 47.15 · AFTER HOURS 0.00% | TODAY +1.52 USD",
       "CVR 9.82 −6.48% | FRI CLOSE 10.50 | TODAY −0.68 USD"],
-    "watch-2026-10-26-2005": ["NBIS 156.80 +2.30% | CLOSE 153.27 −3.45% | OVERNIGHT +3.53 USD", "JNJ 266.30 +0.94% | FRI CLOSE 263.81 | TODAY +2.49 USD"],
+    "watch-2026-10-26-2005": ["NBIS 156.80 +2.30% | CLOSE 153.27 −3.45% | OVERNIGHT +3.53 USD", "JNJ 266.30 +0.94% | CLOSE 266.30 · AFTER HOURS 0.00% | TODAY +2.49 USD"],
     "watch-2026-10-27-0350": ["NBIS 153.03 −0.16% | MON CLOSE 153.27 −3.45% | OVERNIGHT −0.24 USD",
       "JNJ 266.89 +0.22% | MON CLOSE 266.30 +0.94% | OVERNIGHT +0.59 USD"],
     "watch-2026-10-27-0405": ["NBIS 154.04 +0.50% | MON CLOSE 153.27 −3.45% | PRE-MARKET +0.77 USD",
@@ -2593,18 +2593,15 @@ test("in every phase, a stock that has traded since its close shows that newest 
     expect(said(under(noon, "BHP.AX"))).toEqual(["FRI CLOSE 55.05", "MON +0.57 AUD"])
     const evening = topsAt("watch-2026-10-26-1605")
     expect(said(under(evening, "^GSPC"))).toEqual(["FRI CLOSE 7,623.68", "TODAY +53.09"])
-    // Power Solutions' only after-hours trade repeats its close, so the
-    // close it counts from stands under it; J&J's moved the price, so that
-    // close and the part since it go under the price,
-    // and the day's whole move under the change.
-    expect(said(under(evening, "PSIX"))).toEqual(["FRI CLOSE 45.63", "TODAY +1.52 USD"])
+    // A trade at the close still labels the after-hours move.
+    expect(said(under(evening, "PSIX"))).toEqual(["CLOSE 47.15", "TODAY +1.52 USD"])
     expect(evening.lines("JNJ")).toEqual(["CLOSE 266.35 · AFTER HOURS \u22120.02%", "TODAY +2.49 USD"])
     // Sunday: Friday's close on top for the S&P 500, and for Nebius, whose
     // last after-hours trade was at its close; the move is Friday's, from
     // Thursday's close, and named so.
     const saturday = topsAt("watch-2026-10-25-1000")
     expect(said(under(saturday, "^GSPC"))).toEqual(["THU CLOSE 7,663.43", "FRI \u221239.75"])
-    expect(said(under(saturday, "NBIS"))).toEqual(["THU CLOSE 159.17", "FRI \u22120.43 USD"])
+    expect(said(under(saturday, "NBIS"))).toEqual(["FRI CLOSE 158.74", "FRI \u22120.43 USD"])
     // Monday 07:00, the pre-market: Friday's close and its day's move, as
     // before, and the pre-market's move from that close under the change.
     expect(said(under(topsAt("watch-2026-10-26-0700"), "NBIS"))).toEqual(["FRI CLOSE 158.74 \u22120.27%", "PRE-MARKET \u22125.74 USD"])
@@ -2953,9 +2950,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
   const ends = M.rangeEnds(week, null, sunday.quotes.NBIS, shown)
   expect([ends.low, M.rangeMarks(week, ends, sunday.quotes.NBIS).low.date]).toMatchObject([{ p: 152.15, t: at("2026-10-25", "22:50") }, "25 OCT"])
   // Monday 17:58 on 1W, Yahoo's week as it stood then (the 20:05 answer cut
-  // to its bars before 17:58): the line under the price shows the close and
-  // its day's move, as 1D does, and the caption under the change the range
-  // and its amount, so the part since the close is said on 1D only.
+  // to its bars before 17:58): the range keeps its own caption and
+  // leaves the line under the price for the starting price.
   {
     const at = topsAt("watch-2026-10-26-1800")
     const raw = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
@@ -2963,8 +2959,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     const chart = M.viewChart("NBIS", "1W", at.quotes, {}, { "NBIS|1W": { status: "ok", history: then } }, at.nights, calendars)
     const model = M.historyRowModel(chart.history, at.quotes.NBIS, 0)
     const lines = M.heroLines(at.quotes.NBIS, model, chart.latest, at.now, chart.day, calendars, "pct", false)
-    expect([lines.close.label, lines.close.changeText, lines.close.since, lines.caption.label, lines.caption.changeText])
-      .toEqual(["CLOSE", "\u22123.45%", undefined, "1W", M.signedMoney(model.abs) + " USD"])
+    expect([lines.close, lines.caption.label, lines.caption.changeText]).toEqual([null, "1W", M.signedMoney(model.abs) + " USD"])
   }
 })
 

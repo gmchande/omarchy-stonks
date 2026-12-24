@@ -423,7 +423,10 @@ function rangeEnds(history, stats, quote, trades) {
   var low = stats.low
   var from = history.bars[0].t
   var digits = quote ? quote.priceDigits : undefined
-  var reads = function(v) { return Number(Format.fixed(v, Format.isFiniteNumber(digits) ? digits : Format.moneyDigits(Math.abs(v)))) }
+  var reads = function(v) {
+    return history.range === "1Y" ? Quote.yearPrice(v, digits)
+      : Number(Format.fixed(v, Format.isFiniteNumber(digits) ? digits : Format.moneyDigits(Math.abs(v))))
+  }
   var highRead = reads(high.p)
   var lowRead = reads(low.p)
   var take = function(p, t) {
@@ -478,7 +481,7 @@ function rangeMarks(history, ends, quote, clockAt) {
   var mark = function(point) {
     return {
       x: point.t > drawnTo ? 1 : historyFraction(history, point.t),
-      price: Quote.priceText(quote || history, point.p),
+      price: Quote.priceText(quote || history, history.range === "1Y" ? Quote.yearPrice(point.p, (quote || history).priceDigits) : point.p),
       date: historyStatsDateText(history, point.t, years, history.interval, point.moment && clockAt ? clockAt(point.t) : null, weekDays)
     }
   }

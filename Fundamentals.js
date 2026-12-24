@@ -192,28 +192,29 @@ function yearLine(quote, fundamentals, yearEnds, trades, newest) {
   if (!quote) return null
   var q = quote
   var head = Quote.headlineQuote(q)
-  var reads = function(v) { return Number(Format.fixed(v, Format.isFiniteNumber(q.priceDigits) ? q.priceDigits : Format.moneyDigits(Math.abs(v)))) }
+  var reads = function(v) { return Quote.yearPrice(v, q.priceDigits) }
   var both = Format.isFiniteNumber(q.fiftyTwoWeekLow) && Format.isFiniteNumber(q.fiftyTwoWeekHigh)
   var low = null
   var high = null
   var atHigh = false
   var atLow = false
   if (yearEnds) {
-    low = yearEnds.low.p
-    high = yearEnds.high.p
+    low = reads(yearEnds.low.p)
+    high = reads(yearEnds.high.p)
     var reached = [q.dayHigh, q.dayLow].concat((trades || []).map(function(trade) { return trade.p }))
       .filter(function(p) { return Format.isFiniteNumber(p) })
-    atHigh = reached.some(function(p) { return reads(p) >= reads(high) })
-    atLow = reached.some(function(p) { return reads(p) <= reads(low) })
+    atHigh = reached.some(function(p) { return reads(p) >= high })
+    atLow = reached.some(function(p) { return reads(p) <= low })
   } else if (both) {
-    atHigh = Format.isFiniteNumber(q.dayHigh) && q.dayHigh >= q.fiftyTwoWeekHigh
-    atLow = Format.isFiniteNumber(q.dayLow) && q.dayLow <= q.fiftyTwoWeekLow
-    low = atLow ? q.dayLow : q.fiftyTwoWeekLow
-    high = atHigh ? q.dayHigh : q.fiftyTwoWeekHigh
+    low = reads(q.fiftyTwoWeekLow)
+    high = reads(q.fiftyTwoWeekHigh)
+    if (Format.isFiniteNumber(q.dayHigh) && reads(q.dayHigh) >= high) { high = reads(q.dayHigh); atHigh = true }
+    if (Format.isFiniteNumber(q.dayLow) && reads(q.dayLow) <= low) { low = reads(q.dayLow); atLow = true }
     ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
       if (!trade || !Format.isFiniteNumber(trade.p)) return
-      if (reads(trade.p) > reads(high)) { high = trade.p; atHigh = true }
-      if (reads(trade.p) < reads(low)) { low = trade.p; atLow = true }
+      var price = reads(trade.p)
+      if (price > high) { high = price; atHigh = true }
+      if (price < low) { low = price; atLow = true }
     })
   }
   var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
