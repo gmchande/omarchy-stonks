@@ -1,5 +1,3 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
@@ -488,26 +486,30 @@ FocusScope {
       y: Math.round((row.lineHeight - height) / 2)
       width: actions.x - x - row.fieldGap
       height: row.fieldHeight
+      Binding { target: fieldLoader.item; when: !!fieldLoader.item; property: "r"; value: row }
       sourceComponent: Field {
         id: field
-        objectName: row.fieldName
-        visible: row.editing
+        property var r: null
+        onRChanged: if (r && text !== r.text) text = r.text
+        objectName: r ? r.fieldName : ""
+        visible: !!r && r.editing
         verticalPadding: 0
-        leftPadding: row.textX - row.fieldX
-        retro: row.look.retro
-        foreground: row.look.foreground
-        dim: row.look.dim
-        font.family: row.look.fontFamily
+        leftPadding: r ? r.textX - r.fieldX : 0
+        retro: !!r && r.look.retro
+        foreground: r ? r.look.foreground : Commons.Color.foreground
+        dim: r ? r.look.dim : Commons.Color.foreground
+        font.family: r ? r.look.fontFamily : Style.font.family
         font.pixelSize: Style.font.bodySmall
-        placeholderText: row.placeholder
-        Component.onCompleted: text = row.text
-        onTextChanged: if (row.text !== text) row.text = text
+        placeholderText: r ? r.placeholder : ""
+        Component.onCompleted: if (r) text = r.text
+        onTextChanged: if (r && r.text !== text) r.text = text
         Keys.onPressed: function(event) {
+          if (!r) return
           if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (!event.isAutoRepeat) row.submitted(field.text)
+            if (!event.isAutoRepeat) r.submitted(field.text)
             event.accepted = true
           } else if (event.key === Qt.Key_Escape) {
-            if (!event.isAutoRepeat) row.cancelled()
+            if (!event.isAutoRepeat) r.cancelled()
             event.accepted = true
           }
         }

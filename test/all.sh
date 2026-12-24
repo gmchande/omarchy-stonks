@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Every check a pull request needs, one after another: the rule tests
 # (test/unit.sh), the source boundaries, QML lint, the font's glyphs, the
-# manifest and the launcher entry, and the walks through the real plugin:
-# keys, mouse, saving, what a long list costs, and the
-# screenshot. The walks draw offscreen, but need Quickshell, Omarchy's
-# shell, and a display for Qt's GTK theme.
+# manifest and the launcher entry, and the real-UI walk (test/qml/ui.sh)
+# at scale 1 and scale 2. The walk draws offscreen, but needs Quickshell,
+# Omarchy's shell, and a display for Qt's GTK theme.
 # How Stonks looks is for the pictures (test/qml/render.sh), and how it
 # moves and feels for a hand on the running plugin.
 #
@@ -42,17 +41,8 @@ checks() {
   check lint "qmllint (only the baseline in test/lint.sh)" bash test/lint.sh
   check validate "omarchy plugin validate (what a clone holds)" validate_clone
   check launcher "launcher entry validates" desktop-file-validate share/stonks.desktop
-  check keys "keys walk" bash test/qml/keys.sh
-  check mouse "mouse walk" bash test/qml/mouse.sh
-  check saving "saving walk" bash test/qml/saving.sh
-  check cost "cost walk" bash test/qml/cost.sh
-  check camera "camera harness" env QT_SCALE_FACTOR=1 bash test/qml/camera.sh
-  # On a scale-2 screen too, and on 1.75, where 2400 pixels are no whole
-  # number of units: the picture is drawn and saved at 2400 x 1350 there,
-  # not at twice that or half of it or a pixel off, and the same on each.
-  # Only the two sized shots.
-  check camera "camera harness at scale 2" env QT_SCALE_FACTOR=2 STONKS_CAMERA_SIZES=1 bash test/qml/camera.sh
-  check camera "camera harness at scale 1.75" env QT_SCALE_FACTOR=1.75 STONKS_CAMERA_SIZES=1 bash test/qml/camera.sh
+  check ui "real-UI walk (keys, mouse, menus, storage, camera, 154-stock budget)" env QT_SCALE_FACTOR=1 bash test/qml/ui.sh
+  check ui "real-UI camera dimensions at scale 2" env QT_SCALE_FACTOR=2 STONKS_UI_SCALE2=1 bash test/qml/ui.sh
 }
 
 # A name that isn't a check's stops the run before anything starts.

@@ -1,5 +1,3 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import Quickshell.Hyprland
 import Quickshell.Wayland
@@ -47,14 +45,13 @@ Item {
   Loader {
     id: speakerLoader
     active: dataService.soundsOn
-    sourceComponent: Sounds {
-      service: dataService
-      turnedOn: dataService.soundsOn
-      surfaceOpen: dataService.openSurfaces.length > 0
-      retro: dataService.retro
-      files: dataService.files
-    }
+    source: "Sounds.qml"
   }
+  Binding { target: speakerLoader.item; when: !!speakerLoader.item; property: "service"; value: dataService }
+  Binding { target: speakerLoader.item; when: !!speakerLoader.item; property: "turnedOn"; value: dataService.soundsOn }
+  Binding { target: speakerLoader.item; when: !!speakerLoader.item; property: "surfaceOpen"; value: dataService.openSurfaces.length > 0 }
+  Binding { target: speakerLoader.item; when: !!speakerLoader.item; property: "retro"; value: dataService.retro }
+  Binding { target: speakerLoader.item; when: !!speakerLoader.item; property: "files"; value: dataService.files }
 
   Loader {
     id: cameraLoader
@@ -138,11 +135,11 @@ Item {
       return true
     }
     Instantiator {
-      model: screens.monitors
+      model: screens.monitors.map(function(m) { return { monitor: m, owner: screens } })
       delegate: Connections {
         required property var modelData
-        target: modelData
-        function onLastIpcObjectChanged() { screens.screensAnswered() }
+        target: modelData.monitor
+        function onLastIpcObjectChanged() { modelData.owner.screensAnswered() }
       }
     }
     // Open panels on a screen that's off (`Panel`): asked again as every

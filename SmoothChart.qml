@@ -1,5 +1,3 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
@@ -346,28 +344,32 @@ Item {
     id: marksLoader
     anchors.fill: parent
     active: root.drawable && root.scrubX >= 0
+    Binding { target: marksLoader.item; when: !!marksLoader.item; property: "owner"; value: root }
     sourceComponent: Canvas {
+      property var owner: null
+      onOwnerChanged: requestPaint()
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
       onPaint: {
+        var o = owner
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
-        if (!root.drawable || root.scrubX < 0) return
-        var pad = root.pad
+        if (!o || !o.drawable || o.scrubX < 0) return
+        var pad = o.pad
         var w = width - pad * 2
         var h = height - pad * 2
-        var sx = pad + root.scrubX * w
-        ctx.strokeStyle = root.hairlineColor
-        ctx.lineWidth = root.weight
+        var sx = pad + o.scrubX * w
+        ctx.strokeStyle = o.hairlineColor
+        ctx.lineWidth = o.weight
         ctx.beginPath()
         ctx.moveTo(sx, 0)
         ctx.lineTo(sx, height)
         ctx.stroke()
-        var sy = Chart.yAt(root.geometry.points, root.scrubX)
+        var sy = Chart.yAt(o.geometry.points, o.scrubX)
         if (sy !== null) {
-          ctx.fillStyle = root.hairlineColor
+          ctx.fillStyle = o.hairlineColor
           ctx.beginPath()
-          ctx.arc(sx, pad + sy * h, 5 * root.weight, 0, Math.PI * 2)
+          ctx.arc(sx, pad + sy * h, 5 * o.weight, 0, Math.PI * 2)
           ctx.fill()
         }
       }
@@ -433,7 +435,7 @@ Item {
     }
   }
 
-  HeroBand.LiveMark {
+  Look.LiveMark {
     live: root.live
     still: root.still
     seen: root.seen
@@ -509,19 +511,24 @@ Item {
       clip: true
 
       Loader {
+        id: sparkBaseLoader
         x: -parent.x
         width: sparkline.width
         height: sparkline.height
         active: parent.visible
+        Binding { target: sparkBaseLoader.item; when: !!sparkBaseLoader.item; property: "owner"; value: sparkline }
         sourceComponent: Canvas {
+          property var owner: null
+          onOwnerChanged: requestPaint()
           onWidthChanged: requestPaint()
           onHeightChanged: requestPaint()
           onPaint: {
+            var o = owner
             var ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
-            if (!sparkline.hasBaseline) return
-            var pad = sparkline.pad
-            ChartPaint.strokeBaseline(ctx, pad, width - pad, pad + sparkline.geometry.baselineY * (height - pad * 2), sparkline.baselineColor, 1, [2, 3])
+            if (!o || !o.hasBaseline) return
+            var pad = o.pad
+            ChartPaint.strokeBaseline(ctx, pad, width - pad, pad + o.geometry.baselineY * (height - pad * 2), o.baselineColor, 1, [2, 3])
           }
         }
       }
@@ -591,22 +598,26 @@ Item {
       id: sparkMarks
       anchors.fill: parent
       active: sparkline.drawable && sparkline.cursorX >= 0
+      Binding { target: sparkMarks.item; when: !!sparkMarks.item; property: "owner"; value: sparkline }
       sourceComponent: Canvas {
+        property var owner: null
+        onOwnerChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
+          var o = owner
           var ctx = getContext("2d")
           ctx.clearRect(0, 0, width, height)
-          if (!sparkline.drawable || sparkline.cursorX < 0) return
-          var pts = sparkline.geometry.points
-          var pad = sparkline.pad
+          if (!o || !o.drawable || o.cursorX < 0) return
+          var pts = o.geometry.points
+          var pad = o.pad
           var w = width - pad * 2
           var h = height - pad * 2
-          var cy = Chart.yAt(pts, sparkline.cursorX)
+          var cy = Chart.yAt(pts, o.cursorX)
           if (cy !== null) {
-            ctx.fillStyle = sparkline.inkAt(sparkline.cursorX, pad + cy * h)
+            ctx.fillStyle = o.inkAt(o.cursorX, pad + cy * h)
             ctx.beginPath()
-            ctx.arc(pad + sparkline.cursorX * w, pad + cy * h, 2.5, 0, Math.PI * 2)
+            ctx.arc(pad + o.cursorX * w, pad + cy * h, 2.5, 0, Math.PI * 2)
             ctx.fill()
           }
         }

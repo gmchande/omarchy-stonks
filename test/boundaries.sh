@@ -38,9 +38,9 @@ none() {
 only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml
 only '\bFileView\s*\{' Service.qml Storage.qml Plugin.qml Look.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
-# Every animation's length goes through the shell's timing (`Motion.duration`
+# Every animation's length goes through the shell's timing (`Layout.duration`
 # or `Style.duration`), so nothing moves while Omarchy's animations are off.
-only '\bduration:[ \t]*+(?!Motion\.duration\(|Style\.duration\()' ChartMotion.qml
+only '\bduration:[ \t]*+(?!Layout\.duration\(|Style\.duration\()' ChartMotion.qml
 
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
 # sends a notification.
@@ -56,7 +56,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeaths
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml Storage.qml Sounds.qml
 for made in screenshotPrepare screenshotFinish dndCheck; do
-  rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
+  rg -qUP "function $made\\([^)]*\\) \\{(?:\\n  if [^\\n]+)?\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
 # reaches Hyprland, to hand it on, and the one dispatch is the window
@@ -77,28 +77,25 @@ done
 
 # Every production QML Text element sets textFormat: Text.PlainText (or uses
 # StonksText, which sets it by default) to prevent Qt AutoText markup injection.
-text_hits=$(python3 - <<'PY'
-import glob, re
-for path in sorted(glob.glob("*.qml")):
-    if path == "StonksText.qml":
-        continue
-    src = open(path, encoding="utf-8").read()
-    for m in re.finditer(r'(?<![A-Za-z0-9_.])Text\s*\{', src):
-        start = m.start()
-        depth = 0
-        i = m.end() - 1
-        while i < len(src):
-            if src[i] == '{': depth += 1
-            elif src[i] == '}':
-                depth -= 1
-                if depth == 0: break
-            i += 1
-        block = src[start:i + 1]
-        if not re.search(r'\btextFormat\s*:\s*Text\.PlainText\b', block):
-            ln = src[:start].count('\n') + 1
-            print(f"{path}:{ln}")
-PY
-)
+text_hits=$(bun -e '
+import fs from "fs";
+for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml") && f !== "StonksText.qml").sort()) {
+  const src = fs.readFileSync(path, "utf8");
+  const re = /(?<![A-Za-z0-9_.])Text\s*\{/g;
+  for (let m; (m = re.exec(src)); ) {
+    let depth = 0, i = m.index + m[0].length - 1;
+    for (; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") { depth--; if (depth === 0) break; }
+    }
+    const block = src.slice(m.index, i + 1);
+    if (!/\btextFormat\s*:\s*Text\.PlainText\b/.test(block)) {
+      const ln = src.slice(0, m.index).split("\n").length;
+      console.log(`${path}:${ln}`);
+    }
+  }
+}
+')
 [ -z "$text_hits" ] || while read -r hit; do
   fail "$hit: Text lacks textFormat: Text.PlainText (use StonksText or set textFormat)"
 done <<< "$text_hits"
@@ -107,18 +104,17 @@ done <<< "$text_hits"
 others=()
 for file in *.js; do [ "$file" = Settings.js ] || [ "$file" = Http.js ] || others+=("$file"); done
 none 'github(usercontent)?\.com' *.qml "${others[@]}"
-# Stonks asks no site but those the README's "What it runs" names.
-sites=$(awk '/^\*\*Sites\*\*/,/^\*\*Files/' README.md | rg -o '^- `([^`]+)`' -r '$1')
+# Stonks asks no site but those README.md's "Data and updates" section names.
+sites=$(awk '/^## Data and updates/,0' README.md | rg -o '`([a-z0-9.-]+\.[a-z]{2,})`' -r '$1' | sort -u)
 while read -r host; do
-  [ -z "$host" ] || grep -qxF -- "$host" <<< "$sites" || fail "$host: a site the README's \"What it runs\" doesn't name"
+  [ -z "$host" ] || grep -qxF -- "$host" <<< "$sites" || fail "$host: a site README.md's \"Data and updates\" doesn't name"
 done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
 
-# The programs Stonks runs, and the README's "Commands" names them all and
-# no others.
+# The external programs Stonks is allowed to start, enforced directly against
+# all production QML and JS sources.
 programs="timeout setpriv sh bash mkdir chmod pw-play
   omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
-named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)
 scripted() {
   rg -U -o --no-filename -P '(?m)(?:"-c"|"presentation"),[\s\S]*?(?:,\s*"(?:ba)?sh"\s*,|"\s*\]\s*$)' -- *.qml *.js \
     | sed -E 's/^("-c"|"presentation"),/"\\n",/' \
@@ -135,12 +131,8 @@ while read -r program; do
   [ -z "$program" ] || grep -qxF -- "$program" <<< "$programs" || fail "$program: a program the code starts that boundaries.sh's list doesn't name"
 done <<< "$started"
 while read -r program; do
-  grep -qxF -- "$program" <<< "$named" || fail "$program: a program Stonks runs that the README's \"Commands\" doesn't name"
-  rg -qw -- "$program" *.qml *.js || fail "$program: a program the README names that no code runs"
+  rg -qw -- "$program" *.qml *.js || fail "$program: a program in boundaries.sh's list that no code runs"
 done <<< "$programs"
-while read -r program; do
-  [ -z "$program" ] || grep -qxF -- "$program" <<< "$programs" || fail "$program: a program the README's \"Commands\" names that Stonks doesn't run"
-done <<< "$named"
 # No production QML assigns Process.command dynamically at runtime.
 while read -r hit; do
   [ -n "$hit" ] && fail "$hit: dynamic .command = assignment is not allowed"

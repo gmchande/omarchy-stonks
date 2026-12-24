@@ -403,7 +403,7 @@ Item {
   }
   NumberAnimation { id: bloomAnim; target: root; property: "bloomed"; from: 0; to: 1; duration: Layout.duration(Style, 320) }
 
-  HeroBand.LiveMark {
+  Look.LiveMark {
     live: root.live
     still: root.still
     seen: root.seen

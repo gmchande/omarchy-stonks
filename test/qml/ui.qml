@@ -1,0 +1,609 @@
+import QtQuick
+import QtQuick.Controls
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "plugin" as Stonks
+import "plugin/Settings.js" as Settings
+
+// Unified real-UI integration walk driving Plugin, Panel (CardWindow), App,
+// BarWidget, Service, Storage, Camera, and Sounds end-to-end with real Qt
+// keyboard and pointer events.
+Harness {
+  id: harness
+  marker: "UI DONE"
+
+  readonly property bool scaleOnly: Quickshell.env("STONKS_UI_SCALE2") === "1"
+  readonly property string fakeState: Quickshell.env("STONKS_FAKE_STATE")
+  readonly property string shotsDir: Quickshell.env("OMASNAP_SCREENSHOT_DIR")
+  readonly property string configDir: Quickshell.env("HOME") + "/.config/omarchy"
+  readonly property string listsPath: configDir + "/grvc.stonks.json"
+
+  property int time: 1791399600
+  property int entrySaves: 0
+
+  QtObject { id: workspaceHere }
+  QtObject {
+    id: hyprlandStandIn
+    property var monitors: ({ values: [] })
+    property var toplevels: ({ values: [] })
+    property var focusedWorkspace: workspaceHere
+    function monitorFor(screen) { return null }
+    function refreshMonitors() {}
+    function dispatch(request) {}
+    signal rawEvent(var event)
+  }
+
+  QtObject {
+    id: shellApi
+    function serviceFor(id) { return plugin }
+    function isPluginOpen(id) { return panel.opened }
+    function hide(id) { panel.close() }
+    function updateEntryInline(id, settings) { harness.entrySaves++; return true }
+  }
+
+  Stonks.Plugin { id: plugin; hyprland: hyprlandStandIn
+    shell: shellApi
+    manifest: harness.pluginManifest()
+    wallClock: function() { return harness.time }
+  }
+  readonly property var service: plugin.service
+  readonly property var app: plugin.windowHost.app
+
+  PluginBarApi {
+    id: barApi
+    pluginId: "grvc.stonks"
+    moduleName: "grvc.stonks"
+    shell: shellApi
+    foreground: Commons.Color.foreground
+    fontFamily: Style.font.family
+  }
+  Stonks.Panel { id: panel; bar: barApi; hostWidget: pill; settings: ({ id: "grvc.stonks", barStyle: "sparkline" }) }
+
+  FloatingWindow {
+    id: pillWindow
+    visible: true
+    implicitWidth: 320
+    implicitHeight: 52
+    Stonks.BarWidget {
+      id: pill
+      y: 10
+      width: implicitWidth
+      height: 32
+      bar: barApi
+      moduleName: "grvc.stonks"
+      settings: ({ id: "grvc.stonks", barStyle: "sparkline" })
+    }
+  }
+
+  Component { id: restartService; Stonks.Service { pluginId: "grvc.stonks" } }
+  Item { id: restartHost }
+  FileView { id: otherWriter; preload: false; atomicWrites: true; blockWrites: true; printErrors: false }
+
+  Process {
+    id: shProc
+    property bool done: false
+    stdout: StdioCollector { id: shOut; waitForEnd: true }
+    onExited: done = true
+  }
+
+  function readBytes(path) {
+    if (!path) return null
+    var v = Qt.createQmlObject('import Quickshell.Io; FileView { blockLoading: true; printErrors: false }', harness)
+    v.path = path
+    var b = v.data()
+    v.destroy()
+    return b
+  }
+  function sameBytes(a, b) {
+    if (!a || !b || a.byteLength === 0 || a.byteLength !== b.byteLength) return false
+    var x = new Uint8Array(a), y = new Uint8Array(b)
+    for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false
+    return true
+  }
+  function lines(name) {
+    return readFile(fakeState + "/" + name).split("\n").filter(function(l) { return l !== "" })
+  }
+  function pictureSize(path) {
+    if (!path) return "missing"
+    var img = Qt.createQmlObject('import QtQuick; Image { asynchronous: false; cache: false }', harness)
+    img.source = "file://" + path
+    var sz = img.status === Image.Ready ? img.implicitWidth + "x" + img.implicitHeight : "err(" + img.status + ")"
+    img.destroy()
+    return sz
+  }
+  function texts(item, into) {
+    into = into || []
+    if (!item || item.visible === false) return into
+    if (typeof item.text === "string" && item.text !== "") into.push(item.text)
+    for (var i = 0; i < item.children.length; i++) texts(item.children[i], into)
+    return into
+  }
+
+  Steps {
+    name: "UI"
+    when: service.ready && pillWindow.visible
+
+    function sh(script, arg) {
+      shProc.done = false
+      shProc.command = ["bash", "-c", script, "bash", harness.listsPath, harness.configDir, arg || ""]
+      shProc.running = true
+      tryVerify(function() { return shProc.done }, 5000)
+      return String(shOut.text).trim()
+    }
+    function quiet() {
+      tryVerify(function() {
+        return service.arriving.length === 0
+          && service.feeds.quotes.firstRun.length + service.feeds.quotes.refreshRun.length === 0
+      }, 10000)
+    }
+    function landed() {
+      return within(5000, function() {
+        try { return Settings.settingsEqual(JSON.parse(harness.readFile(harness.listsPath)), service.fileSettings) }
+        catch (e) { return false }
+      })
+    }
+    function click(scope, target, button) {
+      var item = typeof target === "string" ? harness.find(scope, target) : target
+      verify(!!item && item.visible && item.width > 0, "clickable " + target)
+      mouseMove(item, item.width / 2, item.height / 2)
+      mouseClick(item, item.width / 2, item.height / 2, button || Qt.LeftButton)
+    }
+    function rest(body) {
+      var list = body.watchlist
+      within(2500, function() {
+        return list.reorder.lifted === "" && !list.settling
+          && list.displayedSymbols.every(function(s) { return list.rowResting(s) })
+      })
+    }
+    function keyInPanel(key, mods) {
+      panel.refocusKeys()
+      tryVerify(function() { return harness.find(panel.keyboardPanel.card, "bodyKeys").activeFocus }, 2000)
+      keyClick(key, mods || Qt.NoModifier)
+    }
+
+    function test_ui() {
+      quiet()
+
+      // 1. Cold boot laziness: Sounds & Camera stay unallocated when unused, Updates defers .git/config.
+      var bootSoundsOff = !service.soundsOn && plugin.sounds === null
+      var bootUpdatesDeferred = !plugin.updates.updatable
+      harness.check("cold boot leaves Sounds unallocated and Updates deferred until first open",
+        bootSoundsOff && bootUpdatesDeferred, [bootSoundsOff, bootUpdatesDeferred].join(" "))
+
+      // 2. Camera 2400x1350 widescreen screenshot (works at scale 1 and scale 2).
+      panel.open()
+      var pBody = panel.body
+      tryVerify(function() { return !!pBody && pBody.surfaceOpen && !pBody.chartLoading && !!pBody.featuredQuote }, 5000)
+      var notesBefore = harness.lines("notifications.log").length
+      var copiesBefore = harness.lines("wl-copy.calls").length
+      var cardSeen = null
+      var loader = harness.find(pBody, "shareLoader")
+      var watchCard = function() {
+        if (!loader || loader.status !== Loader.Ready || !loader.item) return
+        cardSeen = {
+          symbol: loader.item.symbol,
+          range: loader.item.range,
+          texts: harness.texts(loader.item)
+        }
+      }
+      if (loader) loader.statusChanged.connect(watchCard)
+      click(pBody, "cameraButton")
+      var shotDone = within(8000, function() {
+        return harness.lines("notifications.log").length > notesBefore && !pBody.shotBusy && String(loader.source) === ""
+      })
+      if (loader) loader.statusChanged.disconnect(watchCard)
+      var noteParts = (harness.lines("notifications.log")[notesBefore] || "").split("\t").slice(0, -1)
+      var shotFile = noteParts[3] || ""
+      var shotSize = harness.pictureSize(shotFile)
+      var copiedOk = (harness.lines("wl-copy.calls")[copiesBefore] || "") === "--type image/png"
+        && harness.sameBytes(harness.readBytes(harness.fakeState + "/wl-copy." + (copiesBefore + 1)), harness.readBytes(shotFile))
+      var otherRows = service.allSymbols.filter(function(s) { return s !== pBody.featuredSymbol })
+      var leaked = cardSeen ? cardSeen.texts.filter(function(t) { return otherRows.indexOf(t) >= 0 }) : ["no-card"]
+      harness.check("camera saves a 2400x1350 widescreen screenshot, copies PNG, notifies, and leaks no list rows",
+        shotDone && shotSize === "2400x1350" && copiedOk && leaked.length === 0,
+        JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, shotFile: shotFile }))
+
+      if (harness.scaleOnly) {
+        panel.close()
+        harness.finish()
+        return
+      }
+
+      // 3. Everyday keys, ? sheet, scrub + Esc order, pin to bar, delete + Ctrl+Z, range & look.
+      var syms = service.shown.slice()
+      verify(syms.length >= 3, "starter watchlist has >=3 symbols")
+      var startSym = service.featuredSymbol
+      keyInPanel(Qt.Key_Down)
+      var movedDown = within(1000, function() { return pBody.watchlist.cursorRow !== startSym })
+      var cursorAfterDown = pBody.watchlist.cursorRow
+      keyInPanel(Qt.Key_Return)
+      var featuredByEnter = within(1000, function() { return service.featuredSymbol === cursorAfterDown })
+      keyInPanel(Qt.Key_BracketRight)
+      var rangeMoved = within(1000, function() { return service.range === "1W" })
+      keyInPanel(Qt.Key_BracketLeft)
+      var rangeBack = within(1000, function() { return service.range === "1D" })
+      keyInPanel(Qt.Key_Left)
+      var scrubbed = within(1000, function() { return pBody.scrubT !== 0 })
+      keyInPanel(Qt.Key_Escape)
+      var escClearedScrub = within(1000, function() { return pBody.scrubT === 0 && pBody.surfaceOpen })
+      keyInPanel(Qt.Key_S)
+      var styleToggled = within(1000, function() { return service.retro })
+      keyInPanel(Qt.Key_S)
+      within(1000, function() { return !service.retro })
+      keyInPanel(Qt.Key_U)
+      var unitToggled = within(1000, function() { return service.changeMode === "abs" })
+      keyInPanel(Qt.Key_U)
+      within(1000, function() { return service.changeMode === "pct" })
+      keyInPanel(Qt.Key_P)
+      var pinnedOk = within(1000, function() { return service.pinned === cursorAfterDown && service.barSymbol === cursorAfterDown })
+      keyInPanel(Qt.Key_P)
+      within(1000, function() { return service.pinned === "" })
+      keyInPanel(Qt.Key_Question, Qt.ShiftModifier)
+      var helpOpened = within(1500, function() {
+        var h = harness.find(pBody, "helpSheet")
+        var credit = harness.find(pBody, "helpCredit")
+        return pBody.showingHelp && !!h && h.visible && !!credit && credit.text.indexOf(harness.pluginManifest().version) >= 0
+      })
+      keyInPanel(Qt.Key_Escape)
+      var helpClosed = within(1000, function() { return !pBody.showingHelp && pBody.surfaceOpen })
+      var delSym = pBody.watchlist.cursorRow
+      keyInPanel(Qt.Key_Delete)
+      var deleted = within(1000, function() { return service.allSymbols.indexOf(delSym) < 0 })
+      keyInPanel(Qt.Key_Z, Qt.ControlModifier)
+      var undone = within(1500, function() { return service.allSymbols.indexOf(delSym) >= 0 })
+      var beforeMove = service.shown.slice()
+      keyInPanel(Qt.Key_Up, Qt.ControlModifier)
+      var reorderedByKey = within(1000, function() { return service.shown.join(",") !== beforeMove.join(",") })
+      service.setManualOrder(beforeMove)
+      panel.close()
+      within(1500, function() { return !pBody.surfaceOpen })
+      harness.check("panel keys navigate, feature, scrub/Esc, toggle style/unit/pin, show ? sheet with version, delete/undo, and Ctrl-move",
+        movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled
+          && unitToggled && pinnedOk && helpOpened && helpClosed && deleted && undone && reorderedByKey,
+        JSON.stringify({ movedDown: movedDown, featuredByEnter: featuredByEnter, rangeMoved: rangeMoved, rangeBack: rangeBack,
+          scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, unitToggled: unitToggled,
+          pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
+
+      // 4. Bar pill right-click style cycle & wheel walk, plus Panel More -> inline "In the bar" drill-in.
+      var beforeWheel = service.barSymbol
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      var pillWheeled = within(1500, function() { return service.barSymbol !== beforeWheel })
+      var savesBefore = harness.entrySaves
+      mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
+      var pillStyleSaved = within(1500, function() { return harness.entrySaves > savesBefore })
+      panel.open()
+      tryVerify(function() { return pBody.surfaceOpen }, 3000)
+      click(pBody, "moreButton")
+      var pMore = null
+      var pMoreOpened = within(1500, function() { pMore = harness.find(pBody, "moreMenu"); return !!pMore && pMore.visible && !!harness.find(pMore, "inTheBar") })
+      click(pMore, "inTheBar")
+      var barSubShown = within(1500, function() { return !!harness.find(pMore, "barLookMenu") && harness.find(pMore, "barLookMenu").visible && !!harness.find(pMore, "bar-text") })
+      var savesMoreBefore = harness.entrySaves
+      click(pMore, "bar-text")
+      var barMoreSaved = within(1500, function() { return harness.entrySaves > savesMoreBefore })
+      panel.close()
+      within(1500, function() { return !pBody.surfaceOpen })
+      harness.check("bar pill wheel/right-click and Panel More inline In the bar drill-in work",
+        pillWheeled && pillStyleSaved && pMoreOpened && barSubShown && barMoreSaved,
+        [pillWheeled, pillStyleSaved, pMoreOpened, barSubShown, barMoreSaved].join(" "))
+
+      // 5. Open App window: combined [ Sort | % ] menu (Change ranks by % vs Amount) + Sounds lazy activation.
+      plugin.windowHost.open("{}")
+      var body = app.body
+      tryVerify(function() { return !!body && body.surfaceOpen }, 3000)
+      quiet()
+      rest(body)
+
+      // Seed distinct quotes where % leader != $ amount leader so Sort by Change proves unit-awareness.
+      var qMap = Object.assign({}, service.quotes)
+      var sA = service.allSymbols[0], sB = service.allSymbols[1]
+      if (qMap[sA] && qMap[sB]) {
+        qMap[sA] = Object.assign({}, qMap[sA], { price: 110, prevClose: 100 })   // +10% (+10)
+        qMap[sB] = Object.assign({}, qMap[sB], { price: 1050, prevClose: 1000 }) // +5%  (+50)
+        service.feeds.quotes.quotes = qMap
+      }
+      click(body, "orderControl")
+      var sortMenu = null
+      var sortOpened = within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible })
+      click(sortMenu, "order-pct")
+      var pctRanksAFirst = within(1500, function() {
+        return service.order === "pct" && !service.reversed
+          && service.shown.indexOf(sA) < service.shown.indexOf(sB)
+      })
+      click(body, "orderControl")
+      within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible })
+      click(sortMenu, "unit-abs")
+      var absRanksBFirst = within(1500, function() {
+        return service.changeMode === "abs" && service.shown.indexOf(sB) < service.shown.indexOf(sA)
+      })
+      service.persist({ changeMode: "pct" })
+      service.setOrder("manual", false)
+      rest(body)
+      harness.check("combined Sort/Unit menu ranks Change by % when % is shown and by Amount when Amount is shown",
+        sortOpened && pctRanksAFirst && absRanksBFirst,
+        JSON.stringify({ sortOpened: sortOpened, pctRanksAFirst: pctRanksAFirst, absRanksBFirst: absRanksBFirst,
+          order: service.order, mode: service.changeMode }))
+
+      // More menu Sounds toggle activating lazy Sounds + PipeWire micRecording check.
+      click(body, "moreButton")
+      var moreMenu = null
+      var moreOpened = within(1500, function() { moreMenu = harness.find(body, "moreMenu"); return !!moreMenu && moreMenu.visible })
+      click(moreMenu, "soundToggle")
+      var soundsActivated = within(1500, function() { return service.soundsOn && plugin.sounds !== null && typeof plugin.sounds.micRecording() === "boolean" })
+      service.persist({ sounds: false })
+      within(1500, function() { return !service.soundsOn && plugin.sounds === null })
+      body.closeViews()
+      harness.check("More menu toggles lazy Sounds with PipeWire mic probe",
+        moreOpened && soundsActivated, [moreOpened, soundsActivated].join(" "))
+
+      // 6. SymbolSearch: named-list All prefill, row click preview, quote-tick preservation, query + commit.
+      service.createList("Tech")
+      var allList = service.allSymbols.slice()
+      service.setMembership(allList[0], "Tech", true)
+      service.switchList("Tech")
+      within(1500, function() { return service.listName === "Tech" })
+      click(body, "footerText")
+      var searchPrefilled = within(1500, function() {
+        return body.adding && !!body.search && body.search.shown.length === allList.length
+          && body.search.shown[0].symbol !== allList[0]
+          && body.search.shown[body.search.shown.length - 1].symbol === allList[0]
+      })
+      var resRows = harness.findAll(body.search, "searchResult")
+      var clickSym = body.search.shown.length > 1 ? body.search.shown[1].symbol : ""
+      if (resRows.length > 1) click(body.search, resRows[1])
+      var previewPinned = within(1500, function() { return body.adding && body.previewSymbol === clickSym })
+      service.feeds.quotes.quotes = Object.assign({}, service.feeds.quotes.quotes)
+      waitForRendering(body)
+      var previewSurvivedTick = body.search.chosenSymbol === clickSym
+      // Commit previewed stock via its Add button.
+      var actions = harness.findAll(body.search, "searchAction")
+      if (actions.length > 1) click(body.search, actions[1])
+      var committed = within(2000, function() { return !body.adding && service.symbols.indexOf(clickSym) >= 0 })
+      // Search live query via MockHttp and cancel with Esc.
+      click(body, "footerText")
+      within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
+      var sf = harness.find(body, "searchField")
+      sf.forceActiveFocus()
+      sf.text = "NVDA"
+      var queryLanded = within(3000, function() { return body.search.shown.some(function(r) { return r.symbol === "NVDA" }) })
+      sf.forceActiveFocus()
+      keyClick(Qt.Key_Escape)
+      var searchClosed = within(1500, function() { return !body.adding && harness.find(body, "listControl").visible })
+      harness.check("SymbolSearch prefills named lists with All, previews on click across quote ticks, commits on Add, and answers queries",
+        searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded,
+        [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded].join(" "))
+
+      // 7. ListMenu upward flip on short list + ManageLists create/rename/drag/delete + SymbolLists All-untick confirm.
+      // Tech has 2 rows: in Panel (short fitted card), ListMenu flips upward above listHeader without crossing heroBand.y.
+      service.switchList("Tech")
+      panel.open()
+      tryVerify(function() { return pBody.surfaceOpen && pBody.listName === "Tech" }, 3000)
+      click(pBody, "listControl")
+      var lm = null
+      var lmOpen = within(1500, function() { lm = harness.find(pBody, "listMenu"); return pBody.listMenuOpen && !!lm && lm.visible })
+      var lmAllFirst = lmOpen && harness.texts(lm).indexOf("All") >= 0
+        && harness.texts(lm).join(" ").indexOf("New list") >= 0
+        && harness.texts(lm).join(" ").indexOf("Manage lists") >= 0
+      var pListCtl = harness.find(pBody, "listControl")
+      var lmFlippedUp = lmOpen && lm.y + lm.height <= pListCtl.mapToItem(pBody, 0, 0).y + 1 && lm.y >= 0
+      pBody.closeListMenu()
+      panel.close()
+      within(1500, function() { return !pBody.surfaceOpen })
+
+      // ManageLists: create "Growth", rename to "Core", drag above "Tech" (All stays 0), delete with confirmation.
+      body.openManageLists()
+      var ml = null
+      var mlOpen = within(1500, function() { ml = harness.find(body, "manageLists"); return body.managingLists && !!ml && ml.active })
+      click(ml, "manageNewList")
+      var newField = null
+      within(1500, function() { newField = harness.find(ml, "manageListNameField"); return !!newField && newField.visible })
+      mouseClick(newField, newField.width / 2, newField.height / 2)
+      newField.text = "Growth"
+      keyClick(Qt.Key_Return)
+      var createdGrowth = within(2000, function() { return service.lists.some(function(l) { return l.name === "Growth" }) })
+      body.openManageLists()
+      within(1500, function() { return body.managingLists && ml.active })
+      var gIdx = ml.names.indexOf("Growth")
+      ml.startRenaming(gIdx)
+      var renField = null
+      within(1500, function() { renField = harness.find(ml, "renameField"); return !!renField && renField.visible })
+      mouseClick(renField, renField.width / 2, renField.height / 2)
+      renField.text = "Core"
+      ml.saveName()
+      var renamedCore = within(1500, function() { return service.lists.some(function(l) { return l.name === "Core" }) })
+      // Drag Core above Tech; All stays index 0.
+      var coreIdx = ml.names.indexOf("Core")
+      ml.move(coreIdx, -1)
+      var draggedCore = within(1500, function() { return service.lists[0].name === "" && service.lists[1].name === "Core" })
+      ml.askDelete(ml.names.indexOf("Core"))
+      wait(Application.styleHints.mouseDoubleClickInterval + 50)
+      ml.confirmDelete()
+      var deletedCore = within(1500, function() { return !service.lists.some(function(l) { return l.name === "Core" }) })
+      body.closeListViews()
+
+      // SymbolLists: unticking All on a multi-list stock asks for confirmation.
+      var multiSym = allList[0]
+      body.openSymbolLists(multiSym)
+      var sl = null
+      within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active })
+      var slShield = harness.find(body, "openingShield")
+      within(2000, function() { return !slShield || !slShield.visible })
+      click(sl, harness.findAll(sl, "symbolListRow")[0])
+      var askedAll = within(1500, function() {
+        var box = harness.find(sl, "symbolRemoveConfirm")
+        return !!box && box.visible && service.allSymbols.indexOf(multiSym) >= 0
+      })
+      click(sl, "symbolRemoveCancel")
+      var cancelKept = within(1500, function() { return !sl.confirming && service.allSymbols.indexOf(multiSym) >= 0 })
+      click(sl, harness.findAll(sl, "symbolListRow")[0])
+      within(1500, function() { var ok = harness.find(sl, "symbolRemoveOk"); return !!ok && ok.visible && ok.enabled })
+      click(sl, "symbolRemoveOk")
+      var removedAll = within(1500, function() { return service.allSymbols.indexOf(multiSym) < 0 && body.listsSymbol === "" })
+      service.undoRemoval(multiSym)
+      within(1500, function() { return service.allSymbols.indexOf(multiSym) >= 0 })
+      service.switchList("")
+      within(1500, function() { return service.listName === "" })
+      harness.check("ListMenu flips upward on short lists, ManageLists create/rename/move/delete, and SymbolLists All-untick confirm work",
+        lmOpen && lmAllFirst && lmFlippedUp && mlOpen && createdGrowth && renamedCore && draggedCore && deletedCore
+          && askedAll && cancelKept && removedAll,
+        JSON.stringify({ lmOpen: lmOpen, lmAllFirst: lmAllFirst, lmFlippedUp: lmFlippedUp, createdGrowth: createdGrowth,
+          renamedCore: renamedCore, draggedCore: draggedCore, deletedCore: deletedCore, askedAll: askedAll, cancelKept: cancelKept, removedAll: removedAll }))
+
+      // 8. Watchlist ListView: delete fold, wheel-drag uncullable overlay, offscreen-removal, and 16px right-edge scrollbar.
+      for (var n = 1; n <= 12; n++) service.addSymbol("LONG" + n)
+      quiet()
+      rest(body)
+      var list = body.watchlist
+      list.setScrollY(0)
+      rest(body)
+      var foldDel = list.displayedSymbols[0]
+      var belowSym = list.displayedSymbols[3]
+      var belowStart = list.rowItem(belowSym) ? list.rowItem(belowSym).mapToItem(list, 0, 0).y : -1
+      service.removeSymbol(foldDel)
+      wait(50)
+      var belowMid = list.rowItem(belowSym) ? list.rowItem(belowSym).mapToItem(list, 0, 0).y : -1
+      var glidedDuringFold = belowMid < belowStart - 2 && belowMid > belowStart - list.rowPitch + 1
+      rest(body)
+      service.undoRemoval(foldDel)
+      within(1500, function() { return list.displayedSymbols.indexOf(foldDel) >= 0 })
+      rest(body)
+
+      // Wheel-drag row 1 past viewport: lifted overlay stays drawn & parented outside delegate culling.
+      var dragSym = list.displayedSymbols[1]
+      mouseMove(list, 140, 1.5 * list.rowPitch)
+      mousePress(list, 140, 1.5 * list.rowPitch)
+      mouseMove(list, 140, 1.5 * list.rowPitch + 14)
+      mouseMove(list, 140, 2.5 * list.rowPitch)
+      within(1000, function() { return list.reorder.lifted === dragSym })
+      for (var wn = 0; wn < 6; wn++) mouseWheel(list, 140, 2.5 * list.rowPitch, 0, -120)
+      waitForRendering(body)
+      var liftedItem = list.rowItem(dragSym)
+      var liftedY = liftedItem ? liftedItem.mapToItem(list, 0, 0).y : -999
+      var liftedStayedDrawn = !!liftedItem && liftedItem.overlay && liftedItem.parent && liftedItem.parent.parent === list
+        && liftedItem.visible && liftedItem.opacity === 1 && liftedY >= 0 && liftedY < list.height
+      mouseRelease(list, 140, 2.5 * list.rowPitch)
+      within(1500, function() { return list.reorder.lifted === "" && !list.settling })
+      list.setScrollY(0)
+      rest(body)
+
+      // Offscreen removal: while scrolled down, removing row 0 keeps pointer targeting the painted row and Home flush at top.
+      list.setScrollY(4 * list.rowPitch)
+      rest(body)
+      var offDel = list.displayedSymbols[0]
+      service.removeSymbol(offDel)
+      rest(body)
+      mouseMove(list, 130, 0.5 * list.rowPitch)
+      mouseMove(list, 150, 0.5 * list.rowPitch)
+      var paintedTop = ""
+      var liveAfter = list.rowItems()
+      for (var k in liveAfter) {
+        var r = liveAfter[k]
+        if (!r || r.folding || !r.visible || r.parent === null) continue
+        var ry = r.mapToItem(list, 0, 0).y
+        if (0.5 * list.rowPitch >= ry && 0.5 * list.rowPitch < ry + list.rowPitch) { paintedTop = k; break }
+      }
+      var offscreenPtrOk = paintedTop !== "" && list.cursorRow === paintedTop
+      service.undoRemoval(offDel)
+      within(1500, function() { return list.displayedSymbols.indexOf(offDel) >= 0 })
+      list.setScrollY(0)
+      rest(body)
+
+      // Scrollbar stays flush at right edge even at 16px text size (on shells exposing Style.fontBaseSize).
+      var bar = harness.find(list, "watchlistBar")
+      var barRightOk = true
+      if (bar && Style.fontBaseSize !== undefined) {
+        var savedBase = Style.fontBaseSize
+        Style.fontBaseSize = 16
+        barRightOk = within(1500, function() { return bar.visible && Math.abs(bar.x - (list.width - bar.width)) < 0.5 })
+        Style.fontBaseSize = savedBase
+        within(1500, function() { return Style.fontBaseSize === savedBase })
+      }
+      harness.check("Watchlist ListView glides on delete fold, keeps dragged overlay uncullable across wheel, aligns offscreen removal, and anchors 16px scrollbar flush right",
+        glidedDuringFold && liftedStayedDrawn && offscreenPtrOk && barRightOk,
+        JSON.stringify({ belowStart: belowStart, belowMid: belowMid, glidedDuringFold: glidedDuringFold,
+          liftedStayedDrawn: liftedStayedDrawn, offscreenPtrOk: offscreenPtrOk, paintedTop: paintedTop, cursor: list.cursorRow, barRightOk: barRightOk }))
+
+      // 9. Storage data safety: 0600 mode, unreadable JSON refusal, unheard external edit + broken JSON before flush, historical 1.0.0 & 1.4.6 files.
+      service.setRange("1Y")
+      var savedOk = landed()
+      var mode = ""
+      within(3000, function() { mode = sh('stat -c %a "$1"'); return mode === "600" })
+      var goodText = harness.readFile(harness.listsPath)
+      var brokenText = '{"symbols": ["AAPL",\n'
+      sh('printf %s "$3" > "$1"', brokenText)
+      var noticedBad = within(3000, function() { return service.listsUnreadable })
+      service.setRange("1W")
+      wait(600)
+      var keptBroken = harness.readFile(harness.listsPath) === brokenText
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', goodText)
+      var mended = within(3000, function() { return !service.listsUnreadable && service.range === "1Y" })
+
+      // Unheard external valid edit right before flushSave preserves unknown keys + added symbol.
+      within(3000, function() { return !service.saving })
+      var baseText = harness.readFile(harness.listsPath)
+      var ext = JSON.parse(baseText)
+      ext.note = "external-key"
+      ext.symbols = ext.symbols.concat(["GOOG"])
+      service.persist({ range: "5Y" }, true)
+      otherWriter.path = ""; otherWriter.path = harness.listsPath
+      otherWriter.setText(JSON.stringify(ext, null, 2) + "\n")
+      service.flushSave()
+      var flushOk = within(5000, function() {
+        if (service.saving) return false
+        try { return JSON.parse(harness.readFile(harness.listsPath)).range === "5Y" } catch (e) { return false }
+      }) && landed()
+      var afterFlush = JSON.parse(harness.readFile(harness.listsPath))
+      // Unheard external broken JSON right before flushSave never gets overwritten.
+      service.persist({ range: "1Y" }, true)
+      otherWriter.path = ""; otherWriter.path = harness.listsPath
+      otherWriter.setText("{broken")
+      service.flushSave()
+      var flushBrokenRefused = within(4000, function() { return service.listsUnreadable })
+        && harness.readFile(harness.listsPath) === "{broken"
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
+      within(3000, function() { return !service.listsUnreadable && !service.saving })
+
+      // Historical data files (1.0.0.json & 1.4.6.json) read whole through a fresh Service.
+      var histFiles = harness.env("STONKS_DATA_FILES").trim().split(/\s+/).filter(Boolean)
+      var histOk = histFiles.length >= 2
+      for (var hf = 0; hf < histFiles.length; hf++) {
+        var raw = harness.readFile(histFiles[hf])
+        sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', raw)
+        var fresh = restartService.createObject(restartHost)
+        var readFresh = within(4000, function() { return fresh.ready && !fresh.listsUnreadable && fresh.allSymbols.length > 0 })
+        if (!readFresh) histOk = false
+        fresh.destroy()
+      }
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
+      within(3000, function() { return !service.listsUnreadable && !service.saving })
+      harness.check("Storage enforces 0600, refuses unreadable JSON, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
+        savedOk && mode === "600" && noticedBad && keptBroken && mended && flushOk
+          && afterFlush.note === "external-key" && afterFlush.symbols.indexOf("GOOG") >= 0
+          && flushBrokenRefused && histOk,
+        JSON.stringify({ savedOk: savedOk, mode: mode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
+          flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
+
+      // 10. 154-stock delegate virtualization & batched fetch budget.
+      var reqBefore154 = harness.mockHttp.requests.length
+      var big = []
+      for (var b = 1; b <= 154; b++) big.push("S" + b)
+      service.save(function(cur) { return Settings.withValues(cur, { symbols: big, lists: [], list: "", featured: "S1" }) })
+      within(3000, function() { return service.allSymbols.length === 154 && list.displayedSymbols.length === 154 })
+      quiet()
+      rest(body)
+      var delegates = Object.keys(list.rowItems()).length
+      var reqsFor154 = harness.mockHttp.requests.slice(reqBefore154)
+      var sparkReqs = reqsFor154.filter(function(r) { return r.indexOf("spark ") === 0 }).length
+      var chartReqs = reqsFor154.filter(function(r) { return r.indexOf("chart ") === 0 }).length
+      harness.check("154-stock list virtualizes delegates (<=28) and batches Yahoo spark requests instead of 154 single charts",
+        delegates > 0 && delegates <= 28 && sparkReqs >= 1 && sparkReqs <= 16 && chartReqs <= 4,
+        JSON.stringify({ delegates: delegates, sparkReqs: sparkReqs, chartReqs: chartReqs, totalReqs: reqsFor154.length }))
+
+      plugin.windowHost.app.close()
+      harness.finish()
+    }
+  }
+}

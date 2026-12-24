@@ -59,4 +59,75 @@ QtObject {
       function onShellValuesChanged() { trendColors.queueRead() }
     }
   }
+
+  component LiveMark: Item {
+    id: liveMark
+
+    property bool live: false
+    property bool still: false
+    property bool seen: true
+    property bool shown: false
+    property var drawing: function() { return false }
+    property bool surfaceOpen: false
+    property string price: ""
+    property Animation burst: null
+
+    property string playedFor: ""
+    property bool owed: false
+    property bool opening: false
+
+    function play() {
+      if (!live || !shown || still || !seen) return
+      if (Style.reduceMotion) {
+        liveMark.owed = false
+        liveMark.playedFor = price
+        liveMark.opening = false
+        return
+      }
+      if (!owed && price === playedFor) return
+      var opening = liveMark.opening
+      liveMark.owed = false
+      liveMark.playedFor = price
+      burst.restart()
+      liveMark.opening = opening
+    }
+    property bool ready: false
+    Component.onCompleted: {
+      ready = true
+      if (surfaceOpen && playedFor === "") {
+        owed = true
+        opening = true
+        play()
+      }
+    }
+    onPriceChanged: play()
+    onSurfaceOpenChanged: if (ready && surfaceOpen) { owed = true; opening = true; play() }
+    onLiveChanged: if (live) play(); else burst.stop()
+    onStillChanged: if (!still) play()
+    onSeenChanged: {
+      if (seen) play()
+      else if (!still && burst) burst.stop()
+    }
+    onShownChanged: {
+      if (shown) play()
+      else {
+        if (burst.running && opening && drawing()) owed = true
+        burst.stop()
+      }
+    }
+    Connections {
+      target: Style
+      ignoreUnknownSignals: true
+      function onReduceMotionChanged() {
+        if (!Style.reduceMotion) return
+        liveMark.owed = false
+        liveMark.opening = false
+        if (liveMark.burst) liveMark.burst.stop()
+      }
+    }
+    Connections {
+      target: liveMark.burst
+      function onRunningChanged() { if (!liveMark.burst.running) liveMark.opening = false }
+    }
+  }
 }

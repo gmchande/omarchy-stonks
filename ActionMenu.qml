@@ -54,7 +54,7 @@ FocusScope {
   readonly property int inset: Style.space(4)
   readonly property int pad: Style.space(10)
   readonly property int itemHeight: mode === "row" ? Style.space(32) : Style.space(28)
-  readonly property var barNames: ({ sparkline: "SmoothChart.Sparkline", full: "SmoothChart.Sparkline & price", arrow: "Arrow",
+  readonly property var barNames: ({ sparkline: "Sparkline", full: "Sparkline & price", arrow: "Arrow",
     text: "Price", icon: "Icon", stacked: "Symbol & change" })
 
   property int cursor: 0

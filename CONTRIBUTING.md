@@ -19,38 +19,28 @@ the rules a change is judged by.
 
 ## Test it
 
-- `test/all.sh` runs every check a pull request needs. It takes about a
-  minute, on a machine with Omarchy: the walks draw offscreen, but need
-  Quickshell, Omarchy's shell and a display for Qt's GTK theme.
+- `test/all.sh` runs every check a pull request needs in under half a
+  minute on a machine with Omarchy: unit tests, boundaries, QML lint,
+  font glyphs, manifest/launcher validation, and the real-UI walk.
 - Most checks replay saved answers from Yahoo and Robinhood. These stay
   private, since the sites' terms forbid republishing them. Without them,
   those checks skip and the run ends `PASSED, N SKIPPED`: say so in your
   pull request, and the maintainer runs them on your branch. With them,
   the last line must be `ALL PASS`.
-- A test of a rule goes in `test/model.test.js`, which every clone runs, or
-  in `test/saved.test.js` if it needs a saved answer. Most tests are these.
-- Six walks drive the real plugin, each for what passes between its
-  pieces: `keys` (a key and what it does), `mouse` (what looks clickable
-  acts), `saving` (a save and the next read), `fetching` (what is asked,
-  and when), `cost` (what a long list costs, counted) and `camera` (a
-  screenshot and where it goes). A new step goes in the walk it belongs
-  to, `test/qml/NAME.qml`, judged by what a person then sees or what is
-  then saved or asked. A step may read where a thing
-  is, to click it or to know what is in sight, and may give a thing time to
-  happen. None says what a position, a size, a colour or a duration must
-  be: how Stonks looks is for the pictures below, and how it moves and
-  feels for a hand on the running plugin.
-- While you work, run just the checks for what you change, as in
-  `test/all.sh keys mouse unit`. A walk goes by the NAME in its
-  `test/qml/NAME.sh`, and other checks by names such as `unit`; an unknown
-  name lists them all. Such a run ends `PASSED ONLY`, never `ALL PASS`, so
-  run the whole of `test/all.sh` before a pull request.
-- Render the states you change, as in
-  `test/qml/render.sh 'popup-lists-*'`.
-- When a change affects how Stonks looks, the maintainer compares every
-  picture before and after it, on today's Omarchy and the bar's on 4.0.6's
-  shell, the oldest Stonks supports, and runs the walks on 4.0.6's shell
-  too.
+- Pure domain and transport tests live in `test/model.test.js`,
+  `test/feeds.test.js` (every clone runs both), and `test/saved.test.js`
+  (saved captures).
+- One end-to-end QML walk (`test/qml/ui.qml` / `test/qml/ui.sh`) drives
+  the real plugin, panel, window, bar pill, storage, camera, sounds, and
+  154-stock list through real Qt keys and pointer events, failing on any
+  Qt runtime warning. Add new UI steps there, judged by what a person
+  sees, saves, or requests.
+- While you work, run just the checks you need, such as
+  `test/all.sh unit ui`. An unknown name lists all checks. Run the whole
+  of `test/all.sh` before a pull request.
+- Spot-check rendered states with `test/qml/render.sh`, and run
+  `STONKS_SHELL=... test/qml/ui.sh` against Omarchy 4.0.6's shell when
+  touching `qs.Ui` or `qs.Commons` calls.
 
 ## Pull requests
 
@@ -77,8 +67,8 @@ A maintainer releases from `dev`.
 2. Someone who didn't write the changes since the last release reviews
    them for security: every change that runs a command, reads or writes a
    file, fetches, or shows fetched text. They treat every answer and
-   every other account as hostile, and check the README's "What it runs"
-   against the code.
+   every other account as hostile, and check `test/boundaries.sh` and the
+   README's **Data and updates** section against the code.
 3. Bump the version in `manifest.json` in a release commit on `dev`. If the
    README's pictures should change, render them with `test/qml/readme.sh`.
 4. On that commit, compare every picture with the last release's, drawn
