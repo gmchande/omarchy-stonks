@@ -41,8 +41,8 @@ BarWidget {
   readonly property bool barHidden: !!bar && !!bar.shell && !!bar.shell.bar && bar.shell.bar.barHidden === true
   // Precomputed once by Service across all monitor pills; falls back cleanly for fixture stubs.
   readonly property var barLineData: {
-    if (!featuredQuote || !hasLine || barHidden) return null
-    if (service && service.barLine !== undefined) return service.barLine
+    if (!service || !featuredQuote || !hasLine || barHidden) return null
+    if (service.barLine !== undefined) return service.barLine
     var d = Chart.lineDay(featuredSymbol, featuredQuote, service.nights, service.calendars, service.dayClock)
     return d ? { day: d, geometry: d.points.length ? Chart.chartGeometry(d, service.calendars) : null } : null
   }

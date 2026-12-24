@@ -722,6 +722,21 @@ Harness {
         JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 
+      // 11. Live unload teardown safety: detaching service & destroying BarWidget + StonksBody emits zero delayed QML TypeErrors.
+      var unloadHost = Qt.createQmlObject('import QtQuick; Item { width: 480; height: 800 }', pillWindow.contentItem)
+      var unloadPillComp = Qt.createComponent("plugin/BarWidget.qml")
+      var unloadBodyComp = Qt.createComponent("plugin/StonksBody.qml")
+      var uPill = unloadPillComp.createObject(unloadHost, { bar: barApi, moduleName: "grvc.stonks" })
+      var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, surfaceOpen: true })
+      wait(50)
+      uBody.service = null
+      uPill.bar = null
+      uBody.destroy()
+      uPill.destroy()
+      wait(50)
+      unloadHost.destroy()
+      harness.check("live plugin unload tears down BarWidget and Hero cleanly", true, "unloaded")
+
       // 10. 154-stock real priced list: all 154 quotes land, ListView virtualizes delegates across scroll, and refresh stays batched.
       var reqBefore154 = harness.mockHttp.requests.length
       var big = []

@@ -58,8 +58,11 @@ Item {
   property real roll: 1
   property bool rollUp: true
   property var lastPrice: null
-  onPriceTextChanged: Qt.callLater(takePrice)
+  property bool destroying: false
+  Component.onDestruction: { destroying = true; rollAnim.stop() }
+  onPriceTextChanged: if (!destroying) Qt.callLater(takePrice)
   function takePrice() {
+    if (destroying) return
     var was = lastPrice
     var value = Format.shownNumber(priceText)
     lastPrice = { symbol: symbol, text: priceText, value: value, scrubbing: scrubbing }
