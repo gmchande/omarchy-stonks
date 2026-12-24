@@ -544,8 +544,10 @@ Item {
 
       Canvas {
         id: sparkInk
+        renderStrategy: Canvas.Immediate
         width: sparkline.width
         height: sparkline.height
+        onAvailableChanged: if (available) requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
