@@ -99,7 +99,8 @@ PickerSheet {
   function addedOne(symbol, pointed) {
     var result = shown.filter(function(r) { return r.symbol === symbol })[0] || { symbol: symbol, name: "", exchange: "" }
     added = added.filter(function(r) { return r.symbol !== symbol }).concat([{ symbol: result.symbol, name: result.name, exchange: result.exchange }])
-    if (!pointed) showResult(resultIndex + 1)
+    if (searchText.trim() !== "") searchField.text = ""
+    else if (!pointed) showResult(resultIndex + 1)
   }
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty(false)
   onAvailableChanged: if (searchText.trim() === "" && active) showEmpty(true)

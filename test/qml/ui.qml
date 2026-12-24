@@ -573,9 +573,15 @@ Harness {
       sf.forceActiveFocus()
       keyClick(Qt.Key_Down)
       keyClick(Qt.Key_Return)
-      harness.check("Adding to a new list keeps the stock in place and Enter advances to the next",
-        stayed && fill.shown[1].symbol === second && fill.actionFor(second) === "Added" && fill.resultIndex === 2,
-        [stayed, first, second, fill.chosenSymbol, fill.resultIndex].join(" "))
+      var third = fill.shown[2].symbol
+      var advanced = fill.resultIndex === 2
+      sf.text = third
+      tryVerify(function() { return fill.searchText === third && fill.shown[0].symbol === third })
+      keyClick(Qt.Key_Return)
+      harness.check("Adding to a new list keeps the stock in place, Enter advances, and a typed query clears",
+        stayed && fill.shown[1].symbol === second && fill.actionFor(second) === "Added" && advanced
+          && sf.text === "" && fill.shown[2].symbol === third && fill.actionFor(third) === "Added",
+        [stayed, first, second, third, sf.text, fill.resultIndex].join(" "))
       body.openManageLists()
       within(1500, function() { return body.managingLists && ml.active && ml.full })
       var gIdx = ml.names.indexOf("Growth")
