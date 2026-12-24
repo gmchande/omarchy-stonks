@@ -56,7 +56,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml QuotesCache.qml ListsFile.qml Sounds.qml
-for made in publishLists isSymlink cachePrepare cacheChmod screenshotPrepare screenshotFinish soundSurvey bellCheck pastedText primaryCopy silenceStream; do
+for made in screenshotPrepare screenshotFinish soundSurvey bellCheck pastedText primaryCopy silenceStream; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -116,7 +116,7 @@ done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
 
 # The programs Stonks runs, and the README's "Commands" names them all and
 # no others.
-programs="timeout setpriv sh bash mkdir chmod stat readlink sha256sum mktemp ln mv rm dd head md5sum date pw-play pw-cat pw-dump
+programs="timeout setpriv sh bash mkdir chmod dd head md5sum date pw-play pw-cat pw-dump
   omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)

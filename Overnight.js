@@ -70,8 +70,8 @@ function overnightUrl(symbols, span) {
 }
 
 // Robinhood takes 75 symbols a request, but a day's answer is read in one
-// JSON.parse that can't be sliced, and 75 listings' days came to about 4 MB.
-var OVERNIGHT_BATCH = 25
+// JSON.parse on the shell thread: 8 listings stay ~450 KB (~5 ms parse).
+var OVERNIGHT_BATCH = 8
 
 // An hour of 75 listings is about 200 KB.
 var HOUR_BATCH = 75

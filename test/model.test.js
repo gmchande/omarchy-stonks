@@ -1716,19 +1716,19 @@ test("a run of Robinhood's trades never takes more requests than a day for all w
     .toEqual([{ span: "day", symbols: ["MSFT", "SPY", "AAPL"] }])
   // A long list's first open: the pill's stock fills the last day's room.
   const long = names(115)
-  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe("day 25, day 25, day 25, day 25, day 15")
-  // Its refreshes through the night: the last hour, two requests, not five.
+  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe(Array(14).fill("day 8").concat(["day 3"]).join(", "))
+  // Its refreshes through the night: the last hour, two requests, not fifteen.
   const inHand = Object.fromEntries(long.map(s => [s, warm]))
   expect(spans(M.overnightBatches(long, inHand, now))).toBe("hour 75, hour 40")
   // Three added to it meanwhile: their days, and the rest's hour.
   expect(spans(M.overnightBatches(long.concat(["N1", "N2", "N3"]), inHand, now))).toBe("day 3, hour 75, hour 40")
   // A stock Robinhood doesn't carry, answered with its placeholder, no slot
-  // at all, among 14 in hand: the 14's hour, and a day of its own, never
-  // the 14 drawn into a day; with a day going anyway, it rides in that.
-  const fourteen = names(14)
-  const uncarried = { ...Object.fromEntries(fourteen.map(s => [s, warm])), P: { status: "ok", bars: [], through: null } }
-  expect(spans(M.overnightBatches(fourteen.concat(["P"]), uncarried, now))).toBe("day 1, hour 14")
-  expect(spans(M.overnightBatches(["N1"].concat(fourteen, ["P"]), uncarried, now))).toBe("day 16")
+  // at all, among 6 in hand: the 6's hour, and a day of its own, never
+  // the 6 drawn into a day; with a day going anyway, it rides in that.
+  const six = names(6)
+  const uncarried = { ...Object.fromEntries(six.map(s => [s, warm])), P: { status: "ok", bars: [], through: null } }
+  expect(spans(M.overnightBatches(six.concat(["P"]), uncarried, now))).toBe("day 1, hour 6")
+  expect(spans(M.overnightBatches(["N1"].concat(six, ["P"]), uncarried, now))).toBe("day 8")
 })
 
 test("the close the day's move counts from is named by the trading day before, across a weekend and a holiday", () => {

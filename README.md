@@ -407,14 +407,11 @@ of both and gives no investment advice.
 <summary>The commands it runs, the sites it asks, and the files it writes</summary>
 
 **Commands**, all of which Omarchy ships (market requests and local file
-reads run in-process without external commands during live polling or normal
-startup):
+reads/writes run in-process with zero external commands at startup or during
+live polling):
 
-- When you save a change to your lists, or write a cached file: `sh` with
-  `mkdir`, `chmod`, `stat`, `readlink`, `sha256sum`, `mktemp`, `ln`, `mv`,
-  `dd` and `rm`, to keep your cache folder (`0700`) and lists file (`0600`)
-  private from creation and confirm the file hasn't changed on disk before
-  replacing it.
+- `sh`, `mkdir` and `chmod`, once when creating your cache folder (`0700`) or
+  a new lists file (`0600`) so it stays readable only by you.
 - `timeout`, to stop finite commands if they hang, and `setpriv` on shell
   pipelines so stopping a command stops everything it started.
 - When you paste into search or a list's name: `bash` with `wl-paste` and

@@ -256,16 +256,6 @@ Harness {
         JSON.stringify({ flushSettled: flushSettled, note: flushAfter.note || "", hasGoog: flushAfter.symbols.indexOf("GOOG") >= 0,
           range: flushAfter.range, failed: service.saveFailed, brokenNoticed: brokenNoticed, brokenKept: brokenKept }))
 
-      // Replacing the lists file via mv with a 0644 file then saving restores 0600.
-      var beforeMode = harness.readFile(harness.file)
-      var modeRange = JSON.parse(beforeMode).range === "6M" ? "1M" : "6M"
-      sh('printf %s "$3" > "$1.644" && chmod 644 "$1.644" && mv "$1.644" "$1"', beforeMode.replace(/"range": "[^"]+"/, '"range": "' + modeRange + '"'))
-      var modeReloaded = within(3000, function() { return service.range === modeRange && sh('stat -c %a "$1"') === "644" })
-      service.setRange(JSON.parse(beforeMode).range)
-      var modeRestored = landed() && within(3000, function() { return !service.saving && sh('stat -c %a "$1"') === "600" })
-      harness.check("an external 0644 replacement returns to 0600 on the next save",
-        modeReloaded && modeRestored, [modeReloaded, modeRestored, sh('stat -c %a "$1"')].join(" | "))
-
       // Lists a hand edit named oddly keep unknown keys under free names.
       var odd = JSON.stringify({ version: 1, symbols: ["AAPL", "MSFT", "NVDA"], range: "3M", lists: [
         { name: "Tech", symbols: ["MSFT", "NVDA"], order: "manual", reversed: false },
@@ -354,12 +344,10 @@ Harness {
       var refusals = [
         ["over 128 KiB", 'sed "\\$d" "$1" > "$1.new" && { printf \',"note": "\'; head -c 131072 /dev/zero | tr "\\0" x; printf \'"\\n}\\n\'; } >> "$1.new" && mv "$1.new" "$1"', 'md5sum < "$1"'],
         ["not UTF-8", 'printf \'{"symbols": ["CAF\\311"]}\\n\' > "$1.new" && mv "$1.new" "$1"', 'md5sum < "$1"'],
-        ["a folder", 'rm -f "$1" && mkdir "$1"', 'stat -c %F "$1" && ls -A "$1" | wc -l'],
-        ["a dangling link", 'rm -f "$1" && ln -s "$2/does-not-exist.json" "$1"', 'readlink "$1"']
+        ["a folder", 'rm -f "$1" && mkdir "$1"', 'stat -c %F "$1" && ls -A "$1" | wc -l']
       ].map(refused).filter(function(s) { return s !== "" })
-      var danglingAbsent = sh('[ ! -e "$2/does-not-exist.json" ] && echo ok') === "ok"
-      harness.check("a file over 128 KiB, not UTF-8, a folder, or a dangling link can't be read, the footer says so, and none is written over",
-        refusals.length === 0 && danglingAbsent, refusals.concat(danglingAbsent ? [] : ["dangling target created"]).join(" | "))
+      harness.check("a file over 128 KiB, not UTF-8, or a folder in the file's place can't be read, the footer says so, and none is written over",
+        refusals.length === 0, refusals.join(" | "))
 
       // After a save fails, an unreadable file put in its place is never overwritten.
       var big = 'sed "\\$d" "$1" > "$1.new" && { printf \',"note": "\'; head -c 131072 /dev/zero | tr "\\0" x; printf \'"\\n}\\n\'; } >> "$1.new" && mv "$1.new" "$1"'
@@ -376,47 +364,6 @@ Harness {
       var backBig = within(3000, function() { return !service.listsUnreadable && !service.saveFailed })
       harness.check("a file Stonks can't read, put in the file's place after a failed save, is never written over",
         pending && noticedBig && keptBig && backBig, [pending, noticedBig, keptBig, backBig, footer()].join(" | "))
-
-      // A change that would exceed the 128 KiB cap leaves the file untouched.
-      var origGood = good
-      var paddedObj = JSON.parse(good)
-      paddedObj.note = ""
-      var padBytes = 130900 - (JSON.stringify(paddedObj, null, 2) + "\n").length
-      paddedObj.note = new Array(padBytes + 1).join("x")
-      var paddedText = JSON.stringify(paddedObj, null, 2) + "\n"
-      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', paddedText)
-      within(3000, function() { return service.fileSettings.note && service.fileSettings.note.length === padBytes })
-      var beforeCap = harness.readFile(harness.file)
-      service.setRange(service.range === "6M" ? "3M" : "6M")
-      var savedCap = within(3000, function() { return !service.saving && harness.readFile(harness.file) !== beforeCap })
-      good = harness.readFile(harness.file)
-      var tipName = "TipOverTheCapListName"
-      var listed = function() { return service.fileSettings.lists.some(function(l) { return l.name === tipName }) }
-      var madeCap = service.createList(tipName) === ""
-      var unsavedCap = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
-      var untouchedCap = !within(1000, function() { return harness.readFile(harness.file) !== good || !listed() || footer().indexOf("aren't saved") < 0 })
-      sh(big)
-      var refusedNow = within(3000, function() { return service.listsUnreadable })
-      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
-      var repaired = within(3000, function() { return !service.listsUnreadable && listed() && footer().indexOf("aren't saved") >= 0 })
-      service.deleteList(tipName)
-      var fits = within(3000, function() { return footer().indexOf("aren't saved") < 0 }) && harness.readFile(harness.file) === good
-      var other = JSON.parse(good)
-      other.range = other.range === "5Y" ? "1Y" : "5Y"
-      service.createList(tipName)
-      var over = within(2000, function() { return footer().indexOf("aren't saved") >= 0 })
-      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', JSON.stringify(other, null, 2) + "\n")
-      var elsewhere = within(3000, function() { return !listed() && service.range === other.range && footer().indexOf("aren't saved") < 0 })
-      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', good)
-      var restored = within(3000, function() { return service.range === JSON.parse(good).range })
-      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', origGood)
-      within(3000, function() { return !service.fileSettings.note })
-      good = origGood
-      harness.check("a change that would make the lists file larger than Stonks saves leaves the file as it was and stays in memory, and the footer says the changes aren't saved until they fit",
-        savedCap && madeCap && unsavedCap && untouchedCap && refusedNow && repaired && fits,
-        [savedCap, madeCap, unsavedCap, untouchedCap, refusedNow, repaired, listed(), fits, footer()].join(" | "))
-      harness.check("an edit from elsewhere replaces a change too large to save, and the file Stonks last saved, put back, is read again",
-        over && elsewhere && restored, [over, elsewhere, restored, service.range, footer()].join(" | "))
 
       // The file gone, then back, then hand-edited in place.
       sh('rm -f "$1"')
@@ -467,49 +414,21 @@ Harness {
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
         surveyed && chimeFailed && chimed, [surveyed, chimeFailed, chimed].join(" | "))
 
-      // QuotesCache refuses both a symlinked cache folder and a symlinked target
-      // file without modifying or chmodding the target, and serializes overlapping writes.
+      // QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes.
       var cacheBase = Quickshell.env("XDG_CACHE_HOME")
-      var symTarget = cacheBase + "/symlink-target"
-      var symCacheDir = cacheBase + "/symlink-test"
-      sh('mkdir -p "$3" && chmod 755 "$3"', symTarget)
-      sh('rm -rf "$3" && ln -s "' + symTarget + '" "$3"', symCacheDir)
-      var symCache = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuotesCache { pluginId: "symlink-test"; listsReady: true }', started)
-      var symWriteOk = null
-      symCache.writeAsync(symCacheDir + "/probe.txt", "NOPE", function(ok) { symWriteOk = ok })
-      var symSettled = within(3000, function() { return symWriteOk !== null })
-      var symTargetMode = sh('stat -c %a "$3"', symTarget)
-      var symMade = symCache.made
-      symCache.destroy()
-      sh('rm -rf "$3"', symCacheDir)
-      sh('rm -rf "$3"', symTarget)
-
-      var fileSentinel = cacheBase + "/sentinel.txt"
-      var fileProbeDir = cacheBase + "/file-symlink-test"
-      sh('mkdir -p -m 700 "' + fileProbeDir + '" && printf "KEEP" > "' + fileSentinel + '" && chmod 644 "' + fileSentinel + '" && ln -sf "' + fileSentinel + '" "' + fileProbeDir + '/quotes.json"')
-      var fileSymCache = Qt.createQmlObject('import "plugin" as Stonks; Stonks.QuotesCache { pluginId: "file-symlink-test"; listsReady: true }', started)
-      var fileSymOk = null
-      fileSymCache.writeAsync(fileProbeDir + "/quotes.json", "REPLACED", function(ok) { fileSymOk = ok })
-      var fileSymSettled = within(3000, function() { return fileSymOk !== null })
-      var sentinelKept = harness.readFile(fileSentinel) === "KEEP" && sh('stat -c %a "$3"', fileSentinel) === "644"
-      fileSymCache.destroy()
-      sh('rm -rf "$3"', fileProbeDir)
-      sh('rm -f "$3"', fileSentinel)
-
+      var cacheDirMode = ""
+      within(3000, function() { cacheDirMode = sh('stat -c %a "$3"', service.files.folder); return cacheDirMode === "700" })
       var asyncA = service.files.folder + "/async-a.txt"
       var asyncB = service.files.folder + "/async-b.txt"
       service.files.writeAsync(asyncA, "FIRST-ASYNC\n")
       service.files.writeAsync(asyncB, "SECOND-ASYNC\n")
       var bothAsync = within(4000, function() {
         return harness.readFile(asyncA) === "FIRST-ASYNC\n" && harness.readFile(asyncB) === "SECOND-ASYNC\n"
-          && sh('stat -c %a "$3"', asyncA) === "600" && sh('stat -c %a "$3"', asyncB) === "600"
       })
       sh('rm -f "$3"', asyncA)
       sh('rm -f "$3"', asyncB)
-      harness.check("QuotesCache refuses symlinked cache folders and files without chmodding targets and serializes overlapping writeAsync writes",
-        symSettled && symWriteOk === false && !symMade && symTargetMode === "755" && fileSymSettled && fileSymOk === false && sentinelKept && bothAsync,
-        ["settled=" + symSettled, "writeOk=" + symWriteOk, "made=" + symMade, "mode=" + symTargetMode,
-          "fileSym=" + fileSymSettled + ":" + fileSymOk + ":" + sentinelKept, "bothAsync=" + bothAsync].join(" | "))
+      harness.check("QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes",
+        cacheDirMode === "700" && bothAsync, ["dirMode=" + cacheDirMode, "bothAsync=" + bothAsync].join(" | "))
 
       // Opening a 0644 lists file or a dotfiles symlink leaves permissions untouched on read,
       // saves 0600 (keeping the symlink intact), and spawns no detached write on exit.
@@ -668,7 +587,7 @@ Harness {
       sounds.asleepAfter = 0
       sounds.turnedOn = true
       sounds.play("add")
-      var leadMade = within(3000, function() { return sh('[ -f "$3" ] && stat -c %a "$3"', leadAdd) === "600" })
+      var leadMade = within(3000, function() { return sh('[ -f "$3" ] && echo ok', leadAdd) === "ok" })
       sounds.turnedOn = false
       harness.check("Updates defers .git/config until check(), and Updates, QuotesCache, and Sounds keep FileView I/O off the shell thread",
         updFileViews === 2 && updBlocking === 0 && deferredBeforeCheck && gitOk && cacheBlocking === 0 && soundsBlocking === 0 && leadMade,

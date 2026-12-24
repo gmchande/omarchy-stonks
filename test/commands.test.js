@@ -125,56 +125,6 @@ test("wholeText spots lossy UTF-8 decoding while keeping valid UTF-8, BOM, and l
   expect(C.fileBytes("Café 📈")).toBe(Buffer.byteLength("Café 📈", "utf8"))
 })
 
-test("sha256Text matches Linux sha256sum and publishLists performs atomic 0600 CAS while cachePrepare refuses symlinks", () => scratch(dir => {
-  for (const sample of ["", '{"symbols":["AAPL"]}\n', '\ufeff{"name":"Café 日本 📈"}\r\n', "x".repeat(131072)]) {
-    const f = join(dir, "hash.bin")
-    writeFileSync(f, sample)
-    const sys = Bun.spawnSync(["sha256sum", f]).stdout.toString().split(" ")[0]
-    expect(C.sha256Text(sample)).toBe(sys)
-    expect(C.sha256Bytes(readFileSync(f))).toBe(sys)
-  }
-
-  const lists = join(dir, "grvc.stonks.json")
-  const pub = (path, mode, body, hash = "") => run(C.publishLists(path, mode, hash), { PATH: process.env.PATH, STONKS_TEXT: body })
-  const first = '{"symbols":["AAPL"]}\n'
-  expect(pub(lists, "create", first).code).toBe(0)
-  expect(Bun.spawnSync(["stat", "-c", "%a", lists]).stdout.toString().trim()).toBe("600")
-  expect(pub(lists, "create", "{}\n").code).toBe(2)
-
-  // Replacing over a 0644 file restores 0600 atomically; mismatched hash conflicts (exit 2) untouched.
-  chmodSync(lists, 0o644)
-  const second = '{"symbols":["MSFT"]}\n'
-  expect(pub(lists, "replace", second, "0".repeat(64)).code).toBe(2)
-  expect(readFileSync(lists, "utf8")).toBe(first)
-  expect(pub(lists, "replace", second, C.sha256Text(first)).code).toBe(0)
-  expect([readFileSync(lists, "utf8"), Bun.spawnSync(["stat", "-c", "%a", lists]).stdout.toString().trim()]).toEqual([second, "600"])
-
-  // Dangling symlink is refused (exit 3) without creating target.
-  const dangling = join(dir, "dangling.json")
-  symlinkSync(join(dir, "absent.json"), dangling)
-  expect(pub(dangling, "create", first).code).toBe(3)
-  expect(pub(dangling, "replace", first, C.sha256Text(first)).code).toBe(3)
-  expect(existsSync(join(dir, "absent.json"))).toBe(false)
-
-  // cachePrepare creates 0700 dir, detects existing 0600 file, and refuses symlinked dir or file.
-  const cacheDir = join(dir, "cache")
-  const qFile = join(cacheDir, "quotes.json")
-  expect(run(C.cachePrepare(cacheDir, qFile), { PATH: process.env.PATH }).code).toBe(0)
-  expect(Bun.spawnSync(["stat", "-c", "%a", cacheDir]).stdout.toString().trim()).toBe("700")
-  writeFileSync(qFile, "{}", { mode: 0o600 })
-  chmodSync(qFile, 0o600)
-  const readyRes = run(C.cachePrepare(cacheDir, qFile), { PATH: process.env.PATH })
-  expect([readyRes.code, readyRes.out.trim()]).toEqual([0, "600"])
-  const outside = join(dir, "outside.txt")
-  writeFileSync(outside, "keep")
-  chmodSync(outside, 0o644)
-  const symFile = join(cacheDir, "sym.json")
-  symlinkSync(outside, symFile)
-  expect(run(C.cachePrepare(cacheDir, symFile), { PATH: process.env.PATH }).code).not.toBe(0)
-  expect(run(C.cacheChmod([symFile]), { PATH: process.env.PATH }).code).not.toBe(0)
-  expect(Bun.spawnSync(["stat", "-c", "%a", outside]).stdout.toString().trim()).toBe("644")
-}))
-
 test("bounded skips setpriv for single binaries and keeps setpriv for shell pipelines", () => {
   const single = C.primaryCopy()
   expect(single).toEqual(["timeout", "-k", "1", "5", "wl-copy", "--primary"])
