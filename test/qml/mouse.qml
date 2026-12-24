@@ -17,7 +17,7 @@ Harness {
   marker: "MOUSE DONE"
 
   Stonks.Service { id: service; pluginId: "grvc.stonks" }
-  Stonks.Updates { id: updates; pluginId: "grvc.stonks" }
+  Stonks.Plugin.Updates { id: updates; pluginId: "grvc.stonks" }
   // The camera hands its shots to the stand-ins on PATH (bin/).
   Stonks.Camera { id: camera }
   Stonks.App { id: app; service: service; updates: updates; camera: camera }

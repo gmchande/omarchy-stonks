@@ -20,8 +20,7 @@ const fixtures = found.stdout.toString().trim()
 process.env.TZ = "America/New_York"
 // The rule files' names these tests read, under one name. A name two files
 // define is read from its file (test/load.js).
-const M = rules(["Format", "Quote", "Calendar", "Market", "CarriedClose", "Overnight", "Day", "History", "Fundamentals", "Figures", "Freshness",
-  "Chart", "Settings", "Rows", "Search", "Asks"])
+const M = rules(["Format", "Quote", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Asks", "Layout"])
 
 const fixture = name => JSON.parse(readFileSync(join(fixtures, name), "utf8"))
 const calendars = JSON.parse(readFileSync(join(import.meta.dir, "..", "calendars.json"), "utf8"))
@@ -2894,7 +2893,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
       // there, from the start to the first bar, and so sounds it.
       const replayed = [0, 0.4, 0.6, 1].map(k => k * geometry.points[1].x)
         .every(x => M.retroColumn(grid, x) === M.retroColumn(grid, M.historyFraction(history, M.historyBarAt(history, x).t)))
-      return [range, M.historyScrubForms(history, bar)[0], load("Share.js").barDate(history, bar), M.historyRowModel(history, at.quotes.NBIS, bar.t).changeText,
+      return [range, M.historyScrubForms(history, bar)[0], load("Figures.js").barDate(history, bar), M.historyRowModel(history, at.quotes.NBIS, bar.t).changeText,
         geometry.points[0].p === raw.baseline, grid.levels[0] === grid.baseRow, scrubbed, M.retroColumn(grid, geometry.points[1].x), replayed]
     }
     // A daily range's close is its day's, and a listing younger than the
@@ -2919,7 +2918,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     const newest = model.newest
     expect(newest.t).toBe(at23)
     expect(M.historyScrubForms(chart.history, chart.history.bars.at(-1))[1]).toBe("25 OCT 2026 23:00")
-    expect(load("Share.js").words({ quote: sunday.quotes.NBIS, day: chart.day, history: chart.history, newest, scrubT: 0,
+    expect(load("Figures.js").words({ quote: sunday.quotes.NBIS, day: chart.day, history: chart.history, newest, scrubT: 0,
       calendars }).when).toBe("Sun 25 Oct 2026, 23:00 EDT")
   }
   // Sunday 1 November at 21:48, the clocks gone back, under a week kept from
@@ -2928,7 +2927,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     const gap = topsAt("gap-2026-11-01-2148")
     const raw = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
     const history = M.viewChart("NBIS", "1W", gap.quotes, {}, { "NBIS|1W": { status: "ok", history: raw } }, gap.nights, calendars).history
-    expect([M.historyScrubForms(history, history.bars.at(-1))[1], load("Share.js").barDate(history, history.bars.at(-1))]).toEqual(["1 NOV 21:40", "1 NOV 21:40 EST"])
+    expect([M.historyScrubForms(history, history.bars.at(-1))[1], load("Figures.js").barDate(history, history.bars.at(-1))]).toEqual(["1 NOV 21:40", "1 NOV 21:40 EST"])
     // So does a high made earlier that night, by the exchange's clock then,
     // though the week, or the quote too, is held from before the change:
     // 23:30 EST would read 00:30 on the 2nd by EDT.
@@ -3849,7 +3848,7 @@ test("without night trades, 1D covers the regular session and the extended hours
     const friday = M.chartGeometry(brk.day)
     expect(M.chartSpan(brk.day)).toMatchObject({ start: at("2026-10-23", "09:30"), end: at("2026-10-23", "16:00") })
     expect([friday.points.length, friday.points[0].x, friday.points.at(-1).x, friday.ticks]).toEqual([61, 0, 1, []])
-    expect(load("Share.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00 EDT" })
+    expect(load("Figures.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00 EDT" })
   }
   // Power Solutions traded from the open to 16:56. Both trades sit at the edges.
   const psix = notAllDay("watch-2026-10-27-0350", "psix", "PSIX", answeredAt("watch-2026-10-27-0350")).day
@@ -4218,7 +4217,7 @@ test("the header's animal sleeps while its market does: by phase and calendar, n
 // a range at rest its newest price's. An index's level isn't money: no
 // currency.
 test("a screenshot says when its price is from, a close as the close, and an index's level has no currency", () => {
-  const Share = load("Share.js")
+  const Share = load("Figures.js")
   const words = Share.words({ quote: btc, day: M.dayChart(btc, null, calendars).day, history: null, scrubT: 0, calendars })
   expect(words.when).toBe("Sat 12 Sep 2026, 18:32 UTC")
   // A chart spanning days names the weekday on both ends; one inside a single

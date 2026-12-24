@@ -4,8 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Motion.js" as Motion
-import "Rows.js" as Rows
+import "Layout.js" as Layout
 
 // A symbol's lists: a checkbox per list (All first, with inline confirmation
 // when unticking All on a multi-list stock) and pinned "+ New list…".
@@ -65,7 +64,7 @@ PickerSheet {
   onPointerMoved: function(x, y) { pointAt(x, y) }
   onHandScrolled: function(fromDrag) {
     if (fromDrag && pointerHovered) pointAt(pointerScenePos.x, pointerScenePos.y)
-    if (!naming && !confirming) cursor = Rows.cursorKeptInSight(cursor, newIndex, rowSize(), listView.contentY, listView.height)
+    if (!naming && !confirming) cursor = Layout.cursorKeptInSight(cursor, newIndex, rowSize(), listView.contentY, listView.height)
   }
 
   function pointAt(x, y) {
@@ -152,7 +151,7 @@ PickerSheet {
         : entry.index === root.cursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
       border.width: entry.index === root.cursor ? Style.hoverBorderWidth : 0
       border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     BorderSurface {
@@ -184,7 +183,7 @@ PickerSheet {
           target: entry
           function onTickedChanged() {
             var target = entry.ticked ? 1 : 0
-            if (checkMark.forSymbol !== root.symbol || !root.active || !root.seen || root.still || Motion.duration(Style, 120) <= 0) {
+            if (checkMark.forSymbol !== root.symbol || !root.active || !root.seen || root.still || Layout.duration(Style, 120) <= 0) {
               checkMark.snap(); return
             }
             checkAnim.to = target; checkAnim.restart()
@@ -201,7 +200,7 @@ PickerSheet {
           ignoreUnknownSignals: true
           function onReduceMotionChanged() { if (Style.reduceMotion) checkMark.snap() }
         }
-        NumberAnimation { id: checkAnim; target: checkMark; property: "check"; duration: Motion.duration(Style, 120); easing.type: root.look.retro ? Easing.Linear : Easing.OutCubic }
+        NumberAnimation { id: checkAnim; target: checkMark; property: "check"; duration: Layout.duration(Style, 120); easing.type: root.look.retro ? Easing.Linear : Easing.OutCubic }
         onCheckChanged: {
           if (!checkAnim.running) return
           if (checkAnim.to >= 1 && check > 0.99) { checkAnim.stop(); check = 1 }
@@ -330,7 +329,7 @@ PickerSheet {
     }
   }
 
-  InlineNameRow {
+  PickerSheet.InlineNameRow {
     id: newRow
     separated: true
     y: root.listY + root.listHeight + clearance

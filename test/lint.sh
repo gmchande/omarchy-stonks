@@ -27,7 +27,6 @@ declare -A listed=(
   # counts as shadowing: the alias and the id's line each.
   ["StonksBody.qml id-shadows-member motion"]=2
   ["StonksBody.qml id-shadows-member watchlist"]=2
-  ["WindowHost.qml id-shadows-member app"]=2
 )
 
 # The house baseline, what qmllint cannot see in the installed shell: these

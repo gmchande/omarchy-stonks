@@ -35,8 +35,8 @@ none() {
 
 # External commands run only in updates, sounds, camera,
 # and one-time 0600/0700 setup in ListsFile and QuotesCache.
-only '\bProcess\s*\{' Updates.qml Sounds.qml Camera.qml ListsFile.qml QuotesCache.qml
-only '\bFileView\s*\{' Service.qml ListsFile.qml QuotesCache.qml Updates.qml TrendColors.qml Sounds.qml Camera.qml
+only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml
+only '\bFileView\s*\{' Service.qml Storage.qml Plugin.qml Look.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Motion.duration`
 # or `Style.duration`), so nothing moves while Omarchy's animations are off.
@@ -45,7 +45,7 @@ only '\bduration:[ \t]*+(?!Motion\.duration\(|Style\.duration\()' ChartMotion.qm
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
 # sends a notification.
 only 'grabToImage|saveToFile|wl-copy|omarchy-notification-send|notify-send' Camera.qml
-only '\.exec\s*\(|pw-play|pw-cat|Commands\.(dndCheck|chimePlayer)\b' Sounds.qml
+only '\.exec\s*\(|pw-play|Commands\.(dndCheck|chimePlayer)\b' Sounds.qml
 none '\.exec\s*\((?!Commands\.bounded\(4, \["pw-play",)' Sounds.qml
 none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
 # Every finite command runs under Commands.bounded: single binaries directly
@@ -54,16 +54,16 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
   || fail "Commands.js: bounded does not run single binaries under timeout -k 1"
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
-none 'command:\s*\[' Camera.qml QuotesCache.qml ListsFile.qml Sounds.qml
-for made in screenshotPrepare screenshotFinish dndCheck silenceStream; do
+none 'command:\s*\[' Camera.qml Storage.qml Sounds.qml
+for made in screenshotPrepare screenshotFinish dndCheck; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
 # reaches Hyprland, to hand it on, and the one dispatch is the window
 # host's, which focuses the window.
 only '^import Quickshell\.Hyprland' Plugin.qml
-only '\.dispatch\s*\(' WindowHost.qml
-none '\.dispatch\s*\((?!"hl\.dsp\.focus\()' WindowHost.qml
+only '\.dispatch\s*\(' Plugin.qml
+none '\.dispatch\s*\((?!"hl\.dsp\.focus\()' Plugin.qml
 
 # In-process HTTP lives exclusively in Http.js, enforcing strict https:// host
 # allowlisting, responseURL redirect checks, and onreadystatechange cleanup.
@@ -105,7 +105,7 @@ done <<< "$text_hits"
 
 # GitHub's address is the release rule's alone: no other file names it.
 others=()
-for file in *.js; do [ "$file" = Release.js ] || [ "$file" = Http.js ] || others+=("$file"); done
+for file in *.js; do [ "$file" = Settings.js ] || [ "$file" = Http.js ] || others+=("$file"); done
 none 'github(usercontent)?\.com' *.qml "${others[@]}"
 # Stonks asks no site but those the README's "What it runs" names.
 sites=$(awk '/^\*\*Sites\*\*/,/^\*\*Files/' README.md | rg -o '^- `([^`]+)`' -r '$1')
@@ -115,7 +115,7 @@ done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
 
 # The programs Stonks runs, and the README's "Commands" names them all and
 # no others.
-programs="timeout setpriv sh bash mkdir chmod date pw-play pw-cat
+programs="timeout setpriv sh bash mkdir chmod pw-play
   omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)

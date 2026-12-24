@@ -5,7 +5,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 
 // The watchlist panel: its opening, closing, keys and card. StonksBody
 // does the rest; it is built as the panel first opens, and kept.
@@ -40,7 +40,7 @@ Panel {
   readonly property bool shellEases: panel.drawnHeight !== undefined
   property real cardHeight: 0
   onFittedCardHeightChanged: if (!root.shellEases && root.opened) easeEdge()
-  NumberAnimation { id: edgeEase; target: root; property: "cardHeight"; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+  NumberAnimation { id: edgeEase; target: root; property: "cardHeight"; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
   function easeEdge() {
     edgeEase.stop()
     edgeEase.to = root.fittedCardHeight

@@ -4,8 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Motion.js" as Motion
-import "Rows.js" as Rows
+import "Layout.js" as Layout
 
 // Manage lists: rename, drag-reorder, and delete named lists over
 // PickerSheet's native ListView + keyed ListModel. All stays first.
@@ -59,13 +58,13 @@ PickerSheet {
 
   function syncModel(animate, list) {
     var next = list || choices.map(function(c) { return c.name })
-    animateRows = !!animate && active && seen && !still && Motion.duration(Style, 160) > 0
+    animateRows = !!animate && active && seen && !still && Layout.duration(Style, 160) > 0
     if (next.length === rowsModel.count) {
       // Rename or reorder in place: keeps ListView.originY === 0 with zero delegate churn.
-      Rows.syncModelInPlace(rowsModel, "name", next)
+      Layout.syncModelInPlace(rowsModel, "name", next)
       return
     }
-    Rows.syncOrderedModel(rowsModel, "name", next)
+    Layout.syncOrderedModel(rowsModel, "name", next)
   }
 
   onExtraChanged: if (extra > 0) Qt.callLater(showProblem); else clampScroll()
@@ -119,7 +118,7 @@ PickerSheet {
   onHandScrolled: function(fromDrag) {
     if (fromDrag && pointerHovered) pointAt(pointerScenePos.x, pointerScenePos.y)
     if (!renaming && !confirming && dragCtl.lifted === "")
-      cursor = Rows.cursorKeptInSight(cursor, choices.length, rowSize(), Math.max(0, listView.contentY - listView.originY), listView.height)
+      cursor = Layout.cursorKeptInSight(cursor, choices.length, rowSize(), Math.max(0, listView.contentY - listView.originY), listView.height)
   }
 
   function pointAt(x, y) {
@@ -223,7 +222,7 @@ PickerSheet {
       if (pointer > topAnchor) topAnchor = pointer
       if (pointer < bottomAnchor) bottomAnchor = pointer
       liftedY = Math.max(root.itemHeight, Math.min((root.names.length - 1) * root.itemHeight, ry - offset))
-      slot = Math.max(1, Rows.dragSlot(liftedY / root.itemHeight, slot, root.names.length))
+      slot = Math.max(1, Layout.dragSlot(liftedY / root.itemHeight, slot, root.names.length))
       root.cursor = slot
     }
     function end() {
@@ -231,7 +230,7 @@ PickerSheet {
       if (from < 1 || to < 1) { cancel(); return }
       var keepY = contentY
       var targetY = to * root.itemHeight
-      var instant = Math.abs(liftedY - targetY) < 0.5 || Motion.duration(Style, 160) <= 0
+      var instant = Math.abs(liftedY - targetY) < 0.5 || Layout.duration(Style, 160) <= 0
       if (instant) {
         liftedY = targetY
         lifted = ""; fromIndex = -1; slot = -1
@@ -273,7 +272,7 @@ PickerSheet {
   NumberAnimation {
     id: dropGlide
     target: dragCtl; property: "liftedY"
-    duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic
+    duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic
     onFinished: {
       dragCtl.lifted = ""; dragCtl.fromIndex = -1; dragCtl.slot = -1
       root.syncModel(false)
@@ -312,7 +311,7 @@ PickerSheet {
   }
   Transition {
     id: moveDispTrans
-    NumberAnimation { properties: "y"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+    NumberAnimation { properties: "y"; duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
   }
 
   // Dedicated lifted-list overlay parented to listView (outside delegate culling)
@@ -392,8 +391,8 @@ PickerSheet {
       : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.itemHeight
         : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.itemHeight : 0)
     Behavior on dragShift {
-      enabled: dragCtl.lifted !== "" && !dropGlide.running && Motion.duration(Style, 160) > 0
-      NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+      enabled: dragCtl.lifted !== "" && !dropGlide.running && Layout.duration(Style, 160) > 0
+      NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
     }
     property bool folding: false
     property real folded: 1
@@ -416,8 +415,8 @@ PickerSheet {
     }
     ParallelAnimation {
       id: foldAnim
-      NumberAnimation { target: entry; property: "folded"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
-      NumberAnimation { target: entry; property: "opacity"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
+      NumberAnimation { target: entry; property: "folded"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+      NumberAnimation { target: entry; property: "opacity"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
       onFinished: entry.folding = false
     }
 
@@ -437,7 +436,7 @@ PickerSheet {
       border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
       border.color: entry.lifted ? Style.normalBorderFor(root.look.foreground, Commons.Color.accent)
         : Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     MouseArea {
@@ -492,7 +491,7 @@ PickerSheet {
       visible: (entry.showsActions || opacity > 0) && !entry.editing && !entry.asking
       opacity: entry.showsActions ? 1 : 0
       enabled: entry.showsActions
-      Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic } }
+      Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 100); easing.type: Easing.OutCubic } }
       anchors.right: count.left; anchors.rightMargin: Style.space(16)
       height: root.itemHeight; spacing: Style.space(6)
       Button {
@@ -574,7 +573,7 @@ PickerSheet {
     }
   }
 
-  InlineNameRow {
+  PickerSheet.InlineNameRow {
     id: newName
     parent: root.listView.contentItem
     y: root.listView.originY + root.cursor * root.itemHeight
@@ -596,7 +595,7 @@ PickerSheet {
     onCancelled: root.stopEditing()
   }
 
-  InlineNameRow {
+  PickerSheet.InlineNameRow {
     id: newRow
     separated: true
     y: root.listY + root.listHeight + clearance

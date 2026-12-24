@@ -6,8 +6,8 @@ import qs.Commons as Commons
 import qs.Ui
 import "Figures.js" as Figures
 import "Format.js" as Format
-import "Motion.js" as Motion
-import "Rows.js" as Rows
+import "Layout.js" as Layout
+import "Chart.js" as Chart
 
 // Shared popup action menu powering More ("more"), Sort ("sort"), and the
 // row context/remove menu ("row"). Owns card chrome, open/close fades, focus,
@@ -54,7 +54,7 @@ FocusScope {
   readonly property int inset: Style.space(4)
   readonly property int pad: Style.space(10)
   readonly property int itemHeight: mode === "row" ? Style.space(32) : Style.space(28)
-  readonly property var barNames: ({ sparkline: "Sparkline", full: "Sparkline & price", arrow: "Arrow",
+  readonly property var barNames: ({ sparkline: "SmoothChart.Sparkline", full: "SmoothChart.Sparkline & price", arrow: "Arrow",
     text: "Price", icon: "Icon", stacked: "Symbol & change" })
 
   property int cursor: 0
@@ -65,10 +65,10 @@ FocusScope {
     var out = []
     var idx = 0
     if (mode === "sort") {
-      var selectedSort = Rows.sortIndex(order, reversed)
+      var selectedSort = Layout.sortIndex(order, reversed)
       out.push({ kind: "section", label: "SORT" })
-      for (var i = 0; i < Rows.SORTS.length; i++) {
-        var s = Rows.SORTS[i]
+      for (var i = 0; i < Layout.SORTS.length; i++) {
+        var s = Layout.SORTS[i]
         out.push({ kind: "item", actionIndex: idx++, id: "sort:" + i, sort: s,
           objectName: "order-" + s.order + (s.reversed ? "-reversed" : ""),
           label: s.label, checked: selectedSort === i, detail: i === 0 ? "drag rows" : "", detailColor: look.dim })
@@ -132,14 +132,14 @@ FocusScope {
     if (open) {
       disappear.stop()
       visible = true
-      if (fades && seen && !still && Motion.duration(Style, 140) > 0) {
+      if (fades && seen && !still && Layout.duration(Style, 140) > 0) {
         appear.stop(); opacity = 0; appear.start()
       } else {
         appear.stop(); opacity = 1
       }
       return
     }
-    if (visible && fades && seen && !still && Motion.duration(Style, 100) > 0) {
+    if (visible && fades && seen && !still && Layout.duration(Style, 100) > 0) {
       appear.stop(); disappear.restart()
     } else {
       appear.stop(); disappear.stop(); visible = false; opacity = 1
@@ -152,10 +152,10 @@ FocusScope {
     ignoreUnknownSignals: true
     function onReduceMotionChanged() { if (Style.reduceMotion) root.settle() }
   }
-  NumberAnimation { id: appear; target: root; property: "opacity"; to: 1; duration: Motion.duration(Style, 140); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+  NumberAnimation { id: appear; target: root; property: "opacity"; to: 1; duration: Layout.duration(Style, 140); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
   NumberAnimation {
     id: disappear; target: root; property: "opacity"; to: 0
-    duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic
+    duration: Layout.duration(Style, 100); easing.type: Easing.OutCubic
     onFinished: { root.visible = false; root.opacity = 1 }
   }
   onOpacityChanged: {
@@ -166,7 +166,7 @@ FocusScope {
   onActiveChanged: {
     if (active) {
       choosingBar = false
-      cursor = mode === "sort" ? Rows.sortIndex(order, reversed) : mode === "row" ? startLine : 0
+      cursor = mode === "sort" ? Layout.sortIndex(order, reversed) : mode === "row" ? startLine : 0
       pointerGate.reset()
       Qt.callLater(function() { if (root.active) root.forceActiveFocus() })
     } else {
@@ -352,7 +352,7 @@ FocusScope {
             height: width
             radius: width / 2
             color: slot.entry.toggleOn ? root.look.ground : root.look.dim
-            Behavior on x { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+            Behavior on x { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
           }
         }
 
@@ -390,6 +390,205 @@ FocusScope {
         root.barPill.persistBarStyle(style)
         root.choosingBar = false
       }
+    }
+  }
+
+  component BarLookMenu: Item {
+    id: barLook
+    property Look look
+    property var pill
+    property string symbol
+    property var quote
+    property var day
+    property var newest
+    property var calendars
+    property string changeMode
+    signal backRequested()
+    signal chosen(string style)
+
+    readonly property var styles: pill.barStyles
+    readonly property var stock: quote ? Figures.rowModel(quote, 0, changeMode, newest) : null
+    readonly property var geometry: day ? Chart.chartGeometry(day, calendars) : null
+    readonly property color ink: stock?.tone === "up" ? look.upColor : stock?.tone === "down" ? look.downColor : look.dim
+    readonly property int inset: Style.space(4)
+    property int cursor: Math.max(0, styles.indexOf(pill.barStyle))
+    implicitHeight: barContents.implicitHeight + 2 * inset
+
+    function move(step) { cursor = Math.max(-1, Math.min(styles.length - 1, cursor + step)) }
+    function choose() { if (cursor < 0) barLook.backRequested(); else barLook.chosen(styles[cursor]) }
+
+
+    Column {
+      id: barContents
+      x: barLook.inset
+      y: barLook.inset
+      width: parent.width - 2 * barLook.inset
+      spacing: barLook.inset
+      BarChoiceLine { look: barLook.look;
+        objectName: "barLookBack"
+        width: barContents.width
+        height: Style.space(28)
+        isCursor: barLook.cursor === -1
+        onTaken: barLook.backRequested()
+        HoverHandler { onHoveredChanged: if (hovered) barLook.cursor = -1 }
+        BarWord { look: barLook.look;
+          x: Style.space(10)
+          text: "‹  In the bar"
+          color: barLook.look.dim
+        }
+      }
+      PanelSeparator { foreground: barLook.look.foreground }
+      Column {
+        width: barContents.width
+        Repeater {
+          model: barLook.styles
+          BarChoiceLine { look: barLook.look;
+            id: line
+            required property int index
+            required property string modelData
+            objectName: "bar-" + modelData
+            width: barContents.width
+            height: modelData === "stacked" ? stacked.implicitHeight + barLook.inset * 2 : Style.space(28)
+            isCursor: barLook.cursor === index
+            onTaken: barLook.chosen(modelData)
+            HoverHandler { onHoveredChanged: if (hovered) barLook.cursor = line.index }
+            BarWord { look: barLook.look;
+              x: Style.space(6)
+              text: line.modelData === barLook.pill.barStyle ? "✓" : ""
+            }
+            Animals.Bar {
+              visible: line.modelData === "icon"
+              x: Style.space(24)
+              anchors.verticalCenter: parent.verticalCenter
+              kind: Figures.animalKind(barLook.stock)
+              upColor: barLook.look.upColor
+              downColor: barLook.look.downColor
+              cell: Math.max(1, Math.round(Style.effectiveSpacingScale))
+              Rectangle {
+                visible: parent.kind === ""
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width
+                height: Style.space(2)
+                color: barLook.look.dim
+              }
+            }
+            Column {
+              id: stacked
+              visible: line.modelData === "stacked"
+              x: Style.space(24)
+              y: barLook.inset
+              StonksText {
+                text: stacked.visible ? Format.stackedSymbol(barLook.symbol).join("\n") : ""
+                color: barLook.look.foreground
+                font.family: barLook.look.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+              StonksText {
+                text: !stacked.visible || !barLook.stock ? "…" : (barLook.changeMode === "abs"
+                  ? Format.stackedMoney(barLook.stock.abs, barLook.quote.priceDigits)
+                  : Format.stackedPct(barLook.stock.pct)).lines.join("\n")
+                color: barLook.ink
+                font.family: barLook.look.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+            Row {
+              visible: line.modelData !== "icon" && !stacked.visible
+              x: Style.space(24)
+              height: line.height
+              spacing: Style.space(5)
+              transformOrigin: Item.Left
+              scale: Math.min(1, (line.width - x - barLook.inset) / Math.max(1, implicitWidth))
+              Loader {
+                active: line.modelData === "sparkline" || line.modelData === "full"
+                visible: active
+                width: Style.space(36)
+                height: Style.space(13)
+                anchors.verticalCenter: parent.verticalCenter
+                sourceComponent: barLook.look.retro ? retroLine : smoothLine
+              }
+              BarWord { look: barLook.look;
+                visible: line.modelData === "arrow"
+                text: "➜"
+                rotation: barLook.stock ? -Figures.arrowAngle(barLook.stock.pct) : 0
+                color: barLook.ink
+              }
+              BarWord { look: barLook.look; text: barLook.symbol; font.bold: true }
+              BarWord { look: barLook.look;
+                visible: line.modelData === "full" || line.modelData === "text"
+                text: barLook.stock ? barLook.stock.priceText : "…"
+              }
+              BarWord { look: barLook.look;
+                text: barLook.stock ? Format.lookSigns(barLook.stock.changeText, barLook.look.retro) : "…"
+                color: barLook.ink
+                font.bold: true
+              }
+            }
+          }
+        }
+      }
+      PanelSeparator { foreground: barLook.look.foreground }
+      StonksText {
+        width: barContents.width
+        height: Style.space(28)
+        text: "Drag it in the bar to move it"
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        font.family: barLook.look.fontFamily
+        font.pixelSize: Style.font.caption
+        color: barLook.look.dim
+      }
+    }
+    Component {
+      id: smoothLine
+      SmoothChart.Sparkline {
+        geometry: barLook.geometry
+        lineColor: barLook.ink
+        greyColor: barLook.look.dim
+        baselineColor: barLook.look.dimmer
+      }
+    }
+    Component {
+      id: retroLine
+      RetroChart {
+        geometry: barLook.geometry
+        upColor: barLook.ink
+        downColor: barLook.ink
+        baselineColor: barLook.look.dimmer
+        greyAside: true
+        greyColor: barLook.look.dim
+        pixel: 2
+        gap: 1
+        solid: true
+      }
+    }
+  }
+
+  component BarWord: StonksText {
+    property Look look
+    anchors.verticalCenter: parent.verticalCenter
+    color: look.foreground
+    font.family: look.fontFamily
+    font.pixelSize: Style.font.bodySmall
+  }
+
+  component BarChoiceLine: Item {
+    id: barChoice
+    property Look look
+    property bool isCursor: false
+    signal taken()
+    CursorSurface {
+      anchors.fill: parent
+      radius: barChoice.look.retro ? 0 : Style.cornerRadius
+      foreground: barChoice.look.foreground
+      hasCursor: barChoice.isCursor
+    }
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: barChoice.taken()
     }
   }
 }

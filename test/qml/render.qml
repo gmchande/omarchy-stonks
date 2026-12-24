@@ -7,15 +7,12 @@ import qs.Commons as Commons
 import qs.Ui
 import "plugin/Asks.js" as Asks
 import "plugin/Calendar.js" as Calendar
-import "plugin/CarriedClose.js" as CarriedClose
 import "plugin/Cells.js" as Cells
 import "plugin/Chart.js" as Chart
-import "plugin/Fundamentals.js" as Fundamentals
 import "plugin/History.js" as History
 import "plugin/Overnight.js" as Overnight
 import "plugin/Quote.js" as Quote
-import "plugin/Search.js" as Search
-import "plugin/Rows.js" as Rows
+import "plugin/Layout.js" as Layout
 import "plugin"
 
 // Offscreen window body. A stub surface feeds StonksBody from fixtures.
@@ -284,7 +281,7 @@ Harness {
     return match ? { day: match[1] } : null
   }
   // The theme's up and down, as the plugin reads them.
-  property TrendColors trendColors: TrendColors {}
+  property Look.TrendColors trendColors: Look.TrendColors {}
   // The surface's ground: the panel's card, opaque, or the window's.
   readonly property color groundColor: popup
     ? Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 1) : Commons.Color.background
@@ -316,7 +313,7 @@ Harness {
   }
 
   function figures(name, symbol) {
-    return Fundamentals.parseFundamentals(fundamentalsAnswer("quote-" + name), symbol)
+    return Quote.parseFundamentals(fundamentalsAnswer("quote-" + name), symbol)
   }
 
   FileView { id: aaplFile; path: fixtureDir + "/aapl.json"; blockLoading: true }
@@ -688,12 +685,12 @@ Harness {
       var quotes = {}, entries = {}, nights = {}
       // Read as the feeds read them, answered at the moment: the US listings
       // in cents from $1, and by a shell that holds no close of the session
-      // before (`CarriedClose.carryClose`), which leaves the move out where Yahoo
+      // before (`Chart.carryClose`), which leaves the move out where Yahoo
       // may not have caught up with it.
       var ranges = {}
       var answers = {}
       var parsed = function(answer, held) {
-        var quote = CarriedClose.carryClose(held || null, root.readChart(answer, Calendar.centExchanges(stub.calendars), root.now), stub.calendars, root.now)
+        var quote = Chart.carryClose(held || null, root.readChart(answer, Calendar.centExchanges(stub.calendars), root.now), stub.calendars, root.now)
         return root.overnight.lastTrade ? Object.assign({}, quote, { price: null, marketTime: null }) : quote
       }
       listed.forEach(function(s) {
@@ -704,7 +701,7 @@ Harness {
       })
       // Two moments saved in one day where Stonks asks for two, in the first
       // minutes after the open, or a US stock's pre-market's, while the chart
-      // holds the day before (`CarriedClose.heldDay`): their two-day answer
+      // holds the day before (`Chart.heldDay`): their two-day answer
       // is the day before's, saved at the moment named, joined to the
       // moment's own, as one request brings both, read by a shell that held
       // that day before.
@@ -956,7 +953,7 @@ Harness {
       if (root.orderState) {
         stub.order = "pct"
         stub.reversed = root.stateName.indexOf("-rises-") > 0
-        stub.shown = Rows.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed, stub.newestTrades, stub.changeMode)
+        stub.shown = Layout.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed, stub.newestTrades, stub.changeMode)
       }
       if (root.w22 && root.w22.range === "5y") {
         root.shownRange = "5Y"
@@ -1045,7 +1042,7 @@ Harness {
     }
     if (root.searchState) {
       body.overlayMode = "search"
-      body.search.results = Search.parseSearch(JSON.parse(searchFile.text())).results
+      body.search.results = Quote.parseSearch(JSON.parse(searchFile.text())).results
       body.search.searchText = "SHOP"
       body.search.resultsQuery = "SHOP"
       body.search.answer = "results"
@@ -1155,7 +1152,7 @@ Harness {
       var leftOut = root.stateName.indexOf("-vfiax-") > 0 ? ["vfiax", vfiaxFile]
         : root.stateName.indexOf("-eurusd-") > 0 ? ["eurusd", eurusdFile] : null
       if (leftOut) {
-        var answer = Search.parseSearch(JSON.parse(leftOut[1].text()))
+        var answer = Quote.parseSearch(JSON.parse(leftOut[1].text()))
         body.search.results = answer.results
         body.search.note = answer.note
         body.search.resultIndex = answer.topLeftOut ? -1 : 0
@@ -1172,7 +1169,7 @@ Harness {
       // Search open: as it opens, or with an answer for what the field says.
       body.overlayMode = "search"
       var moment = root.room.moment
-      var saved = Search.parseSearch(JSON.parse(searchFile.text())).results
+      var saved = Quote.parseSearch(JSON.parse(searchFile.text())).results
       // Yahoo's answer for "wrapped btc", 9 October 2026: long symbols.
       var coins = [["XBTC39577-USD", "OKX Wrapped BTC USD"], ["CBBTC32994-USD", "Coinbase Wrapped BTC USD"],
         ["KBTC33513-USD", "Kraken Wrapped Bitcoin USD"], ["WBTC-USD", "Wrapped Bitcoin USD"],
@@ -1758,9 +1755,9 @@ Harness {
             }
             Row {
               spacing: 16
-              PixelSprite { width: 40; height: 28; pixels: animal.pixels; color: animal.modelData.color }
-              PixelSprite { width: 80; height: 56; pixels: animal.pixels; color: animal.modelData.color }
-              PixelSprite { width: 160; height: 112; pixels: animal.pixels; color: animal.modelData.color }
+              Animals.Sprite { width: 40; height: 28; pixels: animal.pixels; color: animal.modelData.color }
+              Animals.Sprite { width: 80; height: 56; pixels: animal.pixels; color: animal.modelData.color }
+              Animals.Sprite { width: 160; height: 112; pixels: animal.pixels; color: animal.modelData.color }
             }
           }
         }
@@ -1935,7 +1932,7 @@ Harness {
         target = root.findAll(body, "symbolListRow")[0]
       } else if (control === "search") {
         body.overlayMode = "search"
-        body.search.results = Search.parseSearch(JSON.parse(searchFile.text())).results
+        body.search.results = Quote.parseSearch(JSON.parse(searchFile.text())).results
         body.search.searchText = "SHOP"
         body.search.resultsQuery = "SHOP"
         body.search.answer = "results"

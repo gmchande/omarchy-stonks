@@ -1,13 +1,10 @@
 .pragma library
 .import "Calendar.js" as Calendar
-.import "CarriedClose.js" as CarriedClose
 .import "Format.js" as Format
 .import "History.js" as History
 .import "Market.js" as Market
 .import "Overnight.js" as Overnight
-.import "Day.js" as Day
 .import "Quote.js" as Quote
-
 // Which chart a view shows (the day, or a range), and how it is laid out and
 // scrubbed. Knows nothing of parsing, settings, or colour.
 
@@ -33,7 +30,7 @@ function viewChart(symbol, range, quotes, entries, histories, nights, calendars,
     if (drawn.waiting && lastTrades) {
       var quoted = Overnight.quotedNight(lastTrades[symbol], Overnight.overnightMarket(calendars))
       if (quoted) {
-        var built = Day.dayChart(CarriedClose.heldDay(quote, null, true) || quote, quoted, calendars, dayClock)
+        var built = dayChart(heldDay(quote, null, true) || quote, quoted, calendars, dayClock)
         drawn = { day: built.day, latest: built.latest, tradesAtNight: true, waiting: false }
       }
     }
@@ -60,22 +57,22 @@ function viewChart(symbol, range, quotes, entries, histories, nights, calendars,
 // The chart, row and pill draw the same day. US stocks and ETFs wait
 // for Robinhood's answer to tell whether they trade at night. Without
 // `nights`, as in a harness, they use Yahoo's day alone. Joined hours
-// run to `dayClock`, the shell's clock in five-minute steps (Day.js).
+// run to `dayClock`, the shell's clock in five-minute steps (js).
 // Other listings take the new day at its first trade (`Quote.tailDay`).
-// All can hold the previous day through the first bars (`CarriedClose.heldDay`).
+// All can hold the previous day through the first bars (`heldDay`).
 function dayDrawn(symbol, quote, nights, calendars, dayClock) {
   var us = Overnight.hasOvernight(quote, calendars)
   var night = us && nights ? nights[symbol] : null
   var cal = us ? Calendar.calendarFor(calendars, quote) : null
   var atNight = !!night && Overnight.tradesAtNight(night, cal)
-  var held = CarriedClose.heldDay(quote, atNight ? night.bars : null, us)
+  var held = heldDay(quote, atNight ? night.bars : null, us)
   var out = { day: Quote.tailDay(quote) || held || quote, latest: null, tradesAtNight: atNight, waiting: false }
   if (!us) return out
   if (atNight) {
-    var built = Day.dayChart(held || quote, night, calendars, dayClock)
+    var built = dayChart(held || quote, night, calendars, dayClock)
     out.day = built.day
     out.latest = built.latest
-  } else if (night || !nights) out.day = Day.sessionDay(held || quote, dayClock, cal)
+  } else if (night || !nights) out.day = sessionDay(held || quote, dayClock, cal)
   else out.waiting = true
   return out
 }
@@ -97,7 +94,7 @@ function newestTradeOf(symbol, quote, nights, calendars, lastTrades) {
   var drawn = dayDrawn(symbol, quote, nights, calendars)
   if (drawn.waiting) {
     var quoted = lastTrades ? Overnight.quotedNight(lastTrades[symbol], Overnight.overnightMarket(calendars)) : null
-    drawn = Day.dayChart(quote, quoted || NO_ANSWER, calendars)
+    drawn = dayChart(quote, quoted || NO_ANSWER, calendars)
   }
   return Overnight.newestTrade(quote, drawn.latest, calendars, drawn.day)
 }
@@ -108,9 +105,9 @@ var NO_ANSWER = { bars: [], from: null, through: null }
 // x runs by the clock from the first trade or the open, whichever is
 // earlier, through at least the regular close. For a US stock or ETF the
 // first trade after the close makes room for the rest of the evening
-// until it ends (`Day.tradedAxis`). `ext` marks trades
+// until it ends (`tradedAxis`). `ext` marks trades
 // outside the regular session. `dim` marks those that don't trade now: the
-// extended hours, or on a day lit where it trades now (`Day.litFrom`),
+// extended hours, or on a day lit where it trades now (`litFrom`),
 // every trade before that, and a row's columns light what it leaves. The
 // dot sits on the newest trade, lit or not, the one the price on top shows.
 // `faint` marks what the panel's chart draws lighter: the extended hours,
@@ -126,7 +123,7 @@ var NO_ANSWER = { bars: [], from: null, through: null }
 // slope would draw trading that never happened. The scale holds every trade
 // and the close, so the baseline stays in view.
 //
-// Once tonight has traded (`Day.nightBell`), the day holds two closes, and
+// Once tonight has traded (`nightBell`), the day holds two closes, and
 // the one dashed line is the close just gone, which the number beside the
 // chart counts from, so the day before the bell is set aside (`aside`).
 // The scale holds both closes, so nothing moves when one look turns into
@@ -142,7 +139,7 @@ function chartGeometry(quote, calendars) {
   // An unknown close has no place on the scale: as zero it would flatten the
   // day against a baseline.
   var dayBase = Quote.dayBase(quote)
-  var bell = Day.nightBell(quote)
+  var bell = nightBell(quote)
   // Known apart from the day's: Yahoo can send the close without the one before.
   var gone = bell !== null ? Quote.regularClose(quote) : null
   var stepped = Format.isFiniteNumber(gone)
@@ -351,4 +348,440 @@ function yAt(points, x) {
     }
   }
   return null
+}
+
+
+// ---- Carried close
+
+// For minutes after an open, Yahoo's answers can still count the day from
+// the close before last. Each quote carries the last close Stonks saw
+// (`closeSeen`, saved with it) for the next session to count from. Such an
+// answer can also still hold the last close as its price, at the new day's
+// time: Yahoo restating the last session, or a trade at its close, which
+// its answers can't tell apart (a spark answer has no volume). The move is
+// left out until Yahoo's base moves on, and so is the day's open, the same
+// restatement, until a chart answer has the day's own. A split or a
+// dividend moves Yahoo's base, and Yahoo's stands. A Stonks that holds no
+// close from the session before leaves the move out until Yahoo has caught
+// up (`CATCH_UP`): no field of Yahoo's answers names that close at every
+// open. Without a calendar, a close held from before a weekday with no
+// session seen may be a holiday's eve, a missed day's, or, where the week
+// starts on Sunday, Thursday's: the move is left out only while Yahoo still
+// counts from the close before the one held. A stock that doesn't trade
+// again can't show Yahoo catching up, so the clock ends the wait too
+// (`BEHIND`). A US stock's day turns at 04:00, hours before its first
+// trade: a calendar with a pre-market keeps Yahoo's, and so does a listing
+// with no calendar and no close held, which may be one.
+function carryClose(previous, quote, calendars, now) {
+  if (!quote || quote.crypto || quote.instrumentType === "INDEX" || !quote.session.regular) return quote
+  if (quote.before) quote = Object.assign({}, quote, { before: Object.assign({}, quote.before, { base: heldBase(previous, quote.before) }) })
+  var cal = Calendar.calendarFor(calendars, quote)
+  if (cal && cal.pre) return quote
+  // The next quote reads the close from this one, so an unchanged answer
+  // after the bell stays unchanged.
+  var seen = previous && !sessionClose(quote, cal) ? sessionClose(previous, cal) || previous.closeSeen || null : null
+  var reg = quote.session.regular
+  var head = Quote.headlineQuote(quote)
+  var traded = !!head && head.source === "quote" && head.t !== null && head.t >= reg.start
+  var held = !!seen && nextSession(quote, seen.day, reg.start, cal)
+  var behind = traded && !!seen && quote.prevClose === seen.before && seen.before !== seen.close
+  var stale = behind && held
+  var restated = stale && head.price === seen.close
+  var first = traded ? firstTrade(quote, head) : null
+  var unknown = traded && !held && (!!cal || behind) && head.t < first + CATCH_UP && now < first + CATCH_UP + BEHIND
+  if (!seen && !unknown) return quote
+  var carried = seen ? Object.assign({}, quote, { closeSeen: seen }) : quote
+  // Yahoo restating the last close: no move, and no open, until it moves on.
+  if (restated) {
+    var verdict = quote.verdict && Object.assign({}, quote.verdict, { open: null, openSession: null })
+    return Object.assign({}, carried, { prevClose: null, dayOpen: null, openSession: null, verdict: verdict })
+  }
+  // No close held from the session before: no move until Yahoo catches up.
+  if (unknown) return Object.assign({}, carried, { prevClose: null })
+  // Yahoo still counting from the close before last: the move counts from
+  // the close seen.
+  if (stale) return Object.assign({}, carried, { prevClose: seen.close })
+  return carried
+}
+
+// A trade at the end of Yahoo's day is the session's close, and so is one in
+// the closing auction its calendar names (`closingAuction`, minutes before
+// the close), where only that auction trades: Sydney's last trade comes at
+// 16:10, two minutes before Yahoo's day ends. A market with no closing
+// auction, as Börse Frankfurt, whose last trade comes minutes before its
+// 22:00, closes on the last trade in an answer that came once the day's
+// trades had settled (`closesOnLastTrade`, `Quote.SETTLED`), as Yahoo's
+// delay for it is no longer. Any trade before may not be the last, as
+// Yahoo's answers from Tokyo and London run 15 minutes late.
+function sessionClose(quote, cal) {
+  var reg = quote.session && quote.session.regular
+  var head = Quote.headlineQuote(quote)
+  return reg && head && head.source === "quote" && head.t !== null && Format.isFiniteNumber(quote.prevClose)
+    && (head.t >= closeFrom(reg, cal) || (!!cal && !!cal.closesOnLastTrade && !!quote.settled))
+    ? { day: reg.start, close: head.price, before: quote.prevClose } : null
+}
+
+function closeFrom(reg, cal) {
+  if (!cal || !cal.closingAuction) return reg.end
+  var segs = Calendar.segmentsOn(cal, Calendar.dateStringOf(Calendar.localDate(reg.start, cal)))
+  return segs.length ? Math.min(reg.end, segs[segs.length - 1].end - cal.closingAuction * 60) : reg.end
+}
+
+// Whether the session `to` starts is the next after the one `from` starts:
+// by the listing's calendar where it covers the day, so Tuesday's follows
+// Friday's over a Monday holiday, else by weekdays.
+function nextSession(quote, from, to, cal) {
+  var date = function(t) { return Calendar.dateStringOf(Calendar.localDate(t, cal)) }
+  if (cal && Calendar.covers(cal, date(from)) && Calendar.covers(cal, date(to))) {
+    var open = Calendar.nextOpen(cal, Calendar.epochAt(cal, Calendar.nextDateString(date(from)), "00:00"))
+    return !!open && open.dateString === date(to)
+  }
+  var day = function(t) { return Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) }
+  var weekday = new Date(day(from) * 86400000).getUTCDay()
+  return day(to) - day(from) === (weekday === 5 ? 3 : weekday === 6 ? 2 : 1)
+}
+
+// Toyota's answers at Tokyo's open on Monday 2 November counted from
+// Thursday's close until its trades reached 09:05, five minutes after the
+// first; Shell's at London's on Tuesday 3 November were right by 08:05.
+// Twice that, from the first trade Yahoo sent: its bar, else the quote.
+var CATCH_UP = 10 * 60
+
+// Yahoo's answers from Tokyo and London ran 15 minutes behind the clock,
+// Toronto's not at all, so by then Yahoo's trades have caught up, whether
+// or not the stock traded again.
+var BEHIND = 15 * 60
+
+function firstTrade(quote, head) {
+  var pts = Quote.regularPoints(quote)
+  return pts.length ? pts[0].t : head.t
+}
+
+// One or two trades of a day just begun, scaled to the chart's height, draw
+// a line from top to bottom, or a crash from the close. So until the day has
+// `FIRST_BARS`, the 1D chart holds the day just closed, abroad or in New
+// York, asked for in two days meanwhile (`Asks.twoDays`), as it was drawn
+// before the open, with the new day's trades joined after it as a
+// pre-market joins a day (`Quote.tailDay`); a US stock's then draws from the
+// held day's open, with its night and pre-market (`dayChart`,
+// `sessionDay`). The close before it is the one Stonks drew before the
+// open (`heldBase`). The new day's trades count from its close, the
+// panel's dashed line, as for tonight's trades (`nightBell`).
+// Yahoo gives volume only for the new day.
+// Each is left out where unknown (`held`). Robinhood's trades of the new
+// session (`bars`, where the stock trades at night) count toward its
+// first bars too, so a chart that has them doesn't hold the day again once
+// Yahoo's two-day answer comes. A US stock's (`pre`) count from its
+// pre-market, so a day whose pre-market traded holds nothing at the open.
+// A trade an hour past the open ends the hold however few came before
+// (`HOLD_LIMIT`), as `heldWindow` judges by its reach: a two-day answer
+// comes later too, as a listing's first, or in a batch with one that wants
+// two.
+function heldDay(quote, bars, pre) {
+  if (!quote.before || reachedHoldLimit(quote, bars) || !firstMinutes(quote, bars, pre)) return null
+  var close = quote.prevClose
+  var known = Format.isFiniteNumber(close)
+  return Object.assign({}, quote, {
+    session: quote.before.session,
+    next: quote.session,
+    before: null,
+    held: true,
+    tonight: known ? Quote.periodsStart(quote.session) : null,
+    points: quote.before.points.concat(quote.points.map(function(p) { return { t: p.t, p: p.p, s: Quote.pointSession(quote, p) } })),
+    prevClose: Format.isFiniteNumber(quote.before.base) ? quote.before.base : null,
+    price: close,
+    marketTime: known ? quote.before.session.regular.end : null,
+    dayOpen: quote.before.dayOpen,
+    openSession: quote.before.openSession,
+    figuresDay: quote.before.session.regular ? quote.before.session.regular.start : null,
+    dayLow: Format.isFiniteNumber(quote.before.dayLow) ? quote.before.dayLow : null,
+    dayHigh: Format.isFiniteNumber(quote.before.dayHigh) ? quote.before.dayHigh : null,
+    volume: null
+  })
+}
+
+// Three of Yahoo's five-minute bars, ten minutes of the day, by when its move
+// shows (`CATCH_UP`). Yahoo's echo of its quote, off the grid, is no bar.
+var FIRST_BARS = 3
+
+// Whether the new day is still in its first minutes: its session's, or
+// for a US stock (`pre`) its day's from 04:00, Yahoo's trades with
+// Robinhood's of the session (`bars`). Robinhood's pre-market bars don't
+// count, since the chart draws them only where Yahoo has none for a while
+// (`Overnight.allTrades`), and abroad nor do Yahoo's, as London's echo of
+// its close at 07:20 is no trade.
+function firstMinutes(quote, bars, pre) {
+  var start = pre ? Quote.periodsStart(quote.session) : quote.session.regular.start
+  var end = Quote.dayEnd(quote)
+  return firstBars(sessionTrades(quote.points, bars, start, end), start)
+}
+
+// Yahoo's `points` from `start` and Robinhood's session `bars`, before `end`.
+function sessionTrades(points, bars, start, end) {
+  var regular = (bars || []).filter(function(b) { return b.s === "reg" })
+  return points.concat(regular).filter(function(p) { return p.t >= start && p.t < end })
+}
+
+// Whether `trades` of a session opening at `open` are still its first
+// minutes' (`FIRST_BARS`), Yahoo's and Robinhood's together, a bar each
+// slot: a 1D chart that has the new session's first trades from Robinhood
+// before Yahoo's two-day answer comes holds the day before as `heldDay`
+// will (`dayChart`).
+function firstBars(trades, open) {
+  var slots = {}
+  var count = 0
+  for (var i = 0; i < trades.length; i++) {
+    var t = trades[i].t
+    if (t >= open && (t - open) % Quote.BAR === 0 && !slots[t]) {
+      slots[t] = true
+      count++
+    }
+  }
+  return count < FIRST_BARS
+}
+
+// Yahoo's first bars came up to half an hour after the open in the saved
+// answers, Sydney's three only after it. A listing with fewer an hour after
+// its open trades too seldom to wait for, and is drawn as it trades.
+var HOLD_LIMIT = 60 * 60
+
+// Whether the new day's trades, Yahoo's or Robinhood's, reach an hour past
+// its open.
+function reachedHoldLimit(quote, bars) {
+  var reg = quote.session.regular
+  var newest = function(list) { return list && list.length ? list[list.length - 1].t : -Infinity }
+  return !!reg && Math.max(newest(quote.points), newest(bars)) >= reg.start + HOLD_LIMIT
+}
+
+// The dashed line of the day before `quote`'s, as the quote Stonks held drew
+// it: no field of Yahoo's answers names it at every open, as Tokyo's two-day
+// answer gave that day's own close as the close before it.
+function heldBase(previous, before) {
+  var day = before.session.regular.start
+  if (!previous || !previous.session.regular) return null
+  if (previous.session.regular.start === day) return Quote.dayBase(previous)
+  return previous.before && previous.before.session.regular.start === day ? previous.before.base : null
+}
+
+
+// ---- 1D chart day
+// open, with what has traded since joined at its end. For a stock that
+// trades at night, dayChart combines Yahoo's day with Robinhood's trades.
+// Otherwise sessionDay uses Yahoo's alone.
+
+// Where the trades joined to the day that closed, tonight's or the coming
+// day's pre-market, start counting from its close: its bell, so its after
+// hours read against that close too. So do a day abroad's first trades
+// joined to the day before it, where that close is known
+// (`heldDay`). Null before the first trade joined, and on any
+// other day.
+function nightBell(day) {
+  var pts = day && day.points ? day.points : []
+  var last = pts.length ? pts[pts.length - 1] : null
+  if (!last || !day.tonight || !day.session.regular || last.t < day.tonight) return null
+  return day.session.regular.end
+}
+
+// From the pre-market to the next night's open, or with no night after it,
+// to the post-market's close; `open` is its bell. Null on a day the market
+// is shut, or past the calendar.
+function dayWindow(cal, date) {
+  var next = Calendar.nextDateString(date)
+  var nextKind = Calendar.dayKind(cal, next).kind
+  if (Calendar.dayKind(cal, date).kind !== "open" || nextKind === "unknown") return null
+  return {
+    date: date,
+    start: Calendar.epochAt(cal, date, cal.pre.open),
+    open: Calendar.segmentsOn(cal, date)[0].start,
+    end: nextKind === "open" ? Calendar.epochAt(cal, date, cal.overnight.open) : Calendar.postClose(cal, date)
+  }
+}
+
+// The day drawn: the last whose open has come (`edge`), so a day takes the
+// chart at its open, a quiet stock's too, and stays through the weekend or
+// holiday after it. Null past the calendar.
+function drawnWindow(cal, edge) {
+  var date = Overnight.marketDayAt(cal, edge).date
+  for (var i = 0; i < 10; i++, date = Calendar.previousDateString(date)) {
+    var kind = Calendar.dayKind(cal, date).kind
+    if (kind === "unknown") return null
+    if (kind !== "open") continue
+    var win = dayWindow(cal, date)
+    if (!win || edge >= win.open) return win
+  }
+  return null
+}
+
+// A day later than Yahoo's own still in its first minutes, as Robinhood's
+// trades give them before Yahoo's answer has turned, holds the day before,
+// as `heldDay` will once that answer comes, counting the same
+// bars from 04:00, so the chart never turns to one trade and back.
+function heldWindow(cal, quote, bars, reach, win) {
+  if (!win || win.open <= quote.session.regular.start || reach >= win.open + HOLD_LIMIT) return win
+  var day = sessionTrades(quote.points, bars, win.start, win.end)
+  return firstBars(day, win.start) ? drawnWindow(cal, win.start - 1) : win
+}
+
+// Once the market trades again after the day's end, tonight and then the
+// coming day's pre-market join it until that day's open, from where it
+// trades again (`from`): the shut hours between, such as a weekend's, take
+// no room (`skip`). Null while the day runs, and while the market is shut
+// after it.
+function joinedHours(cal, win, edge) {
+  var next = edge >= win.end ? Calendar.nextOpen(cal, win.end) : null
+  var from = next ? Math.max(win.end, Overnight.marketDay(cal, next.dateString).start) : null
+  if (from === null || edge < from) return null
+  return { from: from, opens: next.t, date: next.dateString, skip: from > win.end ? { from: win.end, to: from } : null }
+}
+
+function windowSession(cal, quote, win) {
+  var on = function(s) { return !!s && !!s.regular && Calendar.dateStringOf(Calendar.localDate(s.regular.start, cal)) === win.date }
+  if (on(quote.session)) return quote.session
+  if (on(quote.next)) return Market.clampedSession(quote.next, cal)
+  var segs = Calendar.segmentsOn(cal, win.date)
+  var open = segs[0].start
+  var close = segs[segs.length - 1].end
+  return { pre: { start: Calendar.epochAt(cal, win.date, cal.pre.open), end: open }, regular: { start: open, end: close },
+    post: { start: close, end: Calendar.postClose(cal, win.date) } }
+}
+
+// Keep the whole regular session, even on a day with no trades. The first
+// pre-market trade sets the left edge. A trade past the bell opens up the
+// evening until the day ends, when the last trade sets the right edge.
+function tradedAxis(points, reg, dayEnd, over) {
+  var first = points.length ? points[0].t : reg.start
+  var last = points.length ? points[points.length - 1].t : reg.end
+  return {
+    start: Math.min(first, reg.start),
+    end: last > reg.end && !over ? Math.max(dayEnd, last) : Math.max(reg.end, last),
+    ticks: [reg.start, reg.end]
+  }
+}
+
+var LIT_SESSIONS = ["pre", "post", "overnight"]
+
+// Read from the trades, never the clock, so a night with no trade yet
+// stays dim: on a day that closed (`tonight`), only joined trades light,
+// the coming session's too while the chart holds the day
+// (`heldDay`).
+function litFrom(points, tonight, over) {
+  var last = points.length ? points[points.length - 1] : null
+  if (!last || over || (tonight !== null ? last.t < tonight : LIT_SESSIONS.indexOf(last.s) < 0)) return null
+  var i = points.length - 1
+  while (i > 0 && points[i - 1].s === last.s) i--
+  return points[i].t
+}
+
+// How far the day reaches: `now`, the shell's clock, while it is no later
+// than the end of the trading day after the newest answer's (`reach`), so
+// joined hours run on to now; past that the answers are stale, and their
+// own day stays, as it does without a clock.
+function dayEdge(cal, reach, now) {
+  var win = now > reach ? drawnWindow(cal, reach) : null
+  var next = win ? Calendar.nextOpen(cal, win.open) : null
+  var after = next ? dayWindow(cal, next.dateString) : null
+  return after && now < after.end ? now : reach
+}
+
+// `day` is shaped as a quote, so the chart and a scrub read it as they
+// read Yahoo's; the day's figures stay the quote's. `now`, the shell's
+// clock five minutes at a time, carries joined hours on to now
+// (`dayEdge`); without it, as where only the newest
+// price is wanted (`Chart.newestTradeOf`) or a harness gives no clock, the
+// newest answer stands in for it. The day turns once the answers reach the
+// next open, never before Yahoo's own day has (`quote.next`, the coming
+// day held as a tail until its first trade), and a day held through the
+// next one's first minutes (`heldDay`) stays, with that day's
+// first trades joined at its end, as it does when Robinhood has those
+// trades before Yahoo's answer has any (`heldWindow`).
+function dayChart(quote, answer, calendars, now) {
+  var cal = Calendar.calendarFor(calendars, quote)
+  if (!cal || !cal.overnight || !quote.session.regular) return { day: quote, latest: null }
+  // allTrades labels each trade with its session, so it needs the early bell too.
+  var yahoo = Market.clampedSession(quote.session, cal)
+  if (yahoo !== quote.session) quote = Object.assign({}, quote, { session: yahoo })
+  var all = Overnight.allTrades(quote, answer.bars)
+  var latest = all.length ? all[all.length - 1] : null
+  var reach = latest ? Math.max(latest.t, answer.through !== null ? answer.through : latest.t) : quote.session.regular.start
+  var edge = dayEdge(cal, reach, now)
+  var coming = quote.next && quote.next.regular ? quote.next.regular.start : Infinity
+  var win = quote.held ? dayWindow(cal, Calendar.dateStringOf(Calendar.localDate(quote.session.regular.start, cal)))
+    : heldWindow(cal, quote, answer.bars, reach, drawnWindow(cal, Math.min(reach, coming - 1)))
+  if (!win) return { day: quote, latest: latest }
+  var joined = joinedHours(cal, win, edge)
+  var session = windowSession(cal, quote, win)
+  var own = session === quote.session
+  // Yahoo's quote, still the day's close after Yahoo's day has turned, says
+  // the close before that day too.
+  var head = Quote.headlineQuote(quote)
+  var closedOn = !!head && head.t !== null && head.t >= win.start && head.t < (joined ? joined.opens : win.end)
+  var points = all.filter(function(p) { return p.t >= win.start })
+  var opened = Overnight.marketDay(cal, win.date).start
+  // Over once Robinhood's bars reach the day's end or Yahoo's day is whole.
+  var reachedEnd = answer.through !== null && answer.through + Overnight.SLOT >= win.end
+  var over = !joined && (reachedEnd || (own && !!quote.wholeDay))
+  var reg = session.regular
+  if (reg.start !== win.open) {
+    var segs = Calendar.segmentsOn(cal, win.date)
+    reg = { start: segs[0].start, end: segs[segs.length - 1].end }
+  }
+  var axis = tradedAxis(points, reg, win.end, over)
+  // A quiet chart can end before the day's last hour does (`Figures.dayNote`).
+  axis.closes = joined ? joined.opens : win.end
+  if (joined) {
+    axis.end = edge
+    axis.ticks.push(joined.from, Calendar.epochAt(cal, joined.date, "00:00"), Calendar.epochAt(cal, joined.date, cal.overnight.close), joined.opens)
+    if (joined.skip) axis.skip = joined.skip
+  }
+  var tonight = joined ? joined.from : null
+  return {
+    day: Object.assign({}, quote, {
+      session: session,
+      next: null,
+      points: points,
+      // The low and high include the night before the chart starts.
+      trades: all.filter(function(p) { return p.t >= opened }),
+      prevClose: own || closedOn ? quote.prevClose : Quote.regularClose(quote),
+      dayOpen: own ? quote.dayOpen : null,
+      openSession: own ? quote.openSession : null,
+      axis: axis,
+      litFrom: litFrom(points, tonight, over),
+      tonight: tonight,
+      calendar: cal
+    }),
+    latest: latest
+  }
+}
+
+// A stock with no night trades joins the next pre-market (`Quote.tailDay`)
+// or the first minutes of a held day (`heldDay`), skipping
+// the night between. Joined hours run to the shell's clock (`now`) in
+// five-minute steps. Without a clock or with a stale answer they stop at
+// the latest trade. A stray trade past 20:00 doesn't start a night.
+function sessionDay(quote, now, cal) {
+  var session = Market.clampedSession(quote.session, cal)
+  var reg = session.regular
+  if (!reg) return quote
+  var tail = Quote.tailDay(quote)
+  var all = quote.points
+  var start = Quote.periodsStart(quote.session)
+  var points = all.filter(function(p) { return p.t >= start })
+  var tonight = tail ? Quote.tailStart(quote) : null
+  var dayEnd = (session.post || reg).end
+  var axis = tradedAxis(points, reg, dayEnd, quote.wholeDay)
+  if (tonight !== null) {
+    var last = points[points.length - 1].t
+    axis.end = now > last && now < Quote.dayEnd(tail) ? now : last
+    axis.ticks.push(tonight)
+    if (dayEnd < tonight) axis.skip = { from: dayEnd, to: tonight }
+  }
+  return Object.assign({}, quote, {
+    session: session,
+    next: null,
+    points: points,
+    // The low and high include trades before the chart starts.
+    trades: all,
+    axis: axis,
+    tonight: tonight
+  })
 }

@@ -7,24 +7,43 @@ import Quickshell.Services.Pipewire
 import qs.Commons as Commons
 import "ChartSound.js" as ChartSound
 import "Commands.js" as Commands
-import "Waking.js" as Waking
+import "Market.js" as Market
 
 // The sounds, each in the look's voice: action feedback, chart replays, scrub
-// chimes (`ChartSound`), and the market bell (`Bell`). Generated lazily on
+// chimes (`ChartSound`), and the market open/close bell. Generated lazily on
 // demand with one waking lead-in (0 ms awake, 150 ms waking) under a versioned
 // cache prefix (`v1-`), with zero startup spawns or pre-generation timers.
 // Microphone recording is read in-process from `Quickshell.Services.Pipewire`.
 Item {
   id: root
 
+  property var service: null
   property bool turnedOn: false
   property bool retro: false
   property bool surfaceOpen: false
   property var files: null
   readonly property string folder: files ? files.folder : ""
   readonly property string replayPath: folder + "/v1-replay.wav"
+  readonly property string silencePath: folder + "/v1-silence.wav"
   readonly property string voice: retro ? "retro" : "smooth"
   readonly property string cachePrefix: "v1-"
+
+  // Market open/close bell on the stock you last looked at.
+  property int bellHeardAt: 0
+  Component.onCompleted: if (service) bellHeardAt = service.now
+  readonly property bool bellWanted: turnedOn && (!service || !service.screensOff)
+  Connections {
+    target: root.service
+    function onNowChanged() {
+      var before = root.bellHeardAt
+      if (root.service.now <= before) return
+      root.bellHeardAt = root.service.now
+      if (!root.bellWanted) return
+      var quote = root.service.quotes[root.service.featuredSymbol]
+      if (Market.bellBetween(quote, before, root.service.now, root.service.calendars) !== "")
+        root.ring(function() { return root.bellWanted })
+    }
+  }
 
   readonly property bool keepingAwake: turnedOn && (scrubHeld || replaysWaiting.length > 0)
   property bool scrubHeld: false
@@ -39,7 +58,7 @@ Item {
   property real lastChime: 0
   property int waiting: -1
 
-  readonly property int leadIn: Waking.LEAD_IN
+  readonly property int leadIn: ChartSound.LEAD_IN
   property real asleepAfter: 0
   property real wokeAt: 0
   property real awakeAt: 0
@@ -79,7 +98,7 @@ Item {
       awakeAt = -1
     }
     asleepAfter = Math.max(asleepAfter, now + 4000)
-    return Waking.leadInAt(now, output())
+    return ChartSound.leadInAt(now, output())
   }
 
   function output() {
@@ -87,7 +106,7 @@ Item {
   }
 
   function awake(now) {
-    return Waking.outputAwake(now, output())
+    return ChartSound.outputAwake(now, output())
   }
 
   function scrubMoved() {
@@ -235,7 +254,7 @@ Item {
         if (done) done(false, path)
         return
       }
-      files.writeAsync(path, lead ? Waking.withLeadIn(bytes, lead) : bytes, function(landed) {
+      files.writeAsync(path, lead ? ChartSound.withLeadIn(bytes, lead) : bytes, function(landed) {
         if (landed) madeThisRun[file] = true
         if (done) done(landed, path)
       })
@@ -303,40 +322,44 @@ Item {
 
   Process { id: player }
 
-  property int streamSeconds: 60
+  property bool silenceReady: false
   Timer { id: afterScrub; interval: 1000; onTriggered: root.scrubHeld = false }
-  onKeepingAwakeChanged: silence.running = keepingAwake
+  function startSilence() {
+    if (!root.keepingAwake || !root.files || root.folder === "" || silence.running) return
+    if (root.silenceReady) { silence.running = true; return }
+    root.files.writeAsync(root.silencePath, ChartSound.silenceWav(2), function(ok) {
+      if (!ok) return
+      root.silenceReady = true
+      if (root.keepingAwake && !silence.running) silence.running = true
+    })
+  }
+  onKeepingAwakeChanged: {
+    if (keepingAwake) startSilence()
+    else silence.running = false
+  }
   Process {
     id: silence
     property int code: -1
-    property int stderrBytes: 0
-    command: Commands.silenceStream(root.streamSeconds)
-    stderr: SplitParser {
-      onRead: function(line) {
-        silence.stderrBytes += line.length + 1
-        if (root.awakeAt < 0 && line.indexOf("-> streaming") >= 0) root.awakeAt = Date.now()
-        if (silence.stderrBytes > 65536) silence.running = false
-      }
-    }
+    command: root.silencePath !== "" ? Commands.bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", root.silencePath]) : []
     onExited: function(exitCode) { silence.code = exitCode }
     onRunningChanged: {
       if (running) {
-        silence.stderrBytes = 0
         root.starting()
+        if (root.awakeAt < 0) root.awakeAt = Date.now()
         root.asleepAfter = Infinity
         return
       }
-      var renewed = silence.code === 124 && root.keepingAwake
+      var renewed = silence.code === 0 && root.keepingAwake
       silence.code = -1
       root.asleepAfter = Date.now() + (root.keepingAwake && !renewed ? 0 : 4000)
-      if (renewed) Qt.callLater(function() { silence.running = root.keepingAwake })
+      if (renewed) Qt.callLater(function() { if (root.keepingAwake) root.startSilence() })
       else if (root.keepingAwake) silenceAgain.restart()
     }
   }
   Timer {
     id: silenceAgain
     interval: 2000
-    onTriggered: if (root.keepingAwake && !silence.running) silence.running = true
+    onTriggered: if (root.keepingAwake && !silence.running) root.startSilence()
   }
 
   // Quiet under Omarchy's Do Not Disturb or while an app records from a mic.

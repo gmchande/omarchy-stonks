@@ -11,6 +11,7 @@ Item {
   id: root
 
   property string shotSymbol: ""
+  property string shotStamp: ""
   property var shotItem: null
   property string shotOmasnapFolder: ""
   property string shotPictures: ""
@@ -74,6 +75,7 @@ Item {
   function shoot(item, symbol, taken, done) {
     if (busy) return false
     shotSymbol = symbol
+    shotStamp = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss")
     shotItem = item
     shotOmasnapFolder = ""
     shotPictures = localPath(StandardPaths.PicturesLocation)
@@ -103,7 +105,7 @@ Item {
   // Process 1 of 2: resolve editor + non-colliding path, then grab & save PNG.
   Process {
     id: naming
-    command: Commands.screenshotPrepare(root.shotSymbol, root.shotOmasnapFolder, root.shotPictures, root.shotLegacyPictures)
+    command: Commands.screenshotPrepare(root.shotSymbol, root.shotStamp, root.shotOmasnapFolder, root.shotPictures, root.shotLegacyPictures)
     stdout: StdioCollector {
       id: namingOut
       onStreamFinished: {

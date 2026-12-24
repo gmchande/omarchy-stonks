@@ -30,8 +30,8 @@ Harness {
   // The clock stands still a minute after the capture (readme.sh).
   readonly property int at: Number(Quickshell.env("STONKS_README_AT"))
   Stonks.Service { id: service; pluginId: "grvc.stonks"; wallClock: function() { return harness.at } }
-  Stonks.Updates { id: updates; pluginId: "grvc.stonks" }
-  Stonks.TrendColors { id: colors }
+  Stonks.Plugin.Updates { id: updates; pluginId: "grvc.stonks" }
+  Stonks.Look.TrendColors { id: colors }
   QtObject {
     id: shellApi
     function serviceFor(id) { return { service: service, trendColors: colors } }

@@ -5,7 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Cells.js" as Cells
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 
 // PanelHero's two lines, with a separately elided company name and
 // room for the two buttons even when the status needs its shortest form.
@@ -20,7 +20,7 @@ Item {
   // On a short screen the symbol leads the single status line.
   property bool titled: true
   property Look look
-  // The animal's day and rest, and whether a surface shows it (`HeaderAnimal`).
+  // The animal's day and rest, and whether a surface shows it (`Animals.Header`).
   property var animal: ({ kind: "", chart: "", asleep: false, bell: false })
   property bool seen: false
   property bool live: false
@@ -41,7 +41,7 @@ Item {
   signal screenshotRequested()
   signal moreRequested()
   signal replayRequested()
-  // The market's bell rang (`HeaderAnimal.rang`).
+  // The market's bell rang (`Animals.Header.rang`).
   signal rang(bool woke)
 
   function settle() {
@@ -54,7 +54,7 @@ Item {
 
   property real lensBloom: cameraLit ? 1 : 0
   onCameraLitChanged: {
-    if (cameraLit && seen && !still && Motion.duration(Style, 160) > 0) {
+    if (cameraLit && seen && !still && Layout.duration(Style, 160) > 0) {
       lensAnim.stop()
       lensBloom = 0
       lensAnim.start()
@@ -63,7 +63,7 @@ Item {
       lensBloom = cameraLit ? 1 : 0
     }
   }
-  NumberAnimation { id: lensAnim; target: root; property: "lensBloom"; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+  NumberAnimation { id: lensAnim; target: root; property: "lensBloom"; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
   onLensBloomChanged: if (lensAnim.running && lensBloom > 0.985) {
     lensAnim.stop()
     lensBloom = 1
@@ -102,7 +102,7 @@ Item {
       color: area.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
         : press.selected ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
         : area.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
     }
 
     MouseArea {
@@ -138,7 +138,7 @@ Item {
   height: implicitHeight
   width: parent ? parent.width : implicitWidth
 
-  HeaderAnimal {
+  Animals.Header {
     id: slot
     animal: root.animal
     look: root.look
@@ -154,7 +154,7 @@ Item {
   // At the header's top, never above: the panel's body starts there and clips
   // what draws past it. It comes and goes with the eyes: in smooth it fades
   // and drifts its 3 px down as they open, in retro it steps with the lids.
-  PixelSprite {
+  Animals.Sprite {
     readonly property int cell: Math.floor(Math.min(slot.width / 20, slot.height / 14))
     readonly property real shut: slot.sleepZ
     visible: shut > 0
@@ -279,9 +279,9 @@ Item {
   }
   SequentialAnimation {
     id: wordSwap
-    NumberAnimation { target: root; property: "wordsIn"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
+    NumberAnimation { target: root; property: "wordsIn"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
     ScriptAction { script: root.wordsShown = root.wordsNow }
-    NumberAnimation { target: root; property: "wordsIn"; to: 1; duration: Motion.duration(Style, 200); easing.type: Easing.OutCubic }
+    NumberAnimation { target: root; property: "wordsIn"; to: 1; duration: Layout.duration(Style, 200); easing.type: Easing.OutCubic }
   }
   function endSwap() {
     wordSwap.stop()
@@ -330,7 +330,7 @@ Item {
     cell: root.cell
     shape: Cells.cameraShape(root.lensBloom)
     color: lit || cameraPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
+    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
 
     HeaderPress {
       id: cameraPress
@@ -352,7 +352,7 @@ Item {
     still: root.still
     pixel: root.cell - 1
     color: lookPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
+    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
 
     HeaderPress {
       id: lookPress
@@ -370,13 +370,188 @@ Item {
     cell: root.cell
     shape: Cells.MORE
     color: root.moreOpen || morePress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
+    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
     HeaderPress {
       id: morePress
       objectName: "moreButton"
       selected: root.moreOpen
       tip: "More"
       onClicked: root.moreRequested()
+    }
+  }
+
+  component GridIcon: Item {
+    id: gridIcon
+
+    property color color: Commons.Color.foreground
+    property int cell: 3
+    property var shape: null
+
+    readonly property int columns: shape ? shape.columns : 0
+    readonly property int rows: shape ? shape.rows : 0
+    implicitWidth: columns * cell - 1
+    implicitHeight: rows * cell - 1
+    width: implicitWidth
+    height: implicitHeight
+
+    onShapeChanged: pen.requestPaint()
+    onColorChanged: pen.requestPaint()
+    Canvas {
+      id: pen
+      anchors.fill: parent
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        if (!gridIcon.shape) return
+        var s = gridIcon.cell / 3
+        ctx.scale(s, s)
+        ctx.fillStyle = gridIcon.color
+        ctx.beginPath()
+        var ops = gridIcon.shape.path
+        for (var i = 0; i < ops.length; i++) {
+          var o = ops[i]
+          switch (o[0]) {
+          case "M": ctx.moveTo(o[1], o[2]); break
+          case "L": ctx.lineTo(o[1], o[2]); break
+          case "A":
+            ctx.moveTo(o[1] + o[3] * Math.cos(o[4] * Math.PI / 180), o[2] + o[3] * Math.sin(o[4] * Math.PI / 180))
+            ctx.arc(o[1], o[2], o[3], o[4] * Math.PI / 180, o[5] * Math.PI / 180, false)
+            break
+          case "Z": ctx.closePath(); break
+          case "hollow": ctx.fillRule = Qt.OddEvenFill; ctx.fill(); ctx.fillRule = Qt.WindingFill; ctx.beginPath(); break
+          case "dot": ctx.beginPath(); ctx.arc(o[1], o[2], o[3], 0, 2 * Math.PI, false); ctx.fill(); ctx.beginPath(); break
+          }
+        }
+      }
+    }
+  }
+
+  component LookIcon: Item {
+    id: lookIconItem
+
+    property bool retro: false
+    property bool seen: true
+    property bool still: false
+    property color color: Commons.Color.foreground
+
+    // Left to right, 0 at the top.
+    readonly property var points: Cells.markPoints()
+    // A pixel short of the header's grid (`Header.cell`), so it grows with
+    // the text.
+    property int pixel: 2
+    readonly property int gap: 1
+    // 0 is the curve, 1 the cells.
+    property real cells: 0
+    readonly property int cellColumns: Math.round(cells * points.length)
+
+    Component.onCompleted: settle()
+    // While still, nothing moves: a change waits for the open's `settle`.
+    onRetroChanged: {
+      if (still) return
+      if (!seen || Layout.duration(Style, 240) <= 0) {
+        settle()
+        return
+      }
+      step.stop()
+      step.to = retro ? 0 : 1
+      step.start()
+    }
+    onStillChanged: if (still && step.running) step.pause()
+    onSeenChanged: if (!seen) Qt.callLater(function() { if (!lookIconItem.seen && !lookIconItem.still) lookIconItem.settle() })
+    Connections {
+      target: Style
+      ignoreUnknownSignals: true
+      function onReduceMotionChanged() { if (Style.reduceMotion) lookIconItem.settle() }
+    }
+    NumberAnimation { id: step; target: lookIconItem; property: "cells"; duration: Layout.duration(Style, 240); easing.type: Easing.Linear }
+
+    function settle() {
+      step.stop()
+      cells = retro ? 0 : 1
+    }
+
+    implicitWidth: mark.implicitWidth
+    implicitHeight: mark.implicitHeight
+
+    onColorChanged: curve.requestPaint()
+
+    Item {
+      visible: lookIconItem.cellColumns < lookIconItem.points.length
+      x: lookIconItem.cellColumns * (lookIconItem.pixel + lookIconItem.gap)
+      width: Math.max(0, lookIconItem.width - x)
+      height: lookIconItem.height
+      clip: lookIconItem.cellColumns > 0 && lookIconItem.cellColumns < lookIconItem.points.length
+
+      Canvas {
+        id: curve
+        x: -parent.x
+        width: lookIconItem.width
+        height: lookIconItem.height
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.clearRect(0, 0, width, height)
+          var pts = lookIconItem.points
+          var w = width
+          var h = height
+          var at = function(p) { return { x: 1 + p.x * (w - 2), y: 1 + p.y * (h - 2) } }
+          ctx.strokeStyle = lookIconItem.color
+          // 1.5 px on the header's smallest grid, thickening with it.
+          ctx.lineWidth = Math.max(1.5, (lookIconItem.pixel + lookIconItem.gap) / 2)
+          ctx.lineCap = "round"
+          ctx.lineJoin = "round"
+          ctx.beginPath()
+          var first = at(pts[0])
+          ctx.moveTo(first.x, first.y)
+          // Through the midpoints, each point a control: a curve, not a zigzag.
+          for (var i = 1; i < pts.length - 1; i++) {
+            var c = at(pts[i])
+            var next = at(pts[i + 1])
+            ctx.quadraticCurveTo(c.x, c.y, (c.x + next.x) / 2, (c.y + next.y) / 2)
+          }
+          var last = at(pts[pts.length - 1])
+          ctx.lineTo(last.x, last.y)
+          ctx.stroke()
+        }
+      }
+    }
+
+    Item {
+      id: mark
+      readonly property var levels: Cells.markLevels(4)
+      implicitWidth: levels.length * (lookIconItem.pixel + lookIconItem.gap) - lookIconItem.gap
+      implicitHeight: 4 * (lookIconItem.pixel + lookIconItem.gap) - lookIconItem.gap
+
+      Repeater {
+        model: mark.levels.length
+
+        Item {
+          id: col
+          required property int index
+          readonly property int level: mark.levels[index]
+          visible: index < lookIconItem.cellColumns
+          x: index * (lookIconItem.pixel + lookIconItem.gap)
+          width: lookIconItem.pixel
+          height: mark.height
+
+          Rectangle {
+            y: col.level * (lookIconItem.pixel + lookIconItem.gap) + lookIconItem.pixel + lookIconItem.gap
+            width: lookIconItem.pixel
+            height: Math.max(0, mark.height - y)
+            color: lookIconItem.color
+            opacity: 0.35
+          }
+          Rectangle {
+            y: col.level * (lookIconItem.pixel + lookIconItem.gap)
+            width: lookIconItem.pixel
+            height: lookIconItem.pixel
+            color: lookIconItem.color
+          }
+        }
+      }
     }
   }
 }

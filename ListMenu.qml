@@ -4,7 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 import "Format.js" as Format
-import "Rows.js" as Rows
+import "Layout.js" as Layout
 
 // The list menu: All pinned at the top, scrollable named lists in the middle
 // (via PickerSheet's ListView), and "+ New list…" + "Manage lists…" at bottom.
@@ -61,7 +61,7 @@ PickerSheet {
     cursor = 0
     for (var i = 0; i < choices.length; i++) if (choices[i].name === current) cursor = i
     stopScroll()
-    listView.contentY = cursor >= 1 && cursor < newIndex ? Rows.topShowing(cursor - 1, rowSize(), 0, listView.height) : 0
+    listView.contentY = cursor >= 1 && cursor < newIndex ? Layout.topShowing(cursor - 1, rowSize(), 0, listView.height) : 0
   }
   onClosed: newRow.release()
 
@@ -69,7 +69,7 @@ PickerSheet {
   onHandScrolled: function(fromDrag) {
     if (fromDrag && pointerHovered) pointAt(pointerScenePos.x, pointerScenePos.y)
     if (!naming && cursor > 0 && cursor < newIndex && namedCount > 0)
-      cursor = 1 + Rows.cursorKeptInSight(cursor - 1, namedCount, rowSize(), listView.contentY, listView.height)
+      cursor = 1 + Layout.cursorKeptInSight(cursor - 1, namedCount, rowSize(), listView.contentY, listView.height)
   }
   onSettleFinished: function(fromHand) {
     if (fromHand && active && pointerHovered) pointAt(pointerScenePos.x, pointerScenePos.y)
@@ -237,7 +237,7 @@ PickerSheet {
       PanelSeparator { anchors.verticalCenter: parent.verticalCenter; foreground: root.look.foreground }
     }
 
-    InlineNameRow {
+    PickerSheet.InlineNameRow {
       id: newRow
       width: pinned.width
       host: root

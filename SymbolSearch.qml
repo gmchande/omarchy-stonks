@@ -4,14 +4,14 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Motion.js" as Motion
-import "Search.js" as Search
+import "Layout.js" as Layout
+import "Quote.js" as Quote
 
 // Search field and results over PickerSheet's native ListView.
 PickerSheet {
   id: root
 
-  readonly property int maxResults: Search.SHOWN_RESULTS
+  readonly property int maxResults: Quote.SHOWN_RESULTS
   readonly property int resultsGap: Style.space(10)
   readonly property int desiredHeight: fieldBar.height + resultsGap + rowPitch * maxResults - rowGap
   readonly property int resultsHeight: {
@@ -180,7 +180,7 @@ PickerSheet {
       suspend(); slow = false; stopScroll(); listView.contentY = 0; showEmpty(); return
     }
     if (resultsQuery === "") { results = []; answer = "" }
-    if (Search.benchmark(text)) showResult(0)
+    if (Quote.benchmark(text)) showResult(0)
     feed.askSoon()
   }
 
@@ -244,14 +244,14 @@ PickerSheet {
     readonly property bool chosen: index === root.resultIndex
     readonly property bool dimmed: root.dimmed(index)
     opacity: dimmed ? 0.4 : 1
-    Behavior on opacity { enabled: !root.still; NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+    Behavior on opacity { enabled: !root.still; NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
     width: root.listView.width
     height: root.rowHeight
     radius: root.look.retro ? 0 : Style.cornerRadius
     color: rowMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
       : chosen ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
       : rowMouse.containsMouse ? Style.normalFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-    Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
+    Behavior on color { enabled: !root.still; ColorAnimation { duration: Layout.duration(Style, 60) } }
     border.width: chosen ? Style.hoverBorderWidth : 0
     border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
 
@@ -311,7 +311,7 @@ PickerSheet {
           : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
           : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
           : Style.normalFillFor(root.look.foreground, Commons.Color.accent)
-        Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
+        Behavior on color { enabled: !root.still; ColorAnimation { duration: Layout.duration(Style, 60) } }
         StonksText {
           id: addLabel
           anchors.centerIn: parent
@@ -337,7 +337,7 @@ PickerSheet {
     StonksText {
       visible: root.note !== ""
       opacity: root.stale ? 0.4 : 1
-      Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+      Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
       anchors.fill: parent
       leftPadding: root.rowPadding
       rightPadding: root.rowPadding
@@ -366,7 +366,7 @@ PickerSheet {
     onVisibleChanged: if (!visible && !root.messageShown) { heldText = ""; heldRetry = false }
     visible: root.messageShown || opacity > 0
     opacity: !root.messageShown ? 0 : root.stale ? 0.4 : 1
-    Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
     anchors.left: parent.left
     anchors.right: parent.right
     y: root.listY + (root.messagePinned ? (root.viewRows - 1) * root.rowPitch : root.ownCount * root.rowPitch - root.listView.contentY)

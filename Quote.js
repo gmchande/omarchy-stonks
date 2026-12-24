@@ -1,6 +1,5 @@
 .pragma library
 .import "Format.js" as Format
-
 // Yahoo's chart and spark answers, and the day's prices read off them.
 // Knows the listing's price units, but no calendar or Robinhood.
 
@@ -988,4 +987,379 @@ function bucketTimes(times) {
   var out = []
   for (var i = 0; times && i < times.length; i++) out.push(new Date(times[i] * 1000).toISOString())
   return out.join(", ")
+}
+
+
+// ---- Fundamentals
+
+// Market cap, P/E and sales from Yahoo's v7/finance/quote, plus the 52-week line.
+// Market cap and the ratios move with the live price. Sales stay fixed.
+// Knows nothing of sessions or charts.
+
+var COOKIE_URL = "https://fc.yahoo.com"
+var CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
+var QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
+var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency"
+
+// One symbol is asked; a small bound keeps a hostile response list cheap.
+var MOST_FUNDAMENTALS = 8
+var MOST_CRUMB_BYTES = 128
+
+// A listing's cap, P/E and sales are kept for a day.
+var FUNDAMENTALS_FRESH = 24 * 60 * 60
+
+// After fresh auth acquisition fails, wait before trying again unless the
+// reader refreshes or Yahoo answers again.
+var AUTH_COOLDOWN = 5 * 60
+
+// Yahoo sends an ETF, an index or a coin none Stonks shows.
+function hasFundamentals(quote) {
+  return !!quote && quote.instrumentType === "EQUITY"
+}
+
+// Printable ASCII token without whitespace, quotes, backslashes, or HTML/JSON
+// delimiters, so error pages and curl config metacharacters never pass.
+var SAFE_CRUMB = /^[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7a\x7c\x7e]{1,128}$/
+
+function parseCrumb(body) {
+  if (typeof body !== "string" || body.length > MOST_CRUMB_BYTES * 2) return ""
+  var trimmed = body.trim()
+  return SAFE_CRUMB.test(trimmed) ? trimmed : ""
+}
+
+function quoteUrl(symbol, crumb) {
+  if (!Format.validSymbol(symbol) || !parseCrumb(crumb)) return ""
+  return QUOTE_URL + "?symbols=" + encodeURIComponent(symbol)
+    + "&fields=" + QUOTE_FIELDS
+    + "&crumb=" + encodeURIComponent(crumb)
+}
+
+// Markets quoted in sub-units (pence, rand cents, agorot, Kuwaiti fils) report
+// market cap in whole units.
+function wholeCurrency(currency) {
+  var code = String(currency || "")
+  if (code === "GBp") return "GBP"
+  if (code === "ZAc") return "ZAR"
+  if (code === "ILA" || code === "ILa") return "ILS"
+  if (code === "KWF") return "KWD"
+  return code
+}
+
+// Returns null on any error, empty result, non-equity, wrong symbol, or
+// stripped payload with neither cap nor P/E, so previously cached figures are
+// never overwritten by a broken 200 OK.
+function parseFundamentals(json, symbol) {
+  var target = String(symbol || "").trim().toUpperCase()
+  if (!target || !json || !json.quoteResponse || json.quoteResponse.error) return null
+  var results = Format.fetchedList(json.quoteResponse.result, MOST_FUNDAMENTALS)
+  if (!results) return null
+  var item = null
+  for (var i = 0; i < results.length; i++) {
+    var candidate = results[i]
+    if (candidate && typeof candidate.symbol === "string" && candidate.symbol.toUpperCase() === target) {
+      item = candidate
+      break
+    }
+  }
+  if (!item || item.quoteType !== "EQUITY") return null
+  var anchorPrice = item.regularMarketPrice
+  if (!Format.isFiniteNumber(anchorPrice) || anchorPrice <= 0) return null
+  var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
+  var whole = wholeCurrency(rawCurrency)
+  var cap = Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
+    ? { value: item.marketCap, price: anchorPrice, currency: whole, quoteCurrency: rawCurrency }
+    : null
+  var epsRaw = item.epsTrailingTwelveMonths
+  var loss = Format.isFiniteNumber(epsRaw) && epsRaw <= 0
+  var pe = !loss && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
+    ? { ratio: item.trailingPE, price: anchorPrice, quoteCurrency: rawCurrency }
+    : null
+  var finCurrency = Format.fetchedText(item.financialCurrency, Format.MOST_CODE)
+  var sales = whole && finCurrency === whole && Format.isFiniteNumber(item.revenue) && item.revenue > 0
+    ? { value: item.revenue, currency: finCurrency }
+    : null
+  if (!cap && !pe) return null
+  return { cap: cap, pe: pe, sales: sales }
+}
+
+function freshFundamentals(entry, now) {
+  return entry && entry.status === "ok" && now - entry.checkedAt < FUNDAMENTALS_FRESH ? entry : null
+}
+
+// A listing's cap, P/E and sales are due when missing, when the last ask failed, or
+// when they are a day old.
+function fundamentalsDue(entry, now) {
+  return !freshFundamentals(entry, now)
+}
+
+// Both prices must use the same unit. A pound and a penny share a
+// whole currency but comparing them would scale the figure by 100.
+function scaledFigure(anchor, value, price, currency) {
+  if (!currency || anchor.quoteCurrency !== currency) return null
+  if (!Format.isFiniteNumber(value) || value <= 0
+      || !Format.isFiniteNumber(anchor.price) || anchor.price <= 0
+      || !Format.isFiniteNumber(price) || price <= 0) return null
+  var scaled = value * price / anchor.price
+  return Format.isFiniteNumber(scaled) && scaled > 0 ? scaled : null
+}
+
+function capValue(fundamentals, price, currency) {
+  var cap = fundamentals ? fundamentals.cap : null
+  return cap ? scaledFigure(cap, cap.value, price, currency) : null
+}
+
+function peRatio(fundamentals, price, currency) {
+  var pe = fundamentals ? fundamentals.pe : null
+  return pe ? scaledFigure(pe, pe.ratio, price, currency) : null
+}
+
+function psRatio(fundamentals, price, currency) {
+  var sales = fundamentals ? fundamentals.sales : null
+  if (!sales || !Format.isFiniteNumber(sales.value) || sales.value <= 0) return null
+  var cap = capValue(fundamentals, price, currency)
+  if (cap === null || !sales.currency || fundamentals.cap.currency !== sales.currency) return null
+  var ratio = cap / sales.value
+  return Format.isFiniteNumber(ratio) && ratio > 0 ? ratio : null
+}
+
+// One decimal under 100, as far as that decimal doesn't round up to it.
+function peText(value) {
+  return value < 99.95 ? value.toFixed(1) : Format.grouped(String(Math.round(value)))
+}
+
+// Two decimals under 1, then as peText, each boundary where rounding would cross it.
+function psText(value) {
+  return value < 0.995 ? value.toFixed(2) : peText(value)
+}
+
+// On 1Y the range is the chart's own low and high (`yearEnds`), so the line
+// and the chart's marks agree: Yahoo's 52 weeks leave out the 1Y range's
+// first day. Those ends take in the trades Stonks shows (`History.rangeEnds`),
+// so an end the day or a trade reaches takes its tone. Elsewhere a trade
+// Stonks shows past Yahoo's marks widens them, as the day does: Yahoo's 52
+// weeks leave out the night and the hours around the session. A longer range
+// never stands in: its ends can be older than a year. Trades, and on 1Y the
+// day's high and low, compare at the listing's decimals, so float noise never
+// passes a mark. The cap and P/E (or P/S) slots stay while unknown, so the line keeps
+// its shape.
+function yearLine(quote, fundamentals, yearEnds, trades, newest) {
+  if (!quote) return null
+  var q = quote
+  var head = headlineQuote(q)
+  var reads = function(v) { return yearPrice(v, q.priceDigits) }
+  var both = Format.isFiniteNumber(q.fiftyTwoWeekLow) && Format.isFiniteNumber(q.fiftyTwoWeekHigh)
+  var low = null
+  var high = null
+  var atHigh = false
+  var atLow = false
+  if (yearEnds) {
+    low = reads(yearEnds.low.p)
+    high = reads(yearEnds.high.p)
+    var reached = [q.dayHigh, q.dayLow].concat((trades || []).map(function(trade) { return trade.p }))
+      .filter(function(p) { return Format.isFiniteNumber(p) })
+    atHigh = reached.some(function(p) { return reads(p) >= high })
+    atLow = reached.some(function(p) { return reads(p) <= low })
+  } else if (both) {
+    low = reads(q.fiftyTwoWeekLow)
+    high = reads(q.fiftyTwoWeekHigh)
+    if (Format.isFiniteNumber(q.dayHigh) && reads(q.dayHigh) >= high) { high = reads(q.dayHigh); atHigh = true }
+    if (Format.isFiniteNumber(q.dayLow) && reads(q.dayLow) <= low) { low = reads(q.dayLow); atLow = true }
+    ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
+      if (!trade || !Format.isFiniteNumber(trade.p)) return
+      var price = reads(trade.p)
+      if (price > high) { high = price; atHigh = true }
+      if (price < low) { low = price; atLow = true }
+    })
+  }
+  var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
+  var line = infoRange(q, low, high, current)
+  if (atHigh) line.highTone = "up"
+  if (atLow) line.lowTone = "down"
+  var facts = []
+  if (hasFundamentals(q)) {
+    var cap = fundamentals ? fundamentals.cap : null
+    var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
+    var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
+    var ps = pe === null && head ? psRatio(fundamentals, head.price, q.currency) : null
+    var code = cap && cap.currency ? cap.currency + " " : ""
+    facts.push({
+      label: "MKT CAP",
+      value: capNum !== null ? code + Format.compactNumber(capNum) : ""
+    })
+    var showPs = pe === null && ps !== null
+    facts.push({
+      label: showPs ? "P/S" : "P/E",
+      value: pe !== null ? peText(pe) : showPs ? psText(ps) : ""
+    })
+  }
+  return { title: "52W", range: line, facts: facts }
+}
+
+
+// ---- Search
+
+// Yahoo's symbol search: its URL and its answer.
+
+var SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
+
+// Yahoo's answers asked for, and the most of the list's own shown above them.
+var SHOWN_RESULTS = 8
+
+var MOST_QUERY = 200
+
+// Half a UTF-16 pair, as a cut between an emoji's halves leaves one, can't
+// go in a URL, so it is left out of the words asked, and a whole pair stays.
+function searchUrl(query) {
+  var carried = String(query || "").slice(0, MOST_QUERY).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function(c) { return c.length === 2 ? c : "" })
+  return SEARCH_URL + "?q=" + encodeURIComponent(carried) + "&quotesCount=" + SHOWN_RESULTS + "&newsCount=0"
+}
+
+// Why a lookup failed, from its answer (`Fetch.answers`), or none: "none"
+// when nothing answered, "refused" when Yahoo wants fewer requests, and
+// "missing" for the 400 Yahoo gives a question it can't search, such as an
+// emoji, which asking again won't change. Any other refusal, such as a 403,
+// may pass, so it is "other" and can be asked again.
+function failure(answer) {
+  if (!answer || answer.kind === "none" || answer.kind === "refused") return answer ? answer.kind : "none"
+  return answer.status === 400 ? "missing" : "other"
+}
+
+// The answers read since search opened, kept by the words they answer, so
+// words typed again answer at once and nothing is asked. A Map, since words
+// a person types may be any words, "constructor" among them. Each rule
+// returns a new one.
+function keptAnswer(kept, words) {
+  return kept.has(words) ? kept.get(words) : null
+}
+
+// Only an answer read is kept: words whose lookup failed are asked again.
+// The last 64 answers are kept: a person types a few dozen words in a search.
+function withAnswer(kept, words, found) {
+  if (!found) return kept
+  var next = new Map(kept)
+  next.delete(words)
+  next.set(words, found)
+  while (next.size > 64) next.delete(next.keys().next().value)
+  return next
+}
+
+function withoutAnswer(kept, words) {
+  if (!kept.has(words)) return kept
+  var next = new Map(kept)
+  next.delete(words)
+  return next
+}
+
+// Yahoo sends at most the 8 asked for; past this, an answer is bad.
+var MOST_QUOTES = 40
+
+var FOLLOWED = ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", "CURRENCY"]
+
+// A continuous symbol follows the front contract as it changes. A dated
+// contract (M6EH27.CME, for example) would stop updating at expiry.
+function followed(q) {
+  if (q.quoteType === "FUTURE") return /^[A-Z0-9]+=F$/.test(q.symbol)
+  return !q.quoteType || FOLLOWED.indexOf(q.quoteType) >= 0
+}
+
+function parseSearch(json) {
+  var quotes = Format.fetchedList((json && json.quotes) || [], MOST_QUOTES)
+  if (!quotes) return null
+  var results = []
+  var left = []
+  var topLeftOut = false
+  for (var i = 0; i < quotes.length; i++) {
+    var rawSymbol = quotes[i] ? quotes[i].symbol : null
+    if (!Format.validSymbol(rawSymbol)) continue
+    var q = {
+      symbol: rawSymbol,
+      quoteType: Format.fetchedText(quotes[i].quoteType, Format.MOST_CODE),
+      typeDisp: Format.fetchedText(quotes[i].typeDisp, Format.MOST_NAME),
+      exchange: Format.fetchedText(quotes[i].exchange, Format.MOST_CODE),
+      longname: Format.fetchedText(quotes[i].longname, Format.MOST_NAME),
+      shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
+    }
+    if (!followed(q)) {
+      if (results.length === 0 && left.length === 0) topLeftOut = true
+      left.push(q)
+      continue
+    }
+    results.push({ symbol: q.symbol, name: searchName(q), exchange: EXCHANGE_NAMES[q.exchange] || q.exchange.toUpperCase(),
+      instrumentType: q.quoteType })
+  }
+  return { results: results, note: leftOutNote(left), topLeftOut: topLeftOut }
+}
+
+// Kinds seen in Yahoo's search answers.
+var KIND_NAMES = Object.assign(Object.create(null), {
+  MUTUALFUND: "mutual funds",
+  MONEY_MARKET: "money market funds",
+  FUTURE: "dated futures",
+  OPTION: "options"
+})
+
+function leftOutNote(left) {
+  var names = []
+  for (var i = 0; i < left.length; i++) {
+    var word = String(left[i].typeDisp || left[i].quoteType).toLowerCase()
+    var name = KIND_NAMES[left[i].quoteType] || (/s$/.test(word) ? word : word + "s")
+    if (names.indexOf(name) < 0) names.push(name)
+  }
+  if (names.length === 0) return ""
+  var listed = names.length < 3 ? names.join(" or ")
+    : names.slice(0, -1).join(", ") + ", or " + names[names.length - 1]
+  return "Stonks doesn't show " + listed
+}
+
+// Read from the end, a character at a time: a regex for "two spaces, a
+// capital, the end" retries from every space. (Qt's JavaScript has no
+// trimEnd.)
+function searchName(q) {
+  if (q.longname) return q.longname
+  if (!q.shortname) return q.symbol
+  var name = q.shortname
+  var spaces = 0
+  while (spaces < name.length - 1 && /\s/.test(name.charAt(name.length - 2 - spaces))) spaces++
+  var lettered = spaces >= 2 && /[A-Z]/.test(name.charAt(name.length - 1))
+  return (lettered ? name.slice(0, -1) : name).trim()
+}
+
+// Exact words only. Yahoo can return a company called GOLD and no gold
+// future. Keep those results below the benchmark, with no second lookup.
+var BENCHMARKS = [
+  { words: ["gold"], symbol: "GC=F", name: "Gold futures", exchange: "COMEX" },
+  { words: ["oil", "wti"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
+  { words: ["silver"], symbol: "SI=F", name: "Silver futures", exchange: "COMEX" },
+  { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
+  { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },
+  { words: ["nasdaq 100"], symbol: "^NDX", name: "Nasdaq 100", exchange: "NASDAQ" },
+  { words: ["dxy"], symbol: "DX-Y.NYB", name: "US Dollar Index", exchange: "ICE" },
+  { words: ["eur/usd", "eurusd", "euro"], symbol: "EURUSD=X", name: "EUR/USD", exchange: "FX" },
+  { words: ["usd/jpy", "usdjpy", "yen"], symbol: "USDJPY=X", name: "USD/JPY", exchange: "FX" }
+]
+
+function benchmark(query) {
+  var words = query.trim().toLowerCase().replace(/\s+/g, " ")
+  return BENCHMARKS.find(function(b) { return b.words.indexOf(words) >= 0 })
+}
+
+// The benchmark, then the list's own matches: the exact symbol, symbols
+// starting with the query, then names with a word that does.
+function localMatches(query, symbols, quotes) {
+  var q = String(query || "").trim().toLowerCase()
+  if (q === "") return []
+  var first = benchmark(q)
+  var exact = first ? [first.symbol] : []
+  var bySymbol = []
+  var byName = []
+  for (var i = 0; i < symbols.length; i++) {
+    var symbol = symbols[i]
+    var lower = symbol.toLowerCase()
+    var quote = quotes[symbol]
+    if (first && symbol === first.symbol) continue
+    if (lower === q) exact.push(symbol)
+    else if (lower.indexOf(q) === 0) bySymbol.push(symbol)
+    else if (quote && (" " + String(quote.name || "").toLowerCase()).indexOf(" " + q) >= 0) byName.push(symbol)
+  }
+  return exact.concat(bySymbol, byName).slice(0, SHOWN_RESULTS)
 }

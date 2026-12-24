@@ -3,7 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 
 // The panel's card in a plain window, for the offscreen platform, where the
 // shell's KeyboardPanel, a layer-shell PanelWindow, does not load. Only the
@@ -88,9 +88,9 @@ FloatingWindow {
     id: showing
     enabled: root.fades
     NumberAnimation {
-      duration: Motion.duration(Style, showing.targetValue > 0 ? 180 : 120)
+      duration: Layout.duration(Style, showing.targetValue > 0 ? 180 : 120)
       easing.type: Easing.Bezier
-      easing.bezierCurve: Motion.curve(Style)
+      easing.bezierCurve: Layout.curve(Style)
     }
   }
   visible: open || shown > 0

@@ -4,7 +4,8 @@ import qs.Ui
 import "Cells.js" as Cells
 import "Figures.js" as Figures
 import "Format.js" as Format
-import "Motion.js" as Motion
+import "Layout.js" as Layout
+import qs.Commons as Commons
 // The price in both looks, the change, and the
 // strip under them. One fitted ink height drives both digit renderers, so they
 // share a top line, a baseline and a left edge at any width. The change and
@@ -89,7 +90,7 @@ Item {
     property: "roll"
     from: 0
     to: 1
-    duration: Motion.duration(Style, Motion.SWITCH_MS)
+    duration: Layout.duration(Style, Layout.SWITCH_MS)
     easing.type: Easing.OutCubic
     onFinished: root.commitRollers()
   }
@@ -390,6 +391,147 @@ Item {
       font.bold: true
       roll: root.roll
       up: root.rollUp
+    }
+  }
+
+  component RollingText: Item {
+    id: rollText
+
+    property string text: ""
+    property font font
+    property color color
+    // The roll, 0 to 1, which the surface starts as the figure ticks.
+    property real roll: 1
+    property bool up: true
+
+    // The text before the last change, which a roll starts from.
+    property string before: ""
+    property string latest: ""
+    property bool dirty: false
+    onTextChanged: {
+      if (!dirty) before = latest
+      latest = text
+      dirty = true
+    }
+    Component.onCompleted: {
+      before = text
+      latest = text
+      dirty = false
+    }
+    function commit() {
+      before = text
+      dirty = false
+    }
+
+    readonly property bool rolling: roll < 1 && before !== "" && before !== text
+    readonly property var glyphs: rolling ? Format.rolledGlyphs(before, text) : ({ arriving: [], leaving: [] })
+
+    implicitWidth: label.implicitWidth
+    implicitHeight: label.implicitHeight
+    baselineOffset: label.baselineOffset
+
+    FontMetrics { id: metrics; font: rollText.font }
+    // Where the character at `at` of `text` starts, as the whole line sets it:
+    // the advance counts the letter spacing.
+    function place(text, at) {
+      return metrics.advanceWidth(text.slice(0, at))
+    }
+    // A glyph rolls within the figures' own ink, from a digit's top to the
+    // foot of a comma's tail, so nothing it passes shows a stray digit.
+    TextMetrics { id: ink; font: rollText.font; text: "0123456789,.%+-" }
+    readonly property real inkTop: Math.floor(label.baselineOffset + ink.tightBoundingRect.y) - 1
+    readonly property real inkHeight: Math.ceil(label.baselineOffset + ink.tightBoundingRect.y + ink.tightBoundingRect.height) + 1 - inkTop
+
+    Text {
+      id: label
+      visible: !rollText.rolling
+      textFormat: Text.PlainText
+      text: rollText.text
+      color: rollText.color
+      font: rollText.font
+    }
+
+    Repeater {
+      model: rollText.glyphs.arriving
+      RollingGlyph {
+        required property var modelData
+        owner: parent
+        glyph: modelData.glyph
+        from: owner.text
+        at: modelData.at
+        offset: modelData.rolls ? (owner.up ? 1 : -1) * (1 - owner.roll) : 0
+      }
+    }
+
+    Repeater {
+      model: rollText.glyphs.leaving
+      RollingGlyph {
+        required property var modelData
+        owner: parent
+        glyph: modelData.glyph
+        from: owner.before
+        at: modelData.at
+        offset: (owner.up ? -1 : 1) * owner.roll
+      }
+    }
+  }
+
+  component BlockDigits: Canvas {
+    id: digits
+
+    property string text: ""
+    property real cell: 8
+    // A pixel of the screen it draws on, or of the picture it is grabbed into.
+    property real gap: 1
+    property color color: Commons.Color.foreground
+    property color ghostColor: "transparent"
+
+    readonly property var grid: Cells.blockCells(text)
+    baselineOffset: 5 * cell
+
+    width: grid.columns * cell
+    height: 6 * cell
+
+    onGridChanged: requestPaint()
+    onCellChanged: requestPaint()
+    onGapChanged: requestPaint()
+    onColorChanged: requestPaint()
+    onGhostColorChanged: requestPaint()
+
+    onPaint: {
+      var ctx = getContext("2d")
+      ctx.clearRect(0, 0, width, height)
+      var cells = grid.cells
+      // Unlit slots first, so a seam inside a lit cell shows the ghost, not the
+      // background.
+      ctx.fillStyle = ghostColor
+      for (var i = 0; i < cells.length; i++) ctx.fillRect(cells[i].x * cell, cells[i].y * cell, cell, cell)
+      ctx.fillStyle = color
+      for (var j = 0; j < cells.length; j++) {
+        if (!cells[j].lit) continue
+        ctx.fillRect(cells[j].x * cell, cells[j].y * cell, Math.max(gap, cell - gap), Math.max(gap, cell - gap))
+      }
+    }
+  }
+
+  component RollingGlyph: Item {
+    id: glyphCell
+    required property var owner
+    property string glyph: ""
+    property string from: ""
+    property int at: 0
+    property real offset: 0
+    x: owner.place(from, at)
+    y: owner.inkTop
+    width: owner.place(from, at + 1) - x
+    height: owner.inkHeight
+    clip: offset !== 0
+    Text {
+      y: glyphCell.offset * glyphCell.height - glyphCell.owner.inkTop
+      textFormat: Text.PlainText
+      text: glyphCell.glyph
+      color: glyphCell.owner.color
+      font: glyphCell.owner.font
     }
   }
 }

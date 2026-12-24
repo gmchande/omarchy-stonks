@@ -8,10 +8,9 @@ import "Cells.js" as Cells
 import "Chart.js" as Chart
 import "Figures.js" as Figures
 import "Quote.js" as Quote
-import "Freshness.js" as Freshness
+import "Market.js" as Market
 import "Format.js" as Format
-import "Tones.js" as Tones
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 // The pill shows the pinned stock or the one last viewed, as on 1D at
 // every hour, whatever range the panel or the window shows. At night, how the
 // closed day ended sits in its hover.
@@ -70,15 +69,15 @@ BarWidget {
   // Judged without a quote too: a first fetch that failed is "! No data".
   // Its time is the price's the pill shows, as its row's.
   readonly property var freshness: service && featuredSymbol
-    ? Freshness.freshness(service.entries[featuredSymbol] || null, featuredQuote, service.now, service.owed[featuredSymbol] || 0, false,
+    ? Market.freshness(service.entries[featuredSymbol] || null, featuredQuote, service.now, service.owed[featuredSymbol] || 0, false,
       newest, !!service.nightFailed[featuredSymbol], service.calendars) : null
-  readonly property bool warns: Freshness.freshnessWarns(freshness)
+  readonly property bool warns: Market.freshnessWarns(freshness)
   // The hover's words for the "!", in sentence case as a row says them, then
   // why and when Stonks tries again.
   readonly property var hostPause: service && service.yahooGate
-    ? Freshness.hostPause(service.yahooGate.pause, service.yahooGate.pausedUntil, service.now) : null
+    ? Market.hostPause(service.yahooGate.pause, service.yahooGate.pausedUntil, service.now) : null
   readonly property string warningText: !warns ? ""
-    : Format.sentenceCase(Freshness.freshnessText(freshness, featuredQuote, service.calendars))
+    : Format.sentenceCase(Market.freshnessText(freshness, featuredQuote, service.calendars))
   readonly property string retryText: !warns ? ""
     : hostPause ? "\n" + hostPause.why + "\n" + hostPause.when
     : freshness.state === "failed" && featured ? "\nRetrying" : ""
@@ -87,14 +86,14 @@ BarWidget {
   function reshowTooltip() {
     if (button.tooltipHovered && button.bar) button.bar.showTooltip(button, button.tooltipText)
   }
-  // Up and down for the bar's own ground (`TrendColors`).
+  // Up and down for the bar's own ground (`Look.TrendColors`).
   readonly property color upColor: plugin && plugin.trendColors ? plugin.trendColors.upOn(barGround) : button.foreground
   readonly property color downColor: plugin && plugin.trendColors ? plugin.trendColors.downOn(barGround) : Commons.Color.urgent
   readonly property color trendColor: toneColor(featured ? featured.tone : "")
   readonly property color dayTrendColor: toneColor(featured ? featured.dayTone : "")
   function toneColor(tone) { return tone === "up" ? upColor : tone === "down" ? downColor : dimColor }
   // The animal turns only for a price crossing on the same symbol's day
-  // (`BarAnimal.turnTo`), never for another symbol, day or change mode. Read
+  // (`Animals.Bar.turnTo`), never for another symbol, day or change mode. Read
   // in the handler, never a binding, so it can't lag `featured`.
   function animalDay() {
     return !featuredQuote ? "" : [featuredSymbol,
@@ -134,8 +133,8 @@ BarWidget {
   onHasLineChanged: holdService()
   Component.onDestruction: if (heldService && heldShown) heldService.pillShown(root, false, false)
   // On a clear bar over a light wallpaper, the light ground its text was chosen for.
-  readonly property color barGround: Tones.barGround(!!bar && bar.transparent === true, bar && bar.barForeground, bar && bar.foreground, Commons.Color.bar.background)
-  readonly property color dimColor: Tones.dim(button.foreground, barGround)
+  readonly property color barGround: Layout.barGround(!!bar && bar.transparent === true, bar && bar.barForeground, bar && bar.foreground, Commons.Color.bar.background)
+  readonly property color dimColor: Layout.dim(button.foreground, barGround)
   // The bar is the surface most trusted at a glance, so a failed or overdue
   // refresh marks the pill too. Overdue names no source: not every reader
   // knows Yahoo.
@@ -201,7 +200,7 @@ BarWidget {
   SequentialAnimation {
     id: refreshAcknowledgement
     PropertyAction { target: root; property: "opacity"; value: 0.55 }
-    NumberAnimation { target: root; property: "opacity"; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+    NumberAnimation { target: root; property: "opacity"; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
   }
 
   function persistBarStyle(next) {
@@ -333,7 +332,7 @@ BarWidget {
 
       Component {
         id: pillSmoothChart
-        Sparkline {
+        SmoothChart.Sparkline {
           geometry: root.lineGeometry
           lineColor: root.dayTrendColor
           baselineColor: Util.alpha(button.foreground, 0.25)
@@ -369,7 +368,7 @@ BarWidget {
         font.family: button.fontFamily
         font.pixelSize: Style.font.icon
         rotation: root.featured ? -Figures.arrowAngle(root.featured.pct) : 0
-        Behavior on rotation { enabled: root.barStyle === "arrow" && !root.vertical && !root.barHidden; NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) } }
+        Behavior on rotation { enabled: root.barStyle === "arrow" && !root.vertical && !root.barHidden; NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
       }
 
       // The day's animal, the same in both looks, one cell a pixel. Without
@@ -386,7 +385,7 @@ BarWidget {
         implicitWidth: animal.implicitWidth
         implicitHeight: animal.implicitHeight + (root.vertical ? warningGap + warningInk.height : 0)
 
-        BarAnimal {
+        Animals.Bar {
           id: animal
           kind: Figures.animalKind(root.featured)
           upColor: root.upColor

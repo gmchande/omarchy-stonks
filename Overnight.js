@@ -6,7 +6,7 @@
 
 // Robinhood's trades: what is asked of it and when, its answers, the
 // night's hours, and a listing's trades with Yahoo's (`allTrades`). The day
-// a 1D chart draws from them is `Day.js`'s.
+// a 1D chart draws from them is `Chart.js`'s.
 
 var ROBINHOOD_URL = "https://api.robinhood.com/marketdata/historicals/"
 var QUOTES_URL = "https://api.robinhood.com/marketdata/quotes/"

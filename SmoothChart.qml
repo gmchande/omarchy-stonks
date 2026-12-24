@@ -4,10 +4,8 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import "Chart.js" as Chart
-import "Morph.js" as Morph
-import "SmoothPaint.js" as SmoothPaint
-import "Tones.js" as Tones
-import "Motion.js" as Motion
+import "ChartPaint.js" as ChartPaint
+import "Layout.js" as Layout
 // The smooth chart, one rule for the day and every range: a dashed baseline at
 // the price the change is measured from, and the line and its wash in the up
 // colour above it and the down colour below, as the retro columns fall. The
@@ -28,7 +26,7 @@ Item {
   property string stock: ""
   property color upColor: Commons.Color.foreground
   property color downColor: Commons.Color.urgent
-  property color baselineColor: Tones.dimmer(Commons.Color.foreground, Commons.Color.background)
+  property color baselineColor: Layout.dimmer(Commons.Color.foreground, Commons.Color.background)
   // How strongly what the number beside the chart doesn't count
   // (`geometry.aside`) draws: fainter than tonight's dim hours' 45%.
   readonly property real asideAlpha: 0.4
@@ -77,7 +75,7 @@ Item {
   property var bendFrom: null
   property var lastShown: null
   onMorphFromChanged: bendFrom = morphFrom && morph < 1 && lastShown ? lastShown : morphFrom
-  readonly property var plan: bendFrom && geometry ? Morph.plan(bendFrom, geometry) : null
+  readonly property var plan: bendFrom && geometry ? ChartPaint.plan(bendFrom, geometry) : null
 
   // A live tick on the same 1D day glides the newest point and live dot on the
   // digits' 260 ms beat, stopping within half a pixel.
@@ -110,7 +108,7 @@ Item {
     target: root
     property: "tailT"
     to: 1
-    duration: Motion.duration(Style, Motion.SWITCH_MS)
+    duration: Layout.duration(Style, Layout.SWITCH_MS)
     easing.type: Easing.OutCubic
     onFinished: root.endTail()
   }
@@ -132,7 +130,7 @@ Item {
   }
 
   readonly property var shown: plan && morph < 1
-    ? Morph.frame(plan, morph, moving ? width - pad * 2 : 0, moving ? height - pad * 2 : 0)
+    ? ChartPaint.frame(plan, morph, moving ? width - pad * 2 : 0, moving ? height - pad * 2 : 0)
     : tailFrom && tailT < 1 && geometry ? tailGeometry(geometry, tailFrom, tailT)
     : geometry
   readonly property var lastPoint: Chart.newestPoint(shown)
@@ -155,16 +153,16 @@ Item {
   readonly property real inkLeft: Math.max(0, pad + inkFirst * (width - pad * 2) - 3 * weight)
   readonly property real inkRight: Math.min(width, pad + inkLast * (width - pad * 2) + 4)
   // What is laid over the ink shows once the ink has drawn past it, and as a
-  // chart bends into this one, over the second half (`RangeMarks`).
+  // chart bends into this one, over the second half (`HeroBand.RangeMarks`).
   readonly property real inkDrawn: curtain.width
   readonly property real marksShown: Math.max(0, Math.min(1, morph * 2 - 1))
   // Each side's wash adds the lightness the up colour's does at 16%
-  // (`Tones.washAlpha`), so a down day's reads as strongly as an up day's.
-  readonly property real aboveWash: Tones.washAlpha(aboveColor, upColor, ground, 0.16, 1)
-  readonly property real belowWash: Tones.washAlpha(belowColor, upColor, ground, 0.16, 1)
+  // (`Layout.washAlpha`), so a down day's reads as strongly as an up day's.
+  readonly property real aboveWash: Layout.washAlpha(aboveColor, upColor, ground, 0.16, 1)
+  readonly property real belowWash: Layout.washAlpha(belowColor, upColor, ground, 0.16, 1)
   // The day's fade, at the day's far reach, by the same rule.
-  readonly property real aboveFade: Tones.washAlpha(aboveColor, upColor, ground, 0.34, 1)
-  readonly property real belowFade: Tones.washAlpha(belowColor, upColor, ground, 0.34, 1)
+  readonly property real aboveFade: Layout.washAlpha(aboveColor, upColor, ground, 0.34, 1)
+  readonly property real belowFade: Layout.washAlpha(belowColor, upColor, ground, 0.34, 1)
 
   // What `base` draws beyond its vertical position: width, colour, weight,
   // dashUnit, and any ahead-ticks (those past the last trade). Moving the
@@ -203,7 +201,7 @@ Item {
     if (marks) marks.requestPaint()
     if (!geometry || !prev || !surfaceOpen || still || !seen || !visible
       || morph < 1 || reveal < 1 || replayX >= 0
-      || Motion.duration(Style, Motion.SWITCH_MS) <= 0) {
+      || Layout.duration(Style, Layout.SWITCH_MS) <= 0) {
       endTail()
       return
     }
@@ -249,7 +247,7 @@ Item {
 
   // The trades between `x0` and `x1` and the nearest either side, which the
   // line joins to them, each with its half width or a lone trade's dot, and
-  // the baseline. What is laid over the chart keeps clear of it (`RangeMarks`).
+  // the baseline. What is laid over the chart keeps clear of it (`HeroBand.RangeMarks`).
   function inkExtentIn(x0, x1, curveOnly) {
     var g = geometry
     var h = height - pad * 2
@@ -301,7 +299,7 @@ Item {
       ctx.clearRect(0, 0, width, height)
       if (!root.hasBaseline) return
       var style = root.paintStyle(root)
-      SmoothPaint.paintBase(ctx, root.shown, style, root.baseY)
+      ChartPaint.paintBase(ctx, root.shown, style, root.baseY)
     }
   }
 
@@ -325,7 +323,7 @@ Item {
         ctx.clearRect(0, 0, width, height)
         if (!root.drawable) return
         var style = root.paintStyle(ink)
-        SmoothPaint.paintInk(ctx, root.shown, style)
+        ChartPaint.paintInk(ctx, root.shown, style)
         drawnMoving = style.moving
         root.lastShown = root.shown
       }
@@ -333,7 +331,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`RangeMarks`).
+  // (`HeroBand.RangeMarks`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer
@@ -382,7 +380,7 @@ Item {
     if (!surfaceOpen) return
     bloomAnim.restart()
   }
-  NumberAnimation { id: bloomAnim; target: root; property: "bloomed"; from: 0; to: 1; duration: Motion.duration(Style, 320); easing.type: Easing.OutCubic }
+  NumberAnimation { id: bloomAnim; target: root; property: "bloomed"; from: 0; to: 1; duration: Layout.duration(Style, 320); easing.type: Easing.OutCubic }
   // It ends once the halo's edge is within half a pixel of its place.
   onBloomedChanged: if (bloomAnim.running && (1 - bloomed) * 0.6 * 7 * weight < 0.5) {
     bloomAnim.stop()
@@ -390,7 +388,7 @@ Item {
   }
 
   // Outside the canvas, so it ripples without repainting the line: three
-  // ripples, about 6 s, when the mark plays (`LiveMark`). A range has no dot:
+  // ripples, about 6 s, when the mark plays (`HeroBand.LiveMark`). A range has no dot:
   // its last bar need not be the headline trade. It shows as the ink reaches
   // it, and while a chart bends into this one, only if the old one had one.
   // At the open it blooms on the bell's beat (`bloom`).
@@ -428,14 +426,14 @@ Item {
       onRunningChanged: if (!running) { halo.scale = 1; halo.opacity = 0.25 }
 
       ParallelAnimation {
-        NumberAnimation { target: halo; property: "scale"; from: 1; to: Math.min(2.2, root.pad / halo.radius); duration: Motion.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
-        NumberAnimation { target: halo; property: "opacity"; from: 0.35; to: 0; duration: Motion.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+        NumberAnimation { target: halo; property: "scale"; from: 1; to: Math.min(2.2, root.pad / halo.radius); duration: Layout.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
+        NumberAnimation { target: halo; property: "opacity"; from: 0.35; to: 0; duration: Layout.duration(Style, 1400); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
       }
-      PauseAnimation { duration: Motion.duration(Style, 600) }
+      PauseAnimation { duration: Layout.duration(Style, 600) }
     }
   }
 
-  LiveMark {
+  HeroBand.LiveMark {
     live: root.live
     still: root.still
     seen: root.seen
@@ -448,5 +446,171 @@ Item {
     surfaceOpen: root.surfaceOpen
     price: root.newestPrice
     burst: ripples
+  }
+
+  component Sparkline: Item {
+    id: sparkline
+
+    property var geometry: null
+    property color lineColor: Layout.dim(Commons.Color.foreground, Commons.Color.background)
+    // What the number beside the line doesn't count, in a line of one colour.
+    property color greyColor: lineColor
+    // And in a split line: thinner and fainter, so it reads as context beside
+    // the day the number counts.
+    readonly property real asideAlpha: 0.5
+    readonly property real asideWidth: 0.75
+    property var up: null
+    property color upColor: Commons.Color.foreground
+    property color downColor: Commons.Color.urgent
+    readonly property bool split: typeof up === "boolean"
+    property color baselineColor: Layout.dimmer(Commons.Color.foreground, Commons.Color.background)
+    property real lineWidth: 1.25
+    // 0..1 along the session, or -1 for none.
+    property real cursorX: -1
+    readonly property real pad: 1.5
+    // The baseline, where there is one, shows whole; the line shows to the
+    // newest trade's dot.
+    property real reveal: 1
+    readonly property bool drawable: Chart.drawable(geometry)
+    // Without it, no direction to split by.
+    readonly property bool hasBaseline: Chart.hasBaseline(geometry)
+
+    onGeometryChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onLineColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onGreyColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onSplitChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onUpColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onDownColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
+    onBaselineColorChanged: sparkInk.requestPaint()
+    onLineWidthChanged: sparkInk.requestPaint()
+    onCursorXChanged: if (marks) marks.requestPaint()
+
+    readonly property real inkRight: drawable
+      ? pad + geometry.points[geometry.points.length - 1].x * (width - pad * 2) + lineWidth * 1.5 + 1 : width
+    readonly property bool revealing: reveal < 1
+
+    // A dot's sparkInk at `x`, `y` pixels down: the line's there.
+    function inkAt(x, y) {
+      var aside = Chart.asideAt(geometry, x)
+      if (!split || !hasBaseline) return aside ? greyColor : lineColor
+      var c = y <= pad + geometry.baselineY * (height - pad * 2) ? upColor : downColor
+      return aside ? Qt.rgba(c.r, c.g, c.b, asideAlpha) : c
+    }
+
+    // While drawing in, the unrevealed right half of the baseline shows beside
+    // the GPU clip sparkCurtain so the line never repaints per frame and the
+    // baseline is never drawn twice under the sparkCurtain. At rest, `sparkInk` holds
+    // both in one canvas.
+    Item {
+      visible: sparkline.revealing && sparkline.drawable && sparkline.hasBaseline
+      x: sparkCurtain.width
+      width: Math.max(0, sparkline.width - x)
+      height: sparkline.height
+      clip: true
+
+      Loader {
+        x: -parent.x
+        width: sparkline.width
+        height: sparkline.height
+        active: parent.visible
+        sourceComponent: Canvas {
+          onWidthChanged: requestPaint()
+          onHeightChanged: requestPaint()
+          onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            if (!sparkline.hasBaseline) return
+            var pad = sparkline.pad
+            ChartPaint.strokeBaseline(ctx, pad, width - pad, pad + sparkline.geometry.baselineY * (height - pad * 2), sparkline.baselineColor, 1, [2, 3])
+          }
+        }
+      }
+    }
+
+    Item {
+      id: sparkCurtain
+      width: sparkline.revealing ? Math.round(sparkline.inkRight * Math.max(0, sparkline.reveal)) : sparkline.width
+      height: sparkline.height
+      clip: sparkline.revealing
+
+      Canvas {
+        id: sparkInk
+        width: sparkline.width
+        height: sparkline.height
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.clearRect(0, 0, width, height)
+          if (!sparkline.drawable) return
+
+          var pts = sparkline.geometry.points
+          var pad = sparkline.pad
+          var w = width - pad * 2
+          var h = height - pad * 2
+
+          // With no line under it, the line takes its own sparkInk (`by` null).
+          var by = sparkline.hasBaseline ? pad + sparkline.geometry.baselineY * h : null
+          var parts = ChartPaint.asideParts(sparkline.geometry.aside, pad, w, width)
+          if (sparkline.hasBaseline) ChartPaint.strokeBaseline(ctx, pad, pad + w, by, sparkline.baselineColor, 1, [2, 3])
+
+          ctx.lineWidth = sparkline.lineWidth
+          ctx.lineJoin = "round"
+          ctx.lineCap = "round"
+          for (var s = 0; s < parts.length; s++) {
+            if (parts[s].to <= parts[s].from) continue
+            ctx.save()
+            if (parts.length > 1) ChartPaint.clipTo(ctx, parts[s], height)
+            var tinted = sparkline.split && by !== null
+            var alpha = parts[s].aside ? sparkline.asideAlpha : 1
+            if (parts[s].aside && !tinted) ctx.strokeStyle = sparkline.greyColor
+            else if (tinted) ctx.strokeStyle = ChartPaint.splitInk(ctx, height, by,
+              Qt.rgba(sparkline.upColor.r, sparkline.upColor.g, sparkline.upColor.b, alpha), Qt.rgba(sparkline.downColor.r, sparkline.downColor.g, sparkline.downColor.b, alpha))
+            else ctx.strokeStyle = sparkline.lineColor
+            if (parts[s].aside && tinted) ctx.lineWidth = sparkline.asideWidth
+            ChartPaint.strokeLine(ctx, pts, pad, w, h, 1)
+            ctx.restore()
+          }
+          // A lone trade is a dot three line widths across.
+          for (var k = 0; k < pts.length; k++) {
+            if (!(k === 0 || pts[k].brk) || !(k === pts.length - 1 || pts[k + 1].brk)) continue
+            var dy = pad + pts[k].y * h
+            ctx.fillStyle = sparkline.inkAt(pts[k].x, dy)
+            ctx.beginPath()
+            ctx.arc(pad + pts[k].x * w, dy, sparkline.lineWidth * 1.5, 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
+      }
+    }
+
+    // Scrub dot: built only while scrubbing, so at rest a row allocates no
+    // marks canvas, while scrubbed rows match the canvas circle pixel for pixel.
+    readonly property Canvas marks: sparkMarks.item as Canvas
+    Loader {
+      id: sparkMarks
+      anchors.fill: parent
+      active: sparkline.drawable && sparkline.cursorX >= 0
+      sourceComponent: Canvas {
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.clearRect(0, 0, width, height)
+          if (!sparkline.drawable || sparkline.cursorX < 0) return
+          var pts = sparkline.geometry.points
+          var pad = sparkline.pad
+          var w = width - pad * 2
+          var h = height - pad * 2
+          var cy = Chart.yAt(pts, sparkline.cursorX)
+          if (cy !== null) {
+            ctx.fillStyle = sparkline.inkAt(sparkline.cursorX, pad + cy * h)
+            ctx.beginPath()
+            ctx.arc(pad + sparkline.cursorX * w, pad + cy * h, 2.5, 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
+      }
+    }
   }
 }

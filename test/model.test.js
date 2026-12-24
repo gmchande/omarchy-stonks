@@ -12,8 +12,7 @@ const root = join(import.meta.dir, "..")
 process.env.TZ = "America/New_York"
 // Every rule file's names, under one name. A name two files define is read
 // from its file (test/load.js).
-const M = rules(["Format", "Http", "Quote", "Calendar", "Market", "CarriedClose", "Overnight", "Day", "History", "Fundamentals", "Figures", "Freshness",
-  "Chart", "Tones", "Settings", "Rows", "Search", "Cells", "Share", "Asks", "Gate", "Release", "Layout"])
+const M = rules(["Format", "Http", "Quote", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Cells", "Asks", "Layout"])
 
 const calendars = JSON.parse(readFileSync(join(root, "calendars.json"), "utf8"))
 // The header's status at full width, the first of its forms.
@@ -274,13 +273,13 @@ test("a Toronto time in 2027 and 2028 reads by Toronto's clock, and before any c
   // A trade from before the calendars' first day, as a halted listing's last:
   // August 2025 was summer time, which no calendar lists.
   const august2025 = Date.UTC(2025, 7, 14, 19, 59) / 1000
-  expect([M.tradeTime(shop, august2025, calendars), load("Share.js").clockOf(shop, august2025, calendars)]).toEqual(["15:59", "15:59 EDT"])
+  expect([M.tradeTime(shop, august2025, calendars), load("Figures.js").clockOf(shop, august2025, calendars)]).toEqual(["15:59", "15:59 EDT"])
   // A calendar that has run out, here Toronto's cut short at 31 December
   // 2026: its times come from Yahoo's offset, never its standard time.
   const ran = JSON.parse(JSON.stringify(calendars))
   ran.calendars.TSX.validThrough = "2026-12-31"
   ran.calendars.TSX.utcOffsets = ran.calendars.TSX.utcOffsets.slice(0, 1)
-  expect([M.tradeTime(shop, july2027, ran), load("Share.js").clockOf(shop, july2027, ran), M.dateOf(shop, july2027, ran)])
+  expect([M.tradeTime(shop, july2027, ran), load("Figures.js").clockOf(shop, july2027, ran), M.dateOf(shop, july2027, ran)])
     .toEqual(["16:00", "16:00 EDT", "WED 14 JUL 2027"])
   // Inside the calendar, its clock still decides, whatever offset the quote
   // holds: December's close is 16:00 EST, not 17:00 EDT.
@@ -596,14 +595,14 @@ test("log charts leave nonpositive oil prices out of the scale", () => {
 })
 
 test("formatting", () => {
-  expect(M.duration(4200)).toBe("1h 10m")
-  expect(M.duration(300)).toBe("5m")
-  expect(M.duration(39 * 3600 + 1200)).toBe("1d 15h")
+  expect(load("Format.js").duration(4200)).toBe("1h 10m")
+  expect(load("Format.js").duration(300)).toBe("5m")
+  expect(load("Format.js").duration(39 * 3600 + 1200)).toBe("1d 15h")
   // A countdown rounds up: its last minute reads 1m, never 0m.
-  expect(M.duration(59)).toBe("1m")
-  expect(M.duration(1)).toBe("1m")
-  expect(M.duration(3570)).toBe("1h")
-  expect(M.duration(4141)).toBe("1h 10m")
+  expect(load("Format.js").duration(59)).toBe("1m")
+  expect(load("Format.js").duration(1)).toBe("1m")
+  expect(load("Format.js").duration(3570)).toBe("1h")
+  expect(load("Format.js").duration(4141)).toBe("1h 10m")
   expect(M.money(1234.5)).toBe("1,234.50")
   expect(M.money(118204)).toBe("118,204")
   expect(M.money(undefined)).toBe("—")
@@ -913,7 +912,7 @@ test("a shared quarter dates the price and counts the move to its last month", (
   const quote = { priceDigits: 2, currency: "USD" }
   const times = ["1986-03", "2008-12", "2026-09"].map(m => Date.parse(m + "-01T05:00Z") / 1000)
   const history = M.parseHistory(historyBody({ meta: { dataGranularity: "3mo" }, timestamp: times }), "All")
-  const share = load("Share.js")
+  const share = load("Figures.js")
   const words = share.words({ quote, history, scrubT: times[1] })
   expect(words).toMatchObject({ when: "Dec 2008–Feb 2009", pin: "Feb 2009", start: "Mar–May 1986", end: "Sep–Nov 2026" })
   expect(share.span("ALL", history, words.pin)).toBe("By Feb 2009")
@@ -2778,7 +2777,7 @@ test("on a clear bar over a light wallpaper the pill's colours are judged on the
 // curl's is. `call` is run on it as `json`; its value comes back as JSON,
 // "threw" and the error's name, or "no answer in 10 s".
 async function hostile(cases) {
-  const rules = ["Format", "Quote", "History", "Fundamentals", "Search", "Overnight"]
+  const rules = ["Format", "Quote", "History", "Overnight"]
   return Promise.all(cases.map(async c => {
     const child = Bun.spawn([process.execPath, "-e", `
       import { load } from ${JSON.stringify(join(import.meta.dir, "load.js"))}
@@ -3367,7 +3366,7 @@ test("at every open the calendars hold, a row's move counts from the close befor
 // The update check offers main's version only when it comes after the
 // running one, number by number.
 test("a version is newer number by number, a manifest names one only whole, and main's is offered only to a clone of this repo", () => {
-  const R = load("Release.js")
+  const R = load("Settings.js")
   expect(R.isNewer("1.0.10", "1.0.9")).toBe(true)
   expect([["1.0.8", "1.0.9"], ["1.0.9", "1.0.9"], ["x", "1.0.9"]].map(([a, b]) => R.isNewer(a, b))).toEqual([false, false, false])
   // Nothing is offered over a running version not read yet, nor for a main version that isn't one.
@@ -3429,8 +3428,8 @@ test("Fidget greets each open once the panel has faded in, then fidgets ever mor
 })
 
 describe("another stock's chart bends out of the one before", () => {
-  const Morph = load("Morph.js")
-  const Paint = load("SmoothPaint.js")
+  const Morph = load("ChartPaint.js")
+  const Paint = load("ChartPaint.js")
   const Chart = load("Chart.js")
   const wobble = i => 0.5 + 0.3 * Math.sin(i * 1.7) * Math.cos(i * 0.3)
   const pt = (x, y, more) => Object.assign({ x, y, ext: false, dim: false, faint: false, brk: false, untraded: false }, more)
@@ -3641,7 +3640,7 @@ test("a tick rolls only the digits it changed, and a price that grows a digit ro
 })
 
 test("a chart without a known close bends and waves into another with no close line it never had", () => {
-  const Morph = load("Morph.js")
+  const Morph = load("ChartPaint.js")
   const Chart = load("Chart.js")
   const pt = (x, y) => ({ x, y, ext: false, dim: false, faint: false, brk: false, untraded: false })
   const closed = { day: true, baselineY: 0.4, aside: null, ticks: [], points: [0, 1, 2, 3].map(i => pt(0.1 + i * 0.2, 0.3 + 0.1 * i)) }
@@ -3664,7 +3663,7 @@ test("a price on screen reads as its number, so a rise between prices below zero
 })
 
 test("a chart of one trade grows out of the other's line into its own dot, and shrinks back into a line", () => {
-  const Morph = load("Morph.js")
+  const Morph = load("ChartPaint.js")
   const pt = (x, y) => ({ x, y, ext: false, dim: false, faint: false, brk: false, untraded: false })
   const day = { day: true, baselineY: 0.5, aside: null, ticks: [], points: Array.from({ length: 30 }, (_, i) => pt(0.05 + i * 0.02, 0.5 + 0.3 * Math.sin(i))) }
   const one = { day: true, baselineY: 0.5, aside: null, ticks: [], points: [pt(0.1, 0.3)] }
@@ -3680,7 +3679,7 @@ test("a chart of one trade grows out of the other's line into its own dot, and s
 })
 
 test("prototype keys like __proto__, constructor, and toString do not collide in quote, search, or row maps", () => {
-  const Rows = load("Rows.js")
+  const Rows = load("Layout.js")
   const chart = M.parseChart({
     chart: {
       result: [{
@@ -3725,7 +3724,7 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
 })
 
 test("large morph frames stay linear in chart points and simplify without deep recursion", () => {
-  const Morph = load("Morph.js")
+  const Morph = load("ChartPaint.js")
   const make = (n, phase) => {
     const points = []
     for (let i = 0; i < n; i++) {
@@ -3772,7 +3771,7 @@ test("large morph frames stay linear in chart points and simplify without deep r
 })
 
 test("remote input validation rejects bad volumes, traversal/control symbols, huge versions, control/BIDI text, and non-finite/out-of-range dates", () => {
-  const R = load("Release.js")
+  const R = load("Settings.js")
   const S = load("Settings.js")
   const O = load("Overnight.js")
 

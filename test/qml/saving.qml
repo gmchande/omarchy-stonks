@@ -16,7 +16,7 @@ Harness {
   readonly property string file: folder + "/grvc.stonks.json"
 
   Stonks.Service { id: service; pluginId: "grvc.stonks" }
-  Stonks.Updates { id: updates; pluginId: "grvc.stonks" }
+  Stonks.Plugin.Updates { id: updates; pluginId: "grvc.stonks" }
   Stonks.Camera { id: camera }
   // Off until its step: the sounds' files, in the cache folder.
   Stonks.Sounds { id: sounds; files: service.files }
@@ -416,7 +416,7 @@ Harness {
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
         chimeFailed && chimed, [chimeFailed, chimed].join(" | "))
 
-      // QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes.
+      // Storage.QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes.
       var cacheBase = Quickshell.env("XDG_CACHE_HOME")
       var cacheDirMode = ""
       within(3000, function() { cacheDirMode = sh('stat -c %a "$3"', service.files.folder); return cacheDirMode === "700" })
@@ -429,7 +429,7 @@ Harness {
       })
       sh('rm -f "$3"', asyncA)
       sh('rm -f "$3"', asyncB)
-      harness.check("QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes",
+      harness.check("Storage.QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes",
         cacheDirMode === "700" && bothAsync, ["dirMode=" + cacheDirMode, "bothAsync=" + bothAsync].join(" | "))
 
       // Opening a 0644 lists file or a dotfiles symlink leaves permissions untouched on read,
@@ -478,7 +478,7 @@ Harness {
       sh('rm -f "$3"', dotLink)
       sh('rm -rf "$3"', dotDir)
       sh('rm -rf "$3"', cacheBase + "/grvc.stonks-dotlink")
-      harness.check("ListsFile leaves permissions untouched on read, saves 0600 (through symlinks too), and spawns no detached write on exit",
+      harness.check("Storage leaves permissions untouched on read, saves 0600 (through symlinks too), and spawns no detached write on exit",
         untouchedOnStart && permSaved && permSavedMode === "600" && exitNoOverwrite && dotUntouchedStart && dotSaved && dotEndMode === "600" && dotStillLink && dotNoFail,
         ["start=" + permStartupMode, "saved=" + permSaved + ":" + permSavedMode, "exitNoOverwrite=" + exitNoOverwrite,
           "dotStart=" + dotStartMode, "dotSaved=" + dotSaved, "dotEnd=" + dotEndMode, "link=" + dotStillLink, "ok=" + dotNoFail].join(" | "))
@@ -547,8 +547,8 @@ Harness {
         foreignOk && r2Ok && bomOk && capRefused,
         JSON.stringify({ foreignOk: foreignOk, fChecks: fChecks, r2Ok: r2Ok, r2Names: r2Names, bomOk: bomOk, capRefused: capRefused }))
 
-      // Updates defers .git/config until check(), reads it via async FileView,
-      // and QuotesCache + Sounds keep FileView I/O non-blocking.
+      // Plugin.Updates defers .git/config until check(), reads it via async FileView,
+      // and Storage.QuotesCache + Sounds keep FileView I/O non-blocking.
       var updBlocking = 0
       var updFileViews = 0
       for (var ui = 0; ui < updates.data.length; ui++) {
@@ -560,7 +560,7 @@ Harness {
       }
       var gitGoodDir = harness.folder + "/plugins/grvc.stonks-gitok/.git"
       sh('mkdir -p "' + gitGoodDir + '" && printf "[remote \\"origin\\"]\\n\\turl = https://github.com/gmchande/omarchy-stonks.git\\n" > "' + gitGoodDir + '/config"')
-      var updGood = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Updates { pluginId: "grvc.stonks-gitok" }', started)
+      var updGood = Qt.createQmlObject('import "plugin" as Stonks; Stonks.Plugin.Updates { pluginId: "grvc.stonks-gitok" }', started)
       var manifestPath = String(Qt.resolvedUrl("plugin/manifest.json")).replace(/^file:\/\//, "")
       var manifestOrig = harness.readFile(manifestPath)
       otherWriter.path = ""
@@ -594,7 +594,7 @@ Harness {
       var micActive = sounds.micRecording([{ isStream: true, isSink: false, name: "obs", audio: { muted: false } }])
       var micMuted = !sounds.micRecording([{ isStream: true, isSink: false, name: "obs", audio: { muted: true } }])
       var micMeter = !sounds.micRecording([{ isStream: true, isSink: false, name: "quickshell", audio: { muted: false } }])
-      harness.check("Updates defers .git/config until check(), and Updates, QuotesCache, and Sounds keep FileView I/O off the shell thread",
+      harness.check("Plugin.Updates defers .git/config until check(), and Plugin.Updates, Storage.QuotesCache, and Sounds keep FileView I/O off the shell thread",
         updFileViews === 2 && updBlocking === 0 && deferredBeforeCheck && gitOk && cacheBlocking === 0 && soundsBlocking === 0 && leadMade
           && micActive && micMuted && micMeter,
         ["updFV=" + updFileViews, "updBlk=" + updBlocking, "deferred=" + deferredBeforeCheck, "gitOk=" + gitOk,

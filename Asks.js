@@ -1,7 +1,6 @@
 .pragma library
 .import "Calendar.js" as Calendar
-.import "CarriedClose.js" as CarriedClose
-.import "Fundamentals.js" as Fundamentals
+.import "Chart.js" as Chart
 .import "History.js" as History
 .import "Market.js" as Market
 .import "Overnight.js" as Overnight
@@ -184,7 +183,7 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
   var retry = [], back = [], warnings = []
   var show = function(symbol, answered) {
     var previous = held.quotes[symbol]
-    var carried = CarriedClose.carryClose(previous, answered, calendars, now)
+    var carried = Chart.carryClose(previous, answered, calendars, now)
     // It keeps the listing date its quote was given (`Overnight.withListDates`),
     // so an unchanged answer stays the same quote.
     var quote = previous && previous.listDate ? Object.assign({}, carried, { listDate: previous.listDate }) : carried
@@ -268,7 +267,7 @@ function quietUntil(quote, receivedAt, now, cal, dayOf) {
 // pre-market, and London's and Tokyo's with their open, whose first bar
 // comes about 15 minutes late. Two days keep the last session in the answer
 // until the new one has a trade, and through its first minutes, while the
-// chart holds the last (`CarriedClose.heldDay`), a US stock's from its
+// chart holds the last (`Chart.heldDay`), a US stock's from its
 // pre-market on. An index's answer stays the last session's until its
 // open.
 function twoDays(quote, now, calendars) {
@@ -281,7 +280,7 @@ function twoDays(quote, now, calendars) {
   var segs = cal ? Calendar.segmentsOn(cal, date) : []
   var pts = quote.points
   var tradedSince = function(t) { return pts.length > 0 && pts[pts.length - 1].t >= t }
-  var held = function(open, pre) { return !tradedSince(open) || (CarriedClose.firstMinutes(quote, null, pre) && now < open + CarriedClose.HOLD_LIMIT) }
+  var held = function(open, pre) { return !tradedSince(open) || (Chart.firstMinutes(quote, null, pre) && now < open + Chart.HOLD_LIMIT) }
   if (cal && cal.pre) {
     var pre = Calendar.epochAt(cal, date, cal.pre.open)
     return segs.length > 0 && now >= pre && (now < segs[0].start || (now < Calendar.postClose(cal, date) && held(segs[0].start, true)))
@@ -578,7 +577,7 @@ function fundamentalsWanted(charted, quotes, previewQuotes) {
   var wanted = []
   charted.forEach(function(s) {
     var quote = quotes[s] || previewQuotes[s]
-    if (!quote || !Fundamentals.hasFundamentals(quote)) return
+    if (!quote || !Quote.hasFundamentals(quote)) return
     if (wanted.indexOf(s) >= 0) return
     wanted.push(s)
   })

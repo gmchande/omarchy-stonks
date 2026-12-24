@@ -4,7 +4,8 @@ import QtQuick
 import qs.Commons
 import "Chart.js" as Chart
 import "Figures.js" as Figures
-import "Motion.js" as Motion
+import "Layout.js" as Layout
+import qs.Commons as Commons
 // The hero, the chart, the range row, and the info block.
 // Each keeps its height for every symbol, range and look, so the list below
 // never moves.
@@ -119,7 +120,7 @@ Item {
     target: root.look
     function onRetroChanged() {
       if (root.still) return
-      if (!root.seen || !root.visible || Motion.duration(Style, 240) <= 0) {
+      if (!root.seen || !root.visible || Layout.duration(Style, 240) <= 0) {
         root.settleLook()
         return
       }
@@ -140,7 +141,7 @@ Item {
     target: root
     property: "lookWipe"
     to: 1
-    duration: Motion.duration(Style, 240)
+    duration: Layout.duration(Style, 240)
     easing.type: Easing.Linear
   }
   // The market opened: the live dot blooms on the bell's beat.
@@ -399,6 +400,307 @@ Item {
         visible: root.dimmed > 0
         color: root.veil
       }
+    }
+  }
+
+  component RangeSelector: Item {
+    id: selector
+
+    property var options: []
+    property string value: "1D"
+    property Look look
+    // What is left of a notch between wheel events.
+    property real wheelRemainder: 0
+    // Closing, the fill holds through the fade and lands at the next open
+    // (`settle`); hidden while open, it lands at once; either way a new range
+    // is taken at once.
+    property bool still: false
+    property bool seen: true
+    function settle() {
+      slide.stop()
+      slideX = 0
+      slideWidth = 0
+    }
+    onStillChanged: if (still && slide.running) slide.pause()
+    onSeenChanged: if (!seen) Qt.callLater(function() { if (!selector.seen && !selector.still) selector.settle() })
+
+    signal selected(string value)
+
+    // The caption's line, as the info lines and the list's header are, so the
+    // band's gaps are the gaps seen.
+    readonly property font wordFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption, bold: true, letterSpacing: 1 })
+    FontMetrics { id: metrics; font: selector.wordFont }
+    implicitHeight: Math.ceil(metrics.ascent) + Math.ceil(metrics.descent)
+    function step(delta) {
+      var index = options.indexOf(value)
+      var target = Math.max(0, Math.min(options.length - 1, index + delta))
+      if (target !== index) selected(String(options[target]))
+    }
+
+    // A notch up is the shorter range, the way the list scrolls up.
+    function wheel(angleDelta) {
+      var notches = Util.wheelSteps(wheelRemainder, angleDelta)
+      wheelRemainder = notches.remainder
+      if (notches.steps !== 0) step(-notches.steps)
+    }
+
+    // Where the chosen word's fill is, and how far the fill still has to come
+    // from the last one's (`slide`).
+    readonly property var chosenItem: tokens.count > 0 ? tokens.itemAt(options.map(String).indexOf(value)) : null
+    property real slideX: 0
+    property real slideWidth: 0
+    property var slidFrom: null
+    onChosenItemChanged: {
+      var from = slidFrom
+      var to = chosenItem
+      slide.stop()
+      if (from && to && from !== to && !still && seen) {
+        slideX = from.fillX + slideX - to.fillX
+        slideWidth = from.fillWidth + slideWidth - to.fillWidth
+        slide.start()
+      } else {
+        slideX = 0
+        slideWidth = 0
+      }
+      slidFrom = to
+    }
+    ParallelAnimation {
+      id: slide
+      NumberAnimation { target: selector; property: "slideX"; to: 0; duration: Layout.duration(Style, Layout.SWITCH_MS); easing.type: Easing.OutCubic }
+      NumberAnimation { target: selector; property: "slideWidth"; to: 0; duration: Layout.duration(Style, Layout.SWITCH_MS); easing.type: Easing.OutCubic }
+    }
+
+    Rectangle {
+      objectName: "rangeHighlight"
+      readonly property var on: selector.chosenItem
+      // A press on the chosen word shows the press alone.
+      visible: !!on && !on.pressed
+      x: on ? on.fillX + selector.slideX : 0
+      y: on ? on.fillY : 0
+      width: on ? on.fillWidth + selector.slideWidth : 0
+      height: on ? on.fillHeight : 0
+      radius: selector.look.retro ? 0 : Style.cornerRadius
+      color: Style.selectedFillFor(selector.look.foreground, Commons.Color.accent)
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+    }
+
+    Repeater {
+      id: tokens
+      model: selector.options
+
+      Item {
+        objectName: "rangeOption"
+        required property var modelData
+        required property int index
+        // The outer fills meet the content edges. The others share the
+        // distance between their centres, with no gaps between targets.
+        readonly property real endWidth: Math.max(0, metrics.advanceWidth("ALL") + Style.space(12))
+        readonly property real stepWidth: (selector.width - endWidth) / (selector.options.length - 1)
+        readonly property real center: endWidth / 2 + index * stepWidth
+        x: index === 0 ? 0 : center - stepWidth / 2
+        width: (index === selector.options.length - 1 ? selector.width : center + stepWidth / 2) - x
+        height: selector.height
+
+        readonly property bool chosen: String(modelData) === selector.value
+        readonly property bool pressed: tokenMouse.pressed
+        readonly property real fillX: x + fill.x
+        readonly property real fillY: y + fill.y
+        readonly property real fillWidth: fill.width
+        readonly property real fillHeight: fill.height
+
+        // The chosen word's fill is the row's (`rangeHighlight`).
+        Rectangle {
+          id: fill
+          objectName: "rangeToken"
+          anchors.verticalCenter: parent.verticalCenter
+          x: parent.center - parent.x - width / 2
+          width: parent.endWidth
+          height: parent.height + Style.space(4)
+          radius: selector.look.retro ? 0 : Style.cornerRadius
+          color: tokenMouse.pressed ? Style.pressedFillFor(selector.look.foreground, Commons.Color.accent)
+            : parent.chosen ? "transparent"
+            : (tokenMouse.containsMouse ? Style.hoverFillFor(selector.look.foreground, Commons.Color.accent) : "transparent")
+          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+        }
+
+        Text {
+          id: token
+          anchors.centerIn: fill
+          textFormat: Text.PlainText
+          text: String(parent.modelData).toUpperCase()
+          color: parent.chosen ? selector.look.foreground : selector.look.dim
+          font: selector.wordFont
+          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+        }
+
+        MouseArea {
+          id: tokenMouse
+          // 4 px into the gap over the row, short of the chart's own target, and
+          // 8 into the one under it.
+          anchors.fill: parent
+          anchors.topMargin: -Style.space(4)
+          anchors.bottomMargin: -Style.space(8)
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: selector.selected(String(parent.modelData))
+          onWheel: function(event) { selector.wheel(event.angleDelta.y) }
+        }
+      }
+    }
+  }
+
+  component RangeMarks: Item {
+    id: marksItem
+
+    property var marks: null
+    property var chart: null
+    property Look look
+    readonly property real clearance: look.retro ? Style.space(2) : 0
+    readonly property real lift: Style.space(4) + clearance
+
+    // A mark shows whole once the chart's ink has drawn past it, never cut,
+    // and as another chart turns into this one, fades in over the turn's
+    // second half (`marksShown`).
+    Item {
+      y: -marksItem.lift
+      width: marksItem.width
+      height: marksItem.height + marksItem.lift * 2
+      visible: opacity > 0
+      opacity: marksItem.chart ? marksItem.chart.marksShown : 0
+
+      Repeater {
+        model: marksItem.marks && marksItem.chart ? [marksItem.marks.high, marksItem.marks.low] : []
+
+        Item {
+          id: mark
+          required property var modelData
+          required property int index
+          readonly property real at: marksItem.chart.xAt(mark.modelData.x)
+          readonly property real gap: Style.space(6)
+          // How far its words' ink would reach into the chart's ink under them.
+          // A price's thousands commas reach below the baseline.
+          readonly property real overlap: Math.max(mark.overlapOf(0, priceText, priceInk), mark.overlapOf(dateText.x, dateText, dateInk), 0)
+          objectName: index === 0 ? "highMark" : "lowMark"
+          visible: mark.overlap <= marksItem.lift && marksItem.chart.inkDrawn >= mark.x + mark.width
+          width: priceText.implicitWidth + mark.gap + dateText.implicitWidth
+          height: Math.max(priceText.implicitHeight, dateText.implicitHeight)
+          x: Math.max(0, Math.min(marksItem.width - mark.width,
+            mark.modelData.x < 0.5 ? mark.at - Style.space(2) : mark.at - mark.width + Style.space(2)))
+          y: marksItem.lift + (mark.index === 0 ? -Math.min(mark.overlap, marksItem.lift)
+            : marksItem.height - mark.height + Math.min(mark.overlap, marksItem.lift))
+
+          function overlapOf(left, word, ink) {
+            var under = marksItem.chart.inkExtentIn(mark.x + left, mark.x + left + word.implicitWidth)
+            var top = word.baselineOffset + ink.tightBoundingRect.y
+            return mark.index === 0 ? top + ink.tightBoundingRect.height - under.top
+              : under.bottom + marksItem.clearance - (marksItem.height - mark.height + top)
+          }
+
+          TextMetrics { id: priceInk; font: priceText.font; text: priceText.text }
+          TextMetrics { id: dateInk; font: dateText.font; text: dateText.text }
+
+          Text {
+            id: priceText
+            objectName: "markPrice"
+            textFormat: Text.PlainText
+            text: mark.modelData.price
+            color: marksItem.look.foreground
+            font.family: marksItem.look.fontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Text {
+            id: dateText
+            objectName: "markDate"
+            x: priceText.implicitWidth + mark.gap
+            textFormat: Text.PlainText
+            text: mark.modelData.date
+            color: marksItem.look.dim
+            font.family: marksItem.look.fontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            font.letterSpacing: 1
+          }
+        }
+      }
+    }
+  }
+
+  component LiveMark: Item {
+    id: liveMark
+
+    property bool live: false
+    property bool still: false
+    property bool seen: true
+    property bool shown: false
+    // Whether the chart is drawing in, asked at a hide: a binding could still
+    // hold the value from before the draw-in that hid the mark.
+    property var drawing: function() { return false }
+    property bool surfaceOpen: false
+    property string price: ""
+    property Animation burst: null
+
+    property string playedFor: ""
+    property bool owed: false
+    // From an open until its burst stops.
+    property bool opening: false
+
+    function play() {
+      if (!live || !shown || still || !seen) return
+      // With the shell's animations off, the mark stays still, and the price
+      // counts as played for: animations back on, it never plays for it.
+      if (Style.reduceMotion) {
+        liveMark.owed = false
+        liveMark.playedFor = price
+        liveMark.opening = false
+        return
+      }
+      if (!owed && price === playedFor) return
+      // A restart's stop of a paused burst would end `opening`; an open's burst
+      // keeps it.
+      var opening = liveMark.opening
+      liveMark.owed = false
+      liveMark.playedFor = price
+      burst.restart()
+      liveMark.opening = opening
+    }
+    property bool ready: false
+    Component.onCompleted: {
+      ready = true
+      if (surfaceOpen && playedFor === "") {
+        owed = true
+        opening = true
+        play()
+      }
+    }
+    onPriceChanged: play()
+    onSurfaceOpenChanged: if (ready && surfaceOpen) { owed = true; opening = true; play() }
+    onLiveChanged: if (live) play(); else burst.stop()
+    onStillChanged: if (!still) play()
+    onSeenChanged: {
+      if (seen) play()
+      else if (!still && burst) burst.stop()
+    }
+    onShownChanged: {
+      if (shown) play()
+      else {
+        if (burst.running && opening && drawing()) owed = true
+        burst.stop()
+      }
+    }
+    Connections {
+      target: Style
+      ignoreUnknownSignals: true
+      function onReduceMotionChanged() {
+        if (!Style.reduceMotion) return
+        liveMark.owed = false
+        liveMark.opening = false
+        if (liveMark.burst) liveMark.burst.stop()
+      }
+    }
+    Connections {
+      target: liveMark.burst
+      function onRunningChanged() { if (!liveMark.burst.running) liveMark.opening = false }
     }
   }
 }

@@ -3,8 +3,8 @@ import qs.Commons
 import "Chart.js" as Chart
 import "History.js" as History
 import "Quote.js" as Quote
-import "Morph.js" as Morph
-import "Motion.js" as Motion
+import "ChartPaint.js" as ChartPaint
+import "Layout.js" as Layout
 // The chart a surface shows, the moment it shows (the scrub, and the replay
 // that drives it), and how a change of chart moves: another stock's or
 // another range's bends out of the one before (`morph`), and what else
@@ -55,9 +55,9 @@ Item {
     id: dimAnim
     target: root
     property: "dimmed"
-    duration: Motion.duration(Style, 160)
+    duration: Layout.duration(Style, 160)
     easing.type: Easing.Bezier
-    easing.bezierCurve: Motion.curve(Style)
+    easing.bezierCurve: Layout.curve(Style)
   }
 
   readonly property bool historyActive: !!chart && chart.range !== "1D"
@@ -216,7 +216,7 @@ Item {
     reveal = 1
     morphAnim.stop()
     stockSwitch = stock
-    var bends = retro || (!!Morph.span(from) && !!Morph.span(geometry))
+    var bends = retro || (!!ChartPaint.span(from) && !!ChartPaint.span(geometry))
     morphFrom = bends ? from : null
     beat = 0
     morphAnim.start()
@@ -314,7 +314,7 @@ Item {
     property: "reveal"
     from: 0
     to: 1
-    duration: Motion.duration(Style, 320)
+    duration: Layout.duration(Style, 320)
     easing.type: Easing.OutCubic
   }
   onRevealChanged: if (drawInAnim.running && 1 - reveal < 0.001) {
@@ -327,7 +327,7 @@ Item {
     target: root
     property: "beat"
     to: 1
-    duration: Motion.duration(Style, Motion.SWITCH_MS)
+    duration: Layout.duration(Style, Layout.SWITCH_MS)
     onFinished: root.endBend()
   }
 

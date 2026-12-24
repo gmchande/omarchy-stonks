@@ -69,17 +69,18 @@ function userDirsPictures(text) {
 // Process 1 of 2 for screenshots: resolves editor and target folder (for
 // Omarchy 4.5 Omasnap or Omarchy 4.0 Tensaku), validates and creates the
 // folder, and picks a non-colliding timestamped PNG path.
-function screenshotPrepare(symbol, omasnapDir, xdgPictures, legacyPictures) {
+function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures) {
+  if (!/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(String(stamp || ""))) return []
   return bounded(5, ["sh", "-c",
     "if command -v omasnap > /dev/null; then\n"
     + "  editor=omasnap\n"
-    + "  conf=$2\n"
+    + "  conf=$3\n"
     + "  case $conf in '~') conf=$HOME ;; '~/'*) conf=$HOME${conf#'~'} ;; esac\n"
-    + "  pic=${3:-$HOME/Pictures}\n"
+    + "  pic=${4:-$HOME/Pictures}\n"
     + "  dir=${OMASNAP_SCREENSHOT_DIR:-${OMARCHY_SCREENSHOT_DIR:-${conf:-$pic/Screenshots}}}\n"
     + "else\n"
     + "  editor=${OMARCHY_SCREENSHOT_EDITOR:-tensaku-edit}\n"
-    + "  dir=${OMARCHY_SCREENSHOT_DIR:-$4}\n"
+    + "  dir=${OMARCHY_SCREENSHOT_DIR:-$5}\n"
     + "  case $dir in '$HOME'*) dir=$HOME${dir#'$HOME'} ;; '${HOME}'*) dir=$HOME${dir#'${HOME}'} ;; esac\n"
     + "  dir=${dir:-$HOME/Pictures}\n"
     + "fi\n"
@@ -87,16 +88,15 @@ function screenshotPrepare(symbol, omasnapDir, xdgPictures, legacyPictures) {
     + "case $dir in /*) ;; *) exit 1 ;; esac\n"
     + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
     + "mkdir -p -- \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
-    + "stamp=$(date +%Y-%m-%d_%H-%M-%S)\n"
-    + "file=$dir/stonks-$1-$stamp.png\n"
+    + "file=$dir/stonks-$1-$2.png\n"
     + "n=1\n"
     + "while [ -e \"$file\" ] || [ -L \"$file\" ]; do\n"
     + "  n=$((n + 1))\n"
     + "  [ \"$n\" -le 1000 ] || exit 1\n"
-    + "  file=$dir/stonks-$1-$stamp-$n.png\n"
+    + "  file=$dir/stonks-$1-$2-$n.png\n"
     + "done\n"
     + "printf '%s\\n%s\\n' \"$editor\" \"$file\"\n",
-    "sh", symbol, omasnapDir, xdgPictures, legacyPictures])
+    "sh", symbol, stamp, omasnapDir, xdgPictures, legacyPictures])
 }
 
 // { editor, file }, or null for an answer that names no whole file.
@@ -171,9 +171,4 @@ function update(pluginId, restart) {
     + " was=$(git -C \"$p\" rev-parse HEAD); GIT_PAGER= omarchy plugin update \"$1\""
     + (restart ? " && [[ $(git -C \"$p\" rev-parse HEAD) != \"$was\" ]] && omarchy-shell \"$1\" restartIfSaved" : "")
     + "' bash '" + pluginId + "'"]
-}
-
-function silenceStream(seconds) {
-  return bounded(seconds, ["pw-cat", "-v", "--playback", "--raw", "--rate", "24000", "--channels", "1",
-    "--format", "s16", "--media-role", "Notification", "--latency", "30ms", "/dev/zero"])
 }

@@ -4,9 +4,9 @@ import Quickshell
 import Quickshell.Io
 import qs.Ui
 import "plugin" as Stonks
-import "plugin/Freshness.js" as Freshness
+import "plugin/Market.js" as Market
 import "plugin/Format.js" as Format
-import "plugin/Gate.js" as Gate
+import "plugin/Http.js" as Http
 
 // What a long list costs, counted: 154 symbols through the real Plugin,
 // Service, App and a pill, on a clock this walk sets, from Wednesday 7
@@ -129,7 +129,7 @@ Harness {
       var out = service.allSymbols.filter(function(s) {
         var row = body.watchlist.rowItem(s)
         if (row && row.inSight) return /^!/.test(row.detail)
-        return Freshness.freshnessWarns(Freshness.freshness(service.entries[s] || null, service.quotes[s] || null, service.now, service.owed[s] || 0))
+        return Market.freshnessWarns(Market.freshness(service.entries[s] || null, service.quotes[s] || null, service.now, service.owed[s] || 0))
       })
       if (pill.warns) out.push("pill")
       return out
@@ -461,7 +461,7 @@ Harness {
       service.feeds.overnight.entries = ({})
       service.feeds.listDates.entries = ({})
       service.feeds.lastTrade.entries = ({})
-      rhGate.gate = Gate.openGate(rhGate.capacity)
+      rhGate.gate = Http.openGate(rhGate.capacity)
       rhGate.budgetDueAt = 0
       app.floatingWindow.implicitHeight = 800
       service.persist({ order: "pct", reversed: false })
@@ -552,7 +552,7 @@ Harness {
       // featured row) after the 2 s probe fails too, while leaving a single
       // blip and non-US SHOP.TO normal, and clears once back.
       runCommand(["touch", harness.state + "/ROBINHOOD.offline"])
-      rhGate.gate = Gate.openGate(rhGate.capacity)
+      rhGate.gate = Http.openGate(rhGate.capacity)
       harness.clockOn(60)
       settleAll()
       var blipFailed = Object.keys(service.nightFailed).length

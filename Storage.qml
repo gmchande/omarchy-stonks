@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
 import "Settings.js" as Settings
+import "Quote.js" as Quote
 
 // The lists file (~/.config/omarchy/<id>.json), read, watched, and atomically
 // written asynchronously via native Quickshell FileView (0 forks on boot or
@@ -359,4 +360,243 @@ Item {
   }
 
   Component.onCompleted: if (root.path !== "") root.busy = "reading"
+
+  component QuotesCache: Item {
+    id: quotesCache
+
+    property string pluginId: ""
+    property var quoteFeed: null
+    property var clock: null
+    property bool listsReady: false
+    property bool opening: false
+    property bool answering: true
+
+    readonly property string folder: pluginId ? (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/" + pluginId : ""
+    readonly property string path: folder ? folder + "/quotes.json" : ""
+    readonly property int cap: 16777216
+
+    // Shared async-write surface (also used by `Sounds` as `service.files`).
+    property bool made: true
+    property bool failed: false
+    property bool dirPrivate: false
+    property bool dirRetried: false
+    property bool asyncWriting: false
+    property var asyncQueued: Object.create(null)
+    property var activeWrite: null
+    property int asyncGen: 0
+    property bool destroying: false
+
+    property var savedAnswer: null
+    property bool seeded: false
+
+    Component.onDestruction: { quotesCache.destroying = true; textStep.stop() }
+    function makeFolder() {}
+
+    // ---- Boot seed read (zero OS forks)
+
+    FileView {
+      id: reader
+      path: quotesCache.path
+      preload: true
+      blockLoading: false
+      printErrors: false
+      onLoaded: {
+        if (quotesCache.destroying) return
+        var bytes = reader.data().byteLength
+        var text = bytes <= quotesCache.cap ? String(reader.text() || "") : ""
+        quotesCache.dirPrivate = true
+        quotesCache.dirRetried = true
+        quotesCache.savedAnswer = { text: text }
+        reader.path = ""
+        quotesCache.seed()
+      }
+      onLoadFailed: {
+        if (quotesCache.destroying) return
+        quotesCache.savedAnswer = { text: "" }
+        reader.path = ""
+        quotesCache.seed()
+      }
+    }
+
+    function seed() {
+      if (!quotesCache.listsReady || quotesCache.savedAnswer === null || quotesCache.seeded || !quotesCache.quoteFeed) return
+      var text = quotesCache.savedAnswer.text || ""
+      quotesCache.savedAnswer = null
+      quotesCache.quoteFeed.seed(quotesCache.parseSaved(text))
+      quotesCache.unsaved = false
+      quotesCache.seeded = true
+    }
+
+    function parseSaved(text) {
+      try {
+        var parsed = JSON.parse(text)
+        return parsed && parsed.version === 1 && parsed.quotes ? Quote.keptQuotes(parsed.quotes) : {}
+      } catch (e) {
+        return {}
+      }
+    }
+
+    // ---- Serialized async FileView writer (0 forks when cache folder exists)
+
+    function writeAsync(filePath, data, done) {
+      if (quotesCache.destroying || quotesCache.folder === "" || !filePath) {
+        if (done) done(false)
+        return
+      }
+      startOrQueueAsync(filePath, data, done ? [done] : [])
+    }
+
+    function startOrQueueAsync(filePath, data, callbacks) {
+      if (quotesCache.asyncWriting) {
+        var entry = quotesCache.asyncQueued[filePath]
+        if (entry) { entry.data = data; entry.callbacks = entry.callbacks.concat(callbacks) }
+        else quotesCache.asyncQueued[filePath] = { data: data, callbacks: callbacks.slice() }
+        return
+      }
+      quotesCache.asyncWriting = true
+      quotesCache.asyncGen++
+      quotesCache.failed = false
+      quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice() }
+      asyncFile.path = ""
+      asyncFile.path = filePath
+      if (typeof data === "string") asyncFile.setText(data)
+      else asyncFile.setData(data)
+    }
+
+    function finishAsync(gen) {
+      if (!quotesCache || quotesCache.destroying || quotesCache.asyncGen !== gen) return
+      quotesCache.asyncWriting = false
+      var queued = Object.keys(quotesCache.asyncQueued)
+      if (queued.length === 0) { asyncFile.path = ""; return }
+      var nextPath = queued[0]
+      var nextEntry = quotesCache.asyncQueued[nextPath]
+      delete quotesCache.asyncQueued[nextPath]
+      startOrQueueAsync(nextPath, nextEntry.data, nextEntry.callbacks)
+    }
+
+    FileView {
+      id: asyncFile
+      preload: false
+      blockWrites: false
+      atomicWrites: true
+      onSaved: {
+        if (quotesCache.destroying) return
+        var gen = quotesCache.asyncGen
+        var cbs = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
+        quotesCache.activeWrite = null
+        if (!quotesCache.dirPrivate && !dirProc.running) {
+          quotesCache.dirPrivate = true
+          dirProc.retrying = false
+          dirProc.running = true
+        }
+        quotesCache.dirRetried = true
+        for (var i = 0; i < cbs.length; i++) cbs[i](true)
+        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+      }
+      onSaveFailed: {
+        if (quotesCache.destroying) return
+        if (!quotesCache.dirRetried && quotesCache.activeWrite && !dirProc.running) {
+          quotesCache.dirRetried = true
+          quotesCache.dirPrivate = true
+          dirProc.retrying = true
+          dirProc.running = true
+          return
+        }
+        var gen = quotesCache.asyncGen
+        var cbs = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
+        quotesCache.activeWrite = null
+        quotesCache.failed = true
+        for (var i = 0; i < cbs.length; i++) cbs[i](false)
+        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+      }
+    }
+
+    // Ensures 0700 once when creating a new cache dir (or on first write failure).
+    Process {
+      id: dirProc
+      property bool retrying: false
+      property int code: -1
+      command: quotesCache.folder !== "" ? Commands.bounded(5, ["sh", "-c", "mkdir -p -m 700 -- \"$1\" && chmod 700 -- \"$1\"", "sh", quotesCache.folder]) : []
+      onExited: function(code) { dirProc.code = code }
+      onRunningChanged: {
+        if (running || quotesCache.destroying || !dirProc.retrying) return
+        dirProc.retrying = false
+        var job = quotesCache.activeWrite
+        if (dirProc.code === 0 && job) {
+          asyncFile.path = ""
+          asyncFile.path = job.path
+          if (typeof job.data === "string") asyncFile.setText(job.data)
+          else asyncFile.setData(job.data)
+          return
+        }
+        var gen = quotesCache.asyncGen
+        var cbs = job ? job.callbacks : []
+        quotesCache.activeWrite = null
+        quotesCache.failed = true
+        for (var i = 0; i < cbs.length; i++) cbs[i](false)
+        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+      }
+    }
+
+    // ---- Periodic quote cache serialization (4 ms chunks)
+
+    property bool unsaved: false
+    property int savedAt: 0
+    property var waitsFor: null
+    property bool answeredOnce: false
+
+    Connections {
+      target: quotesCache.quoteFeed
+      function onQuotesChanged() { quotesCache.unsaved = true }
+      function onEntriesChanged() {
+        if (!quotesCache.answeredOnce) {
+          quotesCache.answeredOnce = Object.keys(quotesCache.quoteFeed.entries).some(function(s) {
+            return quotesCache.quoteFeed.entries[s].status === "ok"
+          })
+        }
+      }
+    }
+    onOpeningChanged: if (quotesCache.opening) quotesCache.waitsFor = null
+
+    function flush() {
+      var feed = quotesCache.quoteFeed
+      var now = quotesCache.clock ? quotesCache.clock.now : 0
+      if (!feed || !quotesCache.unsaved || (quotesCache.savedAt && now - quotesCache.savedAt < 10 * 60)) return
+      if (!quotesCache.answeredOnce || quotesCache.opening || feed.holding) return
+      if (!quotesCache.waitsFor) quotesCache.waitsFor = { runs: feed.landing.slice(), asked: Object.assign({}, feed.asked) }
+      var waits = quotesCache.waitsFor
+      if (waits.runs.some(function(run) { return feed.landing.indexOf(run) >= 0 })
+        || (quotesCache.answering && Object.keys(waits.asked).some(function(s) { return feed.asked[s] === waits.asked[s] }))) return
+      quotesCache.waitsFor = null
+      quotesCache.unsaved = false
+      quotesCache.savedAt = now
+      quotesCache.write()
+    }
+
+    readonly property var quoteTexts: ({ by: {} })
+    Timer { id: textStep; interval: 0; onTriggered: quotesCache.write() }
+
+    function write() {
+      if (quotesCache.destroying || !quotesCache.quoteFeed || quotesCache.path === "") return
+      var until = Date.now() + 4
+      var by = quotesCache.quoteTexts.by
+      var quotes = quotesCache.quoteFeed.quotes
+      var held = quotesCache.quoteFeed.symbols.filter(function(s) { return !!quotes[s] })
+      var stale = held.filter(function(s) { return !by[s] || by[s].quote !== quotes[s] })
+      if (stale.length > 0) {
+        for (var i = 0; i < stale.length && Date.now() < until; i++)
+          by[stale[i]] = { quote: quotes[stale[i]], text: JSON.stringify(quotes[stale[i]]) }
+        textStep.start()
+        return
+      }
+      var entries = quotesCache.quoteFeed.entries
+      var kept = {}
+      var saved = held.map(function(s) {
+        kept[s] = by[s]
+        return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0) + "}"
+      })
+      quotesCache.quoteTexts.by = kept
+      quotesCache.writeAsync(quotesCache.path, '{"version":1,"quotes":{' + saved.join(",") + "}}\n")
+    }
+  }
 }

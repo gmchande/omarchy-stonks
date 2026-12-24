@@ -355,3 +355,41 @@ function wav(sound) {
   }
   return bytes
 }
+
+// A sound that may wake the output opens with `LEAD_IN` ms of silence while
+// waking, or 0 ms once awake.
+var LEAD_IN = 150
+
+function outputAwake(now, output) {
+  if (now >= output.asleepAfter) return false
+  return output.awakeAt >= 0 ? now >= output.awakeAt + LEAD_IN : !output.silenceRunning && now - output.wokeAt >= 1000
+}
+
+function leadInAt(now, output) {
+  return outputAwake(now, output) ? 0 : LEAD_IN
+}
+
+// A WAV with the plain 44-byte header opening with `ms` of silence.
+function withLeadIn(bytes, ms) {
+  var zeros = Math.round(new DataView(bytes).getUint32(24, true) * ms / 1000) * 2
+  var out = new ArrayBuffer(bytes.byteLength + zeros)
+  new Uint8Array(out).set(new Uint8Array(bytes, 0, 44))
+  new Uint8Array(out, 44 + zeros).set(new Uint8Array(bytes, 44))
+  var d = new DataView(out)
+  d.setUint32(4, out.byteLength - 8, true)
+  d.setUint32(40, out.byteLength - 44, true)
+  return out
+}
+
+// Plain 16-bit mono silent WAV used to hold PipeWire awake during scrubbing.
+function silenceWav(seconds) {
+  var n = Math.max(1, Math.round(RATE * seconds))
+  var bytes = new ArrayBuffer(44 + n * 2)
+  var d = new DataView(bytes)
+  var text = function(at, s) { for (var c = 0; c < s.length; c++) d.setUint8(at + c, s.charCodeAt(c)) }
+  text(0, "RIFF"); d.setUint32(4, 36 + n * 2, true); text(8, "WAVE")
+  text(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true)
+  d.setUint32(24, RATE, true); d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true)
+  text(36, "data"); d.setUint32(40, n * 2, true)
+  return bytes
+}

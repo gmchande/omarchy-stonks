@@ -3,10 +3,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import "Tones.js" as Tones
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 import "Chart.js" as Chart
-import "Morph.js" as Morph
+import "ChartPaint.js" as ChartPaint
 // The retro chart, one rule for the day and every range: columns of cells
 // fill from the baseline row, in the up colour above it and the down colour
 // below, each by its own price's side of the close, as smooth's line is. The
@@ -17,14 +16,14 @@ import "Morph.js" as Morph
 // columns when the data changes; the draw-in widens a clip a whole column at a
 // time, and the ticks and the scrub are cells laid over them. Another chart
 // takes over from the one before (`morphFrom`, `morph`) a column at a time
-// from the left, each column with its own dashed row (`Morph.wave`).
+// from the left, each column with its own dashed row (`ChartPaint.wave`).
 Item {
   id: root
 
   property var geometry: null
   property color upColor: Commons.Color.foreground
   property color downColor: Commons.Color.urgent
-  property color baselineColor: Tones.dimmer(Commons.Color.foreground, Commons.Color.background)
+  property color baselineColor: Layout.dimmer(Commons.Color.foreground, Commons.Color.background)
   // What the number beside the chart doesn't count (`geometry.aside`) stands
   // on the dashed line too, at a fainter share than the dim hours', and with
   // every other cell of its stems: fainter alone, it runs into tonight's dim
@@ -32,7 +31,7 @@ Item {
   // `greyColor`, a step stronger than the baseline's ink, its caps whole: at
   // a fainter share they'd read as the baseline's.
   property bool greyAside: false
-  property color greyColor: Tones.dim(Commons.Color.foreground, ground)
+  property color greyColor: Layout.dim(Commons.Color.foreground, ground)
   readonly property real asideShare: greyAside ? 0.45 : 0.4
   readonly property real asideInk: greyAside ? 1 : asideShare
   property var up: true
@@ -94,7 +93,7 @@ Item {
   // The columns the new chart has taken, a whole number, so a frame that
   // takes none paints nothing.
   readonly property int front: fromGrid && morph < 1 ? Math.floor(morph * grid.columns) : grid.columns
-  readonly property var shownGrid: fromGrid && front < grid.columns ? Morph.wave(fromGrid, grid, front) : grid
+  readonly property var shownGrid: fromGrid && front < grid.columns ? ChartPaint.wave(fromGrid, grid, front) : grid
   readonly property bool day: !!geometry && geometry.day === true
   readonly property bool directionKnown: typeof up === "boolean"
   readonly property color aboveColor: directionKnown ? upColor : baselineColor
@@ -107,17 +106,17 @@ Item {
   // The first trade's column, where the draw-in starts.
   readonly property int firstColumn: drawable ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
-  // What is laid over the ink draws in with it (`RangeMarks`).
+  // What is laid over the ink draws in with it (`HeroBand.RangeMarks`).
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
-  // half (`RangeMarks`).
+  // half (`HeroBand.RangeMarks`).
   readonly property real marksShown: Math.max(0, Math.min(1, morph * 2 - 1))
   // The stems are retro's wash: each side adds the lightness the up colour's
-  // does at 35% (`Tones.washAlpha`), less under a lighter cap. `solid` draws each
+  // does at 35% (`Layout.washAlpha`), less under a lighter cap. `solid` draws each
   // stem at its cap's ink, for a chart so small that faint stems leave the
   // caps a dotted line: the pill's, 13 columns at 1x.
   function stemAlpha(color, share, ink) {
-    return Tones.washAlpha(color, upColor, ground, share, ink)
+    return Layout.washAlpha(color, upColor, ground, share, ink)
   }
   property bool solid: false
   readonly property real aboveStem: solid ? 1 : stemAlpha(aboveColor, 0.35, 1)
@@ -129,7 +128,7 @@ Item {
   // The inks with the move's direction known, for a wave's old columns when
   // the new chart knows none: the same rule in green and red.
   function knownInks() {
-    var wash = function(color, share, ink) { return Tones.washAlpha(color, upColor, ground, share, ink) }
+    var wash = function(color, share, ink) { return Layout.washAlpha(color, upColor, ground, share, ink) }
     return {
       above: upColor, below: downColor,
       aboveStem: solid ? 1 : wash(upColor, 0.35, 1), belowStem: solid ? 1 : wash(downColor, 0.35, 1),
@@ -176,7 +175,7 @@ Item {
   }
 
   // The lit rows of the columns between `x0` and `x1`, and the baselines'.
-  // What is laid over the chart keeps clear of it (`RangeMarks`).
+  // What is laid over the chart keeps clear of it (`HeroBand.RangeMarks`).
   function inkExtentIn(x0, x1, curveOnly) {
     var g = grid
     var rows = hasBaseline && !curveOnly ? [g.baseRow] : []
@@ -342,7 +341,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`RangeMarks`).
+  // (`HeroBand.RangeMarks`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer
@@ -367,7 +366,7 @@ Item {
   }
 
   // The pixel version of the smooth chart's live dot, once the columns reach
-  // it: four blinks, white, colour, white, when the mark plays (`LiveMark`).
+  // it: four blinks, white, colour, white, when the mark plays (`HeroBand.LiveMark`).
   Rectangle {
     id: cap
     objectName: "liveCap"
@@ -386,13 +385,13 @@ Item {
       onRunningChanged: if (!running) cap.opacity = 1
 
       PropertyAction { target: cap; property: "opacity"; value: 1 }
-      PauseAnimation { duration: Motion.duration(Style, 700) }
+      PauseAnimation { duration: Layout.duration(Style, 700) }
       PropertyAction { target: cap; property: "opacity"; value: 0.5 }
-      PauseAnimation { duration: Motion.duration(Style, 160) }
+      PauseAnimation { duration: Layout.duration(Style, 160) }
       PropertyAction { target: cap; property: "opacity"; value: 0 }
-      PauseAnimation { duration: Motion.duration(Style, 480) }
+      PauseAnimation { duration: Layout.duration(Style, 480) }
       PropertyAction { target: cap; property: "opacity"; value: 0.5 }
-      PauseAnimation { duration: Motion.duration(Style, 160) }
+      PauseAnimation { duration: Layout.duration(Style, 160) }
     }
   }
 
@@ -402,9 +401,9 @@ Item {
     if (!surfaceOpen) return
     bloomAnim.restart()
   }
-  NumberAnimation { id: bloomAnim; target: root; property: "bloomed"; from: 0; to: 1; duration: Motion.duration(Style, 320) }
+  NumberAnimation { id: bloomAnim; target: root; property: "bloomed"; from: 0; to: 1; duration: Layout.duration(Style, 320) }
 
-  LiveMark {
+  HeroBand.LiveMark {
     live: root.live
     still: root.still
     seen: root.seen

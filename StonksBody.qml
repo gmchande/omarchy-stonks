@@ -7,17 +7,13 @@ import qs.Ui
 import "ChartSound.js" as ChartSound
 import "Figures.js" as Figures
 import "Format.js" as Format
-import "Freshness.js" as Freshness
-import "Fundamentals.js" as Fundamentals
+import "Quote.js" as Quote
 import "History.js" as History
 import "Layout.js" as Layout
 import "Market.js" as Market
-import "Motion.js" as Motion
 import "Overnight.js" as Overnight
-import "Release.js" as Release
-import "Search.js" as Search
 import "Settings.js" as Settings
-import "Share.js" as Share
+import QtQuick.Controls as Controls
 
 // The body shared by Panel and App. Holds a single immutable live snapshot
 // from Service while closed, manages overlays through a single `overlayMode`
@@ -122,7 +118,7 @@ Item {
   readonly property int minuteNow: Math.floor(now / 60) * 60
   readonly property var calendars: service ? service.calendars : null
 
-  readonly property var footerSays: Release.footerNotice({
+  readonly property var footerSays: Settings.footerNotice({
     unreadable: live.listsUnreadable, saveFailed: live.saveFailed, editsUnsaved: live.editsUnsaved,
     updatedTo: updates ? updates.newVersion : "", releasedTo: updates ? updates.releasedVersion : ""
   }, listsFile)
@@ -169,8 +165,6 @@ Item {
   onRowsInSightChanged: if (service) service.rowsSeen(root, rowsInSight)
   readonly property bool drawingIn: surfaceOpen && onScreen && motion.drawingIn
   onDrawingInChanged: if (service) service.drawingIn(root, drawingIn)
-  readonly property var rowsFolding: surfaceOpen && onScreen ? watchlist.foldingSymbols : []
-  onRowsFoldingChanged: if (service) service.foldingIn(root, rowsFolding)
 
   Component.onDestruction: {
     if (sounds) sounds.stopReplay(root)
@@ -218,7 +212,7 @@ Item {
 
   readonly property var featuredQuote: motion.quote
   readonly property var featuredDay: motion.day
-  readonly property var featuredFreshness: Freshness.freshness(entryOf(chartSymbol || featuredSymbol), featuredQuote, now,
+  readonly property var featuredFreshness: Market.freshness(entryOf(chartSymbol || featuredSymbol), featuredQuote, now,
     owed[chartSymbol || featuredSymbol] || 0, !!asking[chartSymbol || featuredSymbol], featuredNewest, !!nightFailed[chartSymbol || featuredSymbol], calendars)
   readonly property var featuredGeometry: motion.geometry
   readonly property var featuredNewest: featuredQuote && featuredDay ? Overnight.newestTrade(featuredQuote, motion.latest, calendars, featuredDay) : null
@@ -231,7 +225,7 @@ Item {
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
   readonly property string volume: historyShown ? History.rangeVolume(history) : Figures.dayVolume(featuredQuote, featuredDay)
-  readonly property var yearLine: chart ? Fundamentals.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
+  readonly property var yearLine: chart ? Quote.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
     historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
     function(t) { return Market.tradeClock(featuredQuote, t, calendars) })
@@ -257,12 +251,12 @@ Item {
 
   // ---- Header words
 
-  readonly property int overdueClock: Freshness.overdueClock(owed, now)
-  readonly property int warnings: lists.length > 0 ? Freshness.warningCount(lists[0].symbols, entries, previewEntries, owed, overdueClock) : 0
-  readonly property bool yahooDown: lists.length > 0 && Freshness.sourceDown(lists[0].symbols, entries, previewEntries, owed, overdueClock)
+  readonly property int overdueClock: Market.overdueClock(owed, now)
+  readonly property int warnings: lists.length > 0 ? Market.warningCount(lists[0].symbols, entries, previewEntries, owed, overdueClock) : 0
+  readonly property bool yahooDown: lists.length > 0 && Market.sourceDown(lists[0].symbols, entries, previewEntries, owed, overdueClock)
   readonly property bool previewWarns: previewing && previewSymbol !== ""
     && (lists.length === 0 || lists[0].symbols.indexOf(previewSymbol) < 0)
-    && Freshness.warningCount([previewSymbol], entries, previewEntries, owed, overdueClock) > 0
+    && Market.warningCount([previewSymbol], entries, previewEntries, owed, overdueClock) > 0
 
   readonly property var marketFormsNow: featuredQuote ? Market.statusForms(featuredQuote, now, 0, calendars,
     Overnight.nightTrades(featuredQuote, !!chart && chart.tradesAtNight, now, calendars)) : []
@@ -279,15 +273,15 @@ Item {
   }
   readonly property var headerLine: Figures.headerLine({
     hasService: !!service, whenMissing: headerWhenMissing, refreshing: refreshing,
-    pause: Freshness.hostPause(live.yahooPause, live.yahooPausedUntil, now),
+    pause: Market.hostPause(live.yahooPause, live.yahooPausedUntil, now),
     warnings: warnings + (previewWarns ? 1 : 0), compact: switchesPanels, yahooDown: yahooDown,
     quoted: !!featuredQuote, loading: !featuredQuote && !listingWarns && !yahooDown,
     featuredFailed: featuredFreshness.state === "failed", symbol: chartSymbol || featuredSymbol, marketForms: marketForms
   })
-  readonly property bool listingWarns: !yahooDown && Freshness.freshnessWarns(featuredFreshness)
+  readonly property bool listingWarns: !yahooDown && Market.freshnessWarns(featuredFreshness)
   readonly property string listingNote: {
     if (!featuredQuote) return !listingWarns ? "" : featuredFreshness.state === "failed" ? "! NO DATA FOR THIS SYMBOL" : "! NO DATA"
-    var note = Freshness.freshnessText(Freshness.quietFreshness(featuredFreshness), featuredQuote, calendars)
+    var note = Market.freshnessText(Market.quietFreshness(featuredFreshness), featuredQuote, calendars)
     if (listingWarns) return "! " + (note || "NO DATA")
     return note || Figures.staleNightNote(featuredQuote, featuredNewest, now, calendars)
   }
@@ -433,9 +427,9 @@ Item {
 
   onFeaturedSymbolChanged: if (featuredSymbol !== landing) landing = ""
 
-  readonly property var ownFound: adding && search ? Search.localMatches(search.searchText, listName !== "" && lists.length > 0 ? lists[0].symbols : members, quotes).map(function(symbol) {
+  readonly property var ownFound: adding && search ? Quote.localMatches(search.searchText, listName !== "" && lists.length > 0 ? lists[0].symbols : members, quotes).map(function(symbol) {
     var quote = quotes[symbol]
-    var benchmark = !quote && Search.benchmark(search.searchText)
+    var benchmark = !quote && Quote.benchmark(search.searchText)
     if (benchmark && symbol === benchmark.symbol) return benchmark
     return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
   }) : []
@@ -698,7 +692,7 @@ Item {
     watchlist.select(symbol, pointed)
   }
 
-  // Inline TimedNote (folded from TimedNote.qml).
+  // ---- Timed note
   component TimedNote: Item {
     id: timerItem
     property int lasts: 2500
@@ -717,7 +711,7 @@ Item {
     function freeze() { wait.stop(); fade.stop() }
     function reset() { freeze(); shown = 1 }
     Timer { id: wait; interval: timerItem.lasts - fade.duration; onTriggered: fade.start() }
-    NumberAnimation { id: fade; target: timerItem; property: "shown"; from: 1; to: 0; duration: Motion.duration(Style, 600); onFinished: timerItem.ended() }
+    NumberAnimation { id: fade; target: timerItem; property: "shown"; from: 1; to: 0; duration: Layout.duration(Style, 600); onFinished: timerItem.ended() }
   }
 
   property var undoOffered: null
@@ -726,7 +720,7 @@ Item {
   function endUndo() { undoTime.reset(); undoOffered = null }
   TimedNote { id: undoTime; lasts: 5000; says: root.undoOffered !== null; hovered: footer.undoHovered; surfaceOpen: root.surfaceOpen; onEnded: root.endUndo() }
 
-  // ---- Range, scrub, replay, and inline ShareShot (folded from ShareShot.qml)
+  // ---- Range, scrub, replay, and screenshots
 
   function selectRange(value) { closeHelp(); motion.clearScrub(); if (service) service.setRange(value) }
   function stepRange(delta) {
@@ -780,8 +774,8 @@ Item {
   }
   function grabShareCard(card) {
     shotRequested = true
-    var shown = Share.subject(card.symbol, card.range, card.words ? card.words.said : "")
-    var taken = camera.shoot(card, Share.fileSymbol(card.symbol), function() {
+    var shown = Figures.subject(card.symbol, card.range, card.words ? card.words.said : "")
+    var taken = camera.shoot(card, Figures.fileSymbol(card.symbol), function() {
       shotRequested = false; shareLoader.source = ""; root.sound("shutter")
     }, function(code) {
       shotRequested = false; shareLoader.source = ""
@@ -1237,5 +1231,511 @@ Item {
     }
     onReplayCut: if (root.sounds) root.sounds.stopReplay(root)
     onScrubTChanged: if (!scrubT) root.chimed = -1
+  }
+
+  component ListHeader: Item {
+    id: listHdr
+    property Look look
+    property bool seen: true
+    property string listLabel
+    property bool listMenuOpen
+    property bool orderMenuOpen
+    property string order
+    property bool reversed
+    property string changeMode: "pct"
+    signal listClicked()
+    signal orderClicked()
+
+    implicitHeight: Style.space(28)
+    readonly property int gap: Style.space(8)
+    readonly property int pad: Style.space(10)
+    readonly property int round: look.retro ? 0 : Style.cornerRadius
+
+    FontMetrics { id: metrics; font.family: listHdr.look.fontFamily; font.pixelSize: Style.font.body }
+
+    readonly property int chevronWidth: {
+      var font = metrics.font
+      return Math.ceil(metrics.advanceWidth("󰅀"))
+    }
+    readonly property int signRoom: {
+      var font = metrics.font
+      return Math.ceil(Math.max(metrics.advanceWidth("%"), metrics.advanceWidth("±")))
+    }
+    readonly property int unitsWidth: signRoom + pad * 2 - 1
+    readonly property int orderRoom: {
+      var font = metrics.font
+      var widest = 0
+      for (var sort of Layout.SORTS) widest = Math.max(widest, metrics.advanceWidth(sort.button))
+      return Math.ceil(widest) + chevronWidth + pad * 2 + Style.space(6) + unitsWidth
+    }
+
+    Rectangle {
+      id: listButton
+      objectName: "listControl"
+      height: listHdr.height
+      readonly property int extra: listHdr.pad * 2 + listChevron.width + Style.space(4)
+      implicitWidth: listWords.implicitWidth + extra
+      width: Math.min(implicitWidth, Math.max(0, listHdr.width - listHdr.orderRoom - listHdr.gap))
+      radius: listHdr.round
+      color: listMouse.pressed ? Style.pressedFillFor(listHdr.look.foreground, Commons.Color.accent)
+        : listHdr.listMenuOpen || listMouse.containsMouse ? Style.hoverFillFor(listHdr.look.foreground, Commons.Color.accent) : "transparent"
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
+
+      Text {
+        id: listWords
+        objectName: "listLabel"
+        x: listHdr.pad
+        width: Math.max(0, parent.width - listButton.extra)
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: listHdr.listLabel
+        font.family: listHdr.look.fontFamily
+        font.pixelSize: Style.font.body
+        font.bold: true
+        color: listHdr.look.foreground
+        elide: Text.ElideRight
+      }
+      Text {
+        id: listChevron
+        objectName: "listChevron"
+        anchors.right: parent.right
+        anchors.rightMargin: listHdr.pad
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: "󰅀"
+        font.family: listHdr.look.fontFamily
+        font.pixelSize: Style.font.body
+        color: listHdr.look.foreground
+        rotation: listHdr.listMenuOpen ? 180 : 0
+        Behavior on rotation {
+          enabled: listHdr.seen
+          NumberAnimation { duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
+        }
+      }
+      MouseArea {
+        id: listMouse
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        hoverEnabled: true
+        onClicked: listHdr.listClicked()
+      }
+    }
+
+    BorderSurface {
+      id: orderButton
+      objectName: "orderControl"
+      anchors.right: parent.right
+      height: listHdr.height
+      width: Math.ceil(orderWords.implicitWidth) + listHdr.chevronWidth + listHdr.pad * 2 + Style.space(6) + listHdr.unitsWidth
+      radius: listHdr.round
+      readonly property bool hot: listHdr.orderMenuOpen || orderMouse.containsMouse
+      color: orderMouse.pressed ? Style.pressedFillFor(listHdr.look.foreground, Commons.Color.accent)
+        : hot ? Style.hoverFillFor(listHdr.look.foreground, Commons.Color.accent)
+        : Style.normalFillFor(listHdr.look.foreground, Commons.Color.accent)
+      borderSpec: Border.controlSpec(hot ? "hover-cursor" : "normal", listHdr.look.foreground, Commons.Color.accent)
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
+
+      Text {
+        id: orderWords
+        objectName: "orderLabel"
+        x: listHdr.pad
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: Layout.orderLabel(listHdr.order, listHdr.reversed)
+        font.family: listHdr.look.fontFamily
+        font.pixelSize: Style.font.body
+        color: listHdr.look.foreground
+      }
+      Rectangle {
+        x: listHdr.pad + Math.ceil(orderWords.implicitWidth) + listHdr.pad - 1
+        anchors.verticalCenter: parent.verticalCenter
+        width: 1
+        height: Style.space(12)
+        color: listHdr.look.foreground
+        opacity: 0.22
+      }
+      Text {
+        id: unitWords
+        objectName: "unitLabel"
+        x: listHdr.pad + Math.ceil(orderWords.implicitWidth) + listHdr.pad * 2 - 1
+        width: listHdr.signRoom
+        horizontalAlignment: Text.AlignHCenter
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: listHdr.changeMode === "abs" ? "±" : "%"
+        font.family: listHdr.look.fontFamily
+        font.pixelSize: Style.font.body
+        color: listHdr.look.foreground
+      }
+      Text {
+        id: orderChevron
+        objectName: "orderChevron"
+        anchors.right: parent.right
+        anchors.rightMargin: listHdr.pad
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: "󰅀"
+        font.family: listHdr.look.fontFamily
+        font.pixelSize: Style.font.body
+        color: listHdr.look.dim
+        rotation: listHdr.orderMenuOpen ? 180 : 0
+        Behavior on rotation {
+          enabled: listHdr.seen
+          NumberAnimation { duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
+        }
+      }
+      MouseArea {
+        id: orderMouse
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        hoverEnabled: true
+        onClicked: listHdr.orderClicked()
+      }
+    }
+  }
+
+  component Footer: Item {
+    id: footerItem
+
+    property Look look
+    property bool seen: true
+    property bool still: false
+    property int rowHeight: Style.space(30)
+    property string note: ""
+    property string notice: ""
+    property string action: ""
+    property string detail: ""
+    property string label: "+  Find or add a symbol"
+    property string undoLabel: ""
+    property real undoOpacity: 1
+    property bool undoHovered: false
+    property string updateLabel: ""
+    readonly property bool undoing: undoLabel !== ""
+    readonly property string sideLabel: undoing ? undoLabel : updateLabel
+    readonly property bool acts: !note && !notice
+    readonly property real undoRoom: sideLabel !== "" ? Math.ceil(sideButton.implicitWidth) + Style.space(4) : 0
+    property real wordsRoom: 0
+    property real sideIn: 1
+    property real noteIn: 1
+
+    Component.onCompleted: settle()
+    onUndoRoomChanged: {
+      if (still) return
+      if (!seen || !visible || Layout.duration(Style, 160) <= 0 || Math.abs(undoRoom - wordsRoom) < 0.5) {
+        roomAnim.stop(); wordsRoom = undoRoom; return
+      }
+      roomAnim.stop(); roomAnim.to = undoRoom; roomAnim.start()
+    }
+    onWordsRoomChanged: if (roomAnim.running && Math.abs(wordsRoom - roomAnim.to) < 0.5) {
+      roomAnim.stop(); wordsRoom = roomAnim.to
+    }
+    NumberAnimation { id: roomAnim; target: footerItem; property: "wordsRoom"; duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
+
+    onSideLabelChanged: {
+      if (still) return
+      if (sideLabel !== "" && seen && visible && Layout.duration(Style, 140) > 0) {
+        sideInAnim.stop(); sideIn = 0; sideInAnim.start()
+      } else {
+        sideInAnim.stop(); sideIn = 1
+      }
+    }
+    onSideInChanged: if (sideInAnim.running && sideIn > 0.99) { sideInAnim.stop(); sideIn = 1 }
+    NumberAnimation { id: sideInAnim; target: footerItem; property: "sideIn"; to: 1; duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
+
+    onNoteChanged: {
+      if (still) return
+      if (note !== "" && noteOpacity >= 1 && seen && visible && Layout.duration(Style, 120) > 0) {
+        noteInAnim.stop(); noteIn = 0; noteInAnim.start()
+      } else {
+        noteInAnim.stop(); noteIn = 1
+      }
+    }
+    onNoteOpacityChanged: if (noteOpacity < 1 && noteInAnim.running) { noteInAnim.stop(); noteIn = 1 }
+    onNoteInChanged: if (noteInAnim.running && noteIn > 0.99) { noteInAnim.stop(); noteIn = 1 }
+    NumberAnimation { id: noteInAnim; target: footerItem; property: "noteIn"; to: 1; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+
+    readonly property bool hovered: addMouse.containsMouse || addButtonHovered
+    property bool addButtonHovered: false
+    property real noteOpacity: 1
+    property real coveredOpacity: 1
+    function fadeIn() { coveredIn.restart() }
+    function freeze() {
+      if (coveredIn.running) coveredIn.pause()
+      if (roomAnim.running) roomAnim.pause()
+      if (sideInAnim.running) sideInAnim.pause()
+      if (noteInAnim.running) noteInAnim.pause()
+    }
+    function settle() {
+      coveredIn.stop(); coveredOpacity = 1
+      roomAnim.stop(); wordsRoom = undoRoom
+      sideInAnim.stop(); sideIn = 1
+      noteInAnim.stop(); noteIn = 1
+    }
+    onSeenChanged: if (!seen) Qt.callLater(function() { if (!footerItem.seen && !footerItem.still) footerItem.settle() })
+    Connections {
+      target: Style
+      ignoreUnknownSignals: true
+      function onReduceMotionChanged() { if (Style.reduceMotion) footerItem.settle() }
+    }
+    NumberAnimation { id: coveredIn; target: footerItem; property: "coveredOpacity"; from: 0; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
+    onCoveredOpacityChanged: if (coveredIn.running && coveredOpacity > 0.99) { coveredIn.stop(); coveredOpacity = 1 }
+
+    signal clicked()
+    signal noticeClicked()
+    signal undoClicked()
+    signal updateClicked()
+
+    readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight + Style.space(4))
+    implicitHeight: barHeight
+    height: implicitHeight
+
+    Rectangle { anchors.fill: parent; color: footerItem.look.ground }
+
+    // Outlined add button via qs.Ui.Button when no note or notice covers it.
+    Button {
+      id: addButton
+      z: 1
+      visible: footerItem.acts
+      anchors.fill: parent
+      anchors.rightMargin: footerItem.wordsRoom
+      bordered: true
+      leftAlign: true
+      radius: footerItem.look.retro ? 0 : Style.cornerRadius
+      foreground: footerItem.look.foreground
+      fontFamily: footerItem.look.fontFamily
+      fontSize: Style.font.body
+      horizontalPadding: Style.space(10)
+      verticalPadding: 0
+      opacity: footerItem.coveredOpacity
+      text: ""
+      onHovered: function(h) { footerItem.addButtonHovered = h }
+      onClicked: footerItem.clicked()
+    }
+
+    // Words shown over addButton (when acting) or directly on ground (note/notice).
+    Item {
+      z: 2
+      anchors.fill: parent
+      anchors.rightMargin: footerItem.wordsRoom
+
+      StonksText {
+        id: footerWords
+        objectName: "footerText"
+        anchors.left: parent.left
+        anchors.leftMargin: footerItem.acts ? Style.space(10) : 0
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(0, footerItem.width - footerItem.undoRoom - (footerItem.acts ? Style.space(20) : 0)
+          - (noticeButton.visible ? noticeButton.width + Style.space(10) : 0))
+        elide: Text.ElideRight
+        text: footerItem.note || (footerItem.notice ? footerItem.notice + (footerItem.detail ? "\n" + footerItem.detail : "") : footerItem.label)
+        color: footerItem.look.foreground
+        opacity: footerItem.note ? footerItem.noteOpacity * footerItem.noteIn : footerItem.coveredOpacity
+        font.family: footerItem.look.fontFamily
+        font.pixelSize: footerItem.detail ? Style.font.caption : Style.font.body
+      }
+
+      MouseArea {
+        id: addMouse
+        visible: !footerItem.acts
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.ArrowCursor
+        acceptedButtons: Qt.NoButton
+      }
+
+      Button {
+        id: noticeButton
+        objectName: "noticeAction"
+        visible: !footerItem.note && footerItem.action !== ""
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        bordered: true
+        radius: footerItem.look.retro ? 0 : Style.cornerRadius
+        foreground: footerItem.look.foreground
+        fontFamily: footerItem.look.fontFamily
+        fontSize: Style.font.bodySmall
+        horizontalPadding: Style.space(10)
+        verticalPadding: Style.space(5)
+        text: footerItem.action
+        onClicked: footerItem.noticeClicked()
+      }
+    }
+
+    Button {
+      id: sideButton
+      objectName: "footerUndo"
+      z: 3
+      visible: footerItem.sideLabel !== ""
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      anchors.right: parent.right
+      bordered: true
+      radius: footerItem.look.retro ? 0 : Style.cornerRadius
+      foreground: footerItem.look.foreground
+      fontFamily: footerItem.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: 0
+      opacity: Math.min(1, footerItem.wordsRoom / Math.max(1, footerItem.undoRoom)) * (footerItem.undoing ? footerItem.undoOpacity : 1) * footerItem.sideIn
+      text: footerItem.sideLabel
+      onHovered: function(h) { footerItem.undoHovered = h }
+      onClicked: footerItem.undoing ? footerItem.undoClicked() : footerItem.updateClicked()
+    }
+  }
+
+  component HelpSheet: PickerSheet {
+    id: helpSheet
+    fades: true
+    keysTo: null
+    headingTitle: "Keyboard shortcuts"
+    headingAction: "Close"
+    onHeadingDismissed: closeRequested()
+    onOpened: scroll.contentY = 0
+
+    property string version: ""
+    signal closeRequested()
+
+    readonly property var groups: [
+      { title: "Watchlist", rows: [
+        { key: "↑ ↓", does: "Move the selection" },
+        { key: "PgUp PgDn", does: "Move a screenful" },
+        { key: "Home End", does: "First or last row" },
+        { key: "Enter", does: "Show the row's chart" },
+        { key: "p", does: "Pin to bar or unpin" },
+        { key: "a /", does: "Find or add a symbol" },
+        { key: "Del ⌫", does: "Remove the row" },
+        { key: "Ctrl+Z", does: "Undo a removal" },
+        { key: "r", does: "Refresh the prices" }
+      ]},
+      { title: "Chart", rows: [
+        { key: "← →", does: "Move along the chart" },
+        { key: "[ ]", does: "Change the range" },
+        { key: "s", does: "Switch chart style" }
+      ]},
+      { title: "Lists", rows: [
+        { key: "w", does: "Open the list menu" },
+        { key: "o", does: "Open Sort" },
+        { key: "u", does: "Switch % and ±" }
+      ]}
+    ]
+    readonly property int split: 1
+    readonly property bool twoColumns: width >= Style.space(420)
+    readonly property int columnWidth: twoColumns ? Math.floor((width - columns.spacing) / 2) : width
+    readonly property int contentHeight: headingHeight + scroll.contentHeight
+    readonly property int keyWidth: {
+      var font = keyMetrics.font
+      var widest = 0
+      for (var g = 0; g < groups.length; g++)
+        for (var r = 0; r < groups[g].rows.length; r++) widest = Math.max(widest, Math.ceil(keyMetrics.advanceWidth(groups[g].rows[r].key)))
+      return widest
+    }
+    FontMetrics { id: keyMetrics; font.family: helpSheet.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+
+
+    Flickable {
+      id: scroll
+      y: helpSheet.headingHeight
+      width: parent.width
+      height: Math.max(0, helpSheet.height - helpSheet.headingHeight)
+      contentWidth: width
+      contentHeight: sheetColumn.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      interactive: contentHeight > height
+      Controls.ScrollBar.vertical: Controls.ScrollBar {
+        id: helpBar
+        z: 10
+        background: null
+        contentItem: Rectangle {
+          radius: helpSheet.look.retro ? 0 : Style.cornerRadius
+          color: helpSheet.look.foreground
+          opacity: helpBar.pressed ? 0.9 : helpBar.hovered ? 0.6 : 0.32
+        }
+        onParentChanged: { if (parent) { anchors.right = parent.right; anchors.top = parent.top; anchors.bottom = parent.bottom } }
+        width: Style.space(8)
+        padding: Style.space(2)
+        hoverEnabled: true
+        policy: scroll.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+        visible: scroll.interactive
+        minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
+      }
+
+      Column {
+        id: sheetColumn
+        width: parent.width
+        spacing: Style.space(20)
+        Row {
+          id: columns
+          spacing: Style.space(20)
+          Repeater {
+            model: helpSheet.twoColumns ? [helpSheet.groups.slice(0, helpSheet.split), helpSheet.groups.slice(helpSheet.split)] : [helpSheet.groups]
+            Column {
+              id: side
+              required property var modelData
+              width: helpSheet.columnWidth
+              spacing: Style.space(24)
+              Repeater {
+                model: side.modelData
+                delegate: HelpGroup { look: helpSheet.look; width: helpSheet.columnWidth; keyWidth: helpSheet.keyWidth }
+              }
+            }
+          }
+        }
+        PanelSeparator { foreground: helpSheet.look.foreground }
+        StonksText {
+          objectName: "helpCredit"
+          width: parent.width
+          text: (helpSheet.version ? "Stonks " + helpSheet.version + "\n" : "") + "Prices from Yahoo · Overnight from Robinhood"
+          color: helpSheet.look.dim
+          font.family: helpSheet.look.fontFamily
+          font.pixelSize: Style.font.caption
+          lineHeight: 1.5
+          wrapMode: Text.WordWrap
+        }
+      }
+    }
+  }
+
+  component HelpGroup: Column {
+    id: helpGroup
+    required property var modelData
+    property Look look
+    property int keyWidth: 0
+    spacing: Style.space(12)
+
+    PanelSectionHeader {
+      text: helpGroup.modelData.title.toUpperCase()
+      color: helpGroup.look.dim
+      foreground: helpGroup.look.foreground
+      fontFamily: helpGroup.look.fontFamily
+    }
+
+    Repeater {
+      model: helpGroup.modelData.rows
+
+      Row {
+        id: helpRow
+        required property var modelData
+        width: helpGroup.width
+        spacing: Style.space(10)
+
+        StonksText {
+          width: helpGroup.keyWidth
+          text: helpRow.modelData.key
+          color: helpGroup.look.foreground
+          font.family: helpGroup.look.fontFamily
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+        StonksText {
+          width: parent.width - helpGroup.keyWidth - parent.spacing - Style.space(8)
+          text: helpRow.modelData.does
+          color: helpGroup.look.dim
+          font.family: helpGroup.look.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+      }
+    }
   }
 }

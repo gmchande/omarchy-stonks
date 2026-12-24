@@ -76,7 +76,7 @@ Harness {
   // fresh are asked for again only ten seconds on.
   property int ahead: 0
   Stonks.Service { id: service; pluginId: "grvc.stonks"; wallClock: function() { return Math.floor(Date.now() / 1000) + harness.ahead } }
-  Stonks.Updates { id: updates; pluginId: "grvc.stonks" }
+  Stonks.Plugin.Updates { id: updates; pluginId: "grvc.stonks" }
   // The camera hands its shots to the stand-ins on PATH (bin/).
   Stonks.Camera { id: camera }
   QtObject {
@@ -915,7 +915,7 @@ Harness {
 
     // Held action/confirm/close keys ignore auto-repeat across StonksBody,
     // overlays, Field, Panel and App while movement keys keep repeating, and
-    // Updates throttles repeated detached restart/update launches.
+    // Plugin.Updates throttles repeated detached restart/update launches.
     function repeats(s) {
       var b = s.body
       var ev = function(key, text, mods, matched) {
@@ -1015,7 +1015,7 @@ Harness {
         ["body=" + bodyBlocked, "search=" + searchStayedOpen, "field=" + fieldBlocked, "app=" + appBlocked,
           "menu=" + listMenuBlocked, "mgr=" + mgrBlocked, "sym=" + symBlocked, "panel=" + harness.panelRepeatBlocked].join(" | "))
 
-      // Updates throttles repeated detached restart and update launches.
+      // Plugin.Updates throttles repeated detached restart and update launches.
       var omLog = function() { return harness.logged("omarchy.log") }
       var restartsBefore = omLog().filter(function(l) { return l === "restart shell" }).length
       var launchesBefore = omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length
@@ -1035,7 +1035,7 @@ Harness {
       })
       var rCount = omLog().filter(function(l) { return l === "restart shell" }).length - restartsBefore
       var lCount = omLog().filter(function(l) { return l.indexOf("launch ") === 0 }).length - launchesBefore
-      harness.check("Updates cooldown throttles repeated restart and update detached spawns",
+      harness.check("Plugin.Updates cooldown throttles repeated restart and update detached spawns",
         landedOne && !spammed && rCount === 1 && lCount === 1,
         ["landed=" + landedOne, "restarts=" + rCount, "launches=" + lCount].join(" | "))
 

@@ -9,7 +9,6 @@ import "Figures.js" as Figures
 import "Format.js" as Format
 import "History.js" as History
 import "Quote.js" as Quote
-import "Share.js" as Share
 // A 1200 × 675 layout drawn at twice that in screen pixels on any display.
 // The price and move follow the panel. The card dates them and names the
 // chart's span and dashed line, so the reader needs no other context.
@@ -54,12 +53,12 @@ Rectangle {
   readonly property real u: 2 / dpr
   readonly property real px: 1 / dpr
   readonly property real margin: 64 * u
-  readonly property var words: quote && day ? Share.words({ quote: quote, day: day, history: history,
+  readonly property var words: quote && day ? Figures.words({ quote: quote, day: day, history: history,
     newest: view ? view.newest : null, scrubT: scrubT, calendars: calendars }) : null
   readonly property var lines: Figures.heroLines(quote, view, latest, now, day, calendars, changeMode, scrubT !== 0)
   // A scrub's legend, as the panel says it (`StonksBody.baselineText`).
   property string legend: ""
-  readonly property var shownDay: Share.pictureDay(day)
+  readonly property var shownDay: Figures.pictureDay(day)
   readonly property var geometry: history ? History.historyGeometry(history) : shownDay ? Chart.chartGeometry(shownDay, calendars) : null
   readonly property real scrubX: !scrubT ? -1 : history ? History.historyFraction(history, scrubT)
     : shownDay ? Chart.fractionAtTime(shownDay, scrubT) : -1
@@ -100,7 +99,7 @@ Rectangle {
     elide: Text.ElideRight
     font.pixelSize: 28 * root.u
   }
-  PixelSprite {
+  Animals.Sprite {
     id: animal
     visible: root.animalKind !== ""
     x: root.width - root.margin - width
@@ -111,7 +110,7 @@ Rectangle {
     pixelRatio: root.dpr
     color: root.animalKind === "plain" ? root.look.dim : root.animalKind === "bull" ? root.upColor : root.downColor
   }
-  PixelSprite {
+  Animals.Sprite {
     visible: animal.visible && root.asleep
     columns: 3
     rows: 5
@@ -126,10 +125,10 @@ Rectangle {
 
   readonly property real headBase: 192 * u
   readonly property real headSize: 92 * u
-  readonly property var move: Share.units(Format.lookSigns(lines.move, retro)).split(" ")
+  readonly property var move: Figures.units(Format.lookSigns(lines.move, retro)).split(" ")
   readonly property bool points: !!quote && quote.instrumentType === "INDEX" && !Quote.treasuryYield(quote)
-  readonly property var extra: Share.extraMove(view, lines.close)
-  readonly property string dashed: Share.baseline(quote, history, view, lines.close, legend, now, calendars)
+  readonly property var extra: Figures.extraMove(view, lines.close)
+  readonly property string dashed: Figures.baseline(quote, history, view, lines.close, legend, now, calendars)
 
   // Fit both numbers together. Only the digits use blocks, even in amounts.
   readonly property real room: width - margin * 2 - 48 * u - price.unitWidth - change.unitWidth
@@ -166,7 +165,7 @@ Rectangle {
       font.bold: true
       font.letterSpacing: -3 * root.px * root.headScale
     }
-    BlockDigits {
+    Hero.BlockDigits {
       id: digits
       visible: root.retro
       y: root.headBase - baselineOffset
@@ -189,7 +188,7 @@ Rectangle {
     id: price
     x: root.margin
     figure: root.view ? root.view.priceText : "—"
-    unit: root.words ? Share.units(root.words.currency) : ""
+    unit: root.words ? Figures.units(root.words.currency) : ""
     ink: root.foreground
   }
   Lead {
@@ -213,19 +212,19 @@ Rectangle {
     y: 248 * root.u - amount.baselineOffset
     spacing: 12 * root.u
     Word {
-      text: root.words && root.view && root.view.pct !== null ? Share.span(root.lines.caption.label, root.history, root.words.pin) : ""
+      text: root.words && root.view && root.view.pct !== null ? Figures.span(root.lines.caption.label, root.history, root.words.pin) : ""
       font.bold: true
     }
     Word {
       id: amount
       readonly property string move: root.lines.caption.changeText
-      text: Share.units(Format.lookSigns(move, root.retro)) + (root.points && move && root.view.unit !== "abs" ? " points" : "")
+      text: Figures.units(Format.lookSigns(move, root.retro)) + (root.points && move && root.view.unit !== "abs" ? " points" : "")
       color: root.toneColor(root.lines.caption.tone)
       font.bold: true
     }
     Word { text: root.extra ? "· " + Figures.stripLabel(root.extra.label) : "" }
     Word {
-      text: root.extra ? Share.units(Format.lookSigns(root.extra.changeText, root.retro)) : ""
+      text: root.extra ? Figures.units(Format.lookSigns(root.extra.changeText, root.retro)) : ""
       color: root.toneColor(root.extra ? root.extra.tone : "flat")
       font.bold: true
     }
@@ -415,7 +414,7 @@ Rectangle {
     x: root.width - root.margin - width
     y: 628 * root.u - signed.baselineOffset
     spacing: 11 * root.u
-    PixelSprite {
+    Animals.Sprite {
       readonly property real cell: 2 * root.u
       y: signed.baselineOffset - height
       width: columns * cell

@@ -7,13 +7,12 @@ import qs.Commons as Commons
 import qs.Ui
 import "Chart.js" as Chart
 import "Figures.js" as Figures
-import "Freshness.js" as Freshness
+import "Market.js" as Market
 import "Settings.js" as Settings
-import "Rows.js" as Rows
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 
 // Native Qt ListView backed by a keyed ListModel updated via minimal
-// remove/move/insert operations (`Rows.syncOrderedModel`), replacing the
+// remove/move/insert operations (`Layout.syncOrderedModel`), replacing the
 // custom Flickable row pool, ReorderDrag, RowPointer, and ViewScrollBar.
 ListView {
   id: root
@@ -57,7 +56,6 @@ ListView {
   property var liveDelegates: Object.create(null)
   property var foldingRows: Object.create(null)
   property int delegateRev: 0
-  property var foldingSymbols: []
 
   readonly property int rowPitch: rowHeight + rowGap
   function rowSize() { return { pitch: rowPitch, height: rowHeight } }
@@ -73,8 +71,8 @@ ListView {
   function setScrollY(y) { contentY = originY + clampScroll(y) }
   function snapToRow() { takeOver(); setScrollY(snappedScroll(scrollY)) }
   function pageRows() { return Math.max(1, Math.floor((sightHeight + rowGap) / rowPitch) - 1) }
-  function wholeInSight(index, top) { return Rows.rowWhole(index, rowSize(), top, sightHeight) }
-  function restingTopFor(index, top) { return Rows.restingTop(index, rowSize(), top, sightHeight, rowsLength()) }
+  function wholeInSight(index, top) { return Layout.rowWhole(index, rowSize(), top, sightHeight) }
+  function restingTopFor(index, top) { return Layout.restingTop(index, rowSize(), top, sightHeight, rowsLength()) }
   function sameList(a, b) {
     if (!a || !b || a.length !== b.length) return false
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
@@ -115,20 +113,20 @@ ListView {
   onOriginYChanged: if (glide.running) glideTo(glideTargetScroll)
   onScrollYChanged: if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + scrollY)
   onSightHeightChanged: keepCursorInSight()
-  readonly property string cursorRow: Rows.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
+  readonly property string cursorRow: Layout.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
     rowSize(), headedY, sightHeight)
   onHeadedYChanged: letGoUnseen()
   onDisplayedSymbolsChanged: letGoUnseen()
   function letGoUnseen() {
     if (keepingCursor) return
-    if (cursorSymbol !== "" && !Rows.chosenSeen(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, rowSize(), headedY, sightHeight))
+    if (cursorSymbol !== "" && !Layout.chosenSeen(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, rowSize(), headedY, sightHeight))
       cursorSymbol = ""
   }
   property real lastSight: 0
   function keepCursorInSight() {
     var keep = cursorSymbol !== "" ? (cursorSymbol !== dragCtl.lifted ? cursorSymbol : "") : featuredSymbol
     var at = displayedSymbols.indexOf(keep)
-    if (keep !== "" && cursorSymbol === "" && !(at >= 0 && Rows.rowWhole(at, rowSize(), headedY, lastSight))) at = -1
+    if (keep !== "" && cursorSymbol === "" && !(at >= 0 && Layout.rowWhole(at, rowSize(), headedY, lastSight))) at = -1
     if (at >= 0 && sightHeight >= rowHeight && !wholeInSight(at, headedY)) {
       var prevKeeping = keepingCursor
       keepingCursor = true
@@ -151,7 +149,7 @@ ListView {
 
   Timer {
     id: listAnimTimer
-    interval: Motion.duration(Style, root.transitionMs) + 20
+    interval: Layout.duration(Style, root.transitionMs) + 20
     onTriggered: if (root.featuredSymbol) root.rowRested(root.featuredSymbol)
   }
 
@@ -229,7 +227,7 @@ ListView {
     id: glide
     target: root
     property: "contentY"
-    duration: Motion.duration(Style, 160)
+    duration: Layout.duration(Style, 160)
     easing.type: Easing.OutCubic
   }
   function takeOver() { glide.stop() }
@@ -244,7 +242,7 @@ ListView {
     glide.start()
   }
   function scrollToRow(index) {
-    var at = Rows.topShowing(index, rowSize(), headedY, height)
+    var at = Layout.topShowing(index, rowSize(), headedY, height)
     if (at !== headedY) glideTo(snappedScroll(at))
   }
 
@@ -291,7 +289,7 @@ ListView {
   function freshnessOf(symbol, quote, newestTrade) {
     var q = quote !== undefined ? quote : (quotes[symbol] || null)
     var nt = newestTrade !== undefined ? newestTrade : (newestTrades[symbol] || null)
-    return Freshness.freshness(entryOf(symbol), q, now, owed[symbol] || 0, !!asking[symbol], nt, !!nightFailed[symbol], calendars)
+    return Market.freshness(entryOf(symbol), q, now, owed[symbol] || 0, !!asking[symbol], nt, !!nightFailed[symbol], calendars)
   }
 
   function moveCursor(delta) {
@@ -315,7 +313,7 @@ ListView {
   }
   function handTo(symbol) {
     var index = displayedSymbols.indexOf(symbol)
-    if (index >= 0 && Rows.rowSeen(index, rowSize(), headedY, sightHeight)) cursorSymbol = symbol
+    if (index >= 0 && Layout.rowSeen(index, rowSize(), headedY, sightHeight)) cursorSymbol = symbol
     else select(symbol)
     scrolledUnder = symbol
   }
@@ -348,8 +346,8 @@ ListView {
   onVisibleChanged: { forgetClicks(); if (visible) pointerGate.reset() }
 
   // Rows in sight (+1 each edge), held across list switches.
-  readonly property int sightFirst: Rows.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).first
-  readonly property int sightLast: Rows.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).last
+  readonly property int sightFirst: Layout.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).first
+  readonly property int sightLast: Layout.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).last
   readonly property var sightSymbolsNow: displayedSymbols.slice(sightFirst, Math.max(sightFirst, sightLast + 1))
   property var sightSymbols: []
   onSightSymbolsNowChanged: if (!switching) sightSymbols = sightSymbolsNow
@@ -366,7 +364,6 @@ ListView {
       delete liveDelegates[sym]
       delegateRev++
     }
-    syncFolding()
   }
   function rowItem(symbol) {
     if (!symbol) return null
@@ -385,13 +382,8 @@ ListView {
     var row = rowItem(symbol)
     return !listAnimating && (!row || (!row.lifted && !row.moving && Math.abs(row.shift) < 0.5))
   }
-  function syncFolding() {
-    var out = []
-    for (var s in foldingRows) if (foldingRows[s] && foldingRows[s].folding) out.push(s)
-    if (!sameList(out, foldingSymbols)) foldingSymbols = out
-  }
   function spawnFold(sym, oldRow) {
-    if (!oldRow || Motion.duration(Style, 120) <= 0) return
+    if (!oldRow || Layout.duration(Style, 120) <= 0) return
     if (foldingRows[sym]) {
       var prev = foldingRows[sym]
       delete foldingRows[sym]
@@ -422,12 +414,10 @@ ListView {
     ghost.foldingChanged.connect(function() {
       if (!ghost.folding) {
         if (foldingRows[sym] === ghost) delete foldingRows[sym]
-        syncFolding()
         ghost.destroy()
       }
     })
     ghost.startFold()
-    syncFolding()
   }
   function dropFolds() {
     var toDrop = []
@@ -437,14 +427,13 @@ ListView {
       toDrop[i].endFold()
       toDrop[i].destroy()
     }
-    syncFolding()
   }
   Component.onDestruction: dropFolds()
 
   function display(next, animate, ms, targetScroll) {
     if (sameList(displayedSymbols, next)) return
     var dur = ms || 160
-    var anim = !!animate && visible && seen && !switching && Motion.duration(Style, dur) > 0
+    var anim = !!animate && visible && seen && !switching && Layout.duration(Style, dur) > 0
     var oldTop = contentY
     var oldBottom = oldTop + sightHeight
     var wasViewY = Object.create(null)
@@ -469,7 +458,7 @@ ListView {
     if (!anim) {
       dropFolds()
       if (scrollY > 0 && next.length < rowModel.count) contentY = originY
-      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+      Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
       setScrollY(keepScroll)
       forceLayout()
       listAnimTimer.stop()
@@ -481,7 +470,7 @@ ListView {
       // Always update rowModel in place: zero originY drift, immediate slot
       // layout for remaining rows while removed ghosts fold underneath, and
       // active MouseArea grabs keep forwarding coordinates via holdingDrag.
-      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+      Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
       setScrollY(keepScroll)
       forceLayout()
       var newTop = contentY
@@ -503,7 +492,7 @@ ListView {
           r2.settle()
         }
       }
-      if (moved || foldingSymbols.length > 0) { transitionMs = dur; listAnimTimer.restart() }
+      if (moved || Object.keys(foldingRows).length > 0) { transitionMs = dur; listAnimTimer.restart() }
       else listAnimTimer.stop()
     }
     if (glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
@@ -543,7 +532,7 @@ ListView {
     var keepScroll = scrollY
     displayedSymbols = next.slice()
     listAnimTimer.stop()
-    Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+    Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
     setScrollY(keepScroll)
     forceLayout()
     manualOrderRequested(next)
@@ -596,7 +585,7 @@ ListView {
       if (pointer > topAnchor) topAnchor = pointer
       if (pointer < bottomAnchor) bottomAnchor = pointer
       liftedY = Math.max(0, Math.min((root.displayedSymbols.length - 1) * root.rowPitch, y - offset))
-      slot = Rows.dragSlot(liftedY / root.rowPitch, slot, root.displayedSymbols.length)
+      slot = Layout.dragSlot(liftedY / root.rowPitch, slot, root.displayedSymbols.length)
     }
     function end() {
       var from = fromIndex, to = slot
@@ -623,7 +612,7 @@ ListView {
   NumberAnimation {
     id: dropGlide
     target: dragCtl; property: "liftedY"
-    duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic
+    duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic
     onFinished: {
       var at = root.displayedSymbols.indexOf(dragCtl.lifted)
       dragCtl.lifted = ""; dragCtl.slot = -1
@@ -650,7 +639,7 @@ ListView {
   }
   function reorderRows() {
     var next = view.shown.slice()
-    if (sameList(next, displayedSymbols) || !seen || !visible || Motion.duration(Style, 220) <= 0) {
+    if (sameList(next, displayedSymbols) || !seen || !visible || Layout.duration(Style, 220) <= 0) {
       layOut(); focusFeatured(); settleRows(); return
     }
     var oldTop = contentY
@@ -672,7 +661,7 @@ ListView {
     // Sync in place so scrolled sorts keep originY steady and glide visible
     // rows smoothly across viewport-relative positions, while settleRows() can
     // cancel every animation synchronously on list switch.
-    Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+    Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
     focusFeatured()
     forceLayout()
     forgetGoneCursor()
@@ -773,7 +762,7 @@ ListView {
     highlightShift = was - (to.y + to.shift + to.dragShift)
     highlightSlide.start()
   }
-  NumberAnimation { id: highlightSlide; target: root; property: "highlightShift"; to: 0; duration: Motion.duration(Style, Motion.SWITCH_MS); easing.type: Easing.OutCubic }
+  NumberAnimation { id: highlightSlide; target: root; property: "highlightShift"; to: 0; duration: Layout.duration(Style, Layout.SWITCH_MS); easing.type: Easing.OutCubic }
 
   Rectangle {
     id: highlight
@@ -791,7 +780,7 @@ ListView {
     color: Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
     border.width: row && row.cursor ? Style.hoverBorderWidth : 0
     border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
     Rectangle { z: -1; anchors.fill: parent; radius: parent.radius; visible: highlight.moving; color: root.look.ground }
   }
 

@@ -6,9 +6,9 @@ import qs.Commons as Commons
 import "Cells.js" as Cells
 import "Chart.js" as Chart
 import "Figures.js" as Figures
-import "Freshness.js" as Freshness
+import "Market.js" as Market
 import "Format.js" as Format
-import "Motion.js" as Motion
+import "Layout.js" as Layout
 
 // A compact quote row delegate for Watchlist's native ListView: symbol over
 // name on the left, price over change on the right, and the day line between.
@@ -49,20 +49,20 @@ Rectangle {
   onOverlayChanged: syncLiftedOpacity()
 
   Behavior on dragShift {
-    enabled: row.dragShiftAnim && Motion.duration(Style, 160) > 0
-    NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+    enabled: row.dragShiftAnim && Layout.duration(Style, 160) > 0
+    NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
   }
 
   NumberAnimation { id: shiftAnim; target: row; property: "shift"; to: 0; easing.type: Easing.OutCubic }
   ParallelAnimation {
     id: sortArriveAnim
-    NumberAnimation { target: row; property: "shift"; to: 0; duration: Motion.duration(Style, 220); easing.type: Easing.OutCubic }
-    NumberAnimation { target: row; property: "opacity"; to: 1; duration: Motion.duration(Style, 220); easing.type: Easing.OutCubic }
+    NumberAnimation { target: row; property: "shift"; to: 0; duration: Layout.duration(Style, 220); easing.type: Easing.OutCubic }
+    NumberAnimation { target: row; property: "opacity"; to: 1; duration: Layout.duration(Style, 220); easing.type: Easing.OutCubic }
   }
-  NumberAnimation { id: joinAnim; target: row; property: "opacity"; from: 0; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+  NumberAnimation { id: joinAnim; target: row; property: "opacity"; from: 0; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
 
   function carry(fromShift, ms) {
-    var d = Motion.duration(Style, ms || 160)
+    var d = Layout.duration(Style, ms || 160)
     shiftAnim.stop(); sortArriveAnim.stop()
     if (d <= 0 || Math.abs(fromShift) < 0.5) { shift = 0; return }
     shift = fromShift
@@ -71,7 +71,7 @@ Rectangle {
   }
   function sortGlide(fromShift) { carry(fromShift, 220) }
   function sortArrive(fromShift) {
-    var d = Motion.duration(Style, 220)
+    var d = Layout.duration(Style, 220)
     shiftAnim.stop(); sortArriveAnim.stop(); joinAnim.stop()
     if (d <= 0) { shift = 0; opacity = 1; return }
     shift = fromShift
@@ -79,7 +79,7 @@ Rectangle {
     sortArriveAnim.restart()
   }
   function join() {
-    var d = Motion.duration(Style, 160)
+    var d = Layout.duration(Style, 160)
     joinAnim.stop(); sortArriveAnim.stop()
     if (d <= 0) { opacity = 1; return }
     opacity = 0
@@ -117,8 +117,8 @@ Rectangle {
   }
   ParallelAnimation {
     id: foldAnim
-    NumberAnimation { target: row; property: "folded"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
-    NumberAnimation { target: row; property: "opacity"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
+    NumberAnimation { target: row; property: "folded"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+    NumberAnimation { target: row; property: "opacity"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
     onFinished: row.endFold()
   }
 
@@ -146,7 +146,7 @@ Rectangle {
   property real removeShown: 0
   onRemovableChanged: {
     var target = removable ? 1 : 0
-    if (Motion.duration(Style, 96) <= 0) {
+    if (Layout.duration(Style, 96) <= 0) {
       removeFade.stop()
       removeShown = target
       return
@@ -154,7 +154,7 @@ Rectangle {
     removeFade.to = target
     removeFade.restart()
   }
-  NumberAnimation { id: removeFade; target: row; property: "removeShown"; duration: Motion.duration(Style, 96); easing.type: Easing.OutCubic }
+  NumberAnimation { id: removeFade; target: row; property: "removeShown"; duration: Layout.duration(Style, 96); easing.type: Easing.OutCubic }
 
   property bool inSight: false
   property bool inView: false
@@ -163,7 +163,7 @@ Rectangle {
     reveal = 0
     drawIn.restart()
   }
-  NumberAnimation { id: drawIn; target: row; property: "reveal"; from: 0; to: 1; duration: Motion.duration(Style, 320); easing.type: Easing.OutCubic }
+  NumberAnimation { id: drawIn; target: row; property: "reveal"; from: 0; to: 1; duration: Layout.duration(Style, 320); easing.type: Easing.OutCubic }
 
   Component.onCompleted: {
     removeShown = removable ? 1 : 0
@@ -207,11 +207,11 @@ Rectangle {
   property int minuteNow: 0
   property var freshness: null
   property bool sourceDown: false
-  readonly property var shownFreshness: sourceDown ? Freshness.quietFreshness(freshness) : freshness
+  readonly property var shownFreshness: sourceDown ? Market.quietFreshness(freshness) : freshness
   readonly property bool beforeFirst: !!view && !!view.beforeFirst
   readonly property bool showRestingNotes: scrubX < 0 && !beforeFirst
-  readonly property bool warns: showRestingNotes && Freshness.freshnessWarns(shownFreshness)
-  readonly property string freshnessNote: quote && showRestingNotes ? Freshness.freshnessText(shownFreshness, quote, calendars) : ""
+  readonly property bool warns: showRestingNotes && Market.freshnessWarns(shownFreshness)
+  readonly property string freshnessNote: quote && showRestingNotes ? Market.freshnessText(shownFreshness, quote, calendars) : ""
   readonly property string rowNote: showRestingNotes ? Figures.rowNote(quote, view, overnightList, minuteNow) : ""
   readonly property string rowName: view ? view.name : ""
   readonly property string noteTag: freshnessNote !== "" && !warns
@@ -238,7 +238,7 @@ Rectangle {
   border.color: lifted ? Style.normalBorderFor(look.foreground, Commons.Color.accent)
     : Style.hoverBorderFor(look.foreground, Commons.Color.accent)
 
-  Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+  Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
 
   Rectangle {
     z: -1
@@ -258,7 +258,7 @@ Rectangle {
 
   Component {
     id: smoothLine
-    Sparkline {
+    SmoothChart.Sparkline {
       geometry: row.geometry
       up: row.view ? row.view.dayUp : null
       upColor: row.look.upColor
@@ -338,7 +338,7 @@ Rectangle {
     function hit(px, py) { return visible && px >= x && px < x + width && py >= y && py < y + height }
     readonly property bool hovered: mouse.containsMouse && hit(mouse.mouseX, mouse.mouseY)
     property color ink: hovered ? row.look.foreground : row.look.dim
-    Behavior on ink { ColorAnimation { duration: Motion.duration(Style, 60) } }
+    Behavior on ink { ColorAnimation { duration: Layout.duration(Style, 60) } }
 
     Rectangle {
       anchors.fill: parent
@@ -346,7 +346,7 @@ Rectangle {
       radius: row.look.retro ? 0 : Style.cornerRadius
       color: action.hovered && mouse.pressed && action.pressed && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
         : action.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
-      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     StonksText {
@@ -362,7 +362,7 @@ Rectangle {
       anchors.centerIn: parent
       active: action.visible && row.look.retro
       sourceComponent: Component {
-        PixelSprite {
+        Animals.Sprite {
           width: columns * 2; height: rows * 2
           columns: action.sprite[0].length; rows: action.sprite.length
           pixels: Cells.spritePixels(action.sprite)
