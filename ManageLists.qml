@@ -305,10 +305,66 @@ PickerSheet {
     listView.moveDisplaced = animateRows ? moveDispTrans : null
     listView.displaced = animateRows ? moveDispTrans : null
   }
-  Component.onCompleted: syncModel(false)
+  Component.onCompleted: {
+    syncModel(false)
+    listView.displayMarginBeginning = Qt.binding(function() { return root.itemHeight })
+    listView.displayMarginEnd = Qt.binding(function() { return root.itemHeight })
+  }
   Transition {
     id: moveDispTrans
     NumberAnimation { properties: "y"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+  }
+
+  // Dedicated lifted-list overlay parented to listView (outside delegate culling)
+  // so dragging a list across long scroll ranges keeps it drawn under the pointer.
+  Loader {
+    parent: root.listView
+    z: 100
+    x: 0
+    y: dragCtl.liftedY - dragCtl.contentY
+    width: root.listView.width
+    height: root.itemHeight
+    active: dragCtl.lifted !== ""
+    sourceComponent: Item {
+      readonly property int idx: root.names.indexOf(dragCtl.lifted)
+      readonly property var choice: idx >= 0 ? root.choices[idx] : ({ name: dragCtl.lifted, label: dragCtl.lifted, count: 0 })
+      Rectangle {
+        anchors.fill: parent
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        color: root.look.ground
+      }
+      Rectangle {
+        anchors.fill: parent
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        color: Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
+        border.width: 1
+        border.color: Style.normalBorderFor(root.look.foreground, Commons.Color.accent)
+      }
+      Grid {
+        x: root.inset; anchors.verticalCenter: parent.verticalCenter
+        columns: 2; spacing: Style.space(2)
+        Repeater { model: 6; Rectangle { width: Style.space(2); height: width; color: root.look.dim } }
+      }
+      StonksText {
+        x: root.inset + Style.space(26)
+        width: liftedCount.x - x - Style.space(12)
+        height: root.itemHeight
+        verticalAlignment: Text.AlignVCenter
+        text: parent.choice.label
+        color: root.look.foreground
+        font.family: root.look.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+      }
+      StonksText {
+        id: liftedCount
+        anchors.right: parent.right; anchors.rightMargin: root.inset
+        height: root.itemHeight; verticalAlignment: Text.AlignVCenter
+        text: String(parent.choice.count)
+        color: root.look.dim
+        font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
+      }
+    }
   }
 
   MouseArea {
@@ -345,11 +401,12 @@ PickerSheet {
     width: root.listView.width
     height: asking ? Math.max(root.itemHeight, question.implicitHeight)
       : editing ? root.itemHeight + newName.problemHeight : root.itemHeight
-    z: lifted ? 100 : folding ? -1 : 0
-    ListView.delayRemove: lifted || folding
+    z: folding ? -1 : 0
+    opacity: lifted ? 0 : 1
+    ListView.delayRemove: (dragMouse.dragged && dragCtl.lifted !== "") || folding
     transform: [
       Scale { yScale: entry.folded },
-      Translate { y: entry.lifted ? root.listView.originY + dragCtl.liftedY - entry.y : entry.dragShift }
+      Translate { y: entry.lifted ? 0 : entry.dragShift }
     ]
 
     ListView.onRemove: {
@@ -384,6 +441,7 @@ PickerSheet {
     }
 
     MouseArea {
+      id: dragMouse
       width: parent.width; height: root.itemHeight
       enabled: entry.named && !entry.folding && !root.renaming && !root.confirming
       preventStealing: true

@@ -49,13 +49,13 @@ ListView {
   property string scrolledUnder: ""
   property var displayedSymbols: []
   property var arrangedView: null
-  property bool animateRemovals: false
   property int transitionMs: 160
   property bool switching: false
   property var seenLines: ({})
   property var places: ({})
   property var listKeys: []
   property var liveDelegates: Object.create(null)
+  property var foldingRows: Object.create(null)
   property int delegateRev: 0
   property var foldingSymbols: []
 
@@ -173,6 +173,8 @@ ListView {
   boundsBehavior: Flickable.StopAtBounds
   flickableDirection: Flickable.VerticalFlick
   interactive: contentHeight > height
+  displayMarginBeginning: rowPitch
+  displayMarginEnd: rowPitch
   cacheBuffer: glide.running && Math.abs(glide.to - contentY) > height ? 0 : Math.max(rowPitch * 2, Math.ceil(sightHeight))
 
   onMovementStarted: takeOver()
@@ -263,6 +265,18 @@ ListView {
   function pointAt(x, y) {
     var pos = mapFromItem(null, x, y)
     if (dragCtl.lifted !== "" || scrollBar.pressed || (scrollBar.visible && pos.x >= scrollBar.x)) return false
+    if (pos.y < 0 || pos.y >= height) return false
+    // Prefer the row actually painted under the pointer while rows glide.
+    if (listAnimating) {
+      var painted = ""
+      for (var s in liveDelegates) {
+        var r = liveDelegates[s]
+        if (!r || r.parent === null || !r.visible || r.lifted) continue
+        var top = r.y + r.shift - contentY
+        if (pos.y >= top && pos.y < top + rowPitch) { painted = s; break }
+      }
+      if (painted !== "") { cursorSymbol = painted; return true }
+    }
     var at = Math.floor((pos.y + headedY) / rowPitch)
     if (at < 0 || at >= displayedSymbols.length) return false
     cursorSymbol = displayedSymbols[at]
@@ -354,10 +368,16 @@ ListView {
     }
     syncFolding()
   }
-  function rowItem(symbol) { return symbol ? (liveDelegates[symbol] || null) : null }
+  function rowItem(symbol) {
+    if (!symbol) return null
+    if (symbol === dragCtl.lifted && liftedLoader.item) return liftedLoader.item
+    return liveDelegates[symbol] || foldingRows[symbol] || null
+  }
   function rowItems() {
     var out = {}
     for (var s in liveDelegates) if (liveDelegates[s]) out[s] = liveDelegates[s]
+    for (var f in foldingRows) if (foldingRows[f] && !out[f]) out[f] = foldingRows[f]
+    if (dragCtl.lifted !== "" && liftedLoader.item) out[dragCtl.lifted] = liftedLoader.item
     return out
   }
   function rowResting(symbol) {
@@ -367,21 +387,72 @@ ListView {
   }
   function syncFolding() {
     var out = []
-    for (var s in liveDelegates) if (liveDelegates[s] && liveDelegates[s].folding) out.push(s)
+    for (var s in foldingRows) if (foldingRows[s] && foldingRows[s].folding) out.push(s)
     if (!sameList(out, foldingSymbols)) foldingSymbols = out
   }
+  function spawnFold(sym, oldRow) {
+    if (!oldRow || Motion.duration(Style, 120) <= 0) return
+    if (foldingRows[sym]) {
+      var prev = foldingRows[sym]
+      delete foldingRows[sym]
+      prev.endFold()
+      prev.destroy()
+    }
+    var ghost = foldGhostComponent.createObject(root.contentItem, {
+      symbol: sym,
+      y: oldRow.y + oldRow.shift,
+      width: root.width,
+      height: root.rowHeight,
+      scrollWidth: oldRow.scrollWidth,
+      calendars: root.calendars,
+      look: root.look,
+      quote: oldRow.quote,
+      day: oldRow.day,
+      view: oldRow.view,
+      status: oldRow.status,
+      freshness: oldRow.freshness,
+      reveal: oldRow.reveal,
+      lineSeen: true,
+      pinned: oldRow.pinned,
+      overnightList: root.overnightList,
+      sourceDown: root.sourceDown
+    })
+    if (!ghost) return
+    foldingRows[sym] = ghost
+    ghost.foldingChanged.connect(function() {
+      if (!ghost.folding) {
+        if (foldingRows[sym] === ghost) delete foldingRows[sym]
+        syncFolding()
+        ghost.destroy()
+      }
+    })
+    ghost.startFold()
+    syncFolding()
+  }
+  function dropFolds() {
+    var toDrop = []
+    for (var f in foldingRows) if (foldingRows[f]) toDrop.push(foldingRows[f])
+    foldingRows = Object.create(null)
+    for (var i = 0; i < toDrop.length; i++) {
+      toDrop[i].endFold()
+      toDrop[i].destroy()
+    }
+    syncFolding()
+  }
+  Component.onDestruction: dropFolds()
 
   function display(next, animate, ms, targetScroll) {
     if (sameList(displayedSymbols, next)) return
     var dur = ms || 160
     var anim = !!animate && visible && seen && !switching && Motion.duration(Style, dur) > 0
-    var sameSet = sameMembers(displayedSymbols, next)
     var oldTop = contentY
     var oldBottom = oldTop + sightHeight
     var wasViewY = Object.create(null)
     var wasSeen = Object.create(null)
     var wasSet = Object.create(null)
     if (anim) {
+      var nextSet = Object.create(null)
+      for (var ns = 0; ns < next.length; ns++) nextSet[next[ns]] = true
       for (var i = 0; i < displayedSymbols.length; i++) {
         var sym = displayedSymbols[i]
         wasSet[sym] = true
@@ -389,24 +460,14 @@ ListView {
         var at = existing && existing.parent !== null ? existing.y + existing.shift : originY + i * rowPitch
         wasViewY[sym] = at - oldTop
         wasSeen[sym] = at + rowHeight > oldTop && at < oldBottom
-      }
-    }
-    var anyRemovedInSight = false
-    if (anim && !sameSet) {
-      var nextSet = Object.create(null)
-      for (var ns = 0; ns < next.length; ns++) nextSet[next[ns]] = true
-      for (var os = 0; os < displayedSymbols.length; os++) {
-        var oldSym = displayedSymbols[os]
-        if (!nextSet[oldSym]) {
-          var oldRow = liveDelegates[oldSym]
-          if (oldRow && oldRow.parent !== null && oldRow.inSight) { anyRemovedInSight = true; break }
-        }
+        if (!nextSet[sym] && existing && existing.parent !== null && existing.inSight && sym !== dragCtl.lifted)
+          spawnFold(sym, existing)
       }
     }
     var keepScroll = targetScroll !== undefined ? targetScroll : scrollY
     displayedSymbols = next.slice()
     if (!anim) {
-      animateRemovals = false
+      dropFolds()
       if (scrollY > 0 && next.length < rowModel.count) contentY = originY
       Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
       setScrollY(keepScroll)
@@ -416,10 +477,10 @@ ListView {
         var row = liveDelegates[k]
         if (row && row.parent !== null && !row.lifted) row.settle()
       }
-    } else if (!anyRemovedInSight && dragCtl.lifted === "") {
-      // Pure reorder, addition, or off-screen removal: update in place for zero
-      // originY drift and animate visible movers / additions via WatchlistRow.
-      animateRemovals = false
+    } else {
+      // Always update rowModel in place: zero originY drift, immediate slot
+      // layout for remaining rows while removed ghosts fold underneath, and
+      // active MouseArea grabs keep forwarding coordinates via holdingDrag.
       Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
       setScrollY(keepScroll)
       forceLayout()
@@ -442,32 +503,7 @@ ListView {
           r2.settle()
         }
       }
-      if (moved) { transitionMs = dur; listAnimTimer.restart() }
-      else listAnimTimer.stop()
-    } else {
-      // Membership change (add/remove, or change while dragging): keep delegate
-      // identity so folding removals and active MouseArea grabs stay attached.
-      animateRemovals = true
-      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
-      if (targetScroll !== undefined) setScrollY(keepScroll)
-      forceLayout()
-      var topNow = contentY
-      var bottomNow = topNow + sightHeight
-      var anyMoved = false
-      for (var m = 0; m < displayedSymbols.length; m++) {
-        var s3 = displayedSymbols[m]
-        var r3 = liveDelegates[s3]
-        if (!r3 || r3.parent === null || r3.lifted) continue
-        var seenNow = r3.y + rowHeight > topNow && r3.y < bottomNow
-        if (!wasSet[s3] && seenNow) {
-          r3.join()
-          anyMoved = true
-        } else if (wasSeen[s3] && seenNow) {
-          var d3 = wasViewY[s3] - (r3.y - topNow)
-          if (Math.abs(d3) >= 0.5) { r3.carry(d3, dur); anyMoved = true }
-        }
-      }
-      if (anyMoved || foldingSymbols.length > 0) { transitionMs = dur; listAnimTimer.restart() }
+      if (moved || foldingSymbols.length > 0) { transitionMs = dur; listAnimTimer.restart() }
       else listAnimTimer.stop()
     }
     if (glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
@@ -476,11 +512,12 @@ ListView {
   function pauseRows() {
     listAnimTimer.stop()
     for (var s in liveDelegates) if (liveDelegates[s]) liveDelegates[s].pause()
+    for (var f in foldingRows) if (foldingRows[f]) foldingRows[f].pause()
     if (highlightSlide.running) highlightSlide.pause()
   }
   function settleRows() {
-    animateRemovals = false
     listAnimTimer.stop()
+    dropFolds()
     forceLayout()
     for (var s in liveDelegates) {
       var r = liveDelegates[s]
@@ -505,7 +542,6 @@ ListView {
     if (!manualOrder) return
     var keepScroll = scrollY
     displayedSymbols = next.slice()
-    animateRemovals = false
     listAnimTimer.stop()
     Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
     setScrollY(keepScroll)
@@ -632,7 +668,6 @@ ListView {
     }
     highlightSlide.stop()
     highlightShift = 0
-    animateRemovals = false
     displayedSymbols = next.slice()
     // Sync in place so scrolled sorts keep originY steady and glide visible
     // rows smoothly across viewport-relative positions, while settleRows() can
@@ -760,6 +795,60 @@ ListView {
     Rectangle { z: -1; anchors.fill: parent; radius: parent.radius; visible: highlight.moving; color: root.look.ground }
   }
 
+  // Transient ghost component for 120 ms folding removals underneath gliding rows.
+  Component {
+    id: foldGhostComponent
+    WatchlistRow {
+      overlay: true
+      inSight: true
+      inView: false
+      z: -1
+    }
+  }
+
+  // Dedicated lifted-row overlay parented to root (outside ListView delegate
+  // culling) so a held row keeps drawing crisply while wheel or edge scrolling
+  // takes its original slot far off-screen.
+  Loader {
+    id: liftedLoader
+    parent: root
+    z: 100
+    x: 0
+    y: dragCtl.liftedY - root.scrollY
+    width: root.width
+    height: root.rowHeight
+    active: dragCtl.lifted !== ""
+    sourceComponent: WatchlistRow {
+      overlay: true
+      lifted: true
+      symbol: dragCtl.lifted
+      scrollWidth: scrollBar.visible ? scrollBar.width : 0
+      calendars: root.calendars
+      look: root.look
+      lineSeen: true
+      inSight: true
+      inView: root.surfaceOpen && root.seen
+      readonly property var night: root.nights ? (root.nights[symbol] || null) : null
+      readonly property var newestTrade: root.newestTrades[symbol] || null
+      quote: root.quotes[symbol] || null
+      day: quote ? Chart.lineDay(symbol, quote,
+        root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
+        root.calendars, root.dayClock) : null
+      view: quote ? Figures.listRow(quote, root.changeMode, newestTrade, root.scrubShown ? day : null, root.scrubShown) : null
+      status: root.entryOf(symbol) ? root.entryOf(symbol).status : "loading"
+      freshness: root.freshnessOf(symbol, quote, newestTrade)
+      newestOld: Figures.newestStale(view ? view.newest : null, root.now)
+      overnightList: root.overnightList
+      minuteNow: root.overnightList ? root.minuteNow : 0
+      sourceDown: root.sourceDown
+      pinned: symbol === root.pinned
+      featuredRow: symbol === root.featuredSymbol
+      cursor: true
+      removable: false
+      scrubX: day && root.scrubShown ? Chart.tradeFraction(day, root.scrubShown) : -1
+    }
+  }
+
   delegate: WatchlistRow {
     id: rowDelegate
     required property var model
@@ -770,19 +859,14 @@ ListView {
     scrollWidth: scrollBar.visible ? scrollBar.width : 0
     calendars: root.calendars
     look: root.look
-    originY: root.originY
     lifted: symbol === dragCtl.lifted
-    liftedY: dragCtl.liftedY
     dragShiftAnim: dragCtl.lifted !== "" && !dropGlide.running
     dragShift: dragCtl.lifted === "" || lifted || dragCtl.fromIndex < 0 ? 0
       : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.rowPitch
         : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.rowPitch : 0)
     listAnimating: root.listAnimating
     lineSeen: root.seenLines[symbol] === true
-    ListView.delayRemove: lifted || folding
-    ListView.onRemove: {
-      if (root.animateRemovals && root.seen && root.visible && !lifted && inSight && Motion.duration(Style, 120) > 0) startFold()
-    }
+    ListView.delayRemove: holdingDrag && dragCtl.lifted !== ""
     property string registeredSym: ""
     function syncRegistration() {
       if (registeredSym === symbol) return
@@ -804,7 +888,6 @@ ListView {
       else if (parent && registeredSym === "" && symbol !== "") syncRegistration()
     }
     Component.onDestruction: if (registeredSym !== "") { root.unregisterRow(registeredSym, rowDelegate); registeredSym = "" }
-    onFoldingChanged: root.syncFolding()
     onLineDrawn: function(sym) { root.seenLines[sym] = true }
 
     inSight: parent !== null && (lifted || (y + height > root.contentY - root.rowPitch && y < root.contentY + root.sightHeight + root.rowPitch))

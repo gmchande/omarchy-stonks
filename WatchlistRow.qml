@@ -27,9 +27,8 @@ Rectangle {
   property bool cursor: false
   property bool removable: false
   property Look look
+  property bool overlay: false
   property bool lifted: false
-  property real liftedY: 0
-  property real originY: 0
   property real dragShift: 0
   property bool dragShiftAnim: false
   property real shift: 0
@@ -39,8 +38,15 @@ Rectangle {
   property real reveal: 1
   property var calendars: null
 
+  readonly property bool holdingDrag: mouse.dragged
   readonly property bool moving: lifted || listAnimating || dragShift !== 0 || shiftAnim.running || sortArriveAnim.running || Math.abs(shift) >= 0.5
   z: lifted ? 100 : folding ? -1 : moving ? 1 : 0
+  function syncLiftedOpacity() {
+    if (overlay) { if (!folding) opacity = 1; return }
+    if (!folding) opacity = lifted ? 0 : 1
+  }
+  onLiftedChanged: syncLiftedOpacity()
+  onOverlayChanged: syncLiftedOpacity()
 
   Behavior on dragShift {
     enabled: row.dragShiftAnim && Motion.duration(Style, 160) > 0
@@ -80,12 +86,12 @@ Rectangle {
     joinAnim.restart()
   }
 
-  // Folding removal: 120 ms bottom-up collapse while ListView.delayRemove holds the delegate.
+  // Folding removal: 120 ms bottom-up collapse on a transient ghost row.
   property bool folding: false
   property real folded: 1
   transform: [
     Scale { yScale: row.folded },
-    Translate { y: row.lifted ? (row.originY + row.liftedY) - row.y : row.dragShift + row.shift }
+    Translate { y: row.overlay ? 0 : row.dragShift + row.shift }
   ]
 
   // Cached last rendered snapshot so a row folding out after Service drops
@@ -122,7 +128,7 @@ Rectangle {
     sortArriveAnim.stop()
     joinAnim.stop()
     shift = 0
-    opacity = 1
+    if (!lifted || overlay) opacity = 1
     drawIn.stop()
     reveal = 1
     removeFade.stop()
@@ -421,6 +427,7 @@ Rectangle {
     id: mouse
     anchors.fill: parent
     anchors.rightMargin: row.scrollWidth
+    enabled: !row.overlay && !row.folding
     hoverEnabled: true
     preventStealing: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -445,23 +452,32 @@ Rectangle {
       }
     }
     onPositionChanged: function(event) {
-      if (!pressed || pressY < 0 || pressedSymbol !== row.symbol) return
-      if (!dragged) {
-        if (Math.abs(event.y - pressY) < 6) return
-        dragged = true
-        row.dragStarted(row.mapToItem(row.parent, event.x, pressY).y)
+      if (dragged) {
+        if (row.parent) row.dragMoved(row.mapToItem(row.parent, event.x, event.y).y)
+        return
       }
+      if (!pressed || pressY < 0 || pressedSymbol !== row.symbol) return
+      if (Math.abs(event.y - pressY) < 6) return
+      dragged = true
+      row.dragStarted(row.mapToItem(row.parent, event.x, pressY).y)
       row.dragMoved(row.mapToItem(row.parent, event.x, event.y).y)
     }
     onReleased: function(event) {
-      if (dragged) row.dragEnded()
-      else if (pressedOnRemove && pressedSymbol === row.symbol && event.x >= 0 && event.x < width && event.y >= 0 && event.y < height && row.removable && removeButton.hit(event.x, event.y)) {
+      if (dragged) {
+        dragged = false
+        row.dragEnded()
+        return
+      }
+      if (pressedOnRemove && pressedSymbol === row.symbol && event.x >= 0 && event.x < width && event.y >= 0 && event.y < height && row.removable && removeButton.hit(event.x, event.y)) {
         var at = mapToItem(null, event.x, event.y)
         row.removeReleased(at.x, at.y)
       }
     }
     onCanceled: {
-      if (dragged) row.dragCanceled()
+      if (dragged) {
+        dragged = false
+        row.dragCanceled()
+      }
       pressedSymbol = ""
     }
     function act(event, second) {

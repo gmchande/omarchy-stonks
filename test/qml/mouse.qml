@@ -1056,17 +1056,19 @@ Harness {
       var secondBlanked = ""
       var overlapped = false
       var checkFolds = function() {
-        if (firstRow && firstRow.folding) {
-          var p1 = firstRow.view ? firstRow.view.priceText : "NULL"
-          if (p1 !== firstPrice || !firstRow.geometry || firstRow.detail !== firstDetail)
-            firstBlanked = firstBlanked || (p1 + "/" + !!firstRow.geometry + "/" + firstRow.detail + " vs " + firstPrice + "/" + firstDetail)
+        var r1 = row(firstDel)
+        var r2 = row(secondDel)
+        if (r1 && r1.folding) {
+          var p1 = r1.view ? r1.view.priceText : "NULL"
+          if (p1 !== firstPrice || !r1.geometry || r1.detail !== firstDetail)
+            firstBlanked = firstBlanked || (p1 + "/" + !!r1.geometry + "/" + r1.detail + " vs " + firstPrice + "/" + firstDetail)
         }
-        if (secondRow && secondRow.folding) {
-          var p2 = secondRow.view ? secondRow.view.priceText : "NULL"
-          if (p2 !== secondPrice || !secondRow.geometry || secondRow.detail !== secondDetail)
-            secondBlanked = secondBlanked || (p2 + "/" + !!secondRow.geometry + "/" + secondRow.detail + " vs " + secondPrice + "/" + secondDetail)
+        if (r2 && r2.folding) {
+          var p2 = r2.view ? r2.view.priceText : "NULL"
+          if (p2 !== secondPrice || !r2.geometry || r2.detail !== secondDetail)
+            secondBlanked = secondBlanked || (p2 + "/" + !!r2.geometry + "/" + r2.detail + " vs " + secondPrice + "/" + secondDetail)
         }
-        if (firstRow && secondRow && firstRow.folding && secondRow.folding) overlapped = true
+        if (r1 && r2 && r1.folding && r2.folding) overlapped = true
       }
       mouseMove(firstRow, firstRow.width / 2, firstRow.height / 2 - 1)
       mouseMove(firstRow, firstRow.width / 2, firstRow.height / 2)
@@ -1075,13 +1077,15 @@ Harness {
       checkFolds()
       within(120, function() {
         checkFolds()
-        return firstRow.folding && firstRow.folded < 1 && secondRow.moving
+        var r1 = row(firstDel), r2 = row(secondDel)
+        return !!r1 && r1.folding && r1.folded < 1 && !!r2 && r2.moving && Math.abs(r2.shift) > 0.5
       })
       service.removeSymbol(secondDel)
       checkFolds()
       var foldsDone = within(1500, function() {
         checkFolds()
-        return (!firstRow || !firstRow.folding) && (!secondRow || !secondRow.folding)
+        var r1 = row(firstDel), r2 = row(secondDel)
+        return (!r1 || !r1.folding) && (!r2 || !r2.folding)
       })
       var noGhosts = within(1500, function() {
         var active = list.rowItems()
@@ -1387,11 +1391,63 @@ Harness {
       service.setMembership(rows[0], "Tech", false)
       service.setMembership(rows[1], "Tech", false)
       within(1500, function() { return service.listName === "" })
-      harness.check("off-screen removal keeps pointer and Home aligned, drag survives earlier removal, scrolled sort glides and cancels on list switch, and search keeps preview on refresh",
-        pointerMatchedRendered && homeFlush && draggedSavedAt8 && scrolledSortGlided && switchFlat && searchKeptChoice,
+      // Regression: during a visible fold, following rows glide smoothly while the
+      // removed row folds, pointer/Delete targets the exact painted row, and a
+      // lifted row stays drawn in its overlay across wheel scrolling past its slot.
+      list.takeOver()
+      list.setScrollY(0)
+      rest()
+      var foldDel = list.displayedSymbols[0]
+      var belowSym = list.displayedSymbols[4]
+      var belowStart = row(belowSym) ? row(belowSym).mapToItem(list, 0, 0).y : -1
+      service.removeSymbol(foldDel)
+      wait(50)
+      var belowMid = row(belowSym) ? row(belowSym).mapToItem(list, 0, 0).y : -1
+      var glidedDuringFold = belowMid < belowStart - 2 && belowMid > belowStart - list.rowPitch + 1
+      mouseMove(list, 135, 105)
+      mouseMove(list, 155, 105)
+      var paintedAt105 = ""
+      var liveMid = list.rowItems()
+      for (var mk in liveMid) {
+        var mr = liveMid[mk]
+        if (!mr || mr.folding || !mr.visible || mr.parent === null) continue
+        var my = mr.mapToItem(list, 0, 0).y
+        if (105 >= my && 105 < my + list.rowPitch) { paintedAt105 = mk; break }
+      }
+      var foldPointerMatches = paintedAt105 !== "" && list.cursorRow === paintedAt105
+      rest()
+      service.undoRemoval(foldDel)
+      within(1500, function() { return list.displayedSymbols.indexOf(foldDel) >= 0 })
+      rest()
+      // Drag row 1 and wheel 6 notches so its original slot leaves the viewport:
+      // the lifted overlay stays parented to list (uncullable) and drawn under the pointer.
+      var wheelDragSym = list.displayedSymbols[1]
+      mouseMove(list, 140, 1.5 * list.rowPitch)
+      mousePress(list, 140, 1.5 * list.rowPitch)
+      mouseMove(list, 140, 1.5 * list.rowPitch + 14)
+      mouseMove(list, 140, 2.5 * list.rowPitch)
+      within(1000, function() { return list.reorder.lifted === wheelDragSym })
+      for (var wn2 = 0; wn2 < 6; wn2++) mouseWheel(list, 140, 2.5 * list.rowPitch, 0, -120)
+      waitForRendering(body)
+      var liftedItem = row(wheelDragSym)
+      var liftedY = liftedItem ? liftedItem.mapToItem(list, 0, 0).y : -999
+      var liftedVisibleAfterWheel = !!liftedItem && liftedItem.overlay && liftedItem.parent && liftedItem.parent.parent === list
+        && liftedItem.visible && liftedItem.opacity === 1 && liftedY >= 0 && liftedY < list.height
+      var liftedDiag = { lifted: list.reorder.lifted, sym: wheelDragSym, has: !!liftedItem,
+        overlay: liftedItem ? liftedItem.overlay : null, p2: liftedItem && liftedItem.parent ? liftedItem.parent.parent === list : false,
+        vis: liftedItem ? liftedItem.visible : null, op: liftedItem ? liftedItem.opacity : null, y: liftedY, h: list.height }
+      mouseRelease(list, 140, 2.5 * list.rowPitch)
+      within(1500, function() { return list.reorder.lifted === "" && !list.settling })
+      list.setScrollY(0)
+      rest()
+      harness.check("off-screen removal keeps pointer and Home aligned, drag survives earlier removal, scrolled sort glides and cancels on list switch, search keeps preview, mid-fold glides and matches pointer, and wheel-drag keeps lifted row drawn",
+        pointerMatchedRendered && homeFlush && draggedSavedAt8 && scrolledSortGlided && switchFlat && searchKeptChoice
+          && glidedDuringFold && foldPointerMatches && liftedVisibleAfterWheel,
         JSON.stringify({ pointerMatchedRendered: pointerMatchedRendered, cursor: list.cursorRow, rendered: topSymAfterRemove,
           homeFlush: homeFlush, draggedSavedAt8: draggedSavedAt8, slot8: service.symbols[8], draggedSym: draggedSym,
-          beforeSortY: beforeSortY, scrolledSortGlided: scrolledSortGlided, switchFlat: switchFlat, searchKeptChoice: searchKeptChoice }))
+          beforeSortY: beforeSortY, scrolledSortGlided: scrolledSortGlided, switchFlat: switchFlat, searchKeptChoice: searchKeptChoice,
+          belowStart: belowStart, belowMid: belowMid, glidedDuringFold: glidedDuringFold,
+          foldPointerMatches: foldPointerMatches, paintedAt105: paintedAt105, liftedDiag: liftedDiag }))
 
       // Unticking All in Choose lists asks before removing a stock held by another list.
       var multiSym = rows[0]
