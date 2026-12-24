@@ -219,7 +219,7 @@ function overnightAnswer(results, asked, at) {
     var p = Number(bar.close_price)
     if (Format.isMoment(t) && (out.from === null || t < out.from)) out.from = t
     if (Format.isMoment(t) && (out.through === null || t > out.through)) out.through = t
-    if (!bar.interpolated && Format.isMoment(t) && Format.isFiniteNumber(p) && p > 0 && SESSIONS.indexOf(bar.session) >= 0)
+    if (!bar.interpolated && Format.isMoment(t) && Quote.knownPrice(p) !== null && SESSIONS.indexOf(bar.session) >= 0)
       out.bars.push({ t: t, p: p, s: bar.session })
   }
   return out
@@ -286,7 +286,7 @@ function lastTrades(json, symbols) {
     var stamp = r && typeof r.venue_last_non_reg_trade_time === "string" ? r.venue_last_non_reg_trade_time.replace(/(\.\d{3})\d+/, "$1") : ""
     var t = Math.floor(Date.parse(stamp) / 1000)
     var p = r ? Number(r.last_non_reg_trade_price) : NaN
-    out[symbols[i]] = Format.isMoment(t) && Format.isFiniteNumber(p) && p > 0 ? { t: t, p: p, s: "overnight" } : null
+    out[symbols[i]] = Format.isMoment(t) && Quote.knownPrice(p) !== null ? { t: t, p: p, s: "overnight" } : null
   }
   return out
 }

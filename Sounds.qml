@@ -208,7 +208,7 @@ Item {
 
   function chime(bar) {
     if (!turnedOn) return
-    if (bar < 0) {
+    if (!Number.isInteger(bar) || bar < 0) {
       chimeWait.stop()
       waiting = -1
       return

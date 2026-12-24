@@ -743,9 +743,13 @@ function currentPeriods(current) {
   return true
 }
 
+function isCachedText(value, max) {
+  return typeof value === "string" && Format.fetchedText(value, max) === value
+}
+
 function isCachedClock(clock) {
   return !!clock && Format.isMoment(clock.start) && Format.isMoment(clock.until) && clock.until > clock.start
-    && isOffset(clock.offset) && typeof clock.zone === "string"
+    && isOffset(clock.offset) && isCachedText(clock.zone, Format.MOST_CODE)
 }
 
 function isCachedPoint(p) {
@@ -754,8 +758,8 @@ function isCachedPoint(p) {
 }
 
 // An unknown figure can be null or absent, depending on the release.
-function optionalNumber(v) {
-  return v === undefined || v === null || Format.isFiniteNumber(v)
+function optionalPrice(v) {
+  return v === undefined || v === null || knownPrice(v) !== null
 }
 
 function optionalMoment(v) {
@@ -768,7 +772,7 @@ function isCachedDay(day) {
   var clocks = day.clocks
   return !!day.session && !!day.session.regular && currentPeriods(day.session)
     && Format.fetchedList(day.points, MOST_BARS) && day.points.every(isCachedPoint)
-    && optionalNumber(day.dayOpen) && optionalNumber(day.dayHigh) && optionalNumber(day.dayLow)
+    && optionalPrice(day.dayOpen) && optionalPrice(day.dayHigh) && optionalPrice(day.dayLow)
     && optionalMoment(day.openSession)
     && (clocks === undefined || (Format.fetchedList(clocks, 3 * MOST_DAYS * MOST_PERIODS) && clocks.every(isCachedClock)))
 }
@@ -783,15 +787,17 @@ function isCachedVerdict(v) {
   return Format.isMoment(v.newest) && Format.isMoment(v.settled)
     && areCachedTimes(v.times) && areCachedTimes(v.dropped)
     && Array.isArray(v.closes) && v.closes.length === v.times.length && v.closes.every(knownPrice)
-    && optionalNumber(v.open) && optionalMoment(v.openSession)
+    && optionalPrice(v.open) && optionalMoment(v.openSession)
 }
 
 function isCachedListing(q) {
-  return [q.symbol, q.name, q.currency, q.exchange, q.timezoneName, q.zoneName, q.instrumentType]
-      .every(function(v) { return typeof v === "string" })
-    && (q.listDate === undefined || typeof q.listDate === "string")
+  return Format.validSymbol(q.symbol)
+    && isCachedText(q.name, Format.MOST_NAME) && isCachedText(q.exchange, Format.MOST_NAME)
+    && [q.currency, q.timezoneName, q.zoneName, q.instrumentType].every(function(v) { return isCachedText(v, Format.MOST_CODE) })
+    && (q.listDate === undefined || isCachedText(q.listDate, Format.MOST_CODE))
     && isOffset(q.gmtoffset) && Number.isInteger(q.priceDigits) && q.priceDigits >= 0 && q.priceDigits <= 20
-    && [q.price, q.prevClose, q.volume, q.fiftyTwoWeekHigh, q.fiftyTwoWeekLow, q.yearHigh, q.yearLow].every(optionalNumber)
+    && (q.volume === undefined || q.volume === null || Format.isFiniteNumber(q.volume))
+    && [q.price, q.prevClose, q.fiftyTwoWeekHigh, q.fiftyTwoWeekLow, q.yearHigh, q.yearLow].every(optionalPrice)
     && [q.marketTime, q.figuresDay, q.dayHighAt, q.dayLowAt, q.firstTradeDate].every(optionalMoment)
     && [q.crypto, q.rolling, q.untraded, q.nextDayBegun, q.wholeDay, q.settled, q.closesOnly]
       .every(function(v) { return v === undefined || v === null || typeof v === "boolean" })
@@ -799,8 +805,9 @@ function isCachedListing(q) {
 
 // A saved quote has to be safe to draw and to compare with the next answer.
 function keptQuotes(saved) {
-  var out = {}
+  var out = Object.create(null)
   for (var symbol in saved) {
+    if (!Format.validSymbol(symbol)) continue
     var entry = saved[symbol]
     if (!entry || !Format.isMoment(entry.receivedAt)) continue
     var quote = entry.quote
@@ -808,7 +815,7 @@ function keptQuotes(saved) {
     // Chart state and computed fields belong only in memory.
     if (quote.axis !== undefined || quote.litFrom !== undefined || quote.trades !== undefined || quote.tonight !== undefined
         || quote.held !== undefined || quote.calendar !== undefined || quote._yahooHole !== undefined) continue
-    if (quote.before && (!isCachedDay(quote.before) || !optionalNumber(quote.before.base))) continue
+    if (quote.before && (!isCachedDay(quote.before) || !optionalPrice(quote.before.base))) continue
     if ((quote.next && !currentPeriods(quote.next)) || (quote.current && !currentPeriods(quote.current))) continue
     if (quote.droppedTimes !== undefined && !areCachedTimes(quote.droppedTimes)) continue
     if (quote.verdict !== undefined && quote.verdict !== null && !isCachedVerdict(quote.verdict)) continue
@@ -836,7 +843,7 @@ function clockAt(answer, t) {
 // Yahoo sends 0 for a price it doesn't know yet, such as London's day high
 // before its open, and can send a negative.
 function knownPrice(v) {
-  return Format.isFiniteNumber(v) && v > 0 ? v : null
+  return Format.isFiniteNumber(v) && v > 0 && v <= 1e15 ? v : null
 }
 
 // Buckets are stamped by their start, so the one at the bell is post-market.
@@ -935,7 +942,8 @@ function change(quote, priceNow, digits) {
   if (!Format.isFiniteNumber(priceNow) || !Format.isFiniteNumber(base)) return { abs: null, pct: null, up: true }
   var abs = priceNow - base
   var shown = Format.isFiniteNumber(digits) && digits >= 0 ? Number(Format.fixed(priceNow, digits)) - Number(Format.fixed(base, digits)) : abs
-  return { abs: shown, pct: base ? (abs / base) * 100 : 0, up: abs >= 0 }
+  var pct = base ? (abs / base) * 100 : 0
+  return { abs: shown, pct: Format.isFiniteNumber(pct) ? pct : null, up: abs >= 0 }
 }
 
 // The bell's bucket is the session's when it holds the closing trade, and so

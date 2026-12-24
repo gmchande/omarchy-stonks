@@ -12,9 +12,9 @@ function fetchedList(value, most) {
   return Array.isArray(value) && value.length <= most ? value : null
 }
 
-// Strips ASCII control characters and Unicode BIDI formatting overrides.
-var CONTROL_OR_BIDI = /[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-var BAD_SYMBOL = /[\s|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/
+// Strips controls, line and paragraph separators, and bidirectional overrides.
+var CONTROL_OR_BIDI = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+var BAD_SYMBOL = /[\s|\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/
 
 // Every name and code a parser keeps comes through here.
 function fetchedText(value, most) {

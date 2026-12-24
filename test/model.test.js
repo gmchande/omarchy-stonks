@@ -2789,6 +2789,21 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
   expect(fakeModel.rows.map(r => r.name)).toEqual(["__proto__", "toString", "constructor"])
 })
 
+test("extreme prices stay off charts, history, overnight trades and percentage labels", () => {
+  const flat = rangeAnswer(r => {
+    r.meta.regularMarketPrice = 1e20
+    for (const field of ["open", "high", "low", "close"]) bars(r)[field].fill(1e20)
+  })
+  const q = M.parseChart(flat)
+  const time = "2026-12-22T02:00:00Z"
+  const historicals = [{ begins_at: time, close_price: "1e20", session: "overnight" }]
+  const last = { symbol: "X", venue_last_non_reg_trade_time: time, last_non_reg_trade_price: "1e20" }
+  expect([q.price, q.points, M.parseHistory(flat, "1Y").bars, M.overnightAnswer([{ symbol: "X", historicals }], ["X"], 0).bars,
+    M.lastTrades({ results: [last] }, ["X"]).X, M.change({ prevClose: Number.MIN_VALUE }, 10).pct])
+    .toEqual([null, [], [], [], null, null])
+  expect(M.knownPrice(1e15)).toBe(1e15)
+})
+
 test("remote input validation rejects bad volumes, traversal/control symbols, huge versions, control/BIDI text, and non-finite/out-of-range dates", () => {
   const R = load("Settings.js")
   const S = load("Settings.js")
@@ -2809,7 +2824,7 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   })
   expect(badVol.volume).toBeNull()
 
-  const badSyms = [".", "..", "A|B", "BAD SYM", "A\x1b[31mB", "A\u202eB", "X".repeat(33)]
+  const badSyms = [".", "..", "A|B", "BAD SYM", "A\x1b[31mB", "A\u202eB", "A\x85B", "A\x9fB", "A\u2028B", "A\u2029B", "X".repeat(33)]
   expect(S.normalizeSymbols(badSyms.concat(["AAPL", "BRK-B", "^GSPC", "7203.T"]))).toEqual(["AAPL", "BRK-B", "^GSPC", "7203.T"])
   const search = M.parseSearch({
     quotes: badSyms.concat(["AAPL"]).map(sym => ({ symbol: sym, quoteType: "EQUITY", exchange: "NMS", shortname: "Test" }))
@@ -2820,7 +2835,7 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   expect(R.manifestVersion(JSON.stringify({ version: hugeVer }))).toBe("")
   expect(R.isNewer(hugeVer, "1.4.0")).toBe(false)
 
-  expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c Inc.", 200)).toBe("Apple[31m Inc.")
+  expect(M.fetchedText("Apple\x1b[31m\n\r\u202e\u2066\u200f\u061c\x80\x85\x9f\u2028\u2029 Inc.", 200)).toBe("Apple[31m Inc.")
 
   expect(M.peRatio({ pe: { ratio: 1e300, price: 1e-100, quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
   expect(M.capValue({ cap: { value: 1e300, price: 1e-100, currency: "USD", quoteCurrency: "USD" } }, 1e100, "USD")).toBeNull()
@@ -2872,8 +2887,16 @@ test("one corrupt saved quote leaves the other prices and their carried closes i
   const saved = fields => ({ quote: { ...q, ...fields }, receivedAt: T0 + 900 })
   const good = { X: saved({ priceDigits: 20, closeSeen, before, droppedTimes: [T0] }), Y: saved({ priceDigits: 0 }) }
   delete good.Y.quote.clocks // 1.0.0
+  const bySymbol = M.keptQuotes({ ...good, ["__proto__"]: good.X, "A|B": good.X, "..": good.Y })
+  expect(Object.keys(bySymbol)).toEqual(["X", "Y", "__proto__"])
+  expect(bySymbol.constructor).toBeUndefined()
   const bad = [
     ...[-1, 1.5, 21, "2", null].map(priceDigits => ({ priceDigits })),
+    { symbol: "A|B" }, { price: 1e20 }, { prevClose: 1e20 }, { points: [{ t: T0, p: 1e20 }] },
+    ...["name", "currency", "exchange", "timezoneName", "zoneName", "instrumentType", "listDate"].flatMap(key => [
+      { [key]: "A\u202eB" }, { [key]: "X".repeat(key === "name" || key === "exchange" ? 201 : 65) }
+    ]),
+    { clocks: [{ ...clock, zone: "EST\x85" }] }, { clocks: [{ ...clock, zone: "X".repeat(65) }] },
     { gmtoffset: DAY }, { gmtoffset: { toString: null } },
     { points: [null] }, { points: [{ t: 1e300, p: 10 }] }, { points: [{ t: T0, p: 0 }] },
     { before: { ...before, points: [null] } },

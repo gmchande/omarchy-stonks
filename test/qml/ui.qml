@@ -367,6 +367,9 @@ Harness {
       var micSuppressed = false
       if (plugin.sounds) {
         plugin.sounds.pipewireNodes = []
+        var lastChime = plugin.sounds.lastChime
+        plugin.sounds.chime(NaN)
+        harness.check("an invalid chart position makes no sound", plugin.sounds.lastChime === lastChime)
         micSuppressed = plugin.sounds.micRecording([{ isStream: true, isSink: false, audio: { muted: false },
           properties: { "media.class": "Stream/Input/Audio", "node.name": "obs" } }]) === true
       }
