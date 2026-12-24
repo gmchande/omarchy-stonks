@@ -906,6 +906,7 @@ Item {
 
   HeroBand {
     id: heroBand
+    objectName: "heroBand"
     compact: root.tight; calendars: root.calendars
     x: root.margins; y: headerRule.y + 1 + root.measured.sectionGap; width: header.width
     readout: root.readout

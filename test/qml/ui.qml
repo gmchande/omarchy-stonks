@@ -327,17 +327,48 @@ Harness {
         JSON.stringify({ sortOpened: sortOpened, pctRanksAFirst: pctRanksAFirst, absRanksBFirst: absRanksBFirst,
           order: service.order, mode: service.changeMode }))
 
-      // More menu Sounds toggle activating lazy Sounds + PipeWire micRecording check.
+      // More menu Sounds toggle activating lazy Sounds + PipeWire mic probe + bell clock initialization before closing bell.
+      service.feature("AAPL")
+      within(1500, function() { return service.featuredSymbol === "AAPL" })
+      harness.time = 1791403140 // 15:59 New York, 7 Oct 2026 (one minute before closing bell)
+      service.tick()
+      var playedBefore = harness.lines("played").length
       click(body, "moreButton")
       var moreMenu = null
       var moreOpened = within(1500, function() { moreMenu = harness.find(body, "moreMenu"); return !!moreMenu && moreMenu.visible })
       click(moreMenu, "soundToggle")
-      var soundsActivated = within(1500, function() { return service.soundsOn && plugin.sounds !== null && typeof plugin.sounds.micRecording() === "boolean" })
+      var soundsActivated = within(1500, function() {
+        return service.soundsOn && plugin.sounds !== null && typeof plugin.sounds.micRecording() === "boolean"
+          && plugin.sounds.bellHeardAt === 1791403140
+      })
+      harness.time = 1791403200 // 16:00 New York closing bell
+      service.tick()
+      var bellPlayed = within(3000, function() {
+        return harness.lines("played").slice(playedBefore).some(function(p) { return p.indexOf("bell.wav") >= 0 })
+      })
+      harness.time = 1791399600
+      service.tick()
       service.persist({ sounds: false })
       within(1500, function() { return !service.soundsOn && plugin.sounds === null })
       body.closeViews()
-      harness.check("More menu toggles lazy Sounds with PipeWire mic probe",
-        moreOpened && soundsActivated, [moreOpened, soundsActivated].join(" "))
+      harness.check("More menu toggles lazy Sounds with PipeWire mic probe and rings closing bell when enabled just before close",
+        moreOpened && soundsActivated && bellPlayed,
+        JSON.stringify({ moreOpened: moreOpened, soundsActivated: soundsActivated, bellPlayed: bellPlayed,
+          played: harness.lines("played").slice(playedBefore) }))
+
+      // 1Y featuredSnap identity: updating another stock's quote does not rebuild AAPL's 1Y snapshot.
+      service.setRange("1Y")
+      var y1Ready = within(3000, function() { return body.historyShown && body.chartRange === "1Y" && body.featuredSymbol === "AAPL" })
+      var snapBeforeTick = service.featuredSnap
+      var qTick = Object.assign({}, service.quotes)
+      if (qTick.MSFT) qTick.MSFT = Object.assign({}, qTick.MSFT, { price: qTick.MSFT.price + 1 })
+      service.feeds.quotes.quotes = qTick
+      waitForRendering(body)
+      var snapStableOn1Y = y1Ready && service.featuredSnap === snapBeforeTick
+      service.setRange("1D")
+      within(1500, function() { return service.range === "1D" })
+      harness.check("1Y featuredSnap stays identical when another stock updates in the background",
+        snapStableOn1Y, [y1Ready, service.featuredSnap === snapBeforeTick].join(" "))
 
       // 6. SymbolSearch: named-list All prefill, row click preview, quote-tick preservation, query + commit.
       service.createList("Tech")
@@ -372,9 +403,16 @@ Harness {
       sf.forceActiveFocus()
       keyClick(Qt.Key_Escape)
       var searchClosed = within(1500, function() { return !body.adding && harness.find(body, "listControl").visible })
-      harness.check("SymbolSearch prefills named lists with All, previews on click across quote ticks, commits on Add, and answers queries",
-        searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded,
-        [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded].join(" "))
+      // Show action on an already-in-list symbol features it and closes search.
+      click(body, "footerText")
+      within(1500, function() { return body.adding && !!body.search && body.search.shown.length >= 2 })
+      var alreadyIdx = body.search.shown.map(function(r) { return r.symbol }).indexOf(allList[0])
+      var alreadyActs = harness.findAll(body.search, "searchAction")
+      if (alreadyIdx >= 0 && alreadyIdx < alreadyActs.length) click(body.search, alreadyActs[alreadyIdx])
+      var showedExisting = within(1500, function() { return !body.adding && service.featuredSymbol === allList[0] })
+      harness.check("SymbolSearch prefills named lists with All, previews on click across quote ticks, commits Add and Show, and closes on Esc",
+        searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded && searchClosed && showedExisting,
+        [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded, searchClosed, showedExisting].join(" "))
 
       // 7. ListMenu upward flip on short list + ManageLists create/rename/drag/delete + SymbolLists All-untick confirm.
       // Tech has 2 rows: in Panel (short fitted card), ListMenu flips upward above listHeader without crossing heroBand.y.
@@ -388,12 +426,13 @@ Harness {
         && harness.texts(lm).join(" ").indexOf("New list") >= 0
         && harness.texts(lm).join(" ").indexOf("Manage lists") >= 0
       var pListCtl = harness.find(pBody, "listControl")
-      var lmFlippedUp = lmOpen && lm.y + lm.height <= pListCtl.mapToItem(pBody, 0, 0).y + 1 && lm.y >= 0
+      var pHero = harness.find(pBody, "heroBand")
+      var lmFlippedUp = lmOpen && !!pHero && lm.y + lm.height <= pListCtl.mapToItem(pBody, 0, 0).y + 1 && lm.y >= pHero.y - 1
       pBody.closeListMenu()
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
 
-      // ManageLists: create "Growth", rename to "Core", drag above "Tech" (All stays 0), delete with confirmation.
+      // ManageLists: create "Growth", rename to "Core", real mouse-drag above "Tech" (All stays 0), delete with confirmation.
       body.openManageLists()
       var ml = null
       var mlOpen = within(1500, function() { ml = harness.find(body, "manageLists"); return body.managingLists && !!ml && ml.active })
@@ -414,10 +453,18 @@ Harness {
       renField.text = "Core"
       ml.saveName()
       var renamedCore = within(1500, function() { return service.lists.some(function(l) { return l.name === "Core" }) })
-      // Drag Core above Tech; All stays index 0.
+      // Drag Core above Tech via real mouse drag; All stays index 0.
       var coreIdx = ml.names.indexOf("Core")
-      ml.move(coreIdx, -1)
-      var draggedCore = within(1500, function() { return service.lists[0].name === "" && service.lists[1].name === "Core" })
+      var mlList = ml.listView
+      var startY = (coreIdx + 0.5) * ml.itemHeight
+      var endY = (coreIdx - 0.5) * ml.itemHeight
+      mouseMove(mlList, 40, startY)
+      mousePress(mlList, 40, startY)
+      mouseMove(mlList, 40, startY - 12)
+      mouseMove(mlList, 40, endY)
+      within(1000, function() { return ml.reorder.lifted === "Core" })
+      mouseRelease(mlList, 40, endY)
+      var draggedCore = within(1500, function() { return ml.reorder.lifted === "" && service.lists[0].name === "" && service.lists[1].name === "Core" })
       ml.askDelete(ml.names.indexOf("Core"))
       wait(Application.styleHints.mouseDoubleClickInterval + 50)
       ml.confirmDelete()
@@ -489,7 +536,7 @@ Harness {
       list.setScrollY(0)
       rest(body)
 
-      // Offscreen removal: while scrolled down, removing row 0 keeps pointer targeting the painted row and Home flush at top.
+      // Offscreen removal: while scrolled down, removing row 0 keeps pointer + Delete aligned with the painted row, and Home flush at top.
       list.setScrollY(4 * list.rowPitch)
       rest(body)
       var offDel = list.displayedSymbols[0]
@@ -506,25 +553,70 @@ Harness {
         if (0.5 * list.rowPitch >= ry && 0.5 * list.rowPitch < ry + list.rowPitch) { paintedTop = k; break }
       }
       var offscreenPtrOk = paintedTop !== "" && list.cursorRow === paintedTop
-      service.undoRemoval(offDel)
-      within(1500, function() { return list.displayedSymbols.indexOf(offDel) >= 0 })
+      // Press Delete targeting the painted row, then undo and press Home verifying flush top alignment.
+      body.removeSelected()
+      var deletedPainted = within(1500, function() { return service.allSymbols.indexOf(paintedTop) < 0 })
+      service.undoRemoval(paintedTop)
+      within(1500, function() { return service.allSymbols.indexOf(paintedTop) >= 0 })
+      body.moveCursorTo(0)
+      var homeFlush = within(1500, function() { return list.scrollY < 0.5 && list.cursorRow === list.displayedSymbols[0] })
+      service.addSymbol(offDel)
+      quiet()
+      rest(body)
+
+      // Drag survival when an earlier row disappears mid-drag.
+      list.setScrollY(4 * list.rowPitch)
+      rest(body)
+      var dragSurvSym = list.displayedSymbols[6]
+      var dragEarlySym = list.displayedSymbols[0]
+      var dsItem = list.rowItem(dragSurvSym)
+      var dsPos = dsItem ? dsItem.mapToItem(list, 140, dsItem.height / 2) : Qt.point(140, 2.5 * list.rowPitch)
+      mouseMove(list, dsPos.x, dsPos.y)
+      mousePress(list, dsPos.x, dsPos.y)
+      mouseMove(list, dsPos.x, dsPos.y + 14)
+      mouseMove(list, dsPos.x, dsPos.y + 2 * list.rowPitch)
+      within(1000, function() { return list.reorder.lifted === dragSurvSym })
+      service.removeSymbol(dragEarlySym)
+      wait(40)
+      mouseRelease(list, dsPos.x, dsPos.y + 2 * list.rowPitch)
+      var dragSurvivedRemoval = within(1500, function() { return list.reorder.lifted === "" && !list.settling && service.allSymbols.indexOf(dragSurvSym) >= 0 })
+      service.addSymbol(dragEarlySym)
+      quiet()
+      rest(body)
+
+      // Scrolled sort glides rows and cancels cleanly on list switch.
+      list.setScrollY(2 * list.rowPitch)
+      rest(body)
+      service.setOrder("symbol", false)
+      wait(30)
+      var sortGliding = Object.keys(list.rowItems()).some(function(s) { var r = list.rowItem(s); return !!r && Math.abs(r.shift) > 0.5 })
+      service.switchList("Tech")
+      var switchFlat = within(1000, function() {
+        return service.listName === "Tech"
+          && Object.keys(list.rowItems()).every(function(s) { var r = list.rowItem(s); return !r || Math.abs(r.shift) < 0.5 })
+      })
+      service.switchList("")
+      service.setOrder("manual", false)
       list.setScrollY(0)
       rest(body)
 
-      // Scrollbar stays flush at right edge even at 16px text size (on shells exposing Style.fontBaseSize).
-      var bar = harness.find(list, "watchlistBar")
-      var barRightOk = true
-      if (bar && Style.fontBaseSize !== undefined) {
+      // Scrollbar (`watchScroll`) MUST exist and stay flush right at 16px text size.
+      var bar = harness.find(list, "watchScroll")
+      var barRightOk = !!bar && bar.visible && Math.abs(bar.x - (list.width - bar.width)) < 0.5
+      if (barRightOk && Style.fontBaseSize !== undefined) {
         var savedBase = Style.fontBaseSize
         Style.fontBaseSize = 16
         barRightOk = within(1500, function() { return bar.visible && Math.abs(bar.x - (list.width - bar.width)) < 0.5 })
         Style.fontBaseSize = savedBase
         within(1500, function() { return Style.fontBaseSize === savedBase })
       }
-      harness.check("Watchlist ListView glides on delete fold, keeps dragged overlay uncullable across wheel, aligns offscreen removal, and anchors 16px scrollbar flush right",
-        glidedDuringFold && liftedStayedDrawn && offscreenPtrOk && barRightOk,
+      harness.check("Watchlist ListView glides on delete/sort, cancels on switch, survives drag+offscreen removal/Delete/Home, and anchors 16px watchScroll flush right",
+        glidedDuringFold && liftedStayedDrawn && offscreenPtrOk && deletedPainted && homeFlush
+          && dragSurvivedRemoval && sortGliding && switchFlat && barRightOk,
         JSON.stringify({ belowStart: belowStart, belowMid: belowMid, glidedDuringFold: glidedDuringFold,
-          liftedStayedDrawn: liftedStayedDrawn, offscreenPtrOk: offscreenPtrOk, paintedTop: paintedTop, cursor: list.cursorRow, barRightOk: barRightOk }))
+          liftedStayedDrawn: liftedStayedDrawn, offscreenPtrOk: offscreenPtrOk, deletedPainted: deletedPainted,
+          homeFlush: homeFlush, dragSurvivedRemoval: dragSurvivedRemoval, sortGliding: sortGliding,
+          switchFlat: switchFlat, barFound: !!bar, barRightOk: barRightOk }))
 
       // 9. Storage data safety: 0600 mode, unreadable JSON refusal, unheard external edit + broken JSON before flush, historical 1.0.0 & 1.4.6 files.
       service.setRange("1Y")
@@ -586,21 +678,40 @@ Harness {
         JSON.stringify({ savedOk: savedOk, mode: mode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 
-      // 10. 154-stock delegate virtualization & batched fetch budget.
+      // 10. 154-stock real priced list: all 154 quotes land, ListView virtualizes delegates across scroll, and refresh stays batched.
       var reqBefore154 = harness.mockHttp.requests.length
       var big = []
-      for (var b = 1; b <= 154; b++) big.push("S" + b)
-      service.save(function(cur) { return Settings.withValues(cur, { symbols: big, lists: [], list: "", featured: "S1" }) })
-      within(3000, function() { return service.allSymbols.length === 154 && list.displayedSymbols.length === 154 })
+      for (var b = 1; b <= 154; b++) big.push("TALL" + b)
+      service.save(function(cur) { return Settings.withValues(cur, { symbols: big, lists: [], list: "", featured: "TALL1" }) })
+      var all154Priced = within(15000, function() {
+        return service.allSymbols.length === 154 && list.displayedSymbols.length === 154
+          && big.every(function(s) { return !!service.quotes[s] })
+      })
       quiet()
       rest(body)
-      var delegates = Object.keys(list.rowItems()).length
+      var delegatesInitial = Object.keys(list.rowItems()).length
       var reqsFor154 = harness.mockHttp.requests.slice(reqBefore154)
       var sparkReqs = reqsFor154.filter(function(r) { return r.indexOf("spark ") === 0 }).length
       var chartReqs = reqsFor154.filter(function(r) { return r.indexOf("chart ") === 0 }).length
-      harness.check("154-stock list virtualizes delegates (<=28) and batches Yahoo spark requests instead of 154 single charts",
-        delegates > 0 && delegates <= 28 && sparkReqs >= 1 && sparkReqs <= 16 && chartReqs <= 4,
-        JSON.stringify({ delegates: delegates, sparkReqs: sparkReqs, chartReqs: chartReqs, totalReqs: reqsFor154.length }))
+      // Scroll halfway through the 154-stock list and verify delegate count stays bounded.
+      list.setScrollY(60 * list.rowPitch)
+      waitForRendering(body)
+      var delegatesScrolled = Object.keys(list.rowItems()).length
+      // Advance clock and trigger a refresh: stays batched in <=16 spark requests, never 154 single charts.
+      var reqBeforeRefresh = harness.mockHttp.requests.length
+      harness.time += 120
+      service.tick()
+      service.refresh()
+      quiet()
+      var refreshReqs = harness.mockHttp.requests.slice(reqBeforeRefresh)
+      var refreshSparks = refreshReqs.filter(function(r) { return r.indexOf("spark ") === 0 }).length
+      var refreshCharts = refreshReqs.filter(function(r) { return r.indexOf("chart ") === 0 }).length
+      harness.check("154-stock priced list loads all 154 quotes, virtualizes delegates across scroll (<=28), and batches initial + refresh requests",
+        all154Priced && delegatesInitial > 0 && delegatesInitial <= 28 && delegatesScrolled <= 28
+          && sparkReqs >= 1 && sparkReqs <= 16 && chartReqs <= 4 && refreshSparks >= 1 && refreshSparks <= 16 && refreshCharts < 40,
+        JSON.stringify({ all154Priced: all154Priced, pricedCount: Object.keys(service.quotes).length,
+          delegatesInitial: delegatesInitial, delegatesScrolled: delegatesScrolled,
+          sparkReqs: sparkReqs, chartReqs: chartReqs, refreshSparks: refreshSparks, refreshCharts: refreshCharts }))
 
       plugin.windowHost.app.close()
       harness.finish()

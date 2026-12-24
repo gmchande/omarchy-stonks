@@ -29,9 +29,12 @@ function answerAt(got, idx) {
   return null
 }
 
-function parseJson(answer) {
+function parseJson(answer, read) {
   if (!answer || answer.kind !== "ok" || !answer.body) return null
-  try { return JSON.parse(answer.body) } catch (e) { return null }
+  try {
+    var json = JSON.parse(answer.body)
+    return read ? read(json) : json
+  } catch (e) { return null }
 }
 
 function makeTimers(host) {
@@ -218,16 +221,14 @@ function createQuoteFeed(cfg) {
   function readAnswer(answer, request) {
     if (answer.kind !== "ok" || !request) return true
     if (!request.spark) {
-      var json = parseJson(answer)
-      var quote = json ? Quote.parseChart(json, state.centExchanges, host.now(), nightOf) : null
+      var quote = parseJson(answer, function(j) { return Quote.parseChart(j, state.centExchanges, host.now(), nightOf) })
       answer.body = null
       answer.outcomes = {}
       answer.outcomes[request.symbols[0]] = quote ? { quote: quote, unjudged: false } : null
       return true
     }
     if (!answer.outcomes) {
-      var sjson = parseJson(answer)
-      answer.days = sjson ? Quote.sparkResults(sjson) : null
+      answer.days = parseJson(answer, Quote.sparkResults)
       answer.body = null; answer.outcomes = {}; answer.done = 0
       return false
     }
@@ -522,9 +523,9 @@ function createHistoryFeed(cfg) {
     var until = host.nowMs() + 8
     while (landing.histories.length < landing.answers.length && host.nowMs() < until) {
       var ans = landing.answers[landing.histories.length]
-      var json = parseJson(ans)
+      var hist = parseJson(ans, function(j) { return History.parseHistory(j, landing.request.range, state.centExchanges) })
       if (ans) ans.body = null
-      landing.histories.push(json ? History.parseHistory(json, landing.request.range, state.centExchanges) : null)
+      landing.histories.push(hist)
     }
     if (landing.histories.length < landing.answers.length) {
       if (!timers.has("land")) timers.set("land", 0, landStep)
@@ -671,8 +672,7 @@ function createFundamentalsFeed(cfg) {
       if (state.job.refreshedAuth) fail(sym); else done()
       return
     }
-    var json = parseJson(answer)
-    var read = json ? Quote.parseFundamentals(json, sym) : null
+    var read = parseJson(answer, function(j) { return Quote.parseFundamentals(j, sym) })
     if (!read) { fail(sym); return }
     keep(sym, { status: "ok", fundamentals: read, checkedAt: host.now() })
     done()
@@ -766,8 +766,7 @@ function createBatchFeed(cfg) {
       if (!job.results) {
         var ans = job.answers[job.batch]
         if (state.holding && (batch.length > 10 || (ans && ans.body && ans.body.length > 750000))) return
-        var json = parseJson(ans)
-        job.results = json ? Overnight.overnightResults(json) : null
+        job.results = parseJson(ans, Overnight.overnightResults)
         job.answers[job.batch] = null; job.read = 0
         if (!job.results) job.batch++
       } else {
@@ -798,8 +797,8 @@ function createBatchFeed(cfg) {
   function landLastTrade(got) {
     var next = Object.assign({}, state.entries), g = gate ? gate.state() : null, blip = isBlip(), retrySymbols = [], changed = false
     for (var b = 0; b < state.batches.length; b++) {
-      var syms = state.batches[b], json = parseJson(answerAt(got, b))
-      var trades = json ? Overnight.lastTrades(json, syms) : null
+      var syms = state.batches[b]
+      var trades = parseJson(answerAt(got, b), function(j) { return Overnight.lastTrades(j, syms) })
       if (trades) {
         for (var i = 0; i < syms.length; i++) {
           var s = syms[i], had = state.entries[s], tr = trades[s]
@@ -827,8 +826,8 @@ function createBatchFeed(cfg) {
     } else {
       var next = Object.assign({}, state.entries)
       for (var b = 0; b < state.batches.length; b++) {
-        var batch = state.batches[b], json = parseJson(answerAt(got, b))
-        var dates = json ? Overnight.listDates(json, batch) : null
+        var batch = state.batches[b]
+        var dates = parseJson(answerAt(got, b), function(j) { return Overnight.listDates(j, batch) })
         for (var i = 0; i < batch.length; i++) next[batch[i]] = Overnight.listDateEntry(dates, batch[i], state.entries[batch[i]], state.askedAt)
       }
       finishBatch(next, true, [])
@@ -927,8 +926,8 @@ function createSearchFeed(cfg) {
     activeBatch = sendHttp([Quote.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP }, {
       onEnded: function(got) {
         activeBatch = null
-        var answer = got.length ? got[0] : null, json = parseJson(answer)
-        land(json ? Quote.parseSearch(json) : null, Quote.failure(answer))
+        var answer = got.length ? got[0] : null
+        land(parseJson(answer, Quote.parseSearch), Quote.failure(answer))
       }
     })
   }

@@ -445,6 +445,45 @@ describe("Feeds.js controllers", () => {
     feed.destroy()
   })
 
+  test("quoteFeed recovers from a malformed spark payload without stalling future refreshes", () => {
+    const clock = makeClock()
+    let malformedOnce = true
+    const urls = []
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      urls.push(url)
+      if (url.includes("/chart/AAPL")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 210, 200) })
+      } else if (url.includes("/spark")) {
+        if (malformedOnce) {
+          malformedOnce = false
+          xhr.emit(4, { status: 200, responseText: '{"spark":{"result":[null]}}' })
+        } else {
+          xhr.emit(4, { status: 200, responseText: sparkPayload(["MSFT", "NVDA"]) })
+        }
+      } else {
+        xhr.emit(4, { status: 404, responseText: "" })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const gate = Feeds.createGate({ hostName: "Yahoo", host })
+    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
+    feed.setFeatured("AAPL")
+    feed.setCharted(["AAPL"])
+    feed.setSymbols(["AAPL", "MSFT", "NVDA"])
+    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), false)
+    clock.flush()
+    clock.advance(60000)
+    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), true)
+    clock.flush()
+    expect(feed.state.quotes.AAPL.price).toBe(210)
+    expect(feed.state.quotes.MSFT.price).toBe(100)
+    expect(feed.state.quotes.NVDA.price).toBe(101)
+    expect(feed.busy()).toBe(false)
+    expect(urls.length).toBeGreaterThanOrEqual(4)
+    feed.destroy()
+  })
+
   test("fundamentalsFeed fetches cookie -> crumb -> quote, reuses crumb, and refreshes once on 401/403", () => {
     const clock = makeClock()
     const log = []

@@ -104,11 +104,16 @@ done <<< "$text_hits"
 others=()
 for file in *.js; do [ "$file" = Settings.js ] || [ "$file" = Http.js ] || others+=("$file"); done
 none 'github(usercontent)?\.com' *.qml "${others[@]}"
-# Stonks asks no site but those README.md's "Data and updates" section names.
+# Stonks asks no site but those README.md's "Data and updates" section names,
+# and every host in Http.ALLOWED_HOSTS is documented there too.
 sites=$(awk '/^## Data and updates/,0' README.md | rg -o '`([a-z0-9.-]+\.[a-z]{2,})`' -r '$1' | sort -u)
+allowed_hosts=$(bun -e 'import { load } from "./test/load.js"; for (const h of Object.keys(load("Http.js").ALLOWED_HOSTS).sort()) console.log(h)')
 while read -r host; do
   [ -z "$host" ] || grep -qxF -- "$host" <<< "$sites" || fail "$host: a site README.md's \"Data and updates\" doesn't name"
-done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
+done <<< "$( { rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js; echo "$allowed_hosts"; } | sort -u)"
+while read -r host; do
+  [ -z "$host" ] || grep -qxF -- "$host" <<< "$allowed_hosts" || fail "$host: a site README.md names that Http.ALLOWED_HOSTS doesn't allow"
+done <<< "$sites"
 
 # The external programs Stonks is allowed to start, enforced directly against
 # all production QML and JS sources.
@@ -144,16 +149,18 @@ none '\bQt\.|\bQuickshell\b|Date\.now\(|\bDate\s*\(\s*\)' *.js
 none "([\"'])#[0-9a-fA-F]{3,8}\\1" *.js
 # Colours come from the shell's Color singleton.
 none "([\"'])#[0-9a-fA-F]{3,8}\\1|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|(?i)(\\b\\w*color|fillstyle|strokestyle|property\\s+color\\s+\\w+)\\s*[:=]\\s*([\"'])(?!transparent\\4)[^\"'\\n]+\\4\\s*;?\\s*$" *.qml
-# Secondary text is mixed toward its ground (Tones.dim): Qt.darker gets
-# louder on a light theme.
+# Secondary text is mixed toward its ground (Layout.dim): Qt.darker gets
+# louder on a light theme. Theme colours always read as Commons.Color (bare
+# Color resolves to Qt's type).
 code_only='\x22(?:\\.|[^\x22\\\n])*\x22(*SKIP)(*F)|\x27(?:\\.|[^\x27\\\n])*\x27(*SKIP)(*F)|/\*[\s\S]*?\*/(*SKIP)(*F)|//.*(*SKIP)(*F)'
-hits=$(rg -U -n -o -P "$code_only|\\bQt\\.darker\\b|\\bTextField(?=\\s*\\{)" -- *.qml)
+hits=$(rg -U -n -o -P "$code_only|\\bQt\\.darker\\b|\\bTextField(?=\\s*\\{)|(?<![A-Za-z0-9_.])Color\\." -- *.qml)
 code=$?
-[ "$code" -le 1 ] || fail "rg could not check for Qt.darker"
+[ "$code" -le 1 ] || fail "rg could not check for Qt.darker / bare Color"
 [ "$code" -ne 0 ] || while IFS=: read -r file line match; do
   case $match in
-    Qt.darker) fail "$file:$line: Qt.darker gets louder on a light theme. Mix secondary text toward its ground with Tones.dim." ;;
-    *) [ "$file" = Field.qml ] || fail "$file:$line: the shell's TextField draws its hint with Qt.darker, which gets louder on a light theme. Use Field, which mixes it toward its ground with Tones.dim." ;;
+    Qt.darker) fail "$file:$line: Qt.darker gets louder on a light theme. Mix secondary text toward its ground with Layout.dim." ;;
+    Color.) fail "$file:$line: bare Color. resolves to Qt's type; read Omarchy's theme colours as Commons.Color." ;;
+    *) [ "$file" = Field.qml ] || fail "$file:$line: the shell's TextField draws its hint with Qt.darker, which gets louder on a light theme. Use Field, which mixes it toward its ground with Layout.dim." ;;
   esac
 done <<< "$hits"
 # The bar entry holds only the pill's forms.

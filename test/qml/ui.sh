@@ -10,6 +10,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 plugin_tree ui.qml
 card_window
 scratch_home v1-data.json grvc.stonks.json
+echo off > "$STONKS_FAKE_STATE/dnd"
 export STONKS_DATA_FILES="$plugin/test/data-files/1.0.0.json $plugin/test/data-files/1.4.6.json"
 export QT_QPA_PLATFORM=offscreen
 run_qs "${STONKS_QS_TIMEOUT:-120}"

@@ -12,12 +12,13 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
 ```
 
 - **In the bar:** Scroll over the ticker to walk through your watchlist,
-  right-click to switch between five bar styles, middle-click for a tiled
-  window, or press `p` to pin one stock to the bar while browsing others.
+  right-click to switch bar styles, middle-click for a tiled window, or
+  press `p` to pin one stock to the bar while browsing others.
 - **Charts and overnight trading:** Switch across nine ranges from `1D`
-  to `All`, point along the chart to read any trade across the whole list,
-  or click the bull or bear to replay the day. When a US stock trades
-  overnight, the closed day dims and tonight joins past the dashed close.
+  to `All`. On `1D`, point at the chart to see what the other stocks
+  showed then. Click the bull or bear to replay the chart. When a US stock
+  trades overnight, the closed day dims and tonight joins past the dashed
+  close.
 - **Lists, search, and sorting:** Organize stocks, ETFs, indexes,
   currencies, futures, and crypto into named lists, press `a` or `/` to
   find and preview symbols, and sort by `Manual` (drag rows), `Change`
@@ -26,8 +27,8 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
   using your Omarchy theme colors, with optional market-bell and chart
   sounds in the `⋯` menu.
 - **Widescreen screenshots:** Click the camera button to grab a 16:9 card
-  with equal-size price and move and dated scrubbed moments, copied to
-  your clipboard and saved to your screenshots folder.
+  with equal-size price and move and the date and time you pointed to,
+  copied to your clipboard and saved to your screenshots folder.
 
 ## Shortcuts
 

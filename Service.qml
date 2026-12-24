@@ -80,19 +80,29 @@ Item {
 
   // ---- View snapshots & chart caching
 
-  readonly property var featuredSnapCache: ({ prev: null })
+  readonly property var featuredSnapCache: ({ prev: null, key: null })
   readonly property var featuredSnap: {
     var all = fileSettings.symbols
     var named = String(fileSettings.featured || "").toUpperCase()
     var featured = all.indexOf(named) >= 0 ? named : (all[0] || "")
     var r = fileSettings.range
-    var chart = chartOf(featured, r, feed)
+    var q = feed.quotes[featured] || null
+    var entry = q ? null : (feed.entries[featured] || null)
+    var hist = r === "1D" ? null : (historyFeed.entries[History.historyKey(featured, r)] || null)
+    var night = nights ? (nights[featured] || null) : null
+    var lt = r !== "1D" && !night && lastTradeFeed.entries ? (lastTradeFeed.entries[featured] || null) : null
     var prev = featuredSnapCache.prev
+    var k = featuredSnapCache.key
+    if (prev && k && k.featured === featured && k.range === r && k.q === q && k.entry === entry
+        && k.hist === hist && k.night === night && k.lt === lt && k.dayClock === viewDayClock && k.cals === calendars)
+      return prev
+    var chart = chartOf(featured, r, feed)
     var sameChart = (!prev || !prev.chart) && !chart ? (!!prev && prev.chart === chart)
       : (!!prev && !!prev.chart && !!chart && prev.chart.symbol === chart.symbol && prev.chart.range === chart.range
         && prev.chart.quote === chart.quote && prev.chart.day === chart.day && prev.chart.history === chart.history
         && prev.chart.latest === chart.latest && prev.chart.failed === chart.failed
         && prev.chart.tradesAtNight === chart.tradesAtNight)
+    featuredSnapCache.key = { featured: featured, range: r, q: q, entry: entry, hist: hist, night: night, lt: lt, dayClock: viewDayClock, cals: calendars }
     if (prev && prev.symbol === featured && prev.range === r && sameChart) return prev
     var next = { symbol: featured, range: r, chart: chart }
     featuredSnapCache.prev = next

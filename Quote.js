@@ -54,6 +54,7 @@ function sparkResults(json) {
   var results = sent ? Format.fetchedList(sent, MOST_SPARKS) : []
   if (!results) return null
   for (var i = 0; i < results.length; i++) {
+    if (!results[i]) continue
     var day = results[i].response && results[i].response[0]
     var symbol = Format.fetchedText(results[i].symbol, Format.MOST_CODE)
     if (day && day.meta && symbol) out[symbol] = day

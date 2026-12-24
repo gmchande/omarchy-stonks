@@ -2,7 +2,7 @@
 import {readdirSync,existsSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {load} from './load.js'
-const M=load('Tones.js'), dir='/usr/share/omarchy/themes'
+const M=load('Layout.js'), dir='/usr/share/omarchy/themes'
 for (const name of readdirSync(dir).sort()) {
   const file=join(dir,name,'colors.toml')
   if (!existsSync(file)) continue

@@ -30,7 +30,9 @@ Item {
 
   // Market open/close bell on the stock you last looked at.
   property int bellHeardAt: 0
-  Component.onCompleted: if (service) bellHeardAt = service.now
+  function initBellClock() { if (service && bellHeardAt === 0) bellHeardAt = service.now }
+  Component.onCompleted: initBellClock()
+  onServiceChanged: initBellClock()
   readonly property bool bellWanted: turnedOn && (!service || !service.screensOff)
   Connections {
     target: root.service
