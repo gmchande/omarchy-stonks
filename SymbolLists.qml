@@ -23,14 +23,23 @@ OverRows {
 
   property int cursor: 0
   property bool naming: false
+  property bool confirming: false
   // Why the typed name can't be made, said under it.
   property string problem: ""
   readonly property int newIndex: choices.length
+  readonly property int heldCount: {
+    var n = 0
+    for (var i = 0; i < choices.length; i++) if (choices[i].symbols.indexOf(symbol) >= 0) n++
+    return n
+  }
+  onSymbolChanged: confirming = false
+  onChoicesChanged: if (confirming && heldCount <= 1) confirming = false
 
   readonly property int itemHeight: Style.space(52)
   function rowSize() { return { pitch: itemHeight, height: itemHeight } }
   readonly property int inset: Style.space(10)
-  readonly property int contentHeight: title.height + choices.length * itemHeight + newRow.clearance + newRow.height
+  readonly property int extra: confirming ? Math.max(0, confirmBox.implicitHeight - itemHeight) : 0
+  readonly property int contentHeight: title.height + choices.length * itemHeight + extra + newRow.clearance + newRow.height
 
   signal toggled(string name, bool member)
   signal createRequested(string name)
@@ -64,13 +73,14 @@ OverRows {
 
   function reset() {
     stopNaming()
+    confirming = false
     cursor = choices.length > 1 ? 1 : newIndex
     scrollGlide.stop()
     scroll.contentY = 0
   }
 
   function pointAt(x, y) {
-    if (naming) return
+    if (naming || confirming) return
     var at = scroll.mapFromItem(null, x, y)
     // The scrollbar's gutter beside the rows is no row's.
     if (at.x < 0 || at.x >= column.width - listsBar.width || listsBar.pressed || at.y < 0 || at.y >= scroll.height) return
@@ -84,16 +94,36 @@ OverRows {
     interval: Application.styleHints.mouseDoubleClickInterval
   }
 
+  Timer {
+    id: justAsked
+    interval: Application.styleHints.mouseDoubleClickInterval
+  }
+
   function toggle(index) {
-    if (index === newIndex) return startNaming()
+    if (index === newIndex) { confirming = false; return startNaming() }
     if (index < 0 || index >= choices.length) return
     if (naming) stopNaming()
     cursor = index
     showCursor()
+    if (index === 0 && choices[0].name === "" && member(0) && heldCount > 1 && choices[0].symbols.length > 1) {
+      scrollGlide.stop()
+      scroll.contentY = 0
+      confirming = true
+      justAsked.restart()
+      return
+    }
+    confirming = false
     toggled(choices[index].name, !member(index))
   }
 
+  function confirmRemove() {
+    if (!confirming) return
+    confirming = false
+    toggled("", false)
+  }
+
   function startNaming() {
+    confirming = false
     cursor = newIndex
     naming = true
     problem = ""
@@ -110,6 +140,7 @@ OverRows {
   }
 
   function moveCursor(delta) {
+    confirming = false
     cursor = Math.max(0, Math.min(newIndex, cursor + delta))
     showCursor()
   }
@@ -144,8 +175,18 @@ OverRows {
     // While naming, the field has the keys; what it lets past goes nowhere.
     if (root.naming) return
     var repeat = !!event.isAutoRepeat
-    if (event.key === Qt.Key_Escape) { if (!repeat) root.dismissed() }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.toggle(root.cursor) }
+    if (event.key === Qt.Key_Escape) {
+      if (!repeat) {
+        if (root.confirming) root.confirming = false
+        else root.dismissed()
+      }
+    }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+      if (!repeat) {
+        if (root.confirming) root.confirmRemove()
+        else root.toggle(root.cursor)
+      }
+    }
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
     else if (event.key === Qt.Key_Up) root.moveCursor(-1)
   }
@@ -183,8 +224,8 @@ OverRows {
     contentHeight: column.implicitHeight
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    // Held still while naming, so the field stays in sight and keeps focus.
-    interactive: contentHeight > height && !root.naming
+    // Held still while naming or confirming, so the active row stays in sight.
+    interactive: contentHeight > height && !root.naming && !root.confirming
     // `moving` stays false for a key's scroll.
     onMovementStarted: scrollGlide.stop()
     onContentYChanged: {
@@ -218,11 +259,13 @@ OverRows {
           required property int index
           readonly property var choice: root.choices[index]
           readonly property bool ticked: choice.symbols.indexOf(root.symbol) >= 0
+          readonly property bool asking: index === 0 && root.confirming
           width: column.width
-          height: root.itemHeight
+          height: asking ? Math.max(root.itemHeight, confirmBox.implicitHeight) : root.itemHeight
 
           Rectangle {
             anchors.fill: parent
+            visible: !entry.asking
             radius: root.look.retro ? 0 : Style.cornerRadius
             color: rowMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
               : entry.index === root.cursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
@@ -233,6 +276,7 @@ OverRows {
 
           BorderSurface {
             id: box
+            visible: !entry.asking
             x: root.inset
             anchors.verticalCenter: parent.verticalCenter
             width: Style.space(16)
@@ -298,6 +342,7 @@ OverRows {
           }
 
           Text {
+            visible: !entry.asking
             anchors.left: box.right
             anchors.leftMargin: Style.space(10)
             anchors.right: (entry.choice.name === "" ? hint : count).left
@@ -313,7 +358,7 @@ OverRows {
 
           Text {
             id: hint
-            visible: entry.choice.name === ""
+            visible: !entry.asking && entry.choice.name === ""
             anchors.right: count.left
             anchors.rightMargin: Style.space(16)
             anchors.verticalCenter: parent.verticalCenter
@@ -327,6 +372,7 @@ OverRows {
 
           Text {
             id: count
+            visible: !entry.asking
             anchors.right: parent.right
             anchors.rightMargin: root.inset
             anchors.verticalCenter: parent.verticalCenter
@@ -340,6 +386,7 @@ OverRows {
 
           MouseArea {
             id: rowMouse
+            visible: !entry.asking
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
@@ -348,6 +395,65 @@ OverRows {
         }
       }
 
+    }
+
+    CursorSurface {
+      id: confirmBox
+      objectName: "symbolRemoveConfirm"
+      visible: root.confirming
+      hasCursor: true
+      foreground: root.look.foreground
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      y: 0
+      width: scroll.width
+      implicitHeight: Math.max(root.itemHeight, confirmDetails.implicitHeight + Style.space(16))
+      Column {
+        id: confirmDetails
+        x: root.inset
+        anchors.verticalCenter: parent.verticalCenter
+        width: confirmActions.x - x - root.inset
+        spacing: Style.space(4)
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "Remove " + root.symbol + "?"
+          wrapMode: Text.Wrap
+          color: root.look.foreground
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+        }
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "Removes it from all " + root.heldCount + " lists."
+          wrapMode: Text.Wrap
+          color: root.look.dim
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+      }
+      Row {
+        id: confirmActions
+        anchors.right: parent.right
+        anchors.rightMargin: root.inset
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(6)
+        ListAction {
+          objectName: "symbolRemoveOk"
+          look: root.look
+          text: "Remove"
+          enterTakes: true
+          enabled: !justAsked.running
+          onActivated: root.confirmRemove()
+        }
+        ListAction {
+          objectName: "symbolRemoveCancel"
+          look: root.look
+          text: "Cancel"
+          onActivated: root.confirming = false
+        }
+      }
     }
   }
 

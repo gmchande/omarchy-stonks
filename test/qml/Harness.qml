@@ -47,7 +47,11 @@ ShellRoot {
   // Repeater's new items sit at its top until the next frame, where a click
   // meant for the first lands on the last.
   function inPlace(items) {
-    for (var i = 1; i < items.length; i++) if (items[i].y < items[i - 1].y + items[i - 1].height - 0.5) return false
+    for (var i = 1; i < items.length; i++) {
+      var prev = items[i - 1].mapToItem(null, 0, items[i - 1].height).y
+      var cur = items[i].mapToItem(null, 0, 0).y
+      if (cur < prev - 0.5) return false
+    }
     return true
   }
 

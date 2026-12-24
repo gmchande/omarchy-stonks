@@ -15,13 +15,17 @@ Item {
   property bool editing: false
   property string problem: ""
   property string prompt: ""
+  property string promptMark: ""
   property bool isCursor: false
   property string placeholder: ""
   property string action: "Create"
   property int lineHeight: 0
+  property int fieldHeight: lineHeight
+  readonly property int problemHeight: Style.space(24)
   // Where the typed name, the prompt and the problem start; where the
   // field starts, and its gap to the actions; the actions' room on the right.
   property real textX: 0
+  property real promptX: textX
   property real fieldX: 0
   property real fieldGap: Style.space(10)
   property real actionsRight: 0
@@ -40,7 +44,7 @@ Item {
   signal submitted(string name)
   signal cancelled()
 
-  height: lineHeight * (problem !== "" ? 2 : 1)
+  height: editing ? lineHeight + problemHeight : lineHeight
 
   // The field takes the keys a turn later, while the view is on and the name
   // still typed; a rename's name whole selected.
@@ -72,7 +76,18 @@ Item {
     onTaken: row.taken()
 
     Text {
+      visible: row.promptMark !== ""
       x: row.textX
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: row.promptMark
+      color: row.look.dim
+      font.family: row.look.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    Text {
+      x: row.promptX
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: row.prompt
@@ -87,8 +102,9 @@ Item {
     active: row.editing || row.fieldLoaded
     visible: row.editing
     x: row.fieldX
+    y: Math.round((row.lineHeight - height) / 2)
     width: actions.x - x - row.fieldGap
-    height: row.lineHeight
+    height: row.fieldHeight
     sourceComponent: Field {
       id: field
       objectName: row.fieldName
@@ -142,7 +158,7 @@ Item {
     x: row.textX
     y: row.lineHeight
     width: row.width - x
-    height: row.lineHeight
+    height: row.problemHeight
     verticalAlignment: Text.AlignVCenter
     textFormat: Text.PlainText
     text: row.problem

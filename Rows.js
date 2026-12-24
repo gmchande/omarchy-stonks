@@ -7,11 +7,11 @@
 // list's, kept by `Settings.js`.
 
 var SORTS = [
-  { label: "Manual", button: "Sort", order: "manual", reversed: false },
-  { label: "Change: high to low", button: "↓ Change", order: "pct", reversed: false },
-  { label: "Change: low to high", button: "↑ Change", order: "pct", reversed: true },
-  { label: "Symbol: A to Z", button: "A–Z", order: "symbol", reversed: false },
-  { label: "Symbol: Z to A", button: "Z–A", order: "symbol", reversed: true }
+  { label: "Manual", button: "↑↓ Manual", order: "manual", reversed: false },
+  { label: "% change: high to low", button: "↓ % change", order: "pct", reversed: false },
+  { label: "% change: low to high", button: "↑ % change", order: "pct", reversed: true },
+  { label: "Symbol: A to Z", button: "↓ A to Z", order: "symbol", reversed: false },
+  { label: "Symbol: Z to A", button: "↑ Z to A", order: "symbol", reversed: true }
 ]
 
 function sortIndex(order, reversed) {

@@ -14,6 +14,12 @@ Controls.ScrollBar {
     color: bar.look.foreground
     opacity: bar.pressed ? 0.9 : bar.hovered ? 0.6 : 0.32
   }
+  onParentChanged: {
+    if (!parent) return
+    anchors.right = parent.right
+    anchors.top = parent.top
+    anchors.bottom = parent.bottom
+  }
   width: Style.space(8)
   padding: Style.space(2)
   hoverEnabled: true

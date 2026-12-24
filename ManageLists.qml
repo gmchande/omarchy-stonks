@@ -114,7 +114,7 @@ OverRows {
   function rowSize() { return { pitch: itemHeight, height: itemHeight } }
   readonly property int inset: Style.space(10)
   readonly property int extra: confirming ? Math.max(0, question.implicitHeight - itemHeight)
-    : renaming && problem ? itemHeight : 0
+    : renaming ? newName.problemHeight : 0
   readonly property int rowsHeight: choices.length * itemHeight + extra
   onExtraChanged: if (extra > 0) Qt.callLater(showProblem); else clampScroll()
   readonly property int contentHeight: title.height + rowsHeight + newRow.clearance + newRow.height
@@ -548,7 +548,7 @@ OverRows {
             width: parent.width
             height: root.itemHeight
             radius: root.look.retro ? 0 : Style.cornerRadius
-            visible: !entry.asking
+            visible: !entry.asking && !entry.editing
             color: entry.lifted ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
               : entry.isCursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
             border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
@@ -741,8 +741,9 @@ OverRows {
       problem: root.renaming ? root.problem : ""
       action: "Save"
       lineHeight: root.itemHeight
-      textX: root.inset
-      fieldX: Style.space(6)
+      fieldHeight: Style.space(34)
+      textX: root.inset + Style.space(26)
+      fieldX: root.inset + Style.space(16)
       fieldGap: Style.space(12)
       actionsRight: root.inset
       fieldName: "renameField"

@@ -281,7 +281,10 @@ Harness {
           if (!row || !row.visible || harness.rowWords(row) === ""
               || row.y + row.height <= body.watchlist.contentY || row.y >= body.watchlist.contentY + body.watchlist.height)
             out.push("! missing visible row " + s)
-          else if (/^!/.test(row.detail) || /^As of/.test(row.detail)) out.push(s + ": " + row.detail)
+          else {
+            var detailLine = row.detail + row.detailTag
+            if (/^!/.test(detailLine) || /\bAs of\b/.test(detailLine)) out.push(s + ": " + detailLine)
+          }
         })
       }
       return out
@@ -539,26 +542,26 @@ Harness {
       var agedRow = null
       var rowAged = within(3000, function() {
         agedRow = body.watchlist.rowItem("NEST")
-        return !!agedRow && !!agedRow.day && /^As of /.test(agedRow.detail)
+        return !!agedRow && !!agedRow.day && agedRow.detail === agedRow.view.name && /As of /.test(agedRow.detailTag)
       })
       // A scrub before this row's first trade has no dot, but it is still
       // a scrub. Neither the price nor the time of a later trade belongs here.
       if (rowAged) body.motion.scrubT = agedRow.day.points[0].t - 300
       var beforeClean = rowAged && within(1000, function() {
-        return agedRow.scrubX < 0 && agedRow.view.priceText === "—" && agedRow.detail === agedRow.view.name
+        return agedRow.scrubX < 0 && agedRow.view.priceText === "—" && agedRow.detail === agedRow.view.name && agedRow.detailTag === ""
       })
       var scrubTarget = harness.find(body, "heroChart")
       mouseMove(scrubTarget, scrubTarget.width / 2, scrubTarget.height / 2)
       var scrubbedClean = within(2000, function() {
-        return body.scrubT !== 0 && agedRow.scrubX >= 0 && !/^As of /.test(agedRow.detail) && agedRow.detail === agedRow.view.name
+        return body.scrubT !== 0 && agedRow.scrubX >= 0 && agedRow.detail === agedRow.view.name && agedRow.detailTag === ""
       })
       mouseClick(scrubTarget, scrubTarget.width / 2, scrubTarget.height / 2)
       var restoredAged = within(2000, function() {
-        return body.scrubT === 0 && agedRow.scrubX < 0 && /^As of /.test(agedRow.detail)
+        return body.scrubT === 0 && agedRow.scrubX < 0 && agedRow.detail === agedRow.view.name && /As of /.test(agedRow.detailTag)
       })
       harness.check("scrubbing an aged stock hides its resting As of subtitle on the row until scrub ends",
         rowAged && beforeClean && scrubbedClean && restoredAged,
-        [rowAged, beforeClean, scrubbedClean, restoredAged, agedRow ? agedRow.detail : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
+        [rowAged, beforeClean, scrubbedClean, restoredAged, agedRow ? agedRow.detail + agedRow.detailTag : "no row", agedRow ? agedRow.scrubX : -1].join(" | "))
       closeWindow()
 
       // Fault 17: at 20:00:00 NY before the first overnight trade, Service.keptDay

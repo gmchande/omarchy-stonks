@@ -649,11 +649,29 @@ Harness {
       fillFollows("sorting by change")
       var next = service.changeMode === "pct" ? "abs" : "pct"
       var byChange = shown()
-      click("orderControl")
-      click("unit-" + next)
-      harness.check("Sort changes units without changing the order of the rows",
+      click("unitControl")
+      harness.check("The unit button switches between % and ± without changing the order of the rows",
         ordered && reverseOrdered && losers && within(1500, function() { return service.changeMode === next && !body.orderMenuOpen })
+        && at("unitLabel").text === (next === "abs" ? "±" : "%")
         && shown() === byChange, [ordered, reverseOrdered, losers, shown(), service.changeMode, "wanted " + next].join(" "))
+      // Sorting when scrolled down brings the shown stock into sight instead of hiding it.
+      var deepSym = aToZ[aToZ.length - 1]
+      service.setOrder("symbol")
+      within(1500, function() { return shown() === aToZ.join(",") })
+      rest()
+      list.takeOver()
+      list.contentY = list.clampY((aToZ.length - 1) * list.rowPitch)
+      rest()
+      click(row(deepSym))
+      within(1500, function() { return service.featuredSymbol === deepSym })
+      rest()
+      chooseOrder("symbol-reversed")
+      var keptInSight = within(1500, function() {
+        var idx = list.displayedSymbols.indexOf(deepSym)
+        return idx === 0 && list.wholeInSight(idx, list.contentY) && list.cursorRow === deepSym
+      })
+      harness.check("sorting keeps the shown stock in sight and active instead of highlighting another row",
+        keptInSight, [deepSym, list.contentY, list.cursorRow].join(" "))
       service.setOrder("manual")
       rest()
       fillFollows("returning to manual order")
@@ -1262,6 +1280,64 @@ Harness {
         noGhostClick && fastDrewIn && keptSliding && stayedPinned,
         JSON.stringify({ noGhostClick: noGhostClick, featBefore: featBefore, featAfter: service.featuredSymbol,
           fastDrewIn: fastDrewIn, jumpMinReveal: jumpMinReveal, keptSliding: keptSliding, stayedPinned: stayedPinned }))
+
+      // Unticking All in Choose lists asks before removing a stock held by another list.
+      var multiSym = rows[0]
+      service.setMembership(multiSym, "Tech", true)
+      within(1500, function() {
+        var t = service.lists.filter(function(l) { return l.name === "Tech" })[0]
+        return !!t && t.symbols.indexOf(multiSym) >= 0
+      })
+      body.openSymbolLists(multiSym)
+      var sl = null
+      within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active })
+      var slShield = harness.find(body, "openingShield")
+      within(2000, function() { return !slShield || !slShield.visible })
+      click(harness.findAll(sl, "symbolListRow")[0])
+      var askedAll = within(1500, function() {
+        var box = harness.find(sl, "symbolRemoveConfirm")
+        return !!box && box.visible && service.allSymbols.indexOf(multiSym) >= 0
+      })
+      click(harness.find(sl, "symbolRemoveCancel"))
+      var keptAfterCancel = within(1500, function() {
+        return !sl.confirming && body.listsSymbol === multiSym && service.allSymbols.indexOf(multiSym) >= 0
+      })
+      click(harness.findAll(sl, "symbolListRow")[0])
+      within(1500, function() { var ok = harness.find(sl, "symbolRemoveOk"); return !!ok && ok.visible && ok.enabled })
+      click(harness.find(sl, "symbolRemoveOk"))
+      var removedAll = within(1500, function() { return service.allSymbols.indexOf(multiSym) < 0 && body.listsSymbol === "" })
+      service.undoRemoval(multiSym)
+      within(1500, function() { return service.allSymbols.indexOf(multiSym) >= 0 })
+      service.setMembership(multiSym, "Tech", false)
+      harness.check("unticking All in Choose lists asks before removing a stock held by another list",
+        askedAll && keptAfterCancel && removedAll, [askedAll, keptAfterCancel, removedAll].join(" "))
+
+      // Opening search in a named list offers All's stocks right away, unadded first.
+      service.setMembership(rows[0], "Tech", true)
+      service.switchList("Tech")
+      within(1500, function() { return service.listName === "Tech" })
+      click("footerText")
+      var offeredNamed = within(1500, function() {
+        return body.adding && !!body.search && body.search.shown.length === service.allSymbols.length
+          && body.search.shown[0].symbol !== rows[0]
+          && body.search.shown[body.search.shown.length - 1].symbol === rows[0]
+      })
+      body.closeViews()
+      service.switchList("")
+      service.setMembership(rows[0], "Tech", false)
+      within(1500, function() { return service.listName === "" })
+      harness.check("opening search in a named list shows All's symbols immediately, unadded first",
+        offeredNamed, [offeredNamed, body.search ? body.search.shown.length : -1].join(" "))
+
+      var savedBarSize = Style.fontBaseSize
+      Style.fontBaseSize = 16
+      var barStayedRight = within(1500, function() {
+        return bar.visible && Math.abs(bar.x - (list.width - bar.width)) < 0.5
+      })
+      Style.fontBaseSize = savedBarSize
+      within(1500, function() { return Style.fontBaseSize === savedBarSize })
+      harness.check("at 16px text size, Watchlist's vertical scrollbar stays anchored to the right edge",
+        barStayedRight, [bar.x, list.width - bar.width].join(" vs "))
 
       app.close()
       harness.finish()

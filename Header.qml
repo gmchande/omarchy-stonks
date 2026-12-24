@@ -228,15 +228,24 @@ Item {
     elide: Text.ElideRight
   }
 
+  readonly property real titleRoom: Math.max(0, root.textEnd - (symbolText.x + symbolText.width + Style.space(10)))
+  TextMetrics {
+    id: titleMetrics
+    font: symbolText.font
+    text: root.title !== root.symbol ? root.title : ""
+    elide: Text.ElideRight
+    elideWidth: root.titleRoom
+  }
+
   Text {
     id: titleText
     visible: root.titled
     anchors.left: symbolText.right
     anchors.leftMargin: Style.space(10)
     anchors.baseline: symbolText.baseline
-    width: Math.min(implicitWidth, Math.max(0, root.textEnd - x))
+    width: Math.min(implicitWidth, root.titleRoom)
     textFormat: Text.PlainText
-    text: root.title !== root.symbol ? root.title : ""
+    text: titleMetrics.elidedText.replace(/\s+(\u2026|\.\.\.)$/, "$1")
     color: root.look.dim
     font: symbolText.font
     elide: Text.ElideRight

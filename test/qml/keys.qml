@@ -248,6 +248,9 @@ Harness {
       } else if (token === "o") {
         changed = ["orderMenu"]
         effect = function() { return b.orderMenuOpen }
+      } else if (token === "u") {
+        changed = ["mode"]
+        effect = function() { return service.changeMode === (before.mode === "pct" ? "abs" : "pct") }
       } else if (token === "w") { changed = ["menu"]; effect = function() { return b.listMenuOpen } }
       else if (token === "s") {
         changed = ["retro"]
@@ -1056,11 +1059,13 @@ Harness {
       base(s)
       var beforeCount = service.allSymbols.length
       var beforeOrder = service.order
+      var beforeMode = service.changeMode
       var beforeRetro = b.retro
       var beforeCursor = b.watchlist.cursorRow
       var beforeRange = service.range
       var delHandled = b.pressKey(ev(Qt.Key_Delete))
       var orderHandled = b.pressKey(ev(Qt.Key_O, "o"))
+      var unitHandled = b.pressKey(ev(Qt.Key_U, "u"))
       var styleHandled = b.pressKey(ev(Qt.Key_S, "s"))
       var refreshHandled = b.pressKey(ev(Qt.Key_R, "r"))
       var helpHandled = b.pressKey(ev(Qt.Key_Question, "?"))
@@ -1071,9 +1076,9 @@ Harness {
       var cursorIdx = service.symbols.indexOf(cursorSym)
       var reorderHandled = b.pressKey(ev(Qt.Key_Down, "", Qt.ControlModifier))
       var rangeHandled = b.pressKey(ev(Qt.Key_BracketRight, "]"))
-      var bodyBlocked = delHandled && orderHandled && styleHandled && refreshHandled && helpHandled && menuHandled
+      var bodyBlocked = delHandled && orderHandled && unitHandled && styleHandled && refreshHandled && helpHandled && menuHandled
         && moveHandled && reorderHandled && rangeHandled
-        && service.allSymbols.length === beforeCount && service.order === beforeOrder
+        && service.allSymbols.length === beforeCount && service.order === beforeOrder && service.changeMode === beforeMode
         && b.retro === beforeRetro && !b.showingHelp && !b.listMenuOpen
         && movedDown && cursorIdx >= 0 && service.symbols[cursorIdx + 1] === cursorSym
         && service.range !== beforeRange

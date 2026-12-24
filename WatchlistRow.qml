@@ -294,11 +294,15 @@ Rectangle {
   readonly property bool warns: showRestingNotes && Freshness.freshnessWarns(shownFreshness)
   readonly property string freshnessNote: quote && showRestingNotes ? Freshness.freshnessText(shownFreshness, quote, calendars) : ""
   readonly property string rowNote: showRestingNotes ? Figures.rowNote(quote, view, overnightList, minuteNow) : ""
+  readonly property string rowName: view ? view.name : ""
+  readonly property string noteTag: freshnessNote !== "" && !warns
+    ? Format.sentenceCase(freshnessNote)
+    : (freshnessNote === "" ? rowNote : "")
   readonly property string detail: quote
-    ? (freshnessNote !== "" ? (warns ? "! " : "") + Format.sentenceCase(freshnessNote) : (view ? view.name : ""))
+    ? (warns && freshnessNote !== "" ? "! " + Format.sentenceCase(freshnessNote) : rowName)
     : sourceDown ? "" : (status === "failed" ? "! No data for this symbol" : warns ? "! No data" : "Loading…")
-  readonly property string detailTag: quote && freshnessNote === "" && rowNote !== ""
-    ? (detail !== "" ? " · " : "") + rowNote : ""
+  readonly property string detailTag: quote && noteTag !== ""
+    ? (detail !== "" ? " · " : "") + noteTag : ""
 
   property real scrollWidth: 0
   readonly property int sparkWidth: Style.space(72)

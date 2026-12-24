@@ -8,8 +8,8 @@ import "KeyText.js" as KeyText
 import "Motion.js" as Motion
 import "Rows.js" as Rows
 
-// The list menu: All and each named list, then "New list…" and "Manage
-// lists…", pinned under the lists.
+// The list menu: All pinned at the top, each named list below, then
+// "New list…" and "Manage lists…", pinned under the lists.
 OverRows {
   id: root
   fades: true
@@ -28,22 +28,25 @@ OverRows {
   function rowSize() { return { pitch: itemHeight, height: itemHeight } }
   readonly property int separatorHeight: Style.space(9)
   readonly property int inset: Style.space(4)
+  readonly property int namedCount: Math.max(0, choices.length - 1)
+  readonly property int allHeight: (choices.length > 0 ? itemHeight : 0) + (namedCount > 0 ? separatorHeight : 0)
   readonly property int newIndex: choices.length
   readonly property int manageIndex: choices.length + 1
-  readonly property int pinnedHeight: separatorHeight + itemHeight * 2 + (problem !== "" ? itemHeight : 0)
-  readonly property int contentHeight: choices.length * itemHeight + pinnedHeight + inset * 2
-  readonly property int rowsShown: maxHeight > 0
-    ? Math.max(1, Math.min(choices.length, Math.floor((maxHeight - pinnedHeight - inset * 2) / itemHeight)))
-    : choices.length
+  readonly property int pinnedHeight: separatorHeight + itemHeight * 2 + (naming ? newRow.problemHeight : 0)
+  readonly property int contentHeight: allHeight + namedCount * itemHeight + pinnedHeight + inset * 2
+  readonly property int namedRowsShown: maxHeight > 0
+    ? Math.max(namedCount > 0 ? 1 : 0, Math.min(namedCount, Math.floor((maxHeight - allHeight - pinnedHeight - inset * 2) / itemHeight)))
+    : namedCount
 
-  readonly property int leastHeight: itemHeight + pinnedHeight + inset * 2
+  readonly property int leastHeight: (choices.length > 0 ? itemHeight : 0)
+    + (namedCount > 0 ? separatorHeight + itemHeight : 0) + pinnedHeight + inset * 2
   signal chosen(string name)
   signal createRequested(string name)
   signal manageRequested()
   signal dismissed()
 
   width: Style.space(272)
-  height: rowsShown * itemHeight + pinnedHeight + inset * 2
+  height: allHeight + namedRowsShown * itemHeight + pinnedHeight + inset * 2
 
   keysTo: naming ? null : root
   onOpened: {
@@ -77,7 +80,7 @@ OverRows {
     for (var i = 0; i < choices.length; i++) if (choices[i].name === current) cursor = i
     scrollGlide.stop()
     handSettling = false
-    scroll.contentY = cursor < newIndex ? Rows.topShowing(cursor, rowSize(), 0, scroll.height) : 0
+    scroll.contentY = cursor >= 1 && cursor < newIndex ? Rows.topShowing(cursor - 1, rowSize(), 0, scroll.height) : 0
   }
 
   function moveCursor(delta) {
@@ -92,7 +95,7 @@ OverRows {
     scroll.cancelFlick()
     var end = Math.max(0, scroll.contentHeight - scroll.height)
     var base = scrollGlide.running ? scrollGlide.to : Math.min(end, Math.round(scroll.contentY / itemHeight) * itemHeight)
-    var target = cursor >= newIndex ? base : Rows.topShowing(cursor, rowSize(), base, scroll.height)
+    var target = cursor >= 1 && cursor < newIndex ? Rows.topShowing(cursor - 1, rowSize(), base, scroll.height) : base
     if (!active || !seen || still || Motion.duration(Style, 160) <= 0 || Math.abs(target - scroll.contentY) < 0.5) {
       scrollGlide.stop()
       handSettling = false
@@ -133,8 +136,8 @@ OverRows {
   // After a scroll by hand: the nearest list wholly in sight, else the list
   // across the middle.
   function keepCursorInSight() {
-    if (naming || cursor >= newIndex) return
-    cursor = Rows.cursorKeptInSight(cursor, newIndex, rowSize(), scroll.contentY, scroll.height)
+    if (naming || cursor <= 0 || cursor >= newIndex || namedCount === 0) return
+    cursor = 1 + Rows.cursorKeptInSight(cursor - 1, namedCount, rowSize(), scroll.contentY, scroll.height)
   }
 
   function take(index) {
@@ -160,15 +163,20 @@ OverRows {
   // While a name is typed, the field keeps the cursor.
   function pointAt(x, y) {
     if (naming) return
+    if (choices.length > 0) {
+      var top = allRow.mapFromItem(null, x, y)
+      if (top.x >= 0 && top.x < allRow.width && top.y >= 0 && top.y < allRow.height) { cursor = 0; return }
+    }
     var pin = pinned.mapFromItem(null, x, y)
     var pinItem = pinned.childAt(pin.x, pin.y)
     if (pinItem === newRow) { cursor = newIndex; return }
     if (pinItem === manageRow) { cursor = manageIndex; return }
+    if (namedCount === 0) return
     var seen = scroll.mapFromItem(null, x, y)
-    if (seen.x < 0 || menuBar.pressed || seen.x >= scroll.width - menuBar.width || seen.y < 0 || seen.y >= scroll.height) return
+    if (seen.x < 0 || menuBar.pressed || (menuBar.visible && seen.x >= scroll.width - menuBar.width) || seen.y < 0 || seen.y >= scroll.height) return
     var at = column.mapFromItem(null, x, y)
     var item = column.childAt(at.x, at.y)
-    if (item && item.objectName === "listChoice") cursor = Math.floor(at.y / itemHeight)
+    if (item && item.objectName === "listChoice") cursor = 1 + Math.floor(at.y / itemHeight)
   }
 
   function stopNaming() {
@@ -194,6 +202,60 @@ OverRows {
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 
+  component ChoiceRow: Item {
+    id: entry
+    objectName: "listChoice"
+    required property int choiceIndex
+    readonly property var choice: choiceIndex >= 0 && choiceIndex < root.choices.length ? root.choices[choiceIndex] : null
+    height: root.itemHeight
+
+    MenuLine {
+      anchors.fill: parent
+      look: root.look
+      isCursor: entry.choiceIndex === root.cursor && !root.naming
+      takes: !root.naming
+      onTaken: root.take(entry.choiceIndex)
+
+      Text {
+        id: mark
+        x: Style.space(10)
+        width: Style.space(16)
+        anchors.verticalCenter: parent.verticalCenter
+        text: entry.choice && entry.choice.name === root.current ? "✓" : ""
+        color: root.look.foreground
+        font.family: root.look.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        font.bold: true
+      }
+
+      Text {
+        anchors.left: mark.right
+        anchors.right: count.left
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: entry.choice ? entry.choice.label : ""
+        color: root.look.foreground
+        font.family: root.look.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+      }
+
+      Text {
+        id: count
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: entry.choice ? String(entry.choice.count) : ""
+        color: root.look.dim
+        font.family: root.look.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+    }
+  }
+
   MenuSurface { look: root.look }
 
   RowPointer {
@@ -202,13 +264,43 @@ OverRows {
     onMoved: function(x, y) { if (root.active) root.pointAt(x, y) }
   }
 
-  Flickable {
-    id: scroll
+  Column {
+    id: topPinned
     anchors.top: parent.top
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.margins: root.inset
-    height: root.rowsShown * root.itemHeight
+    anchors.topMargin: root.inset
+    anchors.leftMargin: root.inset
+    anchors.rightMargin: root.inset
+
+    ChoiceRow {
+      id: allRow
+      width: topPinned.width
+      visible: root.choices.length > 0
+      choiceIndex: 0
+    }
+
+    Item {
+      visible: root.namedCount > 0
+      width: topPinned.width
+      height: root.separatorHeight
+
+      PanelSeparator {
+        anchors.verticalCenter: parent.verticalCenter
+        foreground: root.look.foreground
+      }
+    }
+  }
+
+  Flickable {
+    id: scroll
+    visible: root.namedCount > 0
+    anchors.top: topPinned.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.leftMargin: root.inset
+    anchors.rightMargin: root.inset
+    height: root.namedRowsShown * root.itemHeight
     contentWidth: width
     contentHeight: column.implicitHeight
     clip: true
@@ -249,64 +341,12 @@ OverRows {
 
       Repeater {
         // By count: a change to the lists rebinds the rows, not rebuilds them.
-        model: root.choices.length
+        model: root.namedCount
 
-        // A plain Item at the root: when a list goes, the Repeater switches
-        // off the bindings of a root that is the delegate's own, and no
-        // others, so nothing here reads a list that has gone.
-        Item {
-          id: entry
-          objectName: "listChoice"
+        ChoiceRow {
           required property int index
-          readonly property var choice: root.choices[index]
+          choiceIndex: index + 1
           width: column.width
-          height: root.itemHeight
-
-          MenuLine {
-            anchors.fill: parent
-            look: root.look
-            isCursor: entry.index === root.cursor && !root.naming
-            takes: !root.naming
-            onTaken: root.take(entry.index)
-
-            Text {
-              id: mark
-              x: Style.space(10)
-              width: Style.space(16)
-              anchors.verticalCenter: parent.verticalCenter
-              text: entry.choice.name === root.current ? "✓" : ""
-              color: root.look.foreground
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-
-            Text {
-              anchors.left: mark.right
-              anchors.right: count.left
-              anchors.rightMargin: Style.space(10)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: entry.choice.label
-              color: root.look.foreground
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              elide: Text.ElideRight
-            }
-
-            Text {
-              id: count
-              anchors.right: parent.right
-              anchors.rightMargin: Style.space(10)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: String(entry.choice.count)
-              color: root.look.dim
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
-          }
         }
       }
     }
@@ -337,12 +377,14 @@ OverRows {
       look: root.look
       editing: root.naming
       problem: root.problem
-      prompt: "+  New list…"
+      promptMark: "+"
+      prompt: "New list…"
       isCursor: root.cursor === root.newIndex
       placeholder: "List name"
       lineHeight: root.itemHeight
-      // The typed name starts where "New list…" and the lists' names do.
+      // "+" aligns with ✓ at 10, "New list…" aligns with list names at 26.
       textX: Style.space(10)
+      promptX: Style.space(26)
       actionsRight: Style.space(8)
       lineName: "newListLine"
       fieldName: "listNameField"

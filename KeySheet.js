@@ -9,7 +9,7 @@ function sheet() {
         { key: "↑ ↓", does: "Move the selection" },
         { key: "PgUp PgDn", does: "Move a screenful" },
         { key: "Home End", does: "First or last row" },
-        { key: "⏎", does: "Show the row's chart" },
+        { key: "Enter", does: "Show the row's chart" },
         { key: "p", does: "Pin to bar or unpin" },
         { key: "a /", does: "Find or add a symbol" },
         { key: "Del ⌫", does: "Remove the row" },
@@ -23,7 +23,8 @@ function sheet() {
       ]},
       { title: "Lists", rows: [
         { key: "w", does: "Open the list menu" },
-        { key: "o", does: "Open Sort" }
+        { key: "o", does: "Open Sort" },
+        { key: "u", does: "Switch % and ±" }
       ]}
     ]
   }
