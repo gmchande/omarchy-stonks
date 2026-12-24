@@ -300,7 +300,8 @@ function answerTick(meta, bars, centExchanges) {
 // Yahoo splits the bars at midnight, six hours into the session. Other
 // futures, including agricultural contracts, have different hours.
 function globex(quote) {
-  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "ES=F", "NQ=F", "YM=F", "M6E=F"].indexOf(quote.symbol) >= 0
+  return quote.instrumentType === "FUTURE" && ["GC=F", "SI=F", "CL=F", "BZ=F", "NG=F", "HH=F", "RB=F", "HO=F",
+    "ES=F", "NQ=F", "YM=F", "M6E=F"].indexOf(quote.symbol) >= 0
 }
 
 // Yahoo's 00:00–23:59 buckets give the bars a date, not market hours.
@@ -342,6 +343,11 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var quoted = Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null
   var coin = meta.instrumentType === "CRYPTOCURRENCY"
   var days = meta.tradingPeriods ? answerDays(meta.tradingPeriods) : [current]
+  // A short futures day can come wrapped in equity pre- and post-market hours.
+  if (meta.instrumentType === "FUTURE") {
+    current = { regular: current.regular }
+    days = days.map(function(day) { return { regular: day.regular } })
+  }
   var chosen = headlineDay(days, quoted, timestamps, closes)
   var periods = days[chosen]
   var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
@@ -935,6 +941,7 @@ function change(quote, priceNow, digits) {
 // The bell's bucket is the session's when it holds the closing trade, and so
 // is a trade at the close's price seconds later: Yahoo restating the close.
 function pointSession(quote, pt) {
+  if (quote.instrumentType === "FUTURE") return "reg"
   if (pt.s) return pt.s
   if (quote.crypto) return "reg"
   var reg = regularOrTrades(quote)
@@ -1345,7 +1352,10 @@ function searchName(q) {
 // future. Keep those results below the benchmark, with no second lookup.
 var BENCHMARKS = [
   { words: ["gold"], symbol: "GC=F", name: "Gold futures", exchange: "COMEX" },
-  { words: ["oil", "wti"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
+  { words: ["oil", "wti", "wti crude", "crude", "crude oil"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
+  { words: ["brent", "brent crude", "brent oil"], symbol: "BZ=F", name: "Brent crude oil futures", exchange: "NYMEX" },
+  { words: ["natural gas", "natgas", "henry hub"], symbol: "NG=F", name: "Henry Hub natural gas futures", exchange: "NYMEX" },
+  { words: ["ttf", "dutch ttf"], symbol: "TTF=F", name: "Dutch TTF natural gas futures", exchange: "NYMEX" },
   { words: ["silver"], symbol: "SI=F", name: "Silver futures", exchange: "COMEX" },
   { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
   { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },

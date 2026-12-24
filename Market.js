@@ -68,8 +68,9 @@ function clockSession(quote, t, cal) {
 // A calendar-day boundary isn't a bell. Use the trading week for polling,
 // and name a session only where we know its hours.
 function weekly(quote) {
-  return quote.instrumentType === "CURRENCY" || Quote.globex(quote)
-    || (!quote.crypto && Quote.calendarDay(quote.session && quote.session.regular))
+  var reg = quote.session && quote.session.regular
+  return quote.instrumentType === "CURRENCY" || (Quote.globex(quote) && (!reg || reg.end - reg.start >= 23 * 3600))
+    || (!quote.crypto && Quote.calendarDay(reg))
 }
 
 function weekOpenHour(quote) {
@@ -122,16 +123,17 @@ function sessionPhase(quote, t, cal, calendars) {
   if (quote.crypto) return "always"
   if (!s.regular) return "closed"
   var local = Format.localClock(t, Quote.clockAt(quote, t).offset)
-  if (s.pre && t >= s.pre.start && t < s.regular.start) return "pre"
+  var future = quote.instrumentType === "FUTURE"
+  if (!future && s.pre && t >= s.pre.start && t < s.regular.start) return "pre"
   if (t >= s.regular.start && t < s.regular.end) {
-    if (quote.instrumentType === "FUTURE") return "open"
+    if (future) return "open"
     if (t < s.regular.start + 30 * 60) return "opening"
     if (t >= s.regular.end - 5 * 60) return "closing"
     if (t >= s.regular.end - 60 * 60) return "power"
     if (local.hour === 12 && quote.timezoneName === "America/New_York") return "lunch"
     return "open"
   }
-  if (s.post && t >= s.post.start && t < s.post.end) return "post"
+  if (!future && s.post && t >= s.post.start && t < s.post.end) return "post"
   // Saudi's exchange trades on Sunday.
   var day = function(at) { return Math.floor((at + Quote.clockAt(quote, at).offset) / 86400) }
   var weekend = (local.weekday === 0 || local.weekday === 6) && day(t) !== day(s.regular.start)
@@ -306,7 +308,7 @@ function tradingNow(quote, now, calendars) {
 // A step over 90 s is Stonks starting or the machine waking: a bell is
 // never late.
 function bellBetween(quote, before, now, calendars) {
-  if (!quote || weekly(quote) || now <= before || now - before > 90) return ""
+  if (!quote || quote.instrumentType === "FUTURE" || weekly(quote) || now <= before || now - before > 90) return ""
   var cal = Calendar.calendarFor(calendars, quote)
   var then = Calendar.calendarNow(cal, before)
   var at = Calendar.calendarNow(cal, now)

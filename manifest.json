@@ -16,7 +16,7 @@
     "displayName": "Stonks",
     "description": "Today's move for the stock you pin or the last one you looked at.",
     "category": "Info",
-    "aliases": ["stocks", "stonks", "ticker"],
+    "aliases": ["stocks", "stonks", "ticker", "watchlist", "crypto", "bitcoin", "fx", "futures"],
     "allowMultiple": false,
     "defaultSection": "center",
     "defaults": {

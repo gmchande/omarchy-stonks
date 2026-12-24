@@ -386,7 +386,10 @@ test("a Texas Stock Exchange listing reads TXSE, uses the US calendar and cent r
 
 test("benchmarks lead on their own words, keeping a matching stock and appearing once", () => {
   const words = {
-    "GC=F": ["gold"], "CL=F": ["oil", "wti"], "SI=F": ["silver"],
+    "GC=F": ["gold"], "SI=F": ["silver"],
+    "CL=F": ["oil", "wti", "wti crude", "crude", "crude oil"],
+    "BZ=F": ["brent", "brent crude", "brent oil"], "NG=F": ["natural gas", "natgas", "henry hub"],
+    "TTF=F": ["ttf", "dutch ttf"],
     "^TNX": ["us 10y", "10y", "10y yield", "treasury"], "^GSPC": ["s&p", "S&P 500"],
     "^NDX": ["nasdaq 100"], "DX-Y.NYB": ["dxy"],
     "EURUSD=X": ["eur/usd", "eurusd", "euro"], "USDJPY=X": ["usd/jpy", "usdjpy", "yen"]
@@ -479,7 +482,7 @@ test("futures skip equity phases, keep the evening open across midnight and paus
   }
   expect(quoteCadence(q, end + 60, 60, true)).toBe(900)
   expect(quoteCadence(q, end + 3600, 60, true)).toBe(60)
-  for (const symbol of ["YM=F", "M6E=F"]) {
+  for (const symbol of ["YM=F", "M6E=F", "CL=F", "BZ=F", "NG=F", "HH=F", "RB=F", "HO=F"]) {
     data.chart.result[0].meta.symbol = symbol
     const micro = M.parseChart(data)
     expect(micro.points[0].t).toBe(start)
@@ -487,16 +490,38 @@ test("futures skip equity phases, keep the evening open across midnight and paus
   }
 })
 
+test("futures respect a short holiday session without equity phases or bells", () => {
+  const open = at("2026-12-24", "09:30")
+  const close = at("2026-12-24", "13:00")
+  const periods = { pre: period(open - 3600, open), regular: period(open, close), post: period(close, close + 7200) }
+  for (const symbol of ["CL=F", "TTF=F"]) {
+    const q = M.parseChart(chartAnswer(r => {
+      delete r.meta.tradingPeriods
+      Object.assign(r.meta, { symbol, instrumentType: "FUTURE", exchangeName: "NYM", exchangeTimezoneName: "America/New_York",
+        gmtoffset: -18000, regularMarketTime: close, currentTradingPeriod: periods })
+      r.timestamp = [open, close - 300, close]
+    }), [], close + 300)
+    expect([open - 60, open, close - 1, close + 60].map(t => M.sessionPhase(q, t))).toEqual(["closed", "open", "open", "closed"])
+    expect(marketStatus(q, close + 60, 0, calendars)).toBe("Closed")
+    expect([q.session.pre, q.session.post, q.current.pre, q.current.post, q.wholeDay]).toEqual([null, null, null, null, true])
+    for (const t of [open, close]) expect(M.bellBetween(q, t - 1, t, calendars)).toBe("")
+    for (const pt of [{ t: open - 60 }, { t: close + 60 }, { t: close, s: "post" }]) expect(M.pointSession(q, pt)).toBe("reg")
+    const cached = { ...q, session: periods, current: periods }
+    expect(marketStatus(cached, close + 60, 0, calendars)).toBe("Closed")
+  }
+})
+
 test("a full calendar day from Yahoo gives neither an opening price nor a bell", () => {
   const start = at("2026-12-22", "00:00")
   const end = start + DAY - 60
-  for (const [symbol, instrumentType] of [["DX-Y.NYB", "INDEX"], ["ZC=F", "FUTURE"]]) {
+  for (const [symbol, instrumentType] of [["DX-Y.NYB", "INDEX"], ["ZC=F", "FUTURE"], ["TTF=F", "FUTURE"]]) {
     const q = M.parseChart(chartAnswer(r => {
       Object.assign(r.meta, { symbol, instrumentType, exchangeTimezoneName: "America/New_York",
         gmtoffset: -18000, regularMarketTime: start + 600, regularMarketDayHigh: 11, regularMarketDayLow: 9 })
       r.timestamp = [start, start + 300, start + 600]
     }, [[{ start, end, gmtoffset: -18000 }]]))
     expect(q.dayOpen).toBeNull()
+    if (symbol === "TTF=F") expect(marketStatus(q, start + 45000, 0, calendars)).toBe("Market hours unknown")
     for (const t of [start + 60, start + 45000, end - 1800, end - 60]) {
       expect(marketStatus(q, t, 0, calendars)).not.toMatch(/Lunch|Power|bell|closes in/i)
     }
@@ -2818,9 +2843,10 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   expect(rhLast.AAPL).toBeNull()
 })
 
-test("the bar widget is listed under stocks, stonks and ticker", () => {
+test("marketplace searches find Stonks by instrument and watchlist terms", () => {
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"))
-  expect(manifest.barWidget.aliases).toEqual(["stocks", "stonks", "ticker"])
+  expect([manifest.name, manifest.barWidget.displayName]).toEqual(["Stonks", "Stonks"])
+  expect(manifest.barWidget.aliases).toEqual(["stocks", "stonks", "ticker", "watchlist", "crypto", "bitcoin", "fx", "futures"])
 })
 
 const globexAnswer = regularMarketTime => chartAnswer(r => {
