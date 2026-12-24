@@ -305,8 +305,15 @@ function globex(quote) {
 }
 
 // Yahoo's 00:00–23:59 buckets give the bars a date, not market hours.
-function calendarDay(regular) {
-  return !!regular && regular.end - regular.start === 86400 - 60
+function calendarDay(regular, offset) {
+  return !!regular && (regular.end - regular.start === 86400 - 60 || clockChangeDay(regular, offset))
+}
+
+// A clock change can make midnight-to-midnight 23 or 25 hours.
+// A short session ending elsewhere still has a real close.
+function clockChangeDay(regular, offset) {
+  var midnight = regular.end + 60
+  return Math.abs(midnight - regular.start - 86400) === 3600 && isOffset(offset) && (midnight + offset) % 86400 === 0
 }
 
 function globexSession(t, offset) {
@@ -351,9 +358,13 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   var chosen = headlineDay(days, quoted, timestamps, closes)
   var periods = days[chosen]
   var evening = globex(meta) && quoted !== null && meta.exchangeTimezoneName === "America/New_York"
-    && calendarDay(periods.regular)
+    && calendarDay(periods.regular, meta.gmtoffset)
   if (evening) {
     if (!isOffset(meta.gmtoffset)) return null
+    // On a clock-change Sunday the bucket can name the offset at
+    // midnight. The evening uses the offset Yahoo sent for the trade.
+    if (clockChangeDay(periods.regular, meta.gmtoffset))
+      clocks = clocks.filter(function(c) { return c.start !== periods.regular.start })
     var clock = clockAt({ clocks: clocks, gmtoffset: meta.gmtoffset }, quoted)
     var session = globexSession(quoted, clock.offset)
     if (!isPeriod(session.regular)) return null
@@ -385,7 +396,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // in London's case: the figures are then that day's, and the bars' open
   // isn't.
   var ahead = !evening && !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
-  var firstRegular = regular && !ahead ? firstRegularBar(kept, regular) : null
+  var firstRegular = regular && !ahead ? firstRegularBar(kept, regular, meta.gmtoffset) : null
   var out = {
     symbol: symbol,
     // Yahoo's short name comes in capitals for some listings, cut at 31.
@@ -532,8 +543,8 @@ function dayPoints(kept, next, regular, index) {
 // is that price, not the day's: at Tokyo's open on 4 November, 09:00:03's
 // held Monday's close, 3,051, with the day already traded 3,030 to 3,040.
 // So the day's open waits for Yahoo's first bar of the day.
-function firstRegularBar(kept, regular) {
-  if (calendarDay(regular)) return null
+function firstRegularBar(kept, regular, offset) {
+  if (calendarDay(regular, offset)) return null
   for (var k = 0; k < kept.length; k++) {
     var t = kept[k].t
     if (t >= regular.start && t < regular.end && (t - regular.start) % BAR === 0) return kept[k]

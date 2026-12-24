@@ -663,6 +663,32 @@ test("settled FX and Globex rows wait for Sunday's New York open across both clo
   }
 })
 
+test("a clock change on Sunday leaves the 18:00 Globex open and midnight trading intact", () => {
+  for (const [date, before, after] of [["2026-03-08", -5, -4], ["2026-11-01", -4, -5]]) {
+    const midnight = Date.parse(date + "T00:00:00Z") / 1000
+    const open = midnight + (18 - after) * 3600
+    const end = open + 6 * 3600 - 60
+    const day = { start: midnight - before * 3600, end, gmtoffset: before * 3600 }
+    for (const symbol of ["CL=F", "TTF=F"]) {
+      const q = M.parseChart(chartAnswer(r => {
+        Object.assign(r.meta, { symbol, instrumentType: "FUTURE", exchangeName: "NYM", exchangeTimezoneName: "America/New_York",
+          gmtoffset: after * 3600, regularMarketTime: open + 600 })
+        r.timestamp = [open, open + 300, open + 600]
+      }, [[day]]))
+      const status = symbol === "CL=F" ? "Market open" : "Market hours unknown"
+      expect(marketStatus(q, open + 600, 0, calendars)).toBe(status)
+      expect(marketStatus(q, end + 10, 0, calendars)).toBe(status)
+      expect(quoteCadence(q, end + 10, 60, true)).toBe(60)
+      if (symbol === "CL=F") {
+        expect(q.session.regular.start).toBe(open)
+        expect(load("Quote.js").clockAt(q, open).offset).toBe(after * 3600)
+        const short = { start: open, end: open + 23 * 3600 - 60 }
+        expect(M.weekly({ ...q, session: { regular: short } })).toBe(false)
+      }
+    }
+  }
+})
+
 test("Globex rests after the settled close until 18:00, while FX keeps trading", () => {
   const fx = { symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX" }
   const es = { symbol: "ES=F", instrumentType: "FUTURE", exchange: "CME" }

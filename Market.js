@@ -70,7 +70,7 @@ function clockSession(quote, t, cal) {
 function weekly(quote) {
   var reg = quote.session && quote.session.regular
   return quote.instrumentType === "CURRENCY" || (Quote.globex(quote) && (!reg || reg.end - reg.start >= 23 * 3600))
-    || (!quote.crypto && Quote.calendarDay(reg))
+    || (!quote.crypto && Quote.calendarDay(reg, quote.gmtoffset))
 }
 
 function weekOpenHour(quote) {
