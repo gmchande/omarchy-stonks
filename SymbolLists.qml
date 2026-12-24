@@ -7,7 +7,7 @@ import qs.Ui
 import "Layout.js" as Layout
 
 // A symbol's lists: a checkbox per list (All first, with inline confirmation
-// when unticking All on a multi-list stock) and pinned "+ New list…".
+// when unticking All on a multi-list stock) and pinned "+  New watchlist…".
 PickerSheet {
   id: root
 
@@ -38,7 +38,7 @@ PickerSheet {
   signal createRequested(string name)
   signal dismissed()
 
-  headingTitle: "Choose lists for " + symbol
+  headingTitle: "Choose watchlists for " + symbol
   headingSubtitle: note || symbolName
   onHeadingDismissed: dismissed()
 
@@ -287,7 +287,7 @@ PickerSheet {
       }
       StonksText {
         width: parent.width
-        text: root.heldCount === 2 ? "Removes it from both lists." : "Removes it from all " + root.heldCount + " lists."
+        text: root.heldCount === 2 ? "Removes it from both watchlists." : "Removes it from all " + root.heldCount + " watchlists."
         wrapMode: Text.Wrap
         color: root.look.dim
         font.family: root.look.fontFamily

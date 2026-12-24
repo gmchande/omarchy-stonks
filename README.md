@@ -1,7 +1,7 @@
 # Stonks
 
-Stonks puts a live stock watchlist in the Omarchy 4 bar, with charts,
-named lists, and overnight US prices.
+Stonks puts your stock watchlists in the Omarchy 4 bar, with live
+charts and overnight US prices.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66% beside Apple and SPY on the watchlist, with its chart climbing to 216.57 after hours.">
 
@@ -19,10 +19,10 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
   showed then. Click the bull or bear to replay the chart. When a US stock
   trades overnight, the closed day dims and tonight's prices carry on from
   it. The dashed line is the close.
-- **Lists, search, and sorting:** Organize stocks, ETFs, indexes,
-  currencies, futures, and crypto into named lists, press `a` or `/` to
-  find and preview symbols, and sort by `Manual` (drag rows), `Change`
-  (ranked by `%` or amount shown), or `Symbol`.
+- **Watchlists, search, and sorting:** Organize stocks, ETFs, indexes,
+  currencies, futures, and crypto into named watchlists, press `a` or
+  `/` to find and preview symbols, and sort by `Manual` (drag rows),
+  `Change` (ranked by `%` or amount shown), or `Symbol`.
 - **Two looks and optional sound:** Press `s` to toggle Smooth and Retro
   using your Omarchy theme colors, with optional market-bell and chart
   sounds in the `⋯` menu.
@@ -41,7 +41,7 @@ Everything works with the mouse alone. Common keys:
 | `←` `→` | Move along the chart |
 | `[` `]` | Change the range |
 | `a` or `/` | Find or add a symbol |
-| `w` `o` `u` | Open lists, open Sort, switch `%` and amount |
+| `w` `o` `u` | Open your watchlists, open Sort, switch `%` and amount |
 | `p` | Pin the selected stock to the bar, or unpin it |
 | `s` | Switch Smooth and Retro |
 | `?` | Every other shortcut |
@@ -57,8 +57,8 @@ exchange time without guessing or converting. Stonks updates the market
 cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
 exchange rate when earnings are reported in another currency.
 
-Your lists live in `~/.config/omarchy/grvc.stonks.json` and cached prices
-live in `~/.cache/grvc.stonks/`. Update with
+Your watchlists live in `~/.config/omarchy/grvc.stonks.json` and cached
+prices live in `~/.cache/grvc.stonks/`. Update with
 `omarchy plugin update grvc.stonks`.
 
 MIT License.

@@ -1182,7 +1182,7 @@ test("the order label names the sort and its direction, including change and sym
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
   const s = library()
   expect([M.listNameProblem("  ", s.lists), M.listNameProblem(" growth ", s.lists), M.listNameProblem("all", s.lists)])
-    .toEqual(["Name the list", "growth already exists", "All already exists"])
+    .toEqual(["Name the watchlist", "growth already exists", "All already exists"])
   const made = M.withListCreated(s, "  Wins ")
   expect([made.list, M.listSymbols(made), made.lists.map(list => list.name)]).toEqual(["Wins", [], ["My Watchlist", "Growth", "Wins"]])
   expect(M.withListCreated(s, "GROWTH")).toBe(s)
@@ -2368,9 +2368,9 @@ test("the footer says a save that didn't land ahead of the update, says what to 
   expect(says({ saveFailed: true, updatedTo: "1.2.0" }))
     .toMatchObject({ text: "Your changes aren't saved", actions: ["click to try again"], restartable: false })
   expect(says({ unreadable: true, releasedTo: "1.3.0" }))
-    .toMatchObject({ text: "Couldn't load your lists", actions: ["fix or remove " + file, "fix " + file], updateOffer: "1.3.0", restartable: false })
+    .toMatchObject({ text: "Couldn't load your watchlists", actions: ["fix or remove " + file, "fix " + file], updateOffer: "1.3.0", restartable: false })
   expect(says({ unreadable: true, editsUnsaved: true }).text).toBe("Your changes aren't saved")
-  expect(says({ unreadable: true, saveFailed: true }).text).toBe("Couldn't load your lists")
+  expect(says({ unreadable: true, saveFailed: true }).text).toBe("Couldn't load your watchlists")
 })
 
 test("search keeps each answer by the words it answers until it closes: two words get their own, any words at all, and words that failed or are asked again aren't kept", () => {

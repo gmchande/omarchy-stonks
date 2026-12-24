@@ -596,7 +596,7 @@ Item {
   function rowMenuLines(symbol) {
     var held = listsHolding(symbol)
     var everywhere = {
-      label: held === 2 ? "Remove from both lists" : held > 2 ? "Remove from all " + held + " lists" : "Remove from All",
+      label: held === 2 ? "Remove from both watchlists" : held > 2 ? "Remove from all " + held + " watchlists" : "Remove from All",
       everywhere: true
     }
     return listName !== "" ? [{ label: "Remove from " + listName, everywhere: false }, everywhere] : [everywhere]
@@ -608,14 +608,12 @@ Item {
     watchlist.cursorSymbol = symbol
     var top = row.mapToItem(root, Style.space(28), 0)
     var at = point ? root.mapFromItem(null, point.x, point.y) : top
-    var lines = rowMenuLines(symbol)
-    if (!point) lines = lines.slice(-1)
-    if (point) {
-      lines.unshift({ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true }, { label: "Choose lists…", lists: true })
-      if (listsHolding(symbol) > 1) lines[lines.length - 1].label += "…"
-    }
-    // `asks` once it holds only the line that removes the symbol everywhere.
-    rowMenuData = { symbol: symbol, lines: lines, ground: rowMenuGround(symbol), asks: !point, x: at.x,
+    var removals = rowMenuLines(symbol)
+    var question = removals.pop()
+    var lines = !point ? [question] : [{ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true }, { label: "Choose watchlists…", lists: true }]
+      .concat(removals, listsHolding(symbol) > 1 ? { label: "Remove everywhere…", everywhere: true } : question)
+    // `asks` once it holds only its question, whose width it keeps from the start.
+    rowMenuData = { symbol: symbol, lines: lines, question: question, ground: rowMenuGround(symbol), asks: !point, x: at.x,
       below: point ? at.y : top.y + row.height, above: at.y }
     menuByKey = !point
     popupMenu = "row"
@@ -627,7 +625,7 @@ Item {
     else if (line && line.pin) togglePin(menu.symbol)
     else if (line && line.everywhere && !menu.asks && listsHolding(menu.symbol) > 1) {
       rowMenuData = Object.assign({}, menu, {
-        lines: rowMenuLines(menu.symbol).slice(-1), asks: true,
+        lines: [menu.question], asks: true,
         x: rowMenuView.x, width: rowMenuView.width, opensUp: rowMenuView.opensUp
       })
       return
@@ -1213,6 +1211,7 @@ Item {
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
       y: !menu ? 0 : opensUp ? Math.max(root.margins, menu.above - height) : menu.below
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
+      question: menu ? menu.question.label : ""
       byKey: root.menuByKey
       look: root.look
       onLineTaken: function(index) { root.takeRowMenu(index) }
@@ -1665,7 +1664,7 @@ Item {
         { key: "PgUp PgDn", does: "Move a screenful" },
         { key: "Home End", does: "First or last row" },
         { key: "Enter", does: "Show the row's chart" },
-        { key: "Ctrl+↑ ↓", does: "Move a row or list" },
+        { key: "Ctrl+↑ ↓", does: "Move a row or watchlist" },
         { key: "p", does: "Pin to bar or unpin" },
         { key: "a /", does: "Find or add a symbol" },
         { key: "Del ⌫", does: "Remove the row" },
@@ -1677,8 +1676,8 @@ Item {
         { key: "[ ]", does: "Change the range" },
         { key: "s", does: "Switch chart style" }
       ]},
-      { title: "Lists & menus", rows: [
-        { key: "w", does: "Open the list menu" },
+      { title: "Menus", rows: [
+        { key: "w", does: "Open your watchlists" },
         { key: "o", does: "Open Sort" },
         { key: "u", does: "Switch % and ±" },
         { key: "m", does: "Open More" },

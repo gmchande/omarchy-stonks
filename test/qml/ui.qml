@@ -637,8 +637,8 @@ Harness {
       var askedAll = within(1500, function() {
         var box = harness.find(sl, "symbolRemoveConfirm")
         return !!box && box.visible && service.allSymbols.indexOf(multiSym) >= 0
-          && sl.heldCount === 2 && harness.texts(box).indexOf("Removes it from both lists.") >= 0
-          && body.rowMenuLines(multiSym).some(function(l) { return l.label === "Remove from both lists" })
+          && sl.heldCount === 2 && harness.texts(box).indexOf("Removes it from both watchlists.") >= 0
+          && body.rowMenuLines(multiSym).some(function(l) { return l.label === "Remove from both watchlists" })
       })
       click(sl, "symbolRemoveCancel")
       var cancelKept = within(1500, function() { return !sl.confirming && service.allSymbols.indexOf(multiSym) >= 0 })
@@ -678,7 +678,7 @@ Harness {
       tryVerify(function() { return !menu.visible })
       keyClick(Qt.Key_Delete)
       var atLeft = multiRow.mapToItem(body, Style.space(28), 0).x
-      harness.check("Remove from both lists asks at the click, or at the row's left on Delete",
+      harness.check("Remove everywhere asks at the click, or at the row's left on Delete",
         askedHere && body.rowMenu && menu.x === atLeft && menuX !== atLeft, [menuX, menu.x, atLeft, askedHere].join(" "))
       body.closeViews()
 

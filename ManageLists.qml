@@ -36,8 +36,8 @@ PickerSheet {
   signal deleteRequested(string name)
   signal dismissed()
 
-  headingTitle: "Manage lists"
-  headingSubtitle: "Drag a list to change the order."
+  headingTitle: "Manage watchlists"
+  headingSubtitle: "Drag to change the order."
   headingActionName: "manageDone"
   onHeadingDismissed: {
     if (renaming) keepName()

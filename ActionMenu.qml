@@ -42,6 +42,8 @@ FocusScope {
 
   // "row" inputs
   property var lines: []
+  // The line the menu may turn into, which has its width from the start.
+  property string question: ""
   property int maxWidth: 0
 
   signal soundsRequested()
@@ -104,7 +106,7 @@ FocusScope {
     if (mode === "more") return Style.space(232)
     if (mode === "sort") return Style.space(236)
     var font = rowMetrics.font
-    var widest = lines.reduce(function(most, line) { return Math.max(most, rowMetrics.advanceWidth(line)) }, Style.space(120))
+    var widest = lines.concat(question).reduce(function(most, line) { return Math.max(most, rowMetrics.advanceWidth(line)) }, Style.space(120))
     return Math.min(maxWidth > 0 ? maxWidth : 10000, Math.ceil(widest) + Style.space(20) + inset * 2)
   }
   height: contents.implicitHeight + 2 * inset

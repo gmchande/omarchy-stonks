@@ -249,11 +249,11 @@ function listIndex(lists, name) {
 
 function listNameProblem(name, lists) {
   var n = listName(name)
-  if (!n) return "Name the list"
+  if (!n) return "Name the watchlist"
   if (n.length > MOST_LIST_NAME) return "Name is too long"
   if (n.toUpperCase() === "ALL") return "All already exists"
   if (listIndex(lists, n) >= 0) return n + " already exists"
-  if (lists && lists.length >= MOST_LISTS) return "At most " + MOST_LISTS + " lists"
+  if (lists && lists.length >= MOST_LISTS) return "At most " + MOST_LISTS + " watchlists"
   return ""
 }
 
@@ -481,7 +481,7 @@ function footerNotice(state, listsFile) {
     unreadable: !!state.unreadable,
     saveFailed: !!state.saveFailed,
     updatedTo: updatedTo,
-    text: unsaved ? "Your changes aren't saved" : state.unreadable ? "Couldn't load your lists"
+    text: unsaved ? "Your changes aren't saved" : state.unreadable ? "Couldn't load your watchlists"
       : updatedTo !== "" ? "Updated to " + updatedTo + " · click to restart the shell" : "",
     actions: state.unreadable ? ["fix or remove " + listsFile, "fix " + listsFile] : unsaved ? ["click to try again"] : [],
     updateOffer: state.releasedTo && updatedTo === "" ? state.releasedTo : "",
