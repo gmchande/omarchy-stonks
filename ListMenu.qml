@@ -29,7 +29,7 @@ PickerSheet {
   readonly property int allHeight: (choices.length > 0 ? itemHeight : 0) + (namedCount > 0 ? separatorHeight : 0)
   readonly property int newIndex: choices.length
   readonly property int manageIndex: choices.length + 1
-  readonly property int pinnedHeight: separatorHeight + itemHeight * 2 + (naming ? newRow.problemHeight : 0)
+  readonly property int pinnedHeight: separatorHeight + itemHeight * 2
   readonly property int contentHeight: allHeight + namedCount * itemHeight + pinnedHeight + inset * 2
   readonly property int namedRowsShown: maxHeight > 0
     ? Math.max(namedCount > 0 ? 1 : 0, Math.min(namedCount, Math.floor((maxHeight - allHeight - pinnedHeight - inset * 2) / itemHeight)))
@@ -263,6 +263,7 @@ PickerSheet {
 
     Item {
       id: manageRow
+      visible: !root.naming
       width: pinned.width
       height: root.itemHeight
 

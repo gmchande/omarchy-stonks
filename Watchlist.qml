@@ -40,7 +40,6 @@ ListView {
   property bool surfaceOpen: true
   property bool seen: true
   property real sightHeight: height
-  property real menuCovers: 0
   property bool sourceDown: false
   property bool held: false
 
@@ -492,7 +491,7 @@ ListView {
         if (!wasSet[s2] && inViewNow) {
           r2.join()
           moved = true
-        } else if (inViewNow) {
+        } else if (inViewNow || wasSeen[s2]) {
           var d2 = wasViewY[s2] - (r2.y - newTop)
           if (Math.abs(d2) >= 0.5) {
             if (wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
@@ -896,7 +895,6 @@ ListView {
 
     inSight: parent !== null && (lifted || (y + height > root.contentY - root.rowPitch && y < root.contentY + root.sightHeight + root.rowPitch))
     inView: inSight && root.surfaceOpen && root.seen
-    menuCovers: root.menuCovers > 0 ? root.menuCovers - (y - root.contentY) : 0
     readonly property bool live: parent !== null && (inSight || folding)
     readonly property var night: live ? (root.nights ? (root.nights[symbol] || null) : null) : null
     readonly property var newestTrade: live ? (root.newestTrades[symbol] || null) : null

@@ -26,7 +26,7 @@ PickerSheet {
   readonly property int itemHeight: Style.space(52)
   readonly property int inset: Style.space(10)
   readonly property int extra: confirming ? Math.max(0, question.implicitHeight - itemHeight)
-    : renaming ? newName.problemHeight : 0
+    : newName.problemHeight
   readonly property int rowsHeight: choices.length * itemHeight + extra
   readonly property int contentHeight: headingHeight + rowsHeight + newRow.clearance + newRow.height
 
@@ -398,8 +398,7 @@ PickerSheet {
     property real folded: 1
 
     width: root.listView.width
-    height: asking ? Math.max(root.itemHeight, question.implicitHeight)
-      : editing ? root.itemHeight + newName.problemHeight : root.itemHeight
+    height: root.itemHeight + (isCursor ? root.extra : 0)
     z: folding ? -1 : 0
     opacity: lifted ? 0 : 1
     ListView.delayRemove: (dragMouse.dragged && dragCtl.lifted !== "") || folding

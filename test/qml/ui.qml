@@ -358,7 +358,7 @@ Harness {
       tryVerify(function() { return pBody.surfaceOpen }, 3000)
       click(pBody, "moreButton")
       var pMore = null
-      var pMoreOpened = within(1500, function() { pMore = harness.find(pBody, "moreMenu"); return !!pMore && pMore.visible && !!harness.find(pMore, "inTheBar") })
+      var pMoreOpened = within(1500, function() { pMore = harness.find(pBody, "moreMenu"); return !!pMore && pMore.visible && pMore.full && !!harness.find(pMore, "inTheBar") })
       click(pMore, "inTheBar")
       var barSubShown = within(1500, function() { return !!harness.find(pMore, "barLookMenu") && harness.find(pMore, "barLookMenu").visible && !!harness.find(pMore, "bar-text") })
       var savesMoreBefore = harness.entrySaves
@@ -388,14 +388,14 @@ Harness {
       }
       click(body, "orderControl")
       var sortMenu = null
-      var sortOpened = within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible })
+      var sortOpened = within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible && sortMenu.full })
       click(sortMenu, "order-pct")
       var pctRanksAFirst = within(1500, function() {
         return service.order === "pct" && !service.reversed
           && service.shown.indexOf(sA) < service.shown.indexOf(sB)
       })
       click(body, "orderControl")
-      within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible })
+      within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible && sortMenu.full })
       click(sortMenu, "unit-abs")
       var absRanksBFirst = within(1500, function() {
         return service.changeMode === "abs" && service.shown.indexOf(sB) < service.shown.indexOf(sA)
@@ -416,7 +416,7 @@ Harness {
       var playedBefore = harness.lines("played").length
       click(body, "moreButton")
       var moreMenu = null
-      var moreOpened = within(1500, function() { moreMenu = harness.find(body, "moreMenu"); return !!moreMenu && moreMenu.visible })
+      var moreOpened = within(1500, function() { moreMenu = harness.find(body, "moreMenu"); return !!moreMenu && moreMenu.visible && moreMenu.full })
       click(moreMenu, "soundToggle")
       var soundsActivated = within(1500, function() {
         return service.soundsOn && plugin.sounds !== null && typeof plugin.sounds.micRecording() === "boolean"
@@ -462,14 +462,42 @@ Harness {
         snapStableOn1Y, [y1Ready, service.featuredSnap === snapBeforeTick].join(" "))
 
       // 6. SymbolSearch: named-list All prefill, row click preview, quote-tick preservation, query + commit.
+      var longEdge = body.edge
       service.createList("Tech")
       var allList = service.allSymbols.slice()
       service.setMembership(allList[0], "Tech", true)
       service.switchList("Tech")
       within(1500, function() { return service.listName === "Tech" })
+      var footer = harness.find(body, "footer")
+      var shortEdge = body.fittedHeight(Infinity)
+      var easing = within(500, function() { return body.edge < longEdge && body.edge > shortEdge })
+      tryVerify(function() { return body.edge === shortEdge })
+      var win = body.Window.window, originalHeight = win.height
+      win.height += 8
+      tryVerify(function() { return body.height === originalHeight + 8 })
+      var resized = [originalHeight, win.height, body.height, body.edge, body.fittedHeight(Infinity)]
+      var follows = body.edge === body.fittedHeight(Infinity)
+      win.height = originalHeight
+      tryVerify(function() { return body.height === originalHeight })
+      harness.check("The window footer eases to a shorter list and follows a resize immediately", easing && follows,
+        [longEdge, shortEdge, easing, follows, resized].join(" "))
+      var homeY = footer.y
+      body.startAdding()
+      var field = harness.find(body.search, "searchField")
+      function fieldY() { return field.mapToItem(body, 0, 0).y }
+      var startsAtButton = field.visible && body.watchlist.visible && body.search.shown.length === allList.length && Math.abs(fieldY() - homeY) <= 1
+      var rising = within(500, function() { return fieldY() < homeY && body.watchlist.visible })
+      var turnY = fieldY()
+      body.cancelAdding()
+      var reversed = field.visible && fieldY() === turnY && within(500, function() {
+        return field.visible && fieldY() > turnY && fieldY() < homeY && body.search.shown.length === allList.length
+      })
+      harness.check("Search rises from the button over the rows and can turn back in flight",
+        startsAtButton && rising && reversed, [homeY, turnY, fieldY(), startsAtButton, rising, reversed].join(" "))
+      tryVerify(function() { return footer.visible })
       click(body, "footerText")
       var searchPrefilled = within(1500, function() {
-        return body.adding && !!body.search && body.search.shown.length === allList.length
+        return body.adding && !!body.search && body.search.full && body.search.shown.length === allList.length
           && body.search.shown[0].symbol !== allList[0]
           && body.search.shown[body.search.shown.length - 1].symbol === allList[0]
       })
@@ -483,7 +511,7 @@ Harness {
       // Commit previewed stock via its Add button.
       var actions = harness.findAll(body.search, "searchAction")
       if (actions.length > 1) click(body.search, actions[1])
-      var committed = within(2000, function() { return !body.adding && service.symbols.indexOf(clickSym) >= 0 })
+      var committed = within(2000, function() { return !body.adding && footer.visible && service.symbols.indexOf(clickSym) >= 0 })
       // Search live query via MockHttp and cancel with Esc.
       click(body, "footerText")
       within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
@@ -493,10 +521,10 @@ Harness {
       var queryLanded = within(3000, function() { return body.search.shown.some(function(r) { return r.symbol === "NVDA" }) })
       sf.forceActiveFocus()
       keyClick(Qt.Key_Escape)
-      var searchClosed = within(1500, function() { return !body.adding && harness.find(body, "listControl").visible })
+      var searchClosed = within(1500, function() { return !body.adding && footer.visible && harness.find(body, "listControl").visible })
       // Show action on an already-in-list symbol features it and closes search.
       click(body, "footerText")
-      within(1500, function() { return body.adding && !!body.search && body.search.shown.length >= 2 })
+      within(1500, function() { return body.adding && !!body.search && body.search.full && body.search.shown.length >= 2 })
       var alreadyIdx = body.search.shown.map(function(r) { return r.symbol }).indexOf(allList[0])
       var alreadyActs = harness.findAll(body.search, "searchAction")
       if (alreadyIdx >= 0 && alreadyIdx < alreadyActs.length) click(body.search, alreadyActs[alreadyIdx])
@@ -512,7 +540,7 @@ Harness {
       tryVerify(function() { return pBody.surfaceOpen && pBody.listName === "Tech" }, 3000)
       click(pBody, "listControl")
       var lm = null
-      var lmOpen = within(1500, function() { lm = harness.find(pBody, "listMenu"); return pBody.listMenuOpen && !!lm && lm.visible })
+      var lmOpen = within(1500, function() { lm = harness.find(pBody, "listMenu"); return pBody.listMenuOpen && !!lm && lm.visible && lm.full })
       var lmAllFirst = lmOpen && harness.texts(lm).indexOf("All") >= 0
         && harness.texts(lm).join(" ").indexOf("New list") >= 0
         && harness.texts(lm).join(" ").indexOf("Manage lists") >= 0
@@ -524,20 +552,40 @@ Harness {
       within(1500, function() { return !pBody.surfaceOpen })
 
       // ManageLists: create "Growth", rename to "Core", real mouse-drag above "Tech" (All stays 0), delete with confirmation.
+      // The panel owned the keyboard. Hand it back to the app window.
+      body.Window.window.requestActivate()
       body.openManageLists()
       var ml = null
-      var mlOpen = within(1500, function() { ml = harness.find(body, "manageLists"); return body.managingLists && !!ml && ml.active })
+      var mlOpen = within(1500, function() { ml = harness.find(body, "manageLists"); return body.managingLists && !!ml && ml.active && ml.full })
       click(ml, "manageNewList")
       var newField = null
       within(1500, function() { newField = harness.find(ml, "manageListNameField"); return !!newField && newField.visible })
       mouseClick(newField, newField.width / 2, newField.height / 2)
+      tryVerify(function() { return newField.activeFocus })
       newField.text = "Growth"
       keyClick(Qt.Key_Return)
       var createdGrowth = within(2000, function() { return service.lists.some(function(l) { return l.name === "Growth" }) })
+      var fill = body.search
+      tryVerify(function() { return fill.filling && fill.full })
+      var first = fill.shown[0].symbol, second = fill.shown[1].symbol
+      click(fill, harness.findAll(fill, "searchAction")[0])
+      var stayed = fill.shown[0].symbol === first && fill.actionFor(first) === "Added" && fill.resultIndex === 0
+      sf.forceActiveFocus()
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Return)
+      harness.check("Adding to a new list keeps the stock in place and Enter advances to the next",
+        stayed && fill.shown[1].symbol === second && fill.actionFor(second) === "Added" && fill.resultIndex === 2,
+        [stayed, first, second, fill.chosenSymbol, fill.resultIndex].join(" "))
       body.openManageLists()
-      within(1500, function() { return body.managingLists && ml.active })
+      within(1500, function() { return body.managingLists && ml.active && ml.full })
       var gIdx = ml.names.indexOf("Growth")
+      var beforeRename = ml.listView.itemAtIndex(gIdx).height
       ml.startRenaming(gIdx)
+      var samePitch = ml.listView.itemAtIndex(gIdx).height === beforeRename
+      harness.find(ml, "renameField").text = "Tech"
+      ml.saveName()
+      var roomForError = within(500, function() { return ml.listView.itemAtIndex(gIdx).height > beforeRename })
+      harness.check("Rename opens space only for a problem", samePitch && roomForError, [samePitch, roomForError].join(" "))
       var renField = null
       within(1500, function() { renField = harness.find(ml, "renameField"); return !!renField && renField.visible })
       mouseClick(renField, renField.width / 2, renField.height / 2)
@@ -566,7 +614,7 @@ Harness {
       var multiSym = allList[0]
       body.openSymbolLists(multiSym)
       var sl = null
-      within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active })
+      within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active && sl.full })
       var slShield = harness.find(body, "openingShield")
       within(2000, function() { return !slShield || !slShield.visible })
       click(sl, harness.findAll(sl, "symbolListRow")[0])
@@ -599,6 +647,40 @@ Harness {
       var list = body.watchlist
       list.setScrollY(0)
       rest(body)
+      var multiRow = list.rowItem(multiSym)
+      mouseClick(multiRow, 150, multiRow.height / 2, Qt.RightButton)
+      tryVerify(function() { return !!body.rowMenu && body.rowMenuView.full })
+      var menu = body.rowMenuView, menuX = menu.x
+      var menuHeightBefore = menu.height, menuWidthBefore = menu.width
+      var lines = harness.findAll(menu, "rowMenuLine")
+      click(menu, lines[lines.length - 1])
+      var askedHere = within(500, function() {
+        return body.rowMenu && body.rowMenu.startLine === 0 && menu.x === menuX
+          && menu.width === menuWidthBefore && menu.height < menuHeightBefore
+      })
+      body.closeViews()
+      tryVerify(function() { return !menu.visible })
+      keyClick(Qt.Key_Delete)
+      var atLeft = multiRow.mapToItem(body, Style.space(28), 0).x
+      harness.check("Remove from both lists asks at the click, or at the row's left on Delete",
+        askedHere && body.rowMenu && menu.x === atLeft && menuX !== atLeft, [menuX, menu.x, atLeft, askedHere].join(" "))
+      body.closeViews()
+
+      var extras = ["Income", "Growth", "Value"]
+      extras.forEach(function(name) { service.createList(name) })
+      service.switchList("")
+      panel.open()
+      tryVerify(function() { return pBody.surfaceOpen && pBody.watchlist.height >= 6 * pBody.rowPitch - pBody.rowGap })
+      pBody.openListMenu()
+      tryVerify(function() { return lm.full })
+      var menuY = lm.y, menuHeight = lm.height
+      click(lm, "newListLine")
+      harness.check("Naming a fifth list keeps the menu in place",
+        lm.naming && lm.height === menuHeight && lm.y === menuY, [menuY, lm.y, menuHeight, lm.height].join(" "))
+      pBody.closeListMenu()
+      panel.close()
+      extras.forEach(function(name) { service.deleteList(name) })
+      rest(body)
       var foldDel = list.displayedSymbols[0]
       var belowSym = list.displayedSymbols[3]
       var incomingIdx = Math.ceil(Math.max(list.sightHeight, list.height) / list.rowPitch)
@@ -615,6 +697,8 @@ Harness {
       rest(body)
       service.undoRemoval(foldDel)
       within(1500, function() { return list.displayedSymbols.indexOf(foldDel) >= 0 })
+      var pushed = list.rowItem(incomingSym)
+      harness.check("Undo slides the last visible row out", !!pushed && pushed.shift < 0, incomingSym)
       rest(body)
 
       // Wheel-drag row 1 past viewport: lifted overlay stays drawn & parented outside delegate culling.

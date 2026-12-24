@@ -6,7 +6,7 @@ import qs.Ui
 import "Layout.js" as Layout
 
 // Shared overlay & picker base for SymbolSearch, ManageLists, SymbolLists,
-// ListMenu, and HelpSheet. Owns open/close fades, FocusScope focus routing,
+// ListMenu, and HelpSheet. Owns opening and closing, FocusScope focus routing,
 // optional popup card or page heading chrome, PointerMoveGate hover filtering,
 // native ListView + right-anchored ScrollBar, wheel/touchpad step scrolling
 // (Omarchy 4.0.6+ safe), and smooth scroll glides.
@@ -17,11 +17,9 @@ FocusScope {
   property bool open: false
   property bool active: false
   property Item keysTo: root
-  property bool fades: true
   property bool seen: true
   property bool still: false
   property bool popupCard: false
-  readonly property bool closing: disappear.running
 
   // Optional PageHeading chrome (when headingTitle !== "").
   property string headingTitle: ""
@@ -64,59 +62,22 @@ FocusScope {
   property alias topContent: topLayer.data
   default property alias bodyContent: overlayLayer.data
 
-  visible: false
   enabled: active
-  Component.onCompleted: settle()
 
-  // ---- Lifecycle & fades
-
+  property alias opensUp: reveal.opensUp
+  property alias rest: reveal.rest
+  property alias topGap: reveal.topGap
+  readonly property alias full: reveal.full
+  readonly property alias drawn: reveal.drawn
+  readonly property alias windowTop: reveal.y
+  visible: drawn
   function settle() {
-    appear.stop()
-    disappear.stop()
+    reveal.settle()
     stopScroll()
-    visible = open
-    opacity = 1
     settled()
   }
-
-  onOpenChanged: {
-    if (open) {
-      disappear.stop()
-      visible = true
-      if (fades && seen && !still && Layout.duration(Style, 140) > 0) {
-        appear.stop(); opacity = 0; appear.start()
-      } else {
-        appear.stop(); opacity = 1
-      }
-      return
-    }
-    if (visible && fades && seen && !still && Layout.duration(Style, 100) > 0) {
-      appear.stop(); disappear.restart()
-    } else {
-      appear.stop(); disappear.stop(); visible = false; opacity = 1
-    }
-  }
-  onStillChanged: if (still) {
-    if (appear.running) appear.pause()
-    if (disappear.running) disappear.pause()
-    if (scrollGlide.running) scrollGlide.pause()
-  }
+  onStillChanged: if (still && scrollGlide.running) scrollGlide.pause()
   onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.settle() })
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) root.settle() }
-  }
-  NumberAnimation { id: appear; target: root; property: "opacity"; to: 1; duration: Layout.duration(Style, 140); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
-  NumberAnimation {
-    id: disappear; target: root; property: "opacity"; to: 0
-    duration: Layout.duration(Style, 100); easing.type: Easing.OutCubic
-    onFinished: { root.visible = false; root.opacity = 1 }
-  }
-  onOpacityChanged: {
-    if (appear.running && opacity > 0.985) { appear.stop(); opacity = 1 }
-    else if (disappear.running && opacity < 0.01) { disappear.stop(); visible = false; opacity = 1 }
-  }
 
   onActiveChanged: {
     if (active) {
@@ -217,33 +178,19 @@ FocusScope {
     onHoveredChanged: if (!hovered) moveGate.reset()
   }
 
-  // ---- Chrome (opaque fade backdrop OR popup card border)
-
-  Rectangle {
-    z: -1
-    anchors.fill: parent
-    color: root.look.ground
-    visible: !root.popupCard && !root.open
-  }
-
-  BorderSurface {
-    z: -1
-    visible: root.popupCard
-    anchors.fill: parent
-    color: Util.alpha(root.look.ground, 1)
-    radius: root.look.retro ? 0 : Style.cornerRadius
-    BorderSurface {
-      anchors.fill: parent
-      radius: parent.radius
-      color: "transparent"
-      borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
-    }
+  Reveal {
+    id: reveal
+    look: root.look
+    open: root.open
+    popupCard: root.popupCard
+    moves: root.seen && !root.still
   }
 
   // ---- Optional page heading (using qs.Ui.Button)
 
   Item {
     id: headingItem
+    parent: reveal.stage
     visible: root.headingTitle !== ""
     width: parent.width
     implicitHeight: doneBtn.implicitHeight + Style.space(12) + (headingSub.visible ? headingSub.implicitHeight + Style.space(4) : 0)
@@ -293,6 +240,7 @@ FocusScope {
 
   Item {
     id: topLayer
+    parent: reveal.stage
     anchors.fill: parent
   }
 
@@ -300,6 +248,7 @@ FocusScope {
 
   ListView {
     id: sheetList
+    parent: reveal.stage
     visible: root.listDelegate !== null && root.listVisible
     x: root.listInset
     y: root.listY
@@ -376,6 +325,8 @@ FocusScope {
 
   Item {
     id: overlayLayer
+    z: 1
+    parent: reveal.stage
     anchors.fill: parent
   }
 
@@ -394,7 +345,11 @@ FocusScope {
     property string action: "Create"
     property int lineHeight: separated ? Style.space(34) : 0
     property int fieldHeight: lineHeight
-    readonly property int problemHeight: Style.space(24)
+    property int problemHeight: problem === "" ? 0 : Style.space(24)
+    Behavior on problemHeight {
+      enabled: row.host.active && row.host.seen
+      NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
+    }
     readonly property int clearance: Style.space(16) + 1
     property real textX: separated ? Style.space(10) : 0
     property real promptX: textX
@@ -416,7 +371,7 @@ FocusScope {
     signal submitted(string name)
     signal cancelled()
 
-    height: editing ? lineHeight + problemHeight : lineHeight
+    height: lineHeight + problemHeight
 
     function edit(selectAll) {
       Qt.callLater(function() {
@@ -560,6 +515,7 @@ FocusScope {
       y: row.lineHeight
       width: row.width - x
       height: row.problemHeight
+      clip: true
       verticalAlignment: Text.AlignVCenter
       text: row.problem
       color: row.look.foreground

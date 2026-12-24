@@ -315,7 +315,15 @@ Item {
 
   // ---- Layout geometry
 
+  // A window resize lays out the chart and footer together. Only a change
+  // in content at the same window height eases the edge.
   property real edge: Math.min(height, fittedHeight(Infinity))
+  property real laidOutHeight: 0
+  Behavior on edge {
+    enabled: root.minChartHeight > 0 && root.seen && root.height === root.laidOutHeight
+    NumberAnimation { duration: Layout.duration(Style, 200); easing.type: Easing.OutCubic }
+  }
+  function rememberHeight() { laidOutHeight = height }
   readonly property bool tight: screenRoom > 0 && screenRoom < Style.space(420)
   readonly property int groupGap: tight ? 4 : Style.space(6)
   readonly property int rowHeight: tight ? 34 : Style.space(34)
@@ -370,12 +378,9 @@ Item {
     next[key] = true
     loadedOverlays = next
   }
-  onOverlayModeChanged: {
-    if (overlayMode !== "") markLoaded(overlayMode)
-    if (overlayMode !== "search") filling = false
-  }
+  onOverlayModeChanged: if (overlayMode !== "") markLoaded(overlayMode)
   onPopupMenuChanged: {
-    if (popupMenu === "row") markLoaded("rowMenu")
+    if (popupMenu !== "") markLoaded(popupMenu === "row" ? "rowMenu" : popupMenu)
     if (popupMenu === "") Qt.callLater(function() {
       if (!root.surfaceOpen || root.popupMenu !== "") return
       if (root.adding && root.search) root.search.forceActiveFocus()
@@ -396,6 +401,8 @@ Item {
   readonly property bool moreOpen: popupMenu === "more"
   readonly property var rowMenu: popupMenu === "row" ? rowMenuData : null
   readonly property bool rowsShown: overlayMode === "" || overlayMode === "listMenu"
+  readonly property bool pageOver: !!(manageLists?.full || symbolLists?.full || helpSheet?.full)
+  readonly property bool rowsDrawn: !pageOver && !search?.full
   readonly property bool ownsKeys: overlayMode === "search" || overlayMode === "lists" || overlayMode === "manage"
     || overlayMode === "listMenu" || popupMenu !== ""
 
@@ -428,32 +435,39 @@ Item {
   property bool landingShows: false
   property bool landingPointed: false
   property var unheardAdds: []
-  property bool filling: false
+  property var fillOrder: null
+  readonly property bool filling: fillOrder !== null
 
   onFeaturedSymbolChanged: if (featuredSymbol !== landing) landing = ""
 
-  readonly property var ownFound: adding && search ? Quote.localMatches(search.searchText, listName !== "" && lists.length > 0 ? lists[0].symbols : members, quotes).map(function(symbol) {
+  readonly property var searchSymbols: fillOrder || (listName !== "" && lists.length > 0 ? lists[0].symbols : members)
+  readonly property var ownFound: search?.drawn ? Quote.localMatches(search.searchText, searchSymbols, quotes).map(function(symbol) {
     var quote = quotes[symbol]
     var benchmark = !quote && Quote.benchmark(search.searchText)
     if (benchmark && symbol === benchmark.symbol) return benchmark
     return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
   }) : []
 
-  readonly property var availableFound: adding && listName !== "" && lists.length > 0 ? (function() {
-    var notIn = [], inList = [], all = lists[0].symbols
+  readonly property var availableFound: (adding || search?.drawn) && listName !== "" && lists.length > 0 ? (function() {
+    var notIn = [], inList = [], all = searchSymbols
     for (var i = 0; i < all.length; i++) {
       var symbol = all[i]
       var quote = quotes[symbol]
       var item = { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
-      if (members.indexOf(symbol) < 0) notIn.push(item)
+      if (filling || members.indexOf(symbol) < 0) notIn.push(item)
       else inList.push(item)
     }
     return notIn.concat(inList)
   })() : []
 
-  function startAdding() {
+  // Remember where the press landed. The card's lower edge can move in
+  // the opposite direction while search opens.
+  property real searchHome: 0
+  function startAdding(newList) {
     if (!keepRename()) return
+    if (!search || !search.drawn) searchHome = footer.y
     closeViews()
+    fillOrder = newList ? lists[0].symbols.slice() : null
     overlayMode = "search"
   }
 
@@ -475,7 +489,7 @@ Item {
     if (!member) unheardAdds = unheardAdds.filter(function(a) { return a !== s }).concat([s])
     landingJoined = false
     land()
-    if (filling && search) search.addedOne(s)
+    if (filling && search && !member) search.addedOne(s, pointed)
   }
 
   function showSymbol(symbol, pointed) {
@@ -537,8 +551,7 @@ Item {
       if (editor) editor.problem = problem
       return
     }
-    startAdding()
-    filling = true
+    startAdding(true)
   }
   function openManageLists() { closeViews(); overlayMode = "manage" }
   function openSymbolLists(symbol) { if (!symbol) return; closeViews(); listsSymbol = symbol; overlayMode = "lists" }
@@ -564,7 +577,10 @@ Item {
   // ---- Row context/remove menu
 
   onWidthChanged: if (popupMenu === "row") { popupMenu = ""; rowMenuData = null }
-  onHeightChanged: if (popupMenu === "row") { popupMenu = ""; rowMenuData = null }
+  onHeightChanged: {
+    if (minChartHeight > 0) Qt.callLater(rememberHeight)
+    if (popupMenu === "row") { popupMenu = ""; rowMenuData = null }
+  }
   function rowMenuGround(symbol) {
     if (view.rows.indexOf(symbol) < 0) return ""
     return JSON.stringify([view.list, pinned === symbol, lists.filter(function(list) { return list.symbols.indexOf(symbol) >= 0 }).map(function(list) { return list.name })])
@@ -604,8 +620,13 @@ Item {
     var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
     if (line && line.lists) openSymbolLists(menu.symbol)
     else if (line && line.pin) togglePin(menu.symbol)
-    else if (line && line.everywhere && menu.startLine < 0 && listsHolding(menu.symbol) > 1) { openRowMenu(menu.symbol, null); return }
-    else if (line) removeFrom(menu.symbol, line.everywhere)
+    else if (line && line.everywhere && menu.startLine < 0 && listsHolding(menu.symbol) > 1) {
+      rowMenuData = Object.assign({}, menu, {
+        lines: rowMenuLines(menu.symbol).slice(-1), startLine: 0,
+        x: rowMenuView.x, width: rowMenuView.width, opensUp: rowMenuView.opensUp
+      })
+      return
+    } else if (line) removeFrom(menu.symbol, line.everywhere)
     popupMenu = ""; rowMenuData = null
   }
 
@@ -871,15 +892,20 @@ Item {
       if (listMenu) listMenu.resumeNaming(kept.text, kept.problem)
     }
   }
-  function resetInteraction() {
-    closeViews()
-    freeze()
+  function settleViews() {
     if (search) search.settle()
     if (manageLists) manageLists.settle()
     if (symbolLists) symbolLists.settle()
     if (rowMenuView) rowMenuView.settle()
+    if (orderMenuLoader.item) (orderMenuLoader.item as ActionMenu).settle()
+    if (moreMenuLoader.item) (moreMenuLoader.item as ActionMenu).settle()
     if (listMenu) listMenu.settle()
     if (helpSheet) helpSheet.settle()
+  }
+  function resetInteraction() {
+    closeViews()
+    freeze()
+    settleViews()
     heldRowMenu = null; heldListsSymbol = ""
     motion.reset()
     watchlist.reopen(); watchlist.snapToRow()
@@ -921,7 +947,7 @@ Item {
     bright: root.scrubT !== 0 || root.chartLoading || root.retrying || root.offersRetry || root.listingWarns
     offersRetry: root.offersRetry
     onRetryRequested: root.service.retryHistory(root.chartSymbol)
-    bandGap: root.measured.bandGap; visible: !root.showingHelp && !root.listViewOpen
+    bandGap: root.measured.bandGap; visible: !root.pageOver; enabled: !root.showingHelp && !root.listViewOpen
     freshness: root.featuredFreshness; look: root.look; changeMode: root.changeMode
     scrubbing: root.scrubT !== 0; live: root.heroLive; still: !root.surfaceOpen; seen: root.seen
     held: root.chartLoading; dimmed: motion.dimmed
@@ -951,7 +977,7 @@ Item {
     id: listHeader
     height: root.tight ? Math.max(28, Style.font.body + 10) : implicitHeight
     x: root.margins; y: quoteRule.y + 1 + root.measured.sectionGap; width: header.width
-    visible: root.rowsShown; look: root.look; listLabel: root.listLabel
+    visible: root.rowsDrawn; enabled: root.rowsShown; look: root.look; listLabel: root.listLabel
     listMenuOpen: root.listMenuOpen; orderMenuOpen: root.orderMenuOpen
     order: root.order; reversed: root.reversed; changeMode: root.changeMode; seen: root.seen
     onListClicked: root.openListMenu()
@@ -963,9 +989,8 @@ Item {
     calendars: root.calendars; x: root.margins; width: root.width - root.margins * 2
     y: listHeader.y + listHeader.height + root.groupGap; height: root.rowsFit.listHeight
     sightHeight: root.rowsFit.sightHeight
-    menuCovers: root.listMenuOpen && root.listMenu ? root.listMenu.y + root.listMenu.height - watchlist.y : 0
     held: root.popupMenu === "row" || root.popupMenu === "order"
-    visible: root.rowsShown; view: root.view; listKeys: root.listKeys; quotes: root.quotes
+    visible: root.rowsDrawn; enabled: root.rowsShown; view: root.view; listKeys: root.listKeys; quotes: root.quotes
     newestTrades: root.newestTrades; nights: root.nights; dayClock: root.dayClock; entries: root.entries
     featuredSymbol: root.featuredSymbol; pinned: root.pinned; scrubShown: root.watchlistScrubShown
     changeMode: root.changeMode; now: root.now; minuteNow: root.minuteNow
@@ -1024,14 +1049,27 @@ Item {
     id: searchLoader
     active: !!root.loadedOverlays.search || root.adding
     z: 5
-    anchors.left: parent.left; anchors.right: parent.right; anchors.top: quoteRule.bottom; anchors.bottom: parent.bottom
-    anchors.leftMargin: root.margins; anchors.rightMargin: root.margins; anchors.topMargin: root.measured.sectionGap; anchors.bottomMargin: root.margins
+    anchors.left: parent.left; anchors.right: parent.right; anchors.top: quoteRule.bottom
+    anchors.leftMargin: root.margins; anchors.rightMargin: root.margins; anchors.topMargin: root.measured.sectionGap
+    // The card clips the results on its way back. Keep their layout and scroll position.
+    Binding on height {
+      when: root.adding
+      value: root.height - searchLoader.y - root.margins
+      restoreMode: Binding.RestoreNone
+    }
     sourceComponent: SymbolSearch {
       objectName: "symbolSearch"
       anchors.fill: parent; open: root.adding; seen: root.seen; still: !root.surfaceOpen
+      opensUp: true
+      // After a pick, the button can come back one row lower.
+      onFullChanged: if (full) root.searchHome = -1
+      readonly property real homeY: root.searchHome >= 0 ? root.searchHome
+        : root.chromeHeight + root.rowsFit.listHeight - root.margins - footer.height
+      rest: height - (homeY - searchLoader.y)
       feed: searchFeed; active: root.adding && root.surfaceOpen; look: root.look
       placeholder: root.listName !== "" ? "Symbol or company for " + root.listName + "…" : "Symbol or company…"
       members: root.members; available: root.availableFound; own: root.ownFound; putBack: root.putBack; filling: root.filling
+      onDrawnChanged: if (!drawn) root.fillOrder = null
       onPicked: function(symbol, pointed) { root.acceptSymbol(symbol, pointed) }
       onChose: function(symbol, result) { root.previewTo(symbol, result) }
       onCancelled: root.cancelAdding()
@@ -1046,6 +1084,7 @@ Item {
     anchors.leftMargin: root.margins; anchors.rightMargin: root.margins; anchors.topMargin: root.measured.sectionGap; anchors.bottomMargin: root.margins
     sourceComponent: ManageLists {
       objectName: "manageLists"
+      topGap: root.measured.sectionGap
       anchors.fill: parent; open: root.managingLists; seen: root.seen; still: !root.surfaceOpen
       active: root.managingLists && root.surfaceOpen; choices: root.lists; look: root.look
       onCreateRequested: function(name) { root.createList(name) }
@@ -1065,6 +1104,7 @@ Item {
     sourceComponent: SymbolLists {
       id: symbolListsItem
       objectName: "symbolLists"
+      topGap: root.measured.sectionGap
       anchors.fill: parent; open: root.listsSymbol !== ""; seen: root.seen; still: !root.surfaceOpen
       active: root.listsSymbol !== "" && root.surfaceOpen
       readonly property string shownSymbol: root.listsSymbol !== "" ? root.listsSymbol : root.heldListsSymbol
@@ -1083,7 +1123,7 @@ Item {
   }
 
   StonksText {
-    visible: root.members.length === 0 && watchlist.displayedSymbols.length === 0 && root.rowsShown
+    visible: root.members.length === 0 && watchlist.displayedSymbols.length === 0 && root.rowsDrawn
     x: root.margins; y: watchlist.y; width: root.width - root.margins * 2; height: root.listRowHeight
     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
     text: "No symbols in " + root.listLabel + " yet"
@@ -1094,7 +1134,7 @@ Item {
     id: footer
     objectName: "footer"
     anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: root.margins; anchors.rightMargin: root.margins
-    y: root.edge - root.margins - height; visible: root.rowsShown
+    y: root.edge - root.margins - height; visible: root.rowsDrawn && !root.search?.drawn; enabled: root.rowsShown
     look: root.look; seen: root.seen; still: !root.surfaceOpen; rowHeight: root.rowHeight
     note: root.note; noteOpacity: noteTime.shown
     notice: root.footerSays.restartable && root.footerSays.updatedTo ? "Updated to " + root.footerSays.updatedTo : root.footerSays.text
@@ -1118,6 +1158,7 @@ Item {
     anchors.leftMargin: root.margins; anchors.rightMargin: root.margins; anchors.topMargin: root.measured.sectionGap; anchors.bottomMargin: root.margins
     sourceComponent: HelpSheet {
       objectName: "helpSheet"
+      topGap: root.measured.sectionGap
       anchors.fill: parent; open: root.showingHelp; active: root.showingHelp && root.surfaceOpen
       seen: root.seen; still: !root.surfaceOpen
       pluginName: root.updates && root.updates.runningName || "Stonks"
@@ -1157,13 +1198,15 @@ Item {
     z: 10
     sourceComponent: ActionMenu {
       objectName: "rowMenu"
-      mode: "row"; fades: true
+      mode: "row"
+      opensUp: menu ? (menu.opensUp ?? menu.below + height > root.edge - root.margins) : false
       open: root.rowMenu !== null; seen: root.seen; still: !root.surfaceOpen; active: root.rowMenu !== null && root.surfaceOpen
       readonly property var menu: root.rowMenu || root.heldRowMenu
       onVisibleChanged: if (!visible && root.rowMenu === null) root.heldRowMenu = null
       maxWidth: root.width - root.margins * 2
+      width: menu?.width ?? implicitWidth
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
-      y: !menu ? 0 : menu.below + height <= root.edge - root.margins ? menu.below : Math.max(root.margins, menu.above - height)
+      y: !menu ? 0 : opensUp ? Math.max(root.margins, menu.above - height) : menu.below
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
       startLine: menu ? menu.startLine : -1
       look: root.look
@@ -1182,9 +1225,12 @@ Item {
       x: root.margins
       readonly property int aboveRoom: Math.max(0, listHeader.y - root.fit.listMenuGap - heroBand.y)
       readonly property int enoughBelow: Math.min(contentHeight, leastHeight + 3 * itemHeight)
-      readonly property bool above: root.rowsFit.listMenuRoom < enoughBelow && aboveRoom > root.rowsFit.listMenuRoom
-      y: above ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
-      maxHeight: above ? aboveRoom : root.rowsFit.listMenuRoom
+      // Choosing a shorter list mustn't flip the departing menu to the other side.
+      property int belowRoom: 0
+      Binding on belowRoom { when: root.listMenuOpen; value: root.rowsFit.listMenuRoom; restoreMode: Binding.RestoreNone }
+      opensUp: belowRoom < enoughBelow && aboveRoom > belowRoom
+      y: opensUp ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
+      maxHeight: opensUp ? aboveRoom : belowRoom
       choices: root.lists; current: root.listName; look: root.look
       onChosen: function(name) { root.chooseList(name) }
       onCreateRequested: function(name) { root.createList(name) }
@@ -1194,11 +1240,12 @@ Item {
   }
 
   Loader {
-    active: root.orderMenuOpen
+    id: orderMenuLoader
+    active: !!root.loadedOverlays.order || root.orderMenuOpen
     z: 10
     sourceComponent: ActionMenu {
       objectName: "orderMenu"
-      mode: "sort"; fades: false
+      mode: "sort"; opensUp: y < listHeader.y; seen: root.seen; still: !root.surfaceOpen
       x: root.width - root.margins - width
       y: root.fit.listMenuTop + height <= root.edge - root.margins
         ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
@@ -1212,11 +1259,12 @@ Item {
   }
 
   Loader {
-    active: root.moreOpen
+    id: moreMenuLoader
+    active: !!root.loadedOverlays.more || root.moreOpen
     z: 10
     sourceComponent: ActionMenu {
       objectName: "moreMenu"
-      mode: "more"; fades: false
+      mode: "more"; seen: root.seen; still: !root.surfaceOpen
       x: root.width - root.margins - width
       y: header.y + header.height + Style.space(6)
       look: root.look; open: root.moreOpen; active: root.moreOpen && root.surfaceOpen
@@ -1596,7 +1644,6 @@ Item {
 
   component HelpSheet: PickerSheet {
     id: helpSheet
-    fades: true
     keysTo: null
     headingTitle: "Keyboard shortcuts"
     headingAction: "Close"

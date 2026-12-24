@@ -33,7 +33,6 @@ Rectangle {
   property bool dragShiftAnim: false
   property real shift: 0
   property bool listAnimating: false
-  property real menuCovers: 0
   property real scrubX: -1
   property real reveal: 1
   property var calendars: null
@@ -300,7 +299,6 @@ Rectangle {
 
   StonksText {
     id: symbolText
-    visible: y >= row.menuCovers
     x: row.gap
     y: row.inset
     text: row.symbol
@@ -323,7 +321,6 @@ Rectangle {
 
   StonksText {
     id: detailText
-    visible: y >= row.menuCovers
     x: row.gap
     anchors.bottom: parent.bottom
     anchors.bottomMargin: row.inset
@@ -385,7 +382,7 @@ Rectangle {
   RowAction {
     id: pinButton
     objectName: "rowPin"
-    visible: row.pinned && symbolText.visible
+    visible: row.pinned
     x: Math.round(symbolText.x + symbolText.width + Style.space(4))
     pressed: mouse.pressedOnPin
     glyph: "󰤱"
@@ -395,7 +392,7 @@ Rectangle {
   RowAction {
     id: removeButton
     objectName: "rowRemove"
-    visible: (row.removable || row.removeShown > 0) && symbolText.visible
+    visible: row.removable || row.removeShown > 0
     opacity: row.removeShown
     x: pinButton.x + (row.pinned ? pinButton.width : 0)
     pressed: mouse.pressedOnRemove

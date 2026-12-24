@@ -10,7 +10,7 @@ import "Layout.js" as Layout
 import "Chart.js" as Chart
 
 // Shared popup action menu powering More ("more"), Sort ("sort"), and the
-// row context/remove menu ("row"). Owns card chrome, open/close fades, focus,
+// row context/remove menu ("row"). Owns card chrome, opening and closing, focus,
 // keyboard navigation, PointerMoveGate hover, and More's inline BarLookMenu.
 FocusScope {
   id: root
@@ -22,7 +22,6 @@ FocusScope {
   property bool active: false
   property bool seen: true
   property bool still: false
-  property bool fades: mode === "row"
 
   // "more" inputs
   property var windowHost: null
@@ -59,7 +58,6 @@ FocusScope {
 
   property int cursor: 0
   property bool choosingBar: false
-  readonly property bool closing: disappear.running
 
   readonly property var entries: {
     var out = []
@@ -105,7 +103,7 @@ FocusScope {
 
   FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall }
 
-  width: {
+  implicitWidth: {
     if (mode === "more") return Style.space(232)
     if (mode === "sort") return Style.space(236)
     var font = rowMetrics.font
@@ -115,62 +113,23 @@ FocusScope {
   }
   height: mode === "more" && choosingBar && flyout.implicitHeight > 0 ? flyout.implicitHeight : contents.implicitHeight + 2 * inset
 
-  // ---- Lifecycle & fades
-
-  visible: false
+  visible: reveal.drawn
   enabled: active
-  Component.onCompleted: settle()
+  property alias opensUp: reveal.opensUp
+  readonly property alias full: reveal.full
+  Behavior on height {
+    enabled: root.open && reveal.full
+    NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
+  }
+  function settle() { reveal.settle() }
 
-  function settle() {
-    appear.stop()
-    disappear.stop()
-    visible = open
-    opacity = 1
-  }
-
-  onOpenChanged: {
-    if (open) {
-      disappear.stop()
-      visible = true
-      if (fades && seen && !still && Layout.duration(Style, 140) > 0) {
-        appear.stop(); opacity = 0; appear.start()
-      } else {
-        appear.stop(); opacity = 1
-      }
-      return
-    }
-    if (visible && fades && seen && !still && Layout.duration(Style, 100) > 0) {
-      appear.stop(); disappear.restart()
-    } else {
-      appear.stop(); disappear.stop(); visible = false; opacity = 1
-    }
-  }
-  onStillChanged: if (still) { if (appear.running) appear.pause(); if (disappear.running) disappear.pause() }
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.settle() })
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) root.settle() }
-  }
-  NumberAnimation { id: appear; target: root; property: "opacity"; to: 1; duration: Layout.duration(Style, 140); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
-  NumberAnimation {
-    id: disappear; target: root; property: "opacity"; to: 0
-    duration: Layout.duration(Style, 100); easing.type: Easing.OutCubic
-    onFinished: { root.visible = false; root.opacity = 1 }
-  }
-  onOpacityChanged: {
-    if (appear.running && opacity > 0.985) { appear.stop(); opacity = 1 }
-    else if (disappear.running && opacity < 0.01) { disappear.stop(); visible = false; opacity = 1 }
-  }
-
+  onVisibleChanged: if (!visible) choosingBar = false
   onActiveChanged: {
     if (active) {
-      choosingBar = false
       cursor = mode === "sort" ? Layout.sortIndex(order, reversed) : mode === "row" ? startLine : 0
       pointerGate.reset()
       Qt.callLater(function() { if (root.active) root.forceActiveFocus() })
     } else {
-      choosingBar = false
       root.focus = false
     }
   }
@@ -239,24 +198,20 @@ FocusScope {
 
   PointerMoveGate { id: pointerGate; referenceItem: root }
 
-  // Solid opaque ground behind the normal control border.
-  BorderSurface {
-    anchors.fill: parent
-    color: Util.alpha(root.look.ground, 1)
-    radius: root.look.retro ? 0 : Style.cornerRadius
-    BorderSurface {
-      anchors.fill: parent
-      radius: parent.radius
-      color: "transparent"
-      borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
-    }
+  Reveal {
+    id: reveal
+    look: root.look
+    open: root.open
+    popupCard: true
+    moves: root.seen && !root.still
   }
 
   Column {
     id: contents
+    parent: reveal.stage
     visible: !(root.mode === "more" && root.choosingBar)
     x: root.inset
-    y: root.inset
+    y: root.opensUp ? root.height - implicitHeight - root.inset : root.inset
     width: parent.width - 2 * root.inset
     spacing: root.mode === "more" ? root.inset : 0
 
@@ -345,6 +300,7 @@ FocusScope {
           height: Style.space(14)
           radius: height / 2
           color: slot.entry.toggleOn ? Commons.Color.accent : Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
+          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
           Rectangle {
             y: Style.space(2)
             x: slot.entry.toggleOn ? parent.width - width - y : y
@@ -352,6 +308,7 @@ FocusScope {
             height: width
             radius: width / 2
             color: slot.entry.toggleOn ? root.look.ground : root.look.dim
+            Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
             Behavior on x { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
           }
         }
@@ -373,6 +330,7 @@ FocusScope {
 
   Loader {
     id: flyout
+    parent: reveal.stage
     active: root.mode === "more" && root.choosingBar
     width: root.width
     sourceComponent: BarLookMenu {

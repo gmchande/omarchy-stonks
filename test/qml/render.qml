@@ -311,6 +311,7 @@ Harness {
       onTriggered: {
         if (body.motion.drawingIn) { interval = 20; restart(); return }
         if (root.shareOf) { body.camera = shareCamera; body.takeScreenshot(); return }
+        body.settleViews()
         frame.grabToImage(function(res) { res.saveToFile(root.outPath); root.finish() })
       }
     }

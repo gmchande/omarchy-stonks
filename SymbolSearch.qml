@@ -96,11 +96,10 @@ PickerSheet {
       choose(0)
     }
   }
-  function addedOne(symbol) {
+  function addedOne(symbol, pointed) {
     var result = shown.filter(function(r) { return r.symbol === symbol })[0] || { symbol: symbol, name: "", exchange: "" }
     added = added.filter(function(r) { return r.symbol !== symbol }).concat([{ symbol: result.symbol, name: result.name, exchange: result.exchange }])
-    searchField.text = ""
-    if (searchText.trim() === "") showEmpty(false)
+    if (!pointed) showResult(resultIndex + 1)
   }
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty(false)
   onAvailableChanged: if (searchText.trim() === "" && active) showEmpty(true)
@@ -414,8 +413,14 @@ PickerSheet {
     id: fieldBar
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: parent.top
+    y: root.windowTop
     height: Math.max(searchField.implicitHeight, cancelButton.implicitHeight)
+    Rectangle {
+      visible: !root.full
+      width: parent.width
+      height: parent.height + root.resultsGap
+      color: root.look.ground
+    }
 
     Field {
       id: searchField
