@@ -1357,8 +1357,8 @@ test("membership across several lists", () => {
 
 test("the order label names the sort and its direction, including percent change and symbol in either direction", () => {
   expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["Sort", "A–Z", "↓ Change"])
-  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["Z–A", "↑ Change"])
+    .toEqual(["↑↓ Manual", "↓ A to Z", "↓ % change"])
+  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["↑ Z to A", "↑ % change"])
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1582,7 +1582,7 @@ test("sorting ranks the rows as a view over the manual list", () => {
 // and its "PgUp PgDn" as the README's "Page Up" and "Page Down".
 const keyTokens = label => label.replace(/`/g, "").replace(/Page (Up|Down)/g, "Page$1").split(/\s+/)
   .filter(t => t !== "" && t !== "or")
-  .map(t => ({ "Del": "Delete", "⌫": "Backspace", "PgUp": "PageUp", "PgDn": "PageDown" })[t] || t.replace(/^⇧/, "Shift+"))
+  .map(t => ({ "Del": "Delete", "⌫": "Backspace", "PgUp": "PageUp", "PgDn": "PageDown", "Enter": "⏎" })[t] || t.replace(/^⇧/, "Shift+"))
   .map(t => /^[A-Z]$/.test(t) ? "Shift+" + t : t)
 const sortedKeys = labels => labels.flatMap(keyTokens).sort()
 

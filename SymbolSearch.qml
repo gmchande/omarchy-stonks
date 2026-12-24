@@ -78,20 +78,41 @@ OverRows {
   property string placeholder: ""
   // The list on screen's members, arriving ones too.
   property var members: []
+  // All's symbols offered on an empty field inside a named list: those not
+  // yet in the list first, then its current members.
+  property var available: []
   // The removal on offer, the empty field's one result (`StonksBody.putBack`).
   property var putBack: null
   // Filling a list just made, search stays open after each add: the field
-  // empties for the next, and the stocks added so far are the empty field's
-  // results, each marked Added.
+  // empties for the next, and the stocks added so far stay marked Added.
   property bool filling: false
   property var added: []
   function actionFor(symbol) {
     if (putBack && symbol === putBack.symbol) return "Undo"
     return members.indexOf(symbol) < 0 ? "Add" : filling ? "Added" : "Show"
   }
+  function emptyResults() {
+    var out = []
+    var seen = {}
+    var push = function(item) {
+      if (!item || seen[item.symbol]) return
+      seen[item.symbol] = true
+      out.push(item)
+    }
+    if (putBack) push(putBack)
+    var addedBySym = {}
+    for (var a = 0; a < added.length; a++) addedBySym[added[a].symbol] = added[a]
+    for (var i = 0; i < available.length; i++) {
+      var item = available[i]
+      var fallback = addedBySym[item.symbol]
+      push({ symbol: item.symbol, name: item.name || (fallback ? fallback.name : ""), exchange: item.exchange || (fallback ? fallback.exchange : "") })
+    }
+    for (var j = 0; j < added.length; j++) push(added[j])
+    return out
+  }
   function showEmpty() {
     chosenSymbol = ""
-    results = putBack ? [putBack] : added.slice()
+    results = emptyResults()
     note = ""
     answer = results.length > 0 ? "results" : ""
     resultsQuery = ""
@@ -105,6 +126,7 @@ OverRows {
     if (searchText.trim() === "") showEmpty()
   }
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty()
+  onAvailableChanged: if (searchText.trim() === "" && active) showEmpty()
   // Every label takes the widest word's slot, so the exchange codes keep
   // their column whichever shows.
   readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption })
@@ -120,7 +142,7 @@ OverRows {
     var font = exchangeMetrics.font // read, so a look's new font measures again
     var widest = 0
     for (var i = 0; i < shown.length; i++)
-      widest = Math.max(widest, Math.ceil(exchangeMetrics.advanceWidth(shown[i].move || shown[i].exchange || "")))
+      widest = Math.max(widest, Math.ceil(exchangeMetrics.advanceWidth(shown[i].exchange || "")))
     return Math.min(widest, Style.space(110))
   }
   FontMetrics { id: exchangeMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
@@ -230,6 +252,10 @@ OverRows {
       resultsScroll.contentY = 0
       showEmpty()
       return
+    }
+    if (resultsQuery === "") {
+      results = []
+      answer = ""
     }
     // Typing "gold" can leave GOLD selected from "gol".
     if (Search.benchmark(text)) showResult(0)
@@ -438,9 +464,8 @@ OverRows {
               anchors.verticalCenter: parent.verticalCenter
               horizontalAlignment: Text.AlignRight
               textFormat: Text.PlainText
-              text: resultRow.modelData.move || resultRow.modelData.exchange || ""
-              color: resultRow.modelData.tone === "up" ? root.look.upColor
-                : resultRow.modelData.tone === "down" ? root.look.downColor : root.look.dim
+              text: resultRow.modelData.exchange || ""
+              color: root.look.dim
               font.family: root.look.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight

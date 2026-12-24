@@ -582,19 +582,32 @@ Flickable {
     forgetGoneCursor()
   }
 
+  function focusFeatured() {
+    cursorSymbol = ""
+    var at = displayedSymbols.indexOf(featuredSymbol)
+    if (at < 0 || sightHeight < rowHeight || wholeInSight(at, contentY)) return
+    takeOver()
+    contentY = restingTopFor(at, contentY)
+    syncPool()
+  }
+
   // Sorting or reversing glides rows staying in sight, eases arriving rows
   // into place without leaving a gap, and settles off-screen rows at once.
+  // Keeps the shown stock in sight so sorting never hides it or moves the
+  // cursor to another row.
   property bool sorting: false
   function reorderRows() {
     var next = view.shown.slice()
     var same = next.length === displayedSymbols.length && next.every(function(s, i) { return s === displayedSymbols[i] })
     if (same || !seen || !visible || Motion.duration(Style, 220) <= 0) {
       layOut()
+      focusFeatured()
+      settleRows()
       return
     }
     var beforeRows = rowItems()
-    var top = contentY
-    var bottom = top + sightHeight
+    var oldTop = contentY
+    var oldBottom = oldTop + sightHeight
     var wasY = {}
     var wasSeen = {}
     for (var i = 0; i < displayedSymbols.length; i++) {
@@ -602,12 +615,13 @@ Flickable {
       var r = beforeRows[s]
       var at = r ? r.y : i * rowPitch
       wasY[s] = at
-      wasSeen[s] = at + rowHeight > top && at < bottom
+      wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
     }
     highlightSlide.stop()
     highlightShift = 0
     sorting = true
     display(next, false)
+    focusFeatured()
     sorting = false
     forgetGoneCursor()
     var rows = rowItems()
@@ -624,7 +638,7 @@ Flickable {
       var fromSeen = !!wasSeen[sym]
       var toSeen = targetY + rowHeight > newTop && targetY < newBottom
       if (fromSeen && toSeen) {
-        row.sortGlide(fromY - targetY)
+        row.sortGlide((fromY - oldTop) - (targetY - newTop))
       } else if (!fromSeen && toSeen) {
         row.sortArrive(fromY < targetY ? -0.4 * rowPitch : 0.4 * rowPitch)
       } else {

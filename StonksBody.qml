@@ -7,7 +7,6 @@ import qs.Ui
 import "ChartSound.js" as ChartSound
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
-import "Format.js" as Format
 import "Fundamentals.js" as Fundamentals
 import "History.js" as History
 import "KeySheet.js" as KeySheet
@@ -383,6 +382,7 @@ Item {
     compact: switchesPanels,
     yahooDown: yahooDown,
     quoted: !!featuredQuote,
+    loading: !featuredQuote && !listingWarns && !yahooDown,
     featuredFailed: featuredFreshness.state === "failed",
     symbol: chartSymbol || featuredSymbol,
     marketForms: marketForms
@@ -566,18 +566,31 @@ Item {
 
   onFeaturedSymbolChanged: if (featuredSymbol !== landing) landing = ""
 
-  // The benchmark and the list's own stocks, each with the move its row
-  // shows at rest, and All's while a new list is being filled, so a stock
-  // Stonks already follows comes at once, without asking Yahoo. Asked only
-  // while search is open.
-  readonly property var ownFound: adding && search ? Search.localMatches(search.searchText, filling ? lists[0].symbols : members, quotes).map(function(symbol) {
+  // The benchmark and the list's own stocks, and All's inside a named list,
+  // so a stock Stonks already follows comes at once, without asking Yahoo.
+  // Asked only while search is open.
+  readonly property var ownFound: adding && search ? Search.localMatches(search.searchText, listName !== "" && lists.length > 0 ? lists[0].symbols : members, quotes).map(function(symbol) {
     var quote = quotes[symbol]
     var benchmark = !quote && Search.benchmark(search.searchText)
     if (benchmark && symbol === benchmark.symbol) return benchmark
-    var row = quote ? Figures.listRow(quote, changeMode, newestTrades[symbol] || null) : null
-    return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "",
-      move: row ? Format.lookSigns(row.changeLine, retro) : "", tone: row ? row.tone : "flat" }
+    return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
   }) : []
+
+  // All's stocks offered on an empty search field inside a named list: those
+  // not yet in the list first, then the list's current members.
+  readonly property var availableFound: adding && listName !== "" && lists.length > 0 ? (function() {
+    var notIn = []
+    var inList = []
+    var all = lists[0].symbols
+    for (var i = 0; i < all.length; i++) {
+      var symbol = all[i]
+      var quote = quotes[symbol]
+      var item = { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
+      if (members.indexOf(symbol) < 0) notIn.push(item)
+      else inList.push(item)
+    }
+    return notIn.concat(inList)
+  })() : []
 
   // Search opened by New list, to fill the list just made.
   property bool filling: false
@@ -840,6 +853,7 @@ Item {
     else if (t === "s") { if (!repeat) toggleStyle() }
     else if (t === "m") { if (!repeat) moreOpen = true }
     else if (t === "o") { if (!repeat) openOrderMenu() }
+    else if (t === "u") { if (!repeat) cycleChangeMode() }
     else if (t === "w") { if (!repeat) openListMenu() }
     else return false
     return true
@@ -1318,9 +1332,11 @@ Item {
     orderMenuOpen: root.orderMenuOpen
     order: root.order
     reversed: root.reversed
+    changeMode: root.changeMode
     seen: root.seen
     onListClicked: root.openListMenu()
     onOrderClicked: root.openOrderMenu()
+    onUnitClicked: root.cycleChangeMode()
   }
 
   Watchlist {
@@ -1406,6 +1422,7 @@ Item {
       // Short, so a list's name fits the panel's field.
       placeholder: root.listName !== "" ? "Symbol or company for " + root.listName + "…" : "Symbol or company…"
       members: root.members
+      available: root.availableFound
       own: root.ownFound
       putBack: root.putBack
       filling: root.filling
@@ -1630,7 +1647,7 @@ Item {
       still: !root.surfaceOpen
       active: root.listMenuOpen && root.surfaceOpen
       x: root.margins
-      readonly property int aboveRoom: listHeader.y - root.fit.listMenuGap - root.margins
+      readonly property int aboveRoom: Math.max(0, listHeader.y - root.fit.listMenuGap - heroBand.y)
       readonly property int enoughBelow: Math.min(contentHeight, leastHeight + 3 * itemHeight)
       readonly property bool above: root.rowsFit.listMenuRoom < enoughBelow && aboveRoom > root.rowsFit.listMenuRoom
       y: above ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
@@ -1650,7 +1667,7 @@ Item {
     z: 10
     sourceComponent: SortMenu {
       objectName: "orderMenu"
-      x: root.width - root.margins - width
+      x: Math.max(root.margins, listHeader.x + listHeader.orderRight - width)
       y: root.fit.listMenuTop + height <= root.edge - root.margins
         ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
       look: root.look
@@ -1658,13 +1675,6 @@ Item {
       active: root.orderMenuOpen && root.surfaceOpen
       order: root.order
       reversed: root.reversed
-      changeMode: root.changeMode
-      quote: root.featuredQuote
-      newest: root.featuredNewest
-      onUnitChosen: function(mode) {
-        root.orderMenuOpen = false
-        if (root.service) root.service.persist({ changeMode: mode })
-      }
       onChosen: function(order, reversed) {
         root.orderMenuOpen = false
         if (root.service) root.service.setOrder(order, reversed)

@@ -92,9 +92,9 @@ Stonks knows the holidays and early closes for New York, US over-the-counter
 stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
 Pick one of nine ranges, from 1D to ALL. Stonks keeps that range as
-you switch stocks. The rows always show the day. Choose **Sort** to
-show the change as **Percent** or **Amount**. On 1D, click the change
-beside the price to switch between them.
+you switch stocks. The rows always show the day. Click **%** (or **±**)
+at the right of the list header, or press `u`, to switch between percent
+and amount. On 1D, clicking the change beside the price switches too.
 
 **Price.** US stocks include the latest trades outside regular hours.
 Elsewhere the price comes from the regular session. A saved price waiting
@@ -184,11 +184,11 @@ Removing a stock from All removes it everywhere. Stonks asks first if
 another list holds it. Click Undo within five seconds, or use `Ctrl+Z`
 until you change a list again.
 
-Click **Sort** to sort by **Change** (high to low or low to high) or by
-**Symbol** (**A to Z** or **Z to A**). Change always ranks by percent,
-even when the rows show amounts. Choose **Manual** to drag rows yourself. Hold one
-at either edge to scroll. Drag lists in Manage lists to reorder them.
-All stays first.
+Click **↑↓ Manual** to sort by **% change** (high to low or low to high)
+or by **Symbol** (**A to Z** or **Z to A**). Change always ranks by
+percent, even when the rows show amounts. Choose **Manual** to drag rows
+yourself. Hold one at either edge to scroll. Drag lists in Manage lists
+to reorder them. All stays first.
 
 </details>
 
@@ -292,6 +292,7 @@ clipboard, with a notification that opens it in your screenshot editor.
 | `s` | Switch between smooth and retro |
 | `w` | Open the list menu |
 | `o` | Open Sort |
+| `u` | Switch between `%` and `±` |
 | `m` | Open More (⋯) |
 | `Ctrl+↑` `Ctrl+↓` | Move a row in Manual, or a list in Manage lists |
 | `Esc` | Close |
