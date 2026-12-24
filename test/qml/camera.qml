@@ -71,7 +71,7 @@ Harness {
   function marksSaid(item) {
     return ["highMark", "lowMark"].map(function(name) {
       var mark = find(item, name)
-      return mark && mark.visible ? find(mark, "markPrice").text + " " + find(mark, "markDate").text : "none"
+      return mark && mark.visible ? find(mark, "markPrice").text + " " + find(mark, "markDate").text.toUpperCase() : "none"
     }).join(" / ")
   }
 
@@ -138,7 +138,7 @@ Harness {
       var take = function() {
         var card = loader.item
         seen = { symbol: card.symbol, range: card.range, retro: card.retro, scrubX: card.scrubX, scrubT: card.scrubT,
-          foot: card.words ? card.words.foot : "",
+          when: card.words ? card.words.when : "",
           name: card.quote ? String(card.quote.name || "") : "",
           currency: card.quote ? String(card.quote.currency || "") : "", texts: harness.texts(card), marks: harness.marksSaid(card),
           inset: harness.find(card, "shareSmoothChart").xAt(0) * card.dpr }
@@ -193,13 +193,13 @@ Harness {
     // The card shows the chart on show and never the list: no other row's
     // symbol and no list's name. The stock's name is in its own case, as the
     // header's title, not in capitals like a caption. Its price's currency,
-    // USD for every shot here, stands beside the price, and its foot says
-    // when the price on show is from, matching `foot`.
-    function ofChart(shot, symbol, range, foot, rows) {
+    // USD for every shot here, stands beside the price, and the date says
+    // when the price on show is from, matching `when`.
+    function ofChart(shot, symbol, range, when, rows) {
       var problems = []
       if (!shot.card.texts) return ["no card laid out"]
       if (shot.card.symbol !== symbol || shot.card.range !== range) problems.push("card of " + shot.card.symbol + " " + shot.card.range)
-      if (shot.card.texts.indexOf(symbol) < 0 || !foot.test(shot.card.foot) || shot.card.texts.indexOf(shot.card.foot) < 0
+      if (shot.card.texts.indexOf(symbol) < 0 || !when.test(shot.card.when) || shot.card.texts.indexOf(shot.card.when) < 0
         || !shot.card.name || shot.card.texts.indexOf(shot.card.name) < 0
         || shot.card.currency !== "USD" || shot.card.texts.indexOf("USD") < 0)
         problems.push("words " + shot.card.texts.join(" | "))
@@ -231,7 +231,7 @@ Harness {
       var rest = shoot(body, function() { snap(body) })
       var lit = body.cameraLit
       // The after-hours trade on top, at 17:31.
-      var problems = landed(rest, "aapl", /^AAPL at .+$/).concat(ofChart(rest, "AAPL", "1D", /^TUE 1 SEP 2026 · 17:31 EDT$/, rows))
+      var problems = landed(rest, "aapl", /^AAPL at .+$/).concat(ofChart(rest, "AAPL", "1D", /^Tue 1 Sep 2026, 17:31 EDT$/, rows))
       check("the day chart and its picture mark the same trades",
         !!body.rangeMarks && rest.card.marks === harness.marksSaid(body) && !/none/.test(rest.card.marks),
         rest.card.marks + " versus " + harness.marksSaid(body))
@@ -244,7 +244,7 @@ Harness {
 
       if (!harness.sizeOnly) {
         // Moved back two steps by keys, into AAPL's after hours: the picture
-        // shows that moment and says its date and time at its foot, and the
+        // shows that moment and says its date and time under the price, and the
         // footer names it.
         panel.refocusKeys()
         tryVerify(function() { return harness.find(panel.keyboardPanel.card, "bodyKeys").activeFocus }, 2000)
@@ -256,11 +256,11 @@ Harness {
           !!market && harness.find(body, "marketStatus").text === market && /\d\d:\d\d/.test(harness.find(body, "listingNote").text),
           market + " | " + body.readout)
         var scrubbed = shoot(body, function() { snap(body) })
-        problems = landed(scrubbed, "aapl", /^AAPL at \d\d:\d\d$/).concat(ofChart(scrubbed, "AAPL", "1D", /^TUE 1 SEP 2026 · \d\d:\d\d [A-Z]+$/, rows))
-        check("moved along by ← and then a click on the camera, the picture shows that moment and says its date and time at its foot, and the footer says it too",
-          problems.length === 0 && scrubbed.card.scrubT === body.scrubShown && scrubbed.card.scrubX >= 0 && scrubbed.card.foot !== rest.card.foot
+        problems = landed(scrubbed, "aapl", /^AAPL at \d\d:\d\d$/).concat(ofChart(scrubbed, "AAPL", "1D", /^Tue 1 Sep 2026, \d\d:\d\d [A-Z]+$/, rows))
+        check("moved along by ← and then a click on the camera, the picture shows that moment and says its date and time under the price, and the footer says it too",
+          problems.length === 0 && scrubbed.card.scrubT === body.scrubShown && scrubbed.card.scrubX >= 0 && scrubbed.card.when !== rest.card.when
             && scrubbed.name !== rest.name,
-          problems.join("; ") + " | " + scrubbed.card.foot + " | " + scrubbed.footer)
+          problems.join("; ") + " | " + scrubbed.card.when + " | " + scrubbed.footer)
 
         // In amounts, still scrubbed: the picture says what the move
         // counts from in the words the panel's legend says it.
@@ -270,7 +270,7 @@ Harness {
         tryVerify(function() { return harness.find(panel.keyboardPanel.card, "bodyKeys").activeFocus }, 2000)
         keyClick(Qt.Key_Left)
         tryVerify(function() { return body.changeMode === "abs" && body.scrubT !== 0 }, 2000)
-        var legend = body.baselineText
+        var legend = body.baselineText.replace(/^┄ /, "")
         var opened = shoot(body, function() { snap(body) })
         var said = opened.card.texts || []
         check("In amounts, a scrubbed picture names what its move counts from as the panel's legend does",
@@ -299,7 +299,7 @@ Harness {
       var win = app.body
       tryVerify(function() { return win && win.surfaceOpen && !win.chartLoading && win.historyShown && win.retro }, 8000)
       var year = shoot(win, function() { snap(win) })
-      problems = landed(year, "aapl", /^AAPL 1Y at .+$/).concat(ofChart(year, "AAPL", "1Y", /^TUE 1 SEP 2026 · CLOSE 16:00 EDT$/, rows))
+      problems = landed(year, "aapl", /^AAPL 1Y at .+$/).concat(ofChart(year, "AAPL", "1Y", /^Tue 1 Sep 2026, close 16:00 EDT$/, rows))
       var marks = harness.marksSaid(win)
       if (year.card.marks !== marks || /none/.test(marks)) problems.push("marks " + year.card.marks + " against the window's " + marks)
       check("a click on the window's camera, in retro, takes AAPL's 1Y as it is shown, its high and low marked",
@@ -316,7 +316,7 @@ Harness {
       keyClick(Qt.Key_Left)
       tryVerify(function() { return win.scrubT !== 0 }, 2000)
       var moved = shoot(win, function() { snap(win) })
-      problems = landed(moved, "aapl", /^AAPL 1Y on .+$/).concat(ofChart(moved, "AAPL", "1Y", /^\d{1,2} [A-Z]{3} \d{4}/, rows))
+      problems = landed(moved, "aapl", /^AAPL 1Y on .+$/).concat(ofChart(moved, "AAPL", "1Y", /^\d{1,2} [A-Z][a-z]{2} \d{4}/, rows))
       check("moved along the window's 1Y by ←, a click on the camera takes the bar it shows",
         problems.length === 0 && moved.card.scrubT === win.scrubShown && moved.card.scrubX >= 0,
         problems.join("; ") + " | " + moved.card.scrubT + " vs " + win.scrubShown)

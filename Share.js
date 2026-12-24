@@ -73,10 +73,10 @@ function moment(o) {
 
 // As its scrub names it (`History.historyScrubForms`), a time always with its
 // zone, and without the price, which the picture shows large.
-function barDate(history, bar) {
-  var day = History.barDay(history, bar)
+function barDate(history, bar, fullDate) {
+  var day = History.barDay(history, bar, fullDate)
   var clock = day.clock
-  return clock ? day.date + " " + Format.hhmm(bar.t, clock.offset) + " " + (clock.zone || Format.offsetName(clock.offset)) : day.date
+  return clock ? day.date + (fullDate ? ", " : " ") + Format.hhmm(bar.t, clock.offset) + " " + (clock.zone || Format.offsetName(clock.offset)) : day.date
 }
 
 function sentenceMonths(text) {
@@ -102,38 +102,78 @@ function barSaid(history, bar) {
   return "on " + sentenceMonths(day.date)
 }
 
-// The picture's words beyond the panel's two lines (`Figures.heroLines`),
-// which it draws as the panel does, from what the surface shows (`newest`
-// is the price on top at rest; `scrubT` is 0 at rest):
-//   foot: when the price on top is from, with its date, since the picture
-//   outlives the reader's clock: WED 7 OCT 2026 · 00:50 EDT, a close as
-//   CLOSE 16:00 EDT, and a range's bar by its own date;
-//   currency: none beside an index's level, which isn't money;
-//   start, end: the day's axis's ends;
-//   said: the moment in the notification's words.
+// The price's date, the chart ends and the moment the scrub stops at.
+// Only the notification (said) follows the reader's clock preferences.
 function words(o) {
   var quote = o.quote
   var at = moment(o)
-  var out = { foot: "", start: "", end: "", said: "",
+  var history = o.history
+  var out = { when: "", start: "", end: "", pin: "", said: "",
     currency: quote.instrumentType === "INDEX" ? "" : Figures.currencyLabel(String(quote.currency || "")) }
   if (at.bar) {
-    out.foot = barDate(o.history, at.bar)
-    out.said = barSaid(o.history, at.bar)
+    out.when = Figures.stripLabel(barDate(history, at.bar, true))
+    out.said = barSaid(history, at.bar)
+    if (o.scrubT) out.pin = Figures.stripLabel(barDate(history, at.bar)).replace(/^Week of /, "").replace(/^.*–/, "")
   } else if (at.t) {
-    out.foot = dateOf(quote, at.t, o.calendars) + " · " + (at.close ? "CLOSE " : "") + clockOf(quote, at.t, o.calendars)
+    out.when = Format.sentenceCase(dateOf(quote, at.t, o.calendars)) + (at.close ? ", close " : ", ") + clockOf(quote, at.t, o.calendars)
     out.said = at.close ? "at the close" : "at " + Market.tradeTime(quote, at.t, o.calendars)
+    if (o.scrubT) out.pin = local(quote, at.t, o.calendars).clock
   }
-  var pts = o.history ? [] : o.day.points
-  if (pts.length) {
+  if (history) {
+    var bars = history.bars
+    if (bars.length) {
+      out.start = axisDate(history, bars[0])
+      out.end = axisDate(history, bars[bars.length - 1])
+    }
+  } else if (o.day.points.length) {
     var axis = Chart.chartSpan(pictureDay(o.day))
     var first = local(o.day, axis.start, o.calendars)
-    var last = local(o.day, pts[pts.length - 1].t, o.calendars)
-    // A chart that spans days names the weekday on both ends.
+    var last = local(o.day, axis.end, o.calendars)
     var acrossDays = last.y !== first.y || last.m !== first.m || last.d !== first.d
-    out.start = (acrossDays ? Format.WEEKDAYS[first.weekday].toUpperCase() + " " : "") + first.clock
-    out.end = (acrossDays ? Format.WEEKDAYS[last.weekday].toUpperCase() + " " : "") + last.clock
+    out.start = (acrossDays ? Format.WEEKDAYS[first.weekday] + " " : "") + first.clock
+    out.end = (acrossDays ? Format.WEEKDAYS[last.weekday] + " " : "") + last.clock + " " + last.zone
   }
   return out
+}
+
+function axisDate(history, bar) {
+  return Format.sentenceCase(History.barDay(history, bar).date.replace(/^WEEK OF /, ""))
+}
+
+function span(label, history, pin) {
+  if (pin) return "By " + pin
+  if (label === "ALL" && history.bars.length) return "Since " + History.historyDateParts(history, history.bars[0].t).year
+  if (label.indexOf("SINCE ") === 0) return Figures.stripLabel(label)
+  var names = { TODAY: "Today", OVERNIGHT: "Overnight", "PRE-MARKET": "Pre-market", "24H": "In 24 hours",
+    "1W": "In a week", "1M": "In a month", "3M": "In 3 months", "6M": "In 6 months", "1Y": "In a year",
+    "5Y": "In 5 years", YTD: "This year" }
+  return names[label] || (label ? "On " + Format.sentenceCase(label) : "")
+}
+
+// The day before a joined night, or the part of today's move after the bell.
+function extraMove(view, close) {
+  if (!close) return null
+  if (close.since) return close.since
+  if (view.newest && view.newest.joined && close.changeText)
+    return { label: close.label.replace(/ CLOSE$/, ""), changeText: close.changeText, tone: close.tone }
+  return !view.newest && close.time && close.changeText ? close : null
+}
+
+function baseline(quote, history, view, close, legend, now, calendars) {
+  if (!quote || !view) return ""
+  if (history) {
+    var spec = History.HISTORY_RANGES[history.range]
+    var price = Quote.priceText(quote, history.baseline)
+    return (history.offered ? "IPO price " + price : price + " at the start") + (spec && spec.scale === "log" ? " · log scale" : "")
+  }
+  if (legend) return legend.replace(/^┄ /, "")
+  var from = view.newest && view.newest.joined ? close : Figures.closeCountedFrom(quote, view, Figures.exchangeDay(quote, now), calendars)
+  if (!from || !from.price) return ""
+  return from.label === "24H AGO" ? from.price + " 24 hours ago" : Figures.stripLabel(from.label) + " " + from.price
+}
+
+function units(text) {
+  return text.replace(/\bPENCE\b/g, "pence").replace(/\bPTS\b/g, "points")
 }
 
 // "AAPL at the close", "AAPL 1Y on 3 Aug 2026".

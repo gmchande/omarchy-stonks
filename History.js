@@ -493,8 +493,8 @@ function rangeMarks(history, ends, quote, clockAt) {
 // The start is the close before the range, by its own day where the
 // calendar names it, or as the close before the first bar; or a listing's
 // first day, or on that day its offer price.
-function barDay(history, bar) {
-  var years = historySpansYears(history)
+function barDay(history, bar, fullDate) {
+  var years = fullDate || historySpansYears(history)
   var timed = !!bar.newest || history.interval === "15m" || history.interval === "30m" || history.interval === "1h"
   if (bar === history.start) {
     if (bar.clock) return { date: historyDateText(history, bar.t, years, "1d"), clock: timed ? bar.clock : null }

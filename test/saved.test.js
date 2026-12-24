@@ -2920,7 +2920,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     expect(newest.t).toBe(at23)
     expect(M.historyScrubForms(chart.history, chart.history.bars.at(-1))[1]).toBe("25 OCT 2026 23:00")
     expect(load("Share.js").words({ quote: sunday.quotes.NBIS, day: chart.day, history: chart.history, newest, scrubT: 0,
-      calendars }).foot).toBe("SUN 25 OCT 2026 · 23:00 EDT")
+      calendars }).when).toBe("Sun 25 Oct 2026, 23:00 EDT")
   }
   // Sunday 1 November at 21:48, the clocks gone back, under a week kept from
   // before: the night's trade reads New York's clock now, 21:40 EST.
@@ -3849,7 +3849,7 @@ test("without night trades, 1D covers the regular session and the extended hours
     const friday = M.chartGeometry(brk.day)
     expect(M.chartSpan(brk.day)).toMatchObject({ start: at("2026-10-23", "09:30"), end: at("2026-10-23", "16:00") })
     expect([friday.points.length, friday.points[0].x, friday.points.at(-1).x, friday.ticks]).toEqual([61, 0, 1, []])
-    expect(load("Share.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00" })
+    expect(load("Share.js").words({ ...brk, calendars })).toMatchObject({ start: "09:30", end: "16:00 EDT" })
   }
   // Power Solutions traded from the open to 16:56. Both trades sit at the edges.
   const psix = notAllDay("watch-2026-10-27-0350", "psix", "PSIX", answeredAt("watch-2026-10-27-0350")).day
@@ -4211,42 +4211,42 @@ test("the header's animal sleeps while its market does: by phase and calendar, n
   expect(awakeAt(shop, ["07:30", "08:30", "16:10", "17:30"].map(toronto))).toEqual([false, true, true, false])
 })
 
-// The screenshot's foot says when the price on top is from, its date, time
+// The screenshot says when the price on top is from, its date, time
 // and zone, since the picture outlives the reader's clock: Bitcoin's in
 // UTC, the time it has no calendar for, while its file and the footer keep
 // the dash; a scrubbed moment's, the session's or not; a close's as CLOSE;
 // a range at rest its newest price's. An index's level isn't money: no
 // currency.
-test("a screenshot's foot says when its price is from, a close as the close, and an index's level has no currency", () => {
+test("a screenshot says when its price is from, a close as the close, and an index's level has no currency", () => {
   const Share = load("Share.js")
   const words = Share.words({ quote: btc, day: M.dayChart(btc, null, calendars).day, history: null, scrubT: 0, calendars })
-  expect(words.foot).toBe("SAT 12 SEP 2026 · 18:32 UTC")
+  expect(words.when).toBe("Sat 12 Sep 2026, 18:32 UTC")
   // A chart spanning days names the weekday on both ends; one inside a single
   // day names neither.
-  expect([words.start, words.end]).toEqual(["00:00", "18:32"])
+  expect([words.start, words.end]).toEqual(["00:00", "18:32 UTC"])
   expect([Share.subject("BTC-USD", "1D", words.said), Share.fileSymbol("BTC-USD")]).toEqual(["BTC-USD at 18:32 UTC", "btc-usd"])
-  const scrubbed = (day, quote, t) => Share.words({ quote, day, history: null, scrubT: t, calendars }).foot
+  const scrubbed = (day, quote, t) => Share.words({ quote, day, history: null, scrubT: t, calendars }).when
   const spy = M.parseChart(fixture("spy-2026-09-11-day-prepost.json"))
   const spyWords = Share.words({ quote: spy, day: spy, history: null, scrubT: 0, calendars })
-  expect([spyWords.start, spyWords.end]).toEqual(["04:00", "19:59"])
+  expect([spyWords.start, spyWords.end]).toEqual(["04:00", "19:59 EDT"])
   const sunNight = topsAt("watch-2026-10-25-2335")
   const sunWords = Share.words({ quote: sunNight.quotes.NBIS, day: dayAt("watch-2026-10-25-2335", "nbis").day, history: null,
     newest: sunNight.newest.NBIS, scrubT: 0, calendars })
-  expect([sunWords.start, sunWords.end]).toEqual(["FRI 04:00", "SUN 23:30"])
+  expect([sunWords.start, sunWords.end]).toEqual(["Fri 04:00", "Sun 23:30 EDT"])
   const coinDay = M.dayChart(M.parseChart(fixture("moments/coin-2026-10-25-2005/btc-usd.json"), cents), null, calendars).day
   const coinWords = Share.words({ quote: coinDay, day: coinDay, history: null, scrubT: 0, calendars })
-  expect([coinWords.start, coinWords.end]).toEqual(["SUN 00:05", "MON 00:05"])
+  expect([coinWords.start, coinWords.end]).toEqual(["Sun 00:05", "Mon 00:05 UTC"])
   expect(["07:30", "12:00", "18:10"].map(clock => scrubbed(spy, spy, at("2026-09-11", clock))))
-    .toEqual(["FRI 11 SEP 2026 · 07:30 EDT", "FRI 11 SEP 2026 · 12:00 EDT", "FRI 11 SEP 2026 · 18:10 EDT"])
+    .toEqual(["Fri 11 Sep 2026, 07:30 EDT", "Fri 11 Sep 2026, 12:00 EDT", "Fri 11 Sep 2026, 18:10 EDT"])
   const night = dayAt("night", "nest")
-  expect(scrubbed(night.day, night.quote, at("2026-10-01", "21:30"))).toBe("THU 1 OCT 2026 · 21:30 EDT")
+  expect(scrubbed(night.day, night.quote, at("2026-10-01", "21:30"))).toBe("Thu 1 Oct 2026, 21:30 EDT")
   const ranged = (file, range, q) => Share.words({ quote: q, day: q, history: M.parseHistory(fixture("history/" + file + ".json"), range),
     latest: null, scrubT: 0, calendars })
   const year = ranged("aapl-1y", "1Y", quote)
-  expect([year.foot, year.start, year.end]).toEqual(["TUE 1 SEP 2026 · CLOSE 16:00 EDT", "", ""])
+  expect([year.when, year.start, year.end]).toEqual(["Tue 1 Sep 2026, close 16:00 EDT", "12 Sep 2025", "11 Sep 2026"])
   // Longer-range scrubbed notifications read like plain English: natural month
   // casing and the right preposition for days, weeks, months, quarters, starts
-  // and IPO prices, while the card footer keeps its uppercase form.
+  // and IPO prices.
   const yHist = M.parseHistory(fixture("history/aapl-1y.json"), "1Y")
   const yBar = yHist.bars[10]
   const yScrub = Share.words({ quote, day: quote, history: yHist, latest: null, scrubT: yBar.t, calendars })
@@ -4280,7 +4280,7 @@ test("a screenshot's foot says when its price is from, a close as the close, and
   const nbis = dayAt("watch-2026-10-26-1800", "nbis")
   const weekHistory = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
   expect([null, weekHistory].map(history => Share.words({ quote: tops.quotes.NBIS, day: nbis.day, history,
-    newest: tops.newest.NBIS, scrubT: 0, calendars }).foot)).toEqual(["MON 26 OCT 2026 · 17:58 EDT", "MON 26 OCT 2026 · 17:58 EDT"])
+    newest: tops.newest.NBIS, scrubT: 0, calendars }).when)).toEqual(["Mon 26 Oct 2026, 17:58 EDT", "Mon 26 Oct 2026, 17:58 EDT"])
   const noon = at("2026-10-26", "12:00")
   expect(M.stripLabel(M.scrubLegend(nbis.day, noon, M.exchangeDay(nbis.day, noon), calendars))).toBe("┄ Fri close 158.74")
 })

@@ -250,7 +250,7 @@ Item {
   // The trades between `x0` and `x1` and the nearest either side, which the
   // line joins to them, each with its half width or a lone trade's dot, and
   // the baseline. What is laid over the chart keeps clear of it (`RangeMarks`).
-  function inkExtentIn(x0, x1) {
+  function inkExtentIn(x0, x1, curveOnly) {
     var g = geometry
     var h = height - pad * 2
     var top = height
@@ -259,7 +259,7 @@ Item {
       top = Math.min(top, pad + y * h - r)
       bottom = Math.max(bottom, pad + y * h + r)
     }
-    if (g && typeof g.baselineY === "number" && isFinite(g.baselineY)) reach(g.baselineY, weight)
+    if (!curveOnly && g && typeof g.baselineY === "number" && isFinite(g.baselineY)) reach(g.baselineY, weight)
     var pts = g && g.points ? g.points : []
     for (var i = 0; i < pts.length; i++) {
       var lone = (i === 0 || pts[i].brk) && (i === pts.length - 1 || pts[i + 1].brk)

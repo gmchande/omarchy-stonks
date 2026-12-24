@@ -17,16 +17,8 @@ Item {
   property var marks: null
   property var chart: null
   property Look look
-  // The shell's text size and spacing, or the picture's own in the screenshot,
-  // which no text size moves.
-  property real fontSize: Style.font.caption
-  property real letterSpacing: 1
-  property real spacing: Style.effectiveSpacingScale
-  readonly property real clearance: look.retro ? root.space(2) : 0
-  readonly property real lift: root.space(4) + clearance
-
-  // `n` of the panel's pixels at text size 12, as `Style.space` rounds them.
-  function space(n) { return Math.max(1, Math.round(n * root.spacing)) }
+  readonly property real clearance: look.retro ? Style.space(2) : 0
+  readonly property real lift: Style.space(4) + clearance
 
   // A mark shows whole once the chart's ink has drawn past it, never cut,
   // and as another chart turns into this one, fades in over the turn's
@@ -46,7 +38,7 @@ Item {
         required property var modelData
         required property int index
         readonly property real at: root.chart.xAt(mark.modelData.x)
-        readonly property real gap: root.space(6)
+        readonly property real gap: Style.space(6)
         // How far its words' ink would reach into the chart's ink under them.
         // A price's thousands commas reach below the baseline.
         readonly property real overlap: Math.max(mark.overlapOf(0, priceText, priceInk), mark.overlapOf(dateText.x, dateText, dateInk), 0)
@@ -55,7 +47,7 @@ Item {
         width: priceText.implicitWidth + mark.gap + dateText.implicitWidth
         height: Math.max(priceText.implicitHeight, dateText.implicitHeight)
         x: Math.max(0, Math.min(root.width - mark.width,
-          mark.modelData.x < 0.5 ? mark.at - root.space(2) : mark.at - mark.width + root.space(2)))
+          mark.modelData.x < 0.5 ? mark.at - Style.space(2) : mark.at - mark.width + Style.space(2)))
         y: root.lift + (mark.index === 0 ? -Math.min(mark.overlap, root.lift)
           : root.height - mark.height + Math.min(mark.overlap, root.lift))
 
@@ -76,7 +68,7 @@ Item {
           text: mark.modelData.price
           color: root.look.foreground
           font.family: root.look.fontFamily
-          font.pixelSize: root.fontSize
+          font.pixelSize: Style.font.caption
           font.bold: true
         }
         Text {
@@ -87,9 +79,9 @@ Item {
           text: mark.modelData.date
           color: root.look.dim
           font.family: root.look.fontFamily
-          font.pixelSize: root.fontSize
+          font.pixelSize: Style.font.caption
           font.bold: true
-          font.letterSpacing: root.letterSpacing
+          font.letterSpacing: 1
         }
       }
     }

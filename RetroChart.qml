@@ -177,9 +177,9 @@ Item {
 
   // The lit rows of the columns between `x0` and `x1`, and the baselines'.
   // What is laid over the chart keeps clear of it (`RangeMarks`).
-  function inkExtentIn(x0, x1) {
+  function inkExtentIn(x0, x1, curveOnly) {
     var g = grid
-    var rows = hasBaseline ? [g.baseRow] : []
+    var rows = hasBaseline && !curveOnly ? [g.baseRow] : []
     var last = Math.min(g.columns - 1, Math.floor(x1 / g.pitch))
     for (var c = Math.max(0, Math.floor(x0 / g.pitch)); c <= last; c++) {
       if (g.levels[c] !== undefined) rows.push(g.levels[c])
