@@ -961,7 +961,7 @@ test("the data file reads as written and repairs hand edits", () => {
   expect(withLists.symbols).toEqual(["NEST", "BO", "IRIS", "SPY"])
   expect(withLists.order).toBe("pct")
   const original = ["NVDA", "AAPL", "MSFT", "SPY", "TSLA"]
-  const starter = original.concat("BTC-USD")
+  const starter = ["NVDA", "GOOGL", "MSFT", "SPY", "SPCX", "BTC-USD"]
   expect(M.fileSettings(null).symbols).toEqual(starter)
   expect(M.fileSettings({ symbols: [] }).symbols).toEqual(starter)
   expect(M.readListsFile(JSON.stringify({ symbols: original })).symbols).toEqual(original)

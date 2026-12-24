@@ -202,7 +202,7 @@ function install(Http, harness) {
     if (ranged) {
       bump(rawSym + ".history")
       var hRaw = null
-      if (sym === "AAPL" || sym === "MSFT" || /^TALL/.test(sym)) {
+      if (sym === "AAPL" || sym === "MSFT" || sym === "NVDA" || sym === "GOOGL" || sym === "SPCX" || /^TALL/.test(sym)) {
         hRaw = fixture("history/aapl-1y.json")
         return hRaw !== null ? { status: 200, body: stamp(hRaw, sym) } : { status: 502, body: "" }
       }
@@ -213,7 +213,7 @@ function install(Http, harness) {
       return hRaw !== null ? { status: 200, body: hRaw } : { status: 502, body: "" }
     }
     var dRaw = null
-    if (sym === "AAPL" || sym === "MSFT" || sym === "NVDA" || /^TALL/.test(sym)) {
+    if (sym === "AAPL" || sym === "MSFT" || sym === "NVDA" || sym === "GOOGL" || sym === "SPCX" || /^TALL/.test(sym)) {
       dRaw = fixture("aapl.json")
       if (dRaw === null) return { status: 502, body: "" }
       var stamped = stamp(dRaw, sym)
@@ -272,7 +272,7 @@ function install(Http, harness) {
       if (stateExists("FUNDAMENTALS.empty")) {
         return { status: 200, body: '{"quoteResponse":{"result":[],"error":null}}', delay: 0, kind: "fundamentals", name: qSym }
       }
-      var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "NVDA" || /^TALL/.test(qSym)) ? "aapl"
+      var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "NVDA" || qSym === "GOOGL" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
         : (qSym === "NEST" || /^LONG/.test(qSym)) ? "nbis-ps"
         : qSym.toLowerCase().replace(/\./g, "-")
       var fRaw = fixture("fundamentals/quote-" + fKey + ".json")
