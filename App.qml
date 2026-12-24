@@ -109,7 +109,7 @@ Item {
         if (body.ownsKeys) return
         if (event.key === Qt.Key_Escape) {
           if (!event.isAutoRepeat) {
-            if (body.showingHelp) body.showingHelp = false
+            if (body.showingHelp) body.closeHelp()
             else if (!body.endScrub()) root.close()
           }
           event.accepted = true

@@ -40,34 +40,15 @@ BarWidget {
   readonly property string listingNote: !featured ? "" : featuredQuote.untraded && !hasPrice
     ? (warns ? "" : "Not traded yet") : Figures.listingNote(featuredQuote, featured)
   readonly property bool barHidden: !!bar && !!bar.shell && !!bar.shell.bar && bar.shell.bar.barHidden === true
-  // The day the 1D chart draws, once Robinhood has said which. Only the
-  // day's five-minute clock redraws it, never the second; kept as the same
-  // object while quote, night bars and axis bounds haven't moved so a closed
-  // weekend never repaints the pill's canvas every five minutes.
-  // Built only for the form that draws it, and handed only to the look on
-  // show.
-  readonly property var lineDayCache: ({ symbol: "", quote: null, bars: null, through: null, start: null, end: null, tonight: null, litFrom: null, day: null })
-  readonly property var lineDay: {
+  // Precomputed once by Service across all monitor pills; falls back cleanly for fixture stubs.
+  readonly property var barLineData: {
     if (!featuredQuote || !hasLine || barHidden) return null
-    var next = Chart.lineDay(featuredSymbol, featuredQuote, service.nights, service.calendars, service.dayClock)
-    if (!next) return null
-    var night = service.nights ? service.nights[featuredSymbol] : null
-    var bars = night ? night.bars : null
-    var through = night ? night.through : null
-    var start = next.axis ? next.axis.start : null
-    var end = next.axis ? next.axis.end : null
-    var tonight = next.tonight !== undefined ? next.tonight : null
-    var litFrom = next.litFrom !== undefined ? next.litFrom : null
-    var c = lineDayCache
-    if (c.day && c.symbol === featuredSymbol && c.quote === featuredQuote && c.bars === bars
-        && c.through === through && c.start === start && c.end === end
-        && c.tonight === tonight && c.litFrom === litFrom)
-      return c.day
-    c.symbol = featuredSymbol; c.quote = featuredQuote; c.bars = bars
-    c.through = through; c.start = start; c.end = end; c.tonight = tonight; c.litFrom = litFrom; c.day = next
-    return next
+    if (service && service.barLine !== undefined) return service.barLine
+    var d = Chart.lineDay(featuredSymbol, featuredQuote, service.nights, service.calendars, service.dayClock)
+    return d ? { day: d, geometry: d.points.length ? Chart.chartGeometry(d, service.calendars) : null } : null
   }
-  readonly property var lineGeometry: lineDay && lineDay.points.length ? Chart.chartGeometry(lineDay, service.calendars) : null
+  readonly property var lineDay: barLineData ? barLineData.day : null
+  readonly property var lineGeometry: barLineData ? barLineData.geometry : null
   // The right section, among the bar's bare icons, and a side bar each keep
   // a form of their own, the icon until a right-click picks another, as the
   // clock keeps verticalFormat beside format: a move brings each one's back.
@@ -137,17 +118,21 @@ BarWidget {
   // A hidden bar gives up its claim on the feeds.
   property var heldService: null
   property bool heldShown: false
+  property bool heldLine: false
   function holdService() {
     var want = !!service && !barHidden
-    if (heldService === service && heldShown === want) return
-    if (heldService && heldShown) heldService.pillShown(root, false)
+    var wantLine = want && hasLine
+    if (heldService === service && heldShown === want && heldLine === wantLine) return
+    if (heldService && heldShown && heldService !== service) heldService.pillShown(root, false, false)
     heldService = service
     heldShown = want
-    if (service && want) service.pillShown(root, true)
+    heldLine = wantLine
+    if (service) service.pillShown(root, want, wantLine)
   }
   onServiceChanged: holdService()
   onBarHiddenChanged: holdService()
-  Component.onDestruction: if (heldService && heldShown) heldService.pillShown(root, false)
+  onHasLineChanged: holdService()
+  Component.onDestruction: if (heldService && heldShown) heldService.pillShown(root, false, false)
   // On a clear bar over a light wallpaper, the light ground its text was chosen for.
   readonly property color barGround: Tones.barGround(!!bar && bar.transparent === true, bar && bar.barForeground, bar && bar.foreground, Commons.Color.bar.background)
   readonly property color dimColor: Tones.dim(button.foreground, barGround)

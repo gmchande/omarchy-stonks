@@ -79,61 +79,53 @@ function slotOf(symbols, symbol, dragged, slot) {
   return i
 }
 
-// A ListModel of one row per key, in `role`, kept to `keys` as they come
-// and go. A row that stays is never moved or rebuilt: it finds its place by
-// its key, so it can slide there.
-function syncModel(model, role, keys) {
+// A ListModel of one row per key, in `role`, kept in exact `keys` order using
+// minimal remove / move / insert calls (never clear() except when empty) so
+// native ListView delegates stay alive and animate smoothly via move/displaced.
+function syncOrderedModel(model, role, keys) {
+  if (keys.length === 0) {
+    if (model.count > 0) model.clear()
+    return
+  }
   var wanted = Object.create(null)
-  for (var j = 0; j < keys.length; j++) wanted[keys[j]] = true
-  var have = Object.create(null)
+  for (var w = 0; w < keys.length; w++) wanted[keys[w]] = true
   for (var i = model.count - 1; i >= 0; i--) {
-    var key = model.get(i)[role]
-    if (wanted[key] === true) have[key] = true
-    else model.remove(i)
+    if (wanted[model.get(i)[role]] !== true) model.remove(i)
   }
   for (var k = 0; k < keys.length; k++) {
-    if (have[keys[k]] !== true) {
+    var target = keys[k]
+    var found = -1
+    for (var j = k; j < model.count; j++) {
+      if (model.get(j)[role] === target) { found = j; break }
+    }
+    if (found === k) continue
+    if (found > k) model.move(found, k, 1)
+    else {
       var row = {}
-      row[role] = keys[k]
-      model.append(row)
+      row[role] = target
+      model.insert(k, row)
     }
   }
 }
 
-// Sticky assignment of `wanted` symbols to recycled pool slots (`current`).
-// Symbols already in a slot that remain wanted or `pinned` (lifted/folding)
-// keep their exact slot; newly wanted symbols take freed slots before growing.
-function assignPool(current, wanted, pinned) {
-  var wantSet = Object.create(null)
-  for (var w = 0; w < wanted.length; w++) wantSet[wanted[w]] = true
-  var next = new Array(current.length)
-  var placed = Object.create(null)
-  var free = []
-  for (var i = 0; i < current.length; i++) {
-    var s = current[i]
-    if (s !== "" && (wantSet[s] === true || (pinned && pinned[s] === true))) {
-      next[i] = s
-      placed[s] = true
+// Updates a ListModel in place without `move()`, keeping Qt ListView's
+// `originY === 0` invariant across non-animated reorders, drag drops, and
+// list switches while reusing existing delegates.
+function syncModelInPlace(model, role, keys) {
+  if (keys.length === 0) {
+    if (model.count > 0) model.clear()
+    return
+  }
+  while (model.count > keys.length) model.remove(model.count - 1)
+  for (var i = 0; i < keys.length; i++) {
+    if (i < model.count) {
+      if (model.get(i)[role] !== keys[i]) model.setProperty(i, role, keys[i])
     } else {
-      next[i] = ""
-      free.push(i)
+      var row = {}
+      row[role] = keys[i]
+      model.append(row)
     }
   }
-  var fi = 0
-  for (var k = 0; k < wanted.length; k++) {
-    var sym = wanted[k]
-    if (placed[sym] === true) continue
-    placed[sym] = true
-    if (fi < free.length) next[free[fi++]] = sym
-    else next.push(sym)
-  }
-  var changed = next.length !== current.length
-  if (!changed) {
-    for (var c = 0; c < next.length; c++) {
-      if (next[c] !== current[c]) { changed = true; break }
-    }
-  }
-  return { slots: next, grew: next.length - current.length, changed: changed }
 }
 
 // ---- Sight

@@ -13,7 +13,7 @@ process.env.TZ = "America/New_York"
 // Every rule file's names, under one name. A name two files define is read
 // from its file (test/load.js).
 const M = rules(["Format", "Http", "Quote", "Calendar", "Market", "CarriedClose", "Overnight", "Day", "History", "Fundamentals", "Figures", "Freshness",
-  "Chart", "Tones", "Settings", "Rows", "KeySheet", "Search", "Cells", "Share", "Asks", "Gate", "Release", "Undo", "Layout"])
+  "Chart", "Tones", "Settings", "Rows", "Search", "Cells", "Share", "Asks", "Gate", "Release", "Layout"])
 
 const calendars = JSON.parse(readFileSync(join(root, "calendars.json"), "utf8"))
 // The header's status at full width, the first of its forms.
@@ -1055,34 +1055,36 @@ const library = (extra = {}) => M.fileSettings({
   ...extra
 })
 
-// Each edit in a text field, from the text, selection and cursor before it
-// and the cursor after, and the undo steps they make, as Omarchy's own
-// field makes them.
-test("a text field's edits fall into undo steps as in Omarchy's own field", () => {
-  const steps = edits => {
-    let run = "", count = 0
-    for (const [old, now, start, end, cursor, after, moved] of edits) {
-      if (moved) run = ""
-      const kind = M.editKind(old, now, start, end, cursor, after)
-      if (!M.joins(kind, run)) count++
-      run = M.runAfter(kind)
+// Native ListView model synchronization keeps row order exact through minimal
+// operations (and handles prototype-keyed list names safely).
+test("syncOrderedModel and syncModelInPlace keep ListModel keys exact without corrupting prototype names", () => {
+  const makeModel = (init = []) => {
+    const items = init.map(k => ({ name: k }))
+    return {
+      get count() { return items.length },
+      get(i) { return items[i] },
+      clear() { items.length = 0 },
+      remove(i) { items.splice(i, 1) },
+      move(from, to, n) { const cut = items.splice(from, n); items.splice(to, 0, ...cut) },
+      insert(i, row) { items.splice(i, 0, row) },
+      append(row) { items.push(row) },
+      setProperty(i, role, v) { items[i] = { ...items[i], [role]: v } },
+      keys() { return items.map(r => r.name) }
     }
-    return count
   }
-  expect(M.editKind("ab", "abc", 2, 2, 2, 3)).toBe("insert")
-  expect(M.editKind("ad", "abcd", 1, 1, 1, 3)).toBe("insert")
-  expect(M.editKind("abc", "ac", 2, 2, 2, 1)).toBe("back")
-  expect(M.editKind("abc", "ac", 1, 1, 1, 1)).toBe("del")
-  expect(M.editKind("aa", "a", 1, 1, 1, 1)).toBe("del")
-  expect(M.editKind("aa", "a", 1, 1, 1, 0)).toBe("back")
-  expect(M.editKind("abc def", "abc ", 7, 7, 7, 4)).toBe("other")
-  expect(M.editKind("abcd", "aXd", 1, 3, 3, 2)).toBe("selection")
-  // Typing, then Backspace: two steps; typing on after moving: a third.
-  expect(steps([["", "a", 0, 0, 0, 1], ["a", "ab", 1, 1, 1, 2], ["ab", "a", 2, 2, 2, 1], ["a", "ax", 1, 1, 1, 2, true]])).toBe(3)
-  // A selection taken, then typing and Backspace: the typing joins it.
-  expect(steps([["tech", "", 0, 4, 4, 0], ["", "z", 0, 0, 0, 1], ["z", "zz", 1, 1, 1, 2], ["zz", "z", 2, 2, 2, 1]])).toBe(2)
-  // A word taken by Ctrl+Backspace, then typing: one step.
-  expect(steps([["abc def", "abc ", 7, 7, 7, 4], ["abc ", "abc x", 4, 4, 4, 5]])).toBe(1)
+  const ordered = makeModel(["AAPL", "MSFT", "NVDA"])
+  M.syncOrderedModel(ordered, "name", ["NVDA", "__proto__", "AAPL", "toString"])
+  expect(ordered.keys()).toEqual(["NVDA", "__proto__", "AAPL", "toString"])
+  M.syncOrderedModel(ordered, "name", [])
+  expect(ordered.keys()).toEqual([])
+
+  const inPlace = makeModel(["AAPL", "MSFT", "NVDA"])
+  M.syncModelInPlace(inPlace, "name", ["NVDA", "AAPL"])
+  expect(inPlace.keys()).toEqual(["NVDA", "AAPL"])
+  M.syncModelInPlace(inPlace, "name", ["NVDA", "AAPL", "__proto__", "toString"])
+  expect(inPlace.keys()).toEqual(["NVDA", "AAPL", "__proto__", "toString"])
+  M.syncModelInPlace(inPlace, "name", [])
+  expect(inPlace.keys()).toEqual([])
 })
 
 test("the data file reads as written and repairs hand edits", () => {
@@ -1503,24 +1505,29 @@ test("a dragged row takes the next slot only 0.6 of a row past its own, and a po
   expect(places("", -1)).toEqual([0, 1, 2, 3, 4])
 })
 
-test("the rows keep one row per key as keys come and go, never moving or rebuilding a row that stays, so it slides to its new place", () => {
-  // A ListModel's calls, over a plain array of rows.
-  const model = { rows: [], get count() { return this.rows.length }, get(i) { return this.rows[i] },
-    remove(i) { this.rows.splice(i, 1) }, append(row) { this.rows.push(row) } }
+test("syncOrderedModel keeps a keyed ListModel in exact order via minimal remove, move, and insert operations", () => {
+  const model = {
+    rows: [],
+    get count() { return this.rows.length },
+    get(i) { return this.rows[i] },
+    remove(i) { this.rows.splice(i, 1) },
+    insert(i, row) { this.rows.splice(i, 0, row) },
+    move(from, to, n) { const moved = this.rows.splice(from, n); this.rows.splice(to, 0, ...moved) },
+    clear() { this.rows.length = 0 }
+  }
   const names = () => model.rows.map(row => row.name)
-  M.syncModel(model, "name", ["", "Tech", "Wins"])
+  M.syncOrderedModel(model, "name", ["", "Tech", "Wins"])
   expect(names()).toEqual(["", "Tech", "Wins"])
-  const all = model.rows[0], tech = model.rows[1]
-  // Wins moved above Tech, and Losses made: the rows stay as they were.
-  M.syncModel(model, "name", ["", "Wins", "Losses", "Tech"])
-  expect(names()).toEqual(["", "Tech", "Wins", "Losses"])
+  const all = model.rows[0], tech = model.rows[1], wins = model.rows[2]
+  M.syncOrderedModel(model, "name", ["", "Wins", "Losses", "Tech"])
+  expect(names()).toEqual(["", "Wins", "Losses", "Tech"])
   expect(model.rows[0]).toBe(all)
-  expect(model.rows[1]).toBe(tech)
-  // Wins deleted, and Tech renamed Growth: their rows go, and Growth's comes.
-  M.syncModel(model, "name", ["", "Losses", "Growth"])
+  expect(model.rows[1]).toBe(wins)
+  expect(model.rows[3]).toBe(tech)
+  M.syncOrderedModel(model, "name", ["", "Losses", "Growth"])
   expect(names()).toEqual(["", "Losses", "Growth"])
   expect(model.rows[0]).toBe(all)
-  M.syncModel(model, "name", [])
+  M.syncOrderedModel(model, "name", [])
   expect(model.rows).toEqual([])
 })
 
@@ -1573,7 +1580,10 @@ test("every key on the key sheet, and every key the README's prose says to press
   const table = []
   for (let i = start + 2; lines[i] && lines[i][0] === "|"; i++) table.push(lines[i].split("|").map(c => c.trim()))
   const documented = sortedKeys(table.map(c => c[1]))
-  const drawn = sortedKeys(M.sheet().groups.flatMap(g => g.rows.map(r => r.key)))
+  const helpSrc = readFileSync(join(root, "HelpSheet.qml"), "utf8")
+  const drawnKeys = [...helpSrc.matchAll(/\{\s*key:\s*"([^"]+)"/g)].map(m => m[1])
+  expect(drawnKeys.length).toBeGreaterThanOrEqual(15)
+  const drawn = sortedKeys(drawnKeys)
   expect(drawn.filter(k => !documented.includes(k))).toEqual([])
   // A key the README's prose tells you to press is one its table lists, as
   // the table spells it.
@@ -1585,7 +1595,7 @@ test("every key on the key sheet, and every key the README's prose says to press
 })
 
 test("a letter says its key and Shift, never its text's case, and no key says anything held with Ctrl or Alt", () => {
-  const { typed } = load("KeyText.js")
+  const typed = M.typedKey
   const SHIFT = 0x02000000, CTRL = 0x04000000, ALT = 0x08000000, META = 0x10000000, KEYPAD = 0x20000000
   // Caps Lock sends "O" with no Shift, and "o" with it.
   expect(["o", "l", "m"].map(l => typed({ key: l.toUpperCase().charCodeAt(0), modifiers: 0, text: l.toUpperCase() })))
@@ -3669,23 +3679,6 @@ test("a chart of one trade grows out of the other's line into its own dot, and s
   expect(Morph.frame(out, 1 - 1e-9).lone[0].share).toBeCloseTo(0, 6)
 })
 
-test("row pool assignment keeps wanted and pinned symbols on their slots, reuses freed slots, and grows only when needed", () => {
-  const Rows = load("Rows.js")
-  const first = Rows.assignPool([], ["A", "B", "C", "D"], {})
-  expect(first).toEqual({ slots: ["A", "B", "C", "D"], grew: 4, changed: true })
-  // Unchanged wanted set is a no-op.
-  expect(Rows.assignPool(first.slots, ["A", "B", "C", "D"], {}).changed).toBe(false)
-  // Scrolling down keeps C and D sticky on slots 2 and 3, recycling slots 0 and 1 for E and F.
-  const scrolled = Rows.assignPool(first.slots, ["C", "D", "E", "F"], {})
-  expect(scrolled).toEqual({ slots: ["E", "F", "C", "D"], grew: 0, changed: true })
-  // Pinning a lifted or folding row (E) keeps it on slot 0 even when off-screen, growing by 1.
-  const pinned = Rows.assignPool(scrolled.slots, ["C", "D", "G", "H"], { E: true })
-  expect(pinned).toEqual({ slots: ["E", "G", "C", "D", "H"], grew: 1, changed: true })
-  // Switching to a shorter list frees unused slots without shrinking the pool.
-  const shorter = Rows.assignPool(pinned.slots, ["X", "Y"], {})
-  expect(shorter).toEqual({ slots: ["X", "Y", "", "", ""], grew: 0, changed: true })
-})
-
 test("prototype keys like __proto__, constructor, and toString do not collide in quote, search, or row maps", () => {
   const Rows = load("Rows.js")
   const chart = M.parseChart({
@@ -3722,13 +3715,13 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
     rows: [],
     get count() { return this.rows.length },
     get(i) { return this.rows[i] },
-    append(r) { this.rows.push(r) },
-    remove(i) { this.rows.splice(i, 1) }
+    insert(i, r) { this.rows.splice(i, 0, r) },
+    move(from, to, n) { const m = this.rows.splice(from, n); this.rows.splice(to, 0, ...m) },
+    remove(i) { this.rows.splice(i, 1) },
+    clear() { this.rows.length = 0 }
   }
-  Rows.syncModel(fakeModel, "name", ["__proto__", "toString", "constructor"])
+  Rows.syncOrderedModel(fakeModel, "name", ["__proto__", "toString", "constructor"])
   expect(fakeModel.rows.map(r => r.name)).toEqual(["__proto__", "toString", "constructor"])
-  const pool = Rows.assignPool([], ["__proto__", "toString", "constructor"], Object.create(null))
-  expect(pool.slots).toEqual(["__proto__", "toString", "constructor"])
 })
 
 test("large morph frames stay linear in chart points and simplify without deep recursion", () => {

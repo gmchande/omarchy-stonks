@@ -400,6 +400,15 @@ Harness {
     readonly property var view: ({ featured: featuredSymbol, range: range, list: listName, listKey: "=" + listName,
       order: order, reversed: reversed, rows: symbols, shown: shown, allSymbols: allSymbols,
       chart: Chart.viewChart(featuredSymbol, range, quotes, entries, histories, nights, root.overnight ? calendars : null) })
+    readonly property var surfaceState: ({
+      quotes: quotes, entries: entries, newestTrades: newestTrades, nights: nights,
+      nightFailed: nightFailed, previewEntries: previewEntries, fundamentals: fundamentals,
+      lists: lists, listKeys: lists.map(function(l) { return "=" + l.name }), members: symbols,
+      arriving: arriving, removal: lastRemoval, changeMode: changeMode, retro: retro, soundsOn: soundsOn,
+      owed: owed, asking: ({}), refreshing: refreshing, listsUnreadable: listsUnreadable,
+      saveFailed: saveFailed, editsUnsaved: editsUnsaved,
+      yahooPause: yahooGate ? yahooGate.pause : "", yahooPausedUntil: yahooGate ? yahooGate.pausedUntil : 0
+    })
     // The search's choice on the hero, unadded (popup-search-preview-*).
     property string previewSymbol: ""
     readonly property var previewView: previewSymbol ? Object.assign({}, view, { featured: previewSymbol,
@@ -1035,7 +1044,7 @@ Harness {
       body.motion.dimmed = 1
     }
     if (root.searchState) {
-      body.adding = true
+      body.overlayMode = "search"
       body.search.results = Search.parseSearch(JSON.parse(searchFile.text())).results
       body.search.searchText = "SHOP"
       body.search.resultsQuery = "SHOP"
@@ -1158,10 +1167,10 @@ Harness {
       // Manual order, so the sheet shows every entry it can; popup-help-sorted
       // shows a sorted order's instead, without ⇧↑ ⇧↓ and the drag.
       stub.order = root.help.sorted ? "pct" : "manual"
-      body.showingHelp = true
+      body.overlayMode = "help"
     } else if (root.room) {
       // Search open: as it opens, or with an answer for what the field says.
-      body.adding = true
+      body.overlayMode = "search"
       var moment = root.room.moment
       var saved = Search.parseSearch(JSON.parse(searchFile.text())).results
       // Yahoo's answer for "wrapped btc", 9 October 2026: long symbols.
@@ -1209,7 +1218,7 @@ Harness {
     } else if (root.stateName.indexOf("popup-more-") === 0) {
       body.windowHost = stub
       body.barPill = { barStyles: ["sparkline", "full", "arrow", "text", "icon"], barStyle: "sparkline" }
-      body.moreOpen = true
+      body.openMore()
       root.find(body, "moreMenu").choosingBar = true
     } else if (/^(popup|window)-notice-file-/.test(root.stateName)) {
       // The footer's notices whole, in the panel's width and the window's;
@@ -1413,7 +1422,7 @@ Harness {
           settings: ({id: "grvc.stonks", barStyle: "text"})
         }
       }
-      HeldAnchor { id: anchorProbe; pill: anchorPill }
+      Item { id: anchorProbe; property var pill: anchorPill; visible: false }
       BorderSurface {
         visible: !!root.anchorState
         x: content.x - content.inset
@@ -1914,7 +1923,7 @@ Harness {
         tryVerify(function() { return !shield.visible }, 2000)
         target = root.findAll(body, "symbolListRow")[0]
       } else if (control === "search") {
-        body.adding = true
+        body.overlayMode = "search"
         body.search.results = Search.parseSearch(JSON.parse(searchFile.text())).results
         body.search.searchText = "SHOP"
         body.search.resultsQuery = "SHOP"

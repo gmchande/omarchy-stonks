@@ -101,11 +101,38 @@ Item {
     }
   }
 
-  StonksMark {
+  Item {
     id: mark
-    pixel: root.pixel
-    gap: root.gap
-    color: root.color
-    shown: root.cellColumns
+    readonly property var levels: Cells.markLevels(4)
+    implicitWidth: levels.length * (root.pixel + root.gap) - root.gap
+    implicitHeight: 4 * (root.pixel + root.gap) - root.gap
+
+    Repeater {
+      model: mark.levels.length
+
+      Item {
+        id: col
+        required property int index
+        readonly property int level: mark.levels[index]
+        visible: index < root.cellColumns
+        x: index * (root.pixel + root.gap)
+        width: root.pixel
+        height: mark.height
+
+        Rectangle {
+          y: col.level * (root.pixel + root.gap) + root.pixel + root.gap
+          width: root.pixel
+          height: Math.max(0, mark.height - y)
+          color: root.color
+          opacity: 0.35
+        }
+        Rectangle {
+          y: col.level * (root.pixel + root.gap)
+          width: root.pixel
+          height: root.pixel
+          color: root.color
+        }
+      }
+    }
   }
 }

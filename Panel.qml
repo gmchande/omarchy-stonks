@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -78,9 +79,17 @@ Panel {
   Component.onDestruction: if (heldScreens && heldDark) heldScreens.panelDark(root, false)
 
   // An open during the close's fade leaves the card where it is on screen.
-  HeldAnchor {
+  Item {
     id: heldAnchor
-    pill: root.anchorItem
+    property Item pill: root.anchorItem
+    readonly property var barWindow: pill ? pill.QsWindow.window : null
+    parent: barWindow ? barWindow.contentItem : null
+    visible: false
+    function hold() {
+      if (!pill || !parent) return
+      var at = pill.mapToItem(parent, 0, 0)
+      x = at.x; y = at.y; width = pill.width; height = pill.height
+    }
   }
 
   // Shown first, so the body reads the service again and the reset lays out
@@ -169,11 +178,11 @@ Panel {
       onActivateRequested: root.body.featureSymbol(root.body.watchlist.cursorRow)
       onDeleteRequested: root.body.removeSelected()
       onCloseRequested: {
-        if (root.body.showingHelp) root.body.showingHelp = false
+        if (root.body.showingHelp) root.body.closeHelp()
         else if (!root.body.endScrub()) root.close()
       }
       onTabRequested: function(direction) {
-        root.body.showingHelp = false
+        root.body.closeHelp()
         root.switchPanel(direction)
       }
 

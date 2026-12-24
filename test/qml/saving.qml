@@ -400,19 +400,21 @@ Harness {
       harness.check("a first start with no lists file takes the bar's symbols an older Stonks kept in shell.json, and writes them to a new file",
         fromBar && written, [fromBar, written].join(" | "))
 
-      // A sound whose file couldn't be written (folder in its place) recovers on next enable.
-      var chime = service.files.folder + "/chime-smooth-0.wav"
+      // A sound whose file couldn't be written (folder in its place) recovers on next chime.
+      var chime = service.files.folder + "/v1-chime-lead150-smooth-0.wav"
       sh('mkdir -p "$3"', chime)
+      sounds.asleepAfter = 0
       sounds.turnedOn = true
-      var surveyed = within(5000, function() { return sounds.surveyed })
+      sounds.chime(0)
       var chimeFailed = within(3000, function() { return service.files.failed })
       sh('rmdir "$3"', chime)
-      sounds.turnedOn = false
-      sounds.turnedOn = true
+      sounds.asleepAfter = 0
+      sounds.lastChime = 0
+      sounds.chime(0)
       var chimed = within(3000, function() { return sh('[ -f "$3" ] && echo made', chime) === "made" })
       sounds.turnedOn = false
       harness.check("a sound whose file couldn't be written is written once sounds are next on and it can be",
-        surveyed && chimeFailed && chimed, [surveyed, chimeFailed, chimed].join(" | "))
+        chimeFailed && chimed, [chimeFailed, chimed].join(" | "))
 
       // QuotesCache keeps its cache folder 0700 and serializes overlapping writeAsync writes.
       var cacheBase = Quickshell.env("XDG_CACHE_HOME")
@@ -581,8 +583,8 @@ Harness {
         var sc = sounds.data[si]
         if (sc && "blockLoading" in sc && sc.blockLoading) soundsBlocking++
       }
-      var leadAdd = service.files.folder + "/lead-smooth-add.wav"
-      delete sounds.madeThisRun["lead-smooth-add.wav"]
+      var leadAdd = service.files.folder + "/v1-lead-smooth-add.wav"
+      delete sounds.madeThisRun["v1-lead-smooth-add.wav"]
       sh('rm -f "$3"', leadAdd)
       sounds.asleepAfter = 0
       sounds.turnedOn = true

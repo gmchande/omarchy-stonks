@@ -1,4 +1,5 @@
 pragma ComponentBehavior: Bound
+
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
@@ -8,14 +9,14 @@ import "Figures.js" as Figures
 import "Freshness.js" as Freshness
 import "Format.js" as Format
 import "Motion.js" as Motion
-// A compact quote row: symbol over name on the left, price over change on the
-// right, and the day line between them.
+
+// A compact quote row delegate for Watchlist's native ListView: symbol over
+// name on the left, price over change on the right, and the day line between.
 Rectangle {
   id: row
   objectName: "watchlistRow"
 
   property string symbol: ""
-  property bool rebinding: false
   property bool lineSeen: false
   signal lineDrawn(string drawnSymbol)
   property var quote: null
@@ -27,76 +28,42 @@ Rectangle {
   property bool removable: false
   property Look look
   property bool lifted: false
-  // How far down this row the open list menu reaches; 0 while it's shut.
+  property real liftedY: 0
+  property real dragShift: 0
+  property bool dragShiftAnim: false
+  property bool listAnimating: false
   property real menuCovers: 0
   property real scrubX: -1
   property real reveal: 1
   property var calendars: null
 
-  // Where the list puts the row: its place among the rows shown, -1 while
-  // it isn't one; the rows' pitch; where a lifted row is held; and how many
-  // rows there are, so a lifted row rides above them all.
-  property int place: -1
-  property real pitch: 0
-  property real liftedY: 0
-  property int rowCount: 0
+  readonly property bool moving: lifted || listAnimating || dragShift !== 0
+  z: lifted ? 100 : folding ? -1 : listAnimating ? 1 : 0
 
-  // A row slides only from one place in the list to another, so one that
-  // joins starts at its own place. It eases `shift`, its distance from its
-  // place, to zero, so a change mid-slide goes on from where it is. The row
-  // travelling farther rides on top, the cursor's on a tie, so none print
-  // through. A row that leaves folds away where it stood (`fold`), under the
-  // rows gliding up into its room.
-  y: lifted ? liftedY : folding ? foldY : place * pitch + shift
-  property int lastPlace: -1
-  property real shift: 0
-  property int travel: 0
-  property bool sorting: false
-  property int slideMs: 160
-  onPlaceChanged: {
-    if (rebinding) {
-      lastPlace = place
-      return
-    }
-    var from = lastPlace
-    lastPlace = place
-    if (folding && place < 0) return
-    endFold()
-    if (sorting) return
-    if (lifted || !visible || from < 0 || place < 0) {
-      settle()
-      return
-    }
-    slideMs = 160
-    travel = Math.abs(place - from)
-    shift += (from - place) * pitch
-    slide.restart()
+  Behavior on dragShift {
+    enabled: row.dragShiftAnim && Motion.duration(Style, 160) > 0
+    NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
   }
-  NumberAnimation { id: slide; target: row; property: "shift"; to: 0; duration: Motion.duration(Style, row.slideMs); easing.type: Easing.OutCubic }
-  onShiftChanged: if (slide.running && Math.abs(shift) < 0.5) {
-    slide.stop()
-    shift = 0
-    travel = 0
-  }
-  // Lifted or sliding, the row lays the card's ground under its fill, at
-  // once, so the rows it passes never show through.
-  readonly property bool moving: lifted || slide.running
-  z: lifted ? rowCount + 2 : (slide.running ? 1 + travel + (cursor ? 0.5 : 0) : 0)
 
-  // Folding: shut from the bottom up and faded, over 120 ms.
+  // Folding removal: 120 ms bottom-up collapse while ListView.delayRemove holds the delegate.
   property bool folding: false
-  property real foldY: 0
   property real folded: 1
-  signal foldEnded()
-  transform: Scale { yScale: row.folded }
-  function fold() {
-    if (!visible || lifted || place < 0) return
-    foldY = y
-    slide.stop()
-    shift = 0
-    travel = 0
-    fadeIn.stop()
-    sortFade.stop()
+  transform: [
+    Scale { yScale: row.folded },
+    Translate { y: row.lifted ? row.liftedY - row.y : row.dragShift }
+  ]
+
+  // Cached last rendered snapshot so a row folding out after Service drops
+  // its quote keeps its price, detail, and sparkline for all 120 ms.
+  property var heldSnapshot: null
+  onViewChanged: if (quote && view && !folding) heldSnapshot = { quote: quote, day: day, view: view, status: status, freshness: freshness }
+
+  function startFold() {
+    if (folding || lifted) return
+    var snap = quote && view ? { quote: quote, day: day, view: view, status: status, freshness: freshness } : heldSnapshot
+    if (snap) {
+      quote = snap.quote; day = snap.day; view = snap.view; status = snap.status; freshness = snap.freshness
+    }
     folding = true
     foldAnim.restart()
   }
@@ -106,7 +73,6 @@ Rectangle {
     folding = false
     folded = 1
     opacity = 1
-    foldEnded()
   }
   ParallelAnimation {
     id: foldAnim
@@ -114,32 +80,21 @@ Rectangle {
     NumberAnimation { target: row; property: "opacity"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
     onFinished: row.endFold()
   }
-  readonly property bool resting: !slide.running && !fadeIn.running && !sortFade.running && !lifted
-  signal rested()
-  onRestingChanged: if (resting) rested()
+
   function settle() {
     endFold()
-    slide.stop()
-    shift = 0
-    travel = 0
-    fadeIn.stop()
-    sortFade.stop()
-    opacity = 1
     drawIn.stop()
     reveal = 1
     removeFade.stop()
     removeShown = removable ? 1 : 0
   }
   function pause() {
-    if (slide.running) slide.pause()
     if (foldAnim.running) foldAnim.pause()
-    if (fadeIn.running) fadeIn.pause()
-    if (sortFade.running) sortFade.pause()
     if (drawIn.running) drawIn.pause()
     if (removeFade.running) removeFade.pause()
   }
+
   property real removeShown: 0
-  Component.onCompleted: { hadLine = !!geometry; removeShown = removable ? 1 : 0 }
   onRemovableChanged: {
     var target = removable ? 1 : 0
     if (Motion.duration(Style, 96) <= 0) {
@@ -151,134 +106,49 @@ Rectangle {
     removeFade.restart()
   }
   NumberAnimation { id: removeFade; target: row; property: "removeShown"; duration: Motion.duration(Style, 96); easing.type: Easing.OutCubic }
-  function holdAt(atY) {
-    if (place < 0) return
-    slide.stop()
-    shift = atY - place * pitch
-  }
-  // A day line that arrives on a row showing none draws in: as the row fades
-  // in, or once it's in view (`inView`), where a long list works out a row's
-  // day only as it comes into sight. A newer day on a line already drawn
-  // shows at once, and so does a line that arrives out of view.
+
   property bool inSight: false
   property bool inView: false
   property bool hadLine: false
-  function join() {
-    sortFade.stop()
-    opacity = 0
-    fadeIn.restart()
-    if (geometry) drawLineIn()
-  }
-  function sortGlide(distance) {
-    endFold()
-    fadeIn.stop()
-    sortFade.stop()
-    opacity = 1
-    slide.stop()
-    if (Math.abs(distance) < 0.5) {
-      shift = 0
-      travel = 0
-      return
-    }
-    slideMs = 220
-    shift = distance
-    travel = Math.max(1, Math.round(Math.abs(distance) / pitch))
-    slide.restart()
-  }
-  function sortArrive(nudge) {
-    endFold()
-    slide.stop()
-    fadeIn.stop()
-    sortFade.stop()
-    slideMs = 220
-    travel = 0
-    shift = nudge
-    opacity = 0
-    slide.restart()
-    sortFade.restart()
-  }
   function drawLineIn() {
     reveal = 0
     drawIn.restart()
   }
-  function beginRebind() {
-    rebinding = true
-    endFold()
-    slide.stop()
-    shift = 0
-    travel = 0
-    fadeIn.stop()
-    sortFade.stop()
-    opacity = 1
-    drawIn.stop()
-    reveal = 1
-    removeFade.stop()
-  }
-  function finishRebind(nextSymbol, nextPlace, seenLine, drawNew) {
-    lastPlace = nextPlace
-    lineSeen = !!seenLine
-    hadLine = !!seenLine
-    symbol = nextSymbol
-    hadLine = !!geometry
-    if (hadLine && inView && symbol !== "") {
-      if (drawNew && !lineSeen) drawLineIn()
+  NumberAnimation { id: drawIn; target: row; property: "reveal"; from: 0; to: 1; duration: Motion.duration(Style, 320); easing.type: Easing.OutCubic }
+
+  Component.onCompleted: {
+    removeShown = removable ? 1 : 0
+    hadLine = lineSeen || !!geometry
+    if (!!geometry && inView && !lineSeen && symbol !== "") {
+      drawLineIn()
+      lineSeen = true
+      lineDrawn(symbol)
+    } else if (!!geometry && inView && symbol !== "") {
       lineSeen = true
       lineDrawn(symbol)
     }
-    removeShown = removable ? 1 : 0
-    rebinding = false
   }
   onGeometryChanged: {
-    if (rebinding) return
     var arrived = !!geometry && !hadLine
     hadLine = !!geometry
-    if (arrived && !lineSeen && (inView || (fadeIn.running && !fadeIn.paused))) drawLineIn()
+    if (arrived && !lineSeen && inView) drawLineIn()
     if (!!geometry && inView && symbol !== "") {
       lineSeen = true
       lineDrawn(symbol)
     }
   }
-  // Holds the row on screen while the scroll moves `distance`, then slides
-  // it home.
-  function carry(distance) {
-    shift -= distance
-    if (Math.abs(shift) < 0.5) {
-      slide.stop()
-      shift = 0
-      travel = 0
-      return
-    }
-    slideMs = 160
-    travel = Math.max(travel, Math.round(Math.abs(shift) / pitch))
-    slide.restart()
-  }
-  NumberAnimation { id: fadeIn; target: row; property: "opacity"; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
-  NumberAnimation { id: sortFade; target: row; property: "opacity"; to: 1; duration: Motion.duration(Style, 220); easing.type: Easing.OutCubic }
-  onOpacityChanged: if (sortFade.running && opacity > 0.99) {
-    sortFade.stop()
-    opacity = 1
-  }
-  NumberAnimation { id: drawIn; target: row; property: "reveal"; from: 0; to: 1; duration: Motion.duration(Style, 320); easing.type: Easing.OutCubic }
 
-  // In scene coordinates. `second` is Qt's double-click second press, which
-  // the list may not act on (Watchlist.clickRow).
   signal unpinRequested(real x, real y, bool second)
   signal featureRequested(real x, real y, bool second)
   signal menuRequested(real x, real y, bool second)
-  // The release acts on the press's answer (Watchlist.clickCounts).
   signal removePressed(real x, real y, bool second)
   signal removeReleased(real x, real y)
   signal listsRequested(real x, real y, bool second)
-  // In the parent's coordinates: the row itself moves under the pointer.
   signal dragStarted(real y)
   signal dragMoved(real y)
   signal dragEnded()
   signal dragCanceled()
 
-  // The 1D chart's day (`Chart.lineDay`), null until Robinhood says which. It
-  // changes with this quote, Robinhood's answer, or the clock's five
-  // minutes that slide its start, never with each second, the change mode,
-  // or another symbol's quote.
   property var day: null
   readonly property var geometry: day && day.points.length ? Chart.chartGeometry(day, calendars) : null
 
@@ -310,23 +180,16 @@ Rectangle {
   readonly property int gap: Style.space(10)
   readonly property int inset: Math.max(0, Math.floor((height - Style.space(32)) / 2))
   radius: look.retro ? 0 : Style.cornerRadius
-  // The ground the row's words and line stand on, the selected fill too.
   readonly property color fill: lifted ? Style.pressedFillFor(look.foreground, Commons.Color.accent)
     : featuredRow ? Style.selectedFillFor(look.foreground, Commons.Color.accent)
     : cursor ? Style.hoverFillFor(look.foreground, Commons.Color.accent) : "transparent"
-  // The list draws the selected row's fill and outline, so it can slide to
-  // the row clicked (`Watchlist.highlight`); lifted, the row draws its own.
   readonly property bool highlighted: featuredRow && !lifted
   color: highlighted ? "transparent" : fill
-  // Lifted, the row wears the resting control border; under the cursor, the
-  // shell's cursor outline (CursorSurface).
   border.width: lifted ? 1 : cursor && !highlighted ? Style.hoverBorderWidth : 0
   border.color: lifted ? Style.normalBorderFor(look.foreground, Commons.Color.accent)
     : Style.hoverBorderFor(look.foreground, Commons.Color.accent)
 
-  // The shell's hover speed (CursorSurface); disabled while recycling a slot
-  // so a reused row never flashes the previous symbol's fill.
-  Behavior on color { enabled: !row.rebinding; ColorAnimation { duration: Motion.duration(Style, 60) } }
+  Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
 
   Rectangle {
     z: -1
@@ -358,7 +221,6 @@ Rectangle {
     }
   }
 
-  // The hero's retro chart at a finer pitch: one drawing at two sizes.
   Component {
     id: cellsLine
     RetroChart {
@@ -377,12 +239,11 @@ Rectangle {
     }
   }
 
-  Text {
+  StonksText {
     id: symbolText
     visible: y >= row.menuCovers
     x: row.gap
     y: row.inset
-    textFormat: Text.PlainText
     text: row.symbol
     width: Math.min(implicitWidth, Math.max(0, detailText.width - Style.space(4) - removeButton.width - (row.pinned ? pinButton.width : 0)))
     elide: Text.ElideRight
@@ -392,12 +253,7 @@ Rectangle {
     font.bold: true
   }
 
-  TextMetrics {
-    id: tagMetrics
-    font: detailText.font
-    text: row.detailTag
-  }
-
+  TextMetrics { id: tagMetrics; font: detailText.font; text: row.detailTag }
   TextMetrics {
     id: nameMetrics
     font: detailText.font
@@ -406,15 +262,13 @@ Rectangle {
     elideWidth: Math.max(0, detailText.width - Math.ceil(tagMetrics.advanceWidth))
   }
 
-  Text {
+  StonksText {
     id: detailText
     visible: y >= row.menuCovers
     x: row.gap
     anchors.bottom: parent.bottom
     anchors.bottomMargin: row.inset
     width: row.width - x - row.priceWidth - row.gap * 2 - row.sparkWidth - row.gap
-    textFormat: Text.PlainText
-    // The name gives way to the row's day tag, so the tag stays whole.
     text: row.detailTag === "" ? row.detail
       : (row.detail === "" ? "" : nameMetrics.elidedText.replace(/ (\u2026|\.\.\.)$/, "$1")) + row.detailTag
     color: row.warns ? row.look.foreground : row.look.dim
@@ -424,10 +278,6 @@ Rectangle {
     elide: Text.ElideRight
   }
 
-  // The shell's row action (PanelActionButton): dim, the foreground
-  // under the pointer, never the urgent colour, which here means a
-  // falling price. Beside the symbol, so nothing on the row moves for
-  // it; no tip, which would cover the next row.
   component RowAction: Item {
     id: action
     required property string glyph
@@ -436,9 +286,7 @@ Rectangle {
     width: Style.space(22)
     height: width
     y: Math.round(symbolText.y + (symbolText.height - height) / 2)
-    function hit(px, py) {
-      return visible && px >= x && px < x + width && py >= y && py < y + height
-    }
+    function hit(px, py) { return visible && px >= x && px < x + width && py >= y && py < y + height }
     readonly property bool hovered: mouse.containsMouse && hit(mouse.mouseX, mouse.mouseY)
     property color ink: hovered ? row.look.foreground : row.look.dim
     Behavior on ink { ColorAnimation { duration: Motion.duration(Style, 60) } }
@@ -452,10 +300,9 @@ Rectangle {
       Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
     }
 
-    Text {
+    StonksText {
       visible: !row.look.retro
       anchors.centerIn: parent
-      textFormat: Text.PlainText
       text: action.glyph
       color: action.ink
       font.family: row.look.fontFamily
@@ -467,10 +314,8 @@ Rectangle {
       active: action.visible && row.look.retro
       sourceComponent: Component {
         PixelSprite {
-          width: columns * 2
-          height: rows * 2
-          columns: action.sprite[0].length
-          rows: action.sprite.length
+          width: columns * 2; height: rows * 2
+          columns: action.sprite[0].length; rows: action.sprite.length
           pixels: Cells.spritePixels(action.sprite)
           color: action.ink
         }
@@ -499,14 +344,12 @@ Rectangle {
     sprite: Cells.REMOVE_SPRITE
   }
 
-  Text {
+  StonksText {
     x: row.width - row.gap - row.priceWidth
     y: row.beforeFirst ? Math.round((row.height - height) / 2) : row.inset
     width: row.priceWidth
     horizontalAlignment: Text.AlignRight
-    textFormat: Text.PlainText
     text: row.view ? row.view.priceText : ""
-    // An old night's price dims, as on the hero (`Hero.newestOld`).
     color: row.beforeFirst || row.newestOld ? row.look.dim : row.look.foreground
     font.family: row.look.fontFamily
     font.pixelSize: Style.font.body
@@ -515,13 +358,12 @@ Rectangle {
     elide: Text.ElideRight
   }
 
-  Text {
+  StonksText {
     x: row.width - row.gap - row.priceWidth
     width: row.priceWidth
     anchors.bottom: parent.bottom
     anchors.bottomMargin: row.inset
     horizontalAlignment: Text.AlignRight
-    textFormat: Text.PlainText
     text: row.view ? Format.lookSigns(row.view.changeLine, row.look.retro) : ""
     color: row.newestOld ? row.look.dim : row.trend
     font.family: row.look.fontFamily
@@ -532,8 +374,6 @@ Rectangle {
     elide: Text.ElideRight
   }
 
-  // Keeps the press from the list: a drag lifts the row, and only the
-  // wheel scrolls.
   MouseArea {
     id: mouse
     anchors.fill: parent
@@ -546,21 +386,8 @@ Rectangle {
     property real pressY: -1
     property bool dragged: false
     property string pressedSymbol: ""
-    // Only a release on the button with no drag between removes: Qt
-    // acts on a double-click's second press at mouse-down.
     property bool pressedOnPin: false
     property bool pressedOnRemove: false
-    Connections {
-      target: row
-      function onRebindingChanged() {
-        if (!row.rebinding) return
-        mouse.pressY = -1
-        mouse.dragged = false
-        mouse.pressedSymbol = ""
-        mouse.pressedOnPin = false
-        mouse.pressedOnRemove = false
-      }
-    }
 
     onPressed: function(event) {
       pressedSymbol = row.symbol
@@ -585,7 +412,7 @@ Rectangle {
     }
     onReleased: function(event) {
       if (dragged) row.dragEnded()
-      else if (pressedOnRemove && pressedSymbol === row.symbol && row.removable && removeButton.hit(event.x, event.y)) {
+      else if (pressedOnRemove && pressedSymbol === row.symbol && event.x >= 0 && event.x < width && event.y >= 0 && event.y < height && row.removable && removeButton.hit(event.x, event.y)) {
         var at = mapToItem(null, event.x, event.y)
         row.removeReleased(at.x, at.y)
       }
@@ -596,12 +423,12 @@ Rectangle {
     }
     function act(event, second) {
       if (dragged || pressedSymbol === "" || pressedSymbol !== row.symbol) return
+      if (event.x < 0 || event.x >= width || event.y < 0 || event.y >= height) return
       var at = mapToItem(null, event.x, event.y)
       if (event.button === Qt.RightButton) row.menuRequested(at.x, at.y, second)
       else if (event.modifiers & Qt.ControlModifier) row.listsRequested(at.x, at.y, second)
-      else if (pressedOnPin) {
-        if (pinButton.hit(event.x, event.y)) row.unpinRequested(at.x, at.y, second)
-      } else if (pressedOnRemove) return
+      else if (pressedOnPin) { if (pinButton.hit(event.x, event.y)) row.unpinRequested(at.x, at.y, second) }
+      else if (pressedOnRemove) return
       else if (event.button === Qt.LeftButton) row.featureRequested(at.x, at.y, second)
     }
     onClicked: function(event) { act(event, false) }
@@ -610,8 +437,7 @@ Rectangle {
       if (pressedOnRemove) {
         var at = mapToItem(null, event.x, event.y)
         row.removePressed(at.x, at.y, true)
-      }
-      else act(event, true)
+      } else act(event, true)
     }
   }
 }

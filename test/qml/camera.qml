@@ -378,21 +378,18 @@ Harness {
         shotStarted && unfrozen && strayStage.length === 0,
         ["started=" + shotStarted, "busy=" + camera.busy, "code=" + throwDone, "stray=" + strayStage.join(",")].join(" | "))
 
-      // Closing a surface before ShareShot reaches frame 2 clears its Loader
-      // and stops its FrameAnimation so no stale card waits to shoot on reopen.
-      var testShot = Qt.createQmlObject('import "plugin" as Stonks; Stonks.ShareShot {}', harness)
-      testShot.camera = camera
-      var testLoader = harness.find(testShot, "shareLoader")
-      var testFrames = null
-      for (var di = 0; di < testShot.data.length; di++) {
-        if (testShot.data[di].objectName === "shareFrames") testFrames = testShot.data[di]
+      // Closing a surface before the share card reaches frame 2 clears its
+      // Loader and stops its FrameAnimation so no stale card waits on reopen.
+      var bodyLoader = harness.find(win, "shareLoader")
+      var bodyFrames = null
+      for (var di = 0; di < win.data.length; di++) {
+        if (win.data[di].objectName === "shareFrames") bodyFrames = win.data[di]
       }
-      testShot.take({ symbol: "AAPL", range: "1D" })
-      if ("active" in testShot) testShot.active = false
-      var droppedOnHide = String(testLoader.source) === "" && !!testFrames && !testFrames.running
-      testShot.destroy()
-      check("hiding ShareShot before frame 2 clears its Loader and stops FrameAnimation",
-        droppedOnHide, ["source=" + (testLoader ? testLoader.source : "none"), "running=" + (testFrames ? testFrames.running : "none")].join(" | "))
+      win.takeScreenshot()
+      app.close()
+      var droppedOnHide = !!bodyLoader && String(bodyLoader.source) === "" && !!bodyFrames && !bodyFrames.running
+      check("hiding a surface before frame 2 clears shareLoader and stops shareFrames",
+        droppedOnHide, ["source=" + (bodyLoader ? bodyLoader.source : "none"), "running=" + (bodyFrames ? bodyFrames.running : "none")].join(" | "))
 
       app.close()
       finish()

@@ -414,23 +414,18 @@ live polling):
   a new lists file (`0600`) so it stays readable only by you.
 - `timeout`, to stop finite commands if they hang, and `setpriv` on shell
   pipelines so stopping a command stops everything it started.
-- When you paste into search or a list's name: `bash` with `wl-paste` and
-  `head`, to read what you copied. A paste over 4 KB, or one that takes
-  over 2 seconds, pastes nothing. When you select text there with the
-  pointer, `wl-copy`, so a middle-click elsewhere pastes it.
-- With sounds on: `pw-play` for each sound; `pw-cat` with `dd` playing
-  silence while you move along the chart, so each chime plays at once; as
-  the bell is due, `bash` with `omarchy-shell notifications isDnd` and
-  `pw-dump`, to check Do Not Disturb and that no app is recording; and `sh`
-  with `md5sum` and `head`, once a run, to check its saved sounds.
+- With sounds on: `pw-play` for each sound; `pw-cat` playing silence while you
+  move along the chart, so each chime plays at once; and as the bell is due,
+  `omarchy-shell notifications isDnd` to check Do Not Disturb (microphone
+  activity is read in-process from PipeWire).
 - For a screenshot: `sh` with `mkdir` and `date` to find your screenshots
   folder and pick an unused filename, `wl-copy` for the clipboard, and
   `omarchy-notification-send`. A click on the notification opens the
   picture in `omasnap`, or without it in `tensaku-edit` or the editor
   `OMARCHY_SCREENSHOT_EDITOR` names.
-- Only when you ask for an update: `omarchy plugin update grvc.stonks` in
-  a terminal, under `flock` so only one runs at a time. When `git` shows
-  the update moved Stonks' folder, `omarchy-shell grvc.stonks
+- Only when you ask for an update: `bash` running `omarchy plugin update
+  grvc.stonks` in a terminal, under `flock` so only one runs at a time. When
+  `git` shows the update moved Stonks' folder, `omarchy-shell grvc.stonks
   restartIfSaved`, and Stonks runs `omarchy restart shell` unless it has
   changes it hasn't saved. After an update run elsewhere, `omarchy restart
   shell` alone, when you click the footer.

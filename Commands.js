@@ -1,7 +1,7 @@
 .pragma library
 .import "Settings.js" as Settings
-// The commands Stonks runs that carry shell code, as the argument lists a
-// Process takes, each beside the rule that reads what it prints.
+// The commands Stonks runs, as the argument lists a Process takes, each beside
+// the rule that reads what it prints.
 
 // Every finite command runs under `timeout`. Single-binary commands pass
 // straight to `timeout -k 1` with no extra shell or `setpriv` fork; shell
@@ -149,49 +149,10 @@ function pluginPath(url, shellDir) {
   return decodeURIComponent(s.replace(/^(qs|file):\/\//, ""))
 }
 
-// The sounds': once a run, the md5s of what the sounds are made from, each
-// look's stamp, and the files no newer than it.
-function soundSurvey(pluginFolder, cacheFolder) {
-  return bounded(5, ["sh", "-c", "{ cd -- \"$1\" && md5sum -- ChartSound.js Sounds.qml Waking.js sounds/*/*.wav && cd -- \"$2\" || exit 0\n"
-    + "for look in smooth retro; do\n"
-    + "  [ -f \"stamp-$look\" ] || continue\n"
-    + "  printf 'stamp %s %s\\n' \"$look\" \"$(head -c 64 -- \"stamp-$look\")\"\n"
-    + "  for f in chime-*\"$look\"-*.wav lead-\"$look\"-*.wav; do\n"
-    + "    [ -f \"$f\" ] && ! [ \"$f\" -nt \"stamp-$look\" ] && printf 'have %s\\n' \"$f\"\n"
-    + "  done\n"
-    + "done; } | head -c 65536", "sh", pluginFolder, cacheFolder])
-}
-
-function readSoundSurvey(text, fixed) {
-  var sums = { smooth: [], retro: [] }
-  var stamps = {}
-  var have = {}
-  String(text).split("\n").forEach(function(line) {
-    var sum = line.match(/^[0-9a-f]{32}  (.+)$/)
-    var own = sum ? sum[1].match(/^sounds\/(smooth|retro)\//) : null
-    var word = line.split(" ")
-    if (own) sums[own[1]].push(line)
-    else if (sum) ["smooth", "retro"].forEach(function(look) { sums[look].push(line) })
-    else if (word[0] === "stamp" && word.length === 3) stamps[word[1]] = word[2]
-    else if (word[0] === "have" && word.length === 2) have[word[1]] = true
-  })
-  ;["smooth", "retro"].forEach(function(look) { if (sums[look].length !== 3 + fixed) sums[look] = null })
-  return { sums: sums, stamps: stamps, have: have }
-}
-
-function bellCheck() {
-  return bounded(8, ["bash", "-c", "[ \"$(timeout --foreground -k 1 2 omarchy-shell notifications isDnd 2> /dev/null)\" = off ] || exit 1\n"
-    + "set -o pipefail; timeout --foreground -k 1 3 pw-dump | head -c 4000001"])
-}
-
-function recording(dump) {
-  var nodes
-  try { nodes = JSON.parse(dump) } catch (e) { return true }
-  return !Array.isArray(nodes) || nodes.some(function(node) {
-    var props = node.info && node.info.props || {}
-    return node.type === "PipeWire:Interface:Node" && props["media.class"] === "Stream/Input/Audio"
-      && node.info.state === "running" && String(props["stream.capture.sink"]) !== "true"
-  })
+// Checks Omarchy's Do Not Disturb flag; mic activity is checked in-process via
+// PipeWire.
+function dndCheck() {
+  return bounded(3, ["omarchy-shell", "notifications", "isDnd"])
 }
 
 function chimePlayer(names, folder) {
@@ -212,21 +173,7 @@ function update(pluginId, restart) {
     + "' bash '" + pluginId + "'"]
 }
 
-function pastedText(primary, cap) {
-  return bounded(2, ["bash", "-c", "set -o pipefail; wl-paste " + (primary ? "--primary " : "")
-    + "--no-newline --type text | head -c " + (cap + 1)])
-}
-
-function readPastedText(code, bytes, text, cap) {
-  if (code !== 0 || bytes > cap) return null
-  return String(text).replace(/\r\n|[\r\n\u2028\u2029]/g, " ")
-}
-
-function primaryCopy() {
-  return bounded(5, ["wl-copy", "--primary"])
-}
-
 function silenceStream(seconds) {
-  return bounded(seconds, ["sh", "-c", "pw-cat -v --playback --raw --rate 24000 --channels 1 --format s16"
-    + " --media-role Notification --latency 30ms /dev/zero 2>&1 > /dev/null | dd bs=1 count=65536 status=none"])
+  return bounded(seconds, ["pw-cat", "-v", "--playback", "--raw", "--rate", "24000", "--channels", "1",
+    "--format", "s16", "--media-role", "Notification", "--latency", "30ms", "/dev/zero"])
 }

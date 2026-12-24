@@ -33,9 +33,9 @@ none() {
   while read -r hit; do fail "$hit: '$pattern' is not allowed here"; done <<< "$hits"
 }
 
-# External commands run only in updates, sounds, camera, text field paste,
+# External commands run only in updates, sounds, camera,
 # and one-time 0600/0700 setup in ListsFile and QuotesCache.
-only '\bProcess\s*\{' Updates.qml Sounds.qml Camera.qml Field.qml ListsFile.qml QuotesCache.qml
+only '\bProcess\s*\{' Updates.qml Sounds.qml Camera.qml ListsFile.qml QuotesCache.qml
 only '\bFileView\s*\{' Service.qml ListsFile.qml QuotesCache.qml Updates.qml TrendColors.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Motion.duration`
@@ -43,10 +43,9 @@ only '\bSettings\s*\{|^import QtCore' Camera.qml
 only '\bduration:[ \t]*+(?!Motion\.duration\(|Style\.duration\()' ChartMotion.qml
 
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
-# sends a notification; only the text field reads the clipboard.
+# sends a notification.
 only 'grabToImage|saveToFile|wl-copy|omarchy-notification-send|notify-send' Camera.qml
-only 'wl-paste|Commands\.(pastedText|primaryCopy)' Field.qml
-only '\.exec\s*\(|pw-play|pw-dump|pw-cat|Commands\.(bellCheck|chimePlayer)\b' Sounds.qml
+only '\.exec\s*\(|pw-play|pw-cat|Commands\.(dndCheck|chimePlayer)\b' Sounds.qml
 none '\.exec\s*\((?!Commands\.bounded\(4, \["pw-play",)' Sounds.qml
 none '(?<!timeout -k 1 2 )pw-play --' Sounds.qml Commands.js
 # Every finite command runs under Commands.bounded: single binaries directly
@@ -56,7 +55,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml QuotesCache.qml ListsFile.qml Sounds.qml
-for made in screenshotPrepare screenshotFinish soundSurvey bellCheck pastedText primaryCopy silenceStream; do
+for made in screenshotPrepare screenshotFinish dndCheck silenceStream; do
   rg -qUP "function $made\\([^)]*\\) \\{\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -116,8 +115,8 @@ done <<< "$(rg -o --no-filename 'https?://([^/"]+)' -r '$1' -- *.js | sort -u)"
 
 # The programs Stonks runs, and the README's "Commands" names them all and
 # no others.
-programs="timeout setpriv sh bash mkdir chmod dd head md5sum date pw-play pw-cat pw-dump
-  omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
+programs="timeout setpriv sh bash mkdir chmod date pw-play pw-cat
+  omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 named=$(awk '/^\*\*Commands\*\*/,/^\*\*Sites\*\*/' README.md | rg -o '`[a-z][a-z0-9-]*' | tr -d '`' | sort -u)
 scripted() {

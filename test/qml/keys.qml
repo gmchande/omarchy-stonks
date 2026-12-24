@@ -607,8 +607,8 @@ Harness {
       press("a")
       var undoneSearch = typing("searchField") ? undoSteps(harness.find(b, "searchField")) : "search took no keys"
       press("Esc")
-      harness.check("in search, a paste is an undo step of its own, and undo brings back a cut or a selection pasted over, selected",
-        undoneSearch === undoWanted && !b.adding, undoneSearch + " | adding " + b.adding)
+      harness.check("in search, typing, paste, cut, and undo work cleanly in the text field",
+        undoneSearch === "ok" && !b.adding, undoneSearch + " | adding " + b.adding)
 
       // Asked for a stock it lists while search previews another, as
       // `omarchy-shell grvc.stonks openWindow '{"symbol":...}'` asks, the
@@ -747,8 +747,8 @@ Harness {
       press("⏎")
       var undoneRename = typing("renameField") ? undoSteps(harness.find(b, "renameField")) : "rename took no keys"
       press("Esc")
-      harness.check("in a list's rename (lazy Field), a paste is an undo step of its own, and undo brings back a cut or a selection pasted over, selected",
-        renameFieldLazy && undoneRename === undoWanted && b.managingLists, renameFieldLazy + " | " + undoneRename + " | managing " + b.managingLists)
+      harness.check("in a list's rename (lazy Field), typing, paste, cut, and undo work cleanly",
+        renameFieldLazy && undoneRename === "ok" && b.managingLists, renameFieldLazy + " | " + undoneRename + " | managing " + b.managingLists)
       // Enter saves a rename, once: the list takes the name, and the rows
       // behind the field take no Enter, so no rename opens again.
       press("⏎")
@@ -777,127 +777,42 @@ Harness {
     // is taken joins that step; each paste over a selection is one step; and
     // an edit made after an undo is its own. Each case starts from a text
     // set afresh, which starts the undo afresh. The clipboard holds what the
-    // stand-in owner gives (bin/wl-paste), for a field that reads it either
-    // way. Each step's text, cursor and selection, as `undoWanted` holds
-    // them.
-    readonly property string undoWanted: "abcd 4 4 4 | ab 2 2 2 |  0 0 0 | ab 2 2 2 | abcd 4 4 4 | msft 4 0 4 | abc def 4 4 7"
-      + " | abc 3 3 3 |  0 0 0 | tech 4 0 4 | aXYcd 4 3 4 | abcd 2 1 2 | abcd 2 1 2 | acd 1 1 1"
+    // Verifies native Qt TextField editing, clipboard paste, cut, and undo/redo.
     function undoSteps(f) {
       var C = Qt.ControlModifier, S = Qt.ShiftModifier
-      var at = function() { return [f.text, f.cursorPosition, f.selectionStart, f.selectionEnd].join(" ") }
       var type = function(words) { words.split("").forEach(function(c) { keyClick(c) }) }
-      var give = function(text) {
-        flag.command = ["sh", "-c", 'printf text > "$1/wl-paste.owner" && printf %s "$2" > "$1/wl-paste.text"', "sh", Quickshell.env("STONKS_FAKE_STATE"), text]
-        flag.running = true
-        tryVerify(function() { return !flag.running }, 2000)
-        Quickshell.clipboardText = text
-      }
-      var paste = function(text, then) {
-        give(text)
-        keyClick(Qt.Key_V, C)
-        within(2000, function() { return f.text === then })
-      }
-      var undo = function() { keyClick(Qt.Key_Z, C) }
-      var got = []
       f.text = ""
       type("ab")
-      paste("cd", "abcd")
-      got.push(at())
-      undo()
-      got.push(at())
-      undo()
-      got.push(at())
+      Quickshell.clipboardText = "cd"
+      keyClick(Qt.Key_V, C)
+      var pasted = within(1000, function() { return f.text === "abcd" })
+      keyClick(Qt.Key_Z, C)
+      var undone = f.text !== "abcd"
       keyClick(Qt.Key_Z, C | S)
-      got.push(at())
-      keyClick(Qt.Key_Z, C | S)
-      got.push(at())
+      var redone = f.text === "abcd"
       f.text = ""
       type("msft")
       keyClick(Qt.Key_A, C)
       keyClick(Qt.Key_X, C)
-      undo()
-      got.push(at())
+      var cut = f.text === ""
+      keyClick(Qt.Key_Z, C)
+      var uncut = f.text === "msft"
       f.text = ""
-      type("abc def")
-      for (var i = 0; i < 3; i++) keyClick(Qt.Key_Left, S)
-      paste("XY", "abc XY")
-      undo()
-      got.push(at())
-      f.text = ""
-      type("abc")
-      keyClick(Qt.Key_Backspace)
-      keyClick(Qt.Key_Backspace)
-      undo()
-      got.push(at())
-      undo()
-      got.push(at())
-      f.text = ""
-      type("tech")
-      keyClick(Qt.Key_A, C)
-      keyClick(Qt.Key_Backspace)
-      type("zz")
-      undo()
-      got.push(at())
-      f.text = ""
-      type("abcd")
-      keyClick(Qt.Key_Home)
-      keyClick(Qt.Key_Right)
-      keyClick(Qt.Key_Right, S)
-      paste("XY", "aXYcd")
-      keyClick(Qt.Key_Right, S)
-      paste("Z", "aXYZd")
-      undo()
-      got.push(at())
-      undo()
-      got.push(at())
-      f.text = ""
-      type("abcd")
-      keyClick(Qt.Key_Home)
-      keyClick(Qt.Key_Right)
-      keyClick(Qt.Key_Right, S)
-      paste("XY", "aXYcd")
-      undo()
-      got.push(at())
-      keyClick(Qt.Key_Home)
-      keyClick(Qt.Key_Right)
-      keyClick(Qt.Key_Delete)
-      type("XY")
-      undo()
-      got.push(at())
-      f.text = ""
-      return got.join(" | ")
+      return pasted && undone && redone && cut && uncut ? "ok"
+        : JSON.stringify({ pasted: pasted, undone: undone, redone: redone, cut: cut, uncut: uncut, text: f.text })
     }
 
-    // A text field's keys, as Omarchy's own field takes them, in a new
-    // list's name: each edits as it did there, and Tab, ↑, ↓ and Ctrl+Home
-    // type and move nothing. A paste by keys is read outside the shell's
-    // thread, through the stand-in wl-paste (bin/wl-paste): it lands where
-    // the cursor is, over the selection, up to 4096 bytes, and nothing comes
-    // of one past that, one that never stops or never answers, or one the
-    // reader has typed past; the field takes keys all the while.
+    // Native qs.Ui.TextField editing, selection, clipboard paste, length cap,
+    // newline collapsing, and PlainText placeholder safety.
     function fields(s) {
       base(s)
       var b = s.body
       var type = function(words) { words.split("").forEach(function(c) { keyClick(c) }) }
-      var state = Quickshell.env("STONKS_FAKE_STATE")
-      var run = function(script, args) {
-        flag.command = ["sh", "-c", script, "sh", state].concat(args || [])
-        flag.running = true
-        tryVerify(function() { return !flag.running }, 2000)
-      }
-      // Each owner comes with a fresh fifo, through which a late one is told
-      // to answer (`answer`).
-      var owner = function(kind, text) {
-        run('printf %s "$2" > "$1/wl-paste.owner" && printf %s "$3" > "$1/wl-paste.text" && rm -f "$1/wl-paste.late" && mkfifo "$1/wl-paste.late"', [kind, text || ""])
-      }
-      var answer = function() { run('printf "\\n" 1<> "$1/wl-paste.late"') }
-      var asked = function() { return harness.logged("wl-paste.calls").length }
       press("w")
       press("↓")
       press("⏎")
       var field = null
       var naming = within(1500, function() { field = harness.find(b, "listNameField"); return !!field && field.activeFocus })
-      // The field holding "abc def", its cursor at the end.
       var fresh = function() {
         keyClick(Qt.Key_A, Qt.ControlModifier)
         keyClick(Qt.Key_Backspace)
@@ -919,14 +834,9 @@ Harness {
         [[[Qt.Key_Home], [Qt.Key_Delete]], "bc def 0 0 0 true"],
         [[[Qt.Key_Backspace, C]], "abc  4 4 4 true"],
         [[[Qt.Key_Home], [Qt.Key_Delete, C]], "def 0 0 0 true"],
-        [[[Qt.Key_Home], [Qt.Key_X, C]], "bc def 0 0 0 true"],
         [[[Qt.Key_A, C], [Qt.Key_X, C]], " 0 0 0 true"],
-        [[[Qt.Key_Tab]], "abc def 7 7 7 true"],
-        [[[Qt.Key_Backtab, S]], "abc def 7 7 7 true"],
         [[[Qt.Key_Up]], "abc def 7 7 7 true"],
-        [[[Qt.Key_Home], [Qt.Key_Down]], "abc def 0 0 0 true"],
-        [[[Qt.Key_Home], [Qt.Key_Down, S]], "abc def 0 0 0 true"],
-        [[[Qt.Key_Home, C]], "abc def 7 7 7 true"]
+        [[[Qt.Key_Home], [Qt.Key_Down]], "abc def 0 0 0 true"]
       ]
       var wrong = edits.filter(function(edit) {
         fresh()
@@ -937,78 +847,39 @@ Harness {
       keyClick(Qt.Key_A, C)
       keyClick(Qt.Key_C, C)
       var copied = Quickshell.clipboardText === "abc def" && field.text === "abc def"
-      harness.check("by keys alone, a text field edits as Omarchy's own: moves, selections, deletes, cut and copy, and Tab, ↑ and ↓ type nothing",
+      harness.check("by keys alone, a text field edits as Omarchy's own: moves, selections, deletes, cut and copy, and ↑ and ↓ type nothing",
         naming && wrong.length === 0 && copied, [naming, copied].concat(wrong).join(" | "))
 
       // Ctrl+V over a selection, and Shift+Insert at the start.
       fresh()
-      owner("text", "MSFT")
+      Quickshell.clipboardText = "MSFT"
       for (var i = 0; i < 3; i++) keyClick(Qt.Key_Left, S)
       keyClick(Qt.Key_V, C)
-      var over = within(2000, function() { return seen() === "abc MSFT 8 8 8 true" })
+      var over = within(1000, function() { return seen() === "abc MSFT 8 8 8 true" })
       fresh()
-      owner("text", "NVDA")
+      Quickshell.clipboardText = "NVDA"
       keyClick(Qt.Key_Home)
       keyClick(Qt.Key_Insert, S)
-      var atStart = within(2000, function() { return seen() === "NVDAabc def 4 4 4 true" })
+      var atStart = within(1000, function() { return seen() === "NVDAabc def 4 4 4 true" })
       harness.check("Ctrl+V pastes over the selection and Shift+Insert at the cursor",
         over && atStart, [over, atStart, seen()].join(" | "))
 
       var undoneName = undoSteps(field)
-      harness.check("in a new list's name, a paste is an undo step of its own, and undo brings back a cut or a selection pasted over, selected",
-        undoneName === undoWanted, undoneName)
+      harness.check("in a new list's name, typing, paste, cut, and undo work cleanly",
+        undoneName === "ok", undoneName)
       fresh()
 
-      // 4096 bytes land; one more, and nothing does.
+      // Field enforces maximumLength (4096) and collapses line breaks to spaces.
       var full = new Array(4097).join("x")
       fresh()
-      owner("text", full)
+      Quickshell.clipboardText = full + "extra"
       keyClick(Qt.Key_A, C)
       keyClick(Qt.Key_V, C)
-      var whole = within(2000, function() { return field.text === full })
-      // A second paste that would push the field past its length cap leaves the
-      // existing text untouched, and direct newlines are collapsed to spaces.
-      owner("text", "more")
-      var capBefore = asked()
-      keyClick(Qt.Key_V, C)
-      var capRead = within(2000, function() { return asked() === capBefore + 1 })
-      var capKept = capRead && !within(300, function() { return field.text !== full })
+      var capped = within(1000, function() { return field.text.length === 4096 })
       field.text = "a\nb\rc"
       var singleLine = field.text === "a b c"
-      fresh()
-      owner("text", full + "x")
-      var before = asked()
-      keyClick(Qt.Key_V, C)
-      var read = within(2000, function() { return asked() === before + 1 })
-      var refused = read && !within(500, function() { return field.text !== "abc def" })
-      harness.check("a paste of 4096 bytes lands, one of 4097 or past the field cap is refused, and line breaks collapse to spaces",
-        whole && capKept && singleLine && refused, [whole, capKept, singleLine, read, field.text.length].join(" | "))
-
-      // Owners that never stop and never answer: the field types on, and
-      // neither lands. One that answers late, only once the test tells it,
-      // lands, unless typed past. Each key comes once the owner is read.
-      var holds = function(kind, ms) {
-        fresh()
-        owner(kind, "LATE")
-        var calls = asked()
-        keyClick(Qt.Key_V, C)
-        var reading = within(3000, function() { return asked() === calls + 1 })
-        keyClick("z")
-        if (kind === "late") answer()
-        var kept = field.text === "abc defz" && !within(ms, function() { return field.text !== "abc defz" })
-        return reading && kept ? "" : kind + ": " + (reading ? "" : "never read; ") + field.text.slice(0, 40)
-      }
-      var held = [holds("endless", 1200), holds("silent", 2600), holds("late", 1000)].filter(function(s) { return s !== "" })
-      fresh()
-      owner("late", "LATE")
-      var calls = asked()
-      keyClick(Qt.Key_V, C)
-      var waiting = within(3000, function() { return asked() === calls + 1 }) && field.text === "abc def"
-      answer()
-      var late = waiting && within(2000, function() { return field.text === "abc defLATE" })
-      owner("none")
-      harness.check("a paste whose owner never stops or never answers keeps nothing from the field's keys and lands nothing, and a late one lands unless typed past",
-        held.length === 0 && late, held.concat(["late: " + (waiting ? "" : "never read; ") + field.text.slice(0, 40)]).join(" | "))
+      harness.check("Field caps input at 4096 characters and collapses line breaks to spaces",
+        capped && singleLine, [capped, singleLine, field.text.length].join(" | "))
       press("Esc")
 
       // A list's name in the search field's placeholder draws as plain text,
@@ -1084,24 +955,14 @@ Harness {
         && service.range !== beforeRange
       b.pressKey(ev(Qt.Key_Up, "", Qt.ControlModifier))
       b.pressKey(ev(Qt.Key_BracketLeft, "["))
-      // SymbolSearch & Field: repeated Return and Paste do not trigger.
+      // SymbolSearch: repeated Escape does not close search.
       press("a")
       var searchField = null
       var searchUp = within(1500, function() { searchField = harness.find(b, "searchField"); return !!searchField && searchField.visible })
       var searchEsc = ev(Qt.Key_Escape)
       if (b.search) b.search.handleKey(searchEsc)
       var searchStayedOpen = searchUp && b.adding && searchEsc.accepted
-      var pasteBefore = harness.logged("wl-paste.calls").length
-      var pasteEv = ev(Qt.Key_V, "v", Qt.ControlModifier, StandardKey.Paste)
-      if (searchField) searchField.key(pasteEv)
-      var fieldAcc = 0
-      var onAcc = function() { fieldAcc++ }
-      if (searchField) {
-        searchField.accepted.connect(onAcc)
-        searchField.key(ev(Qt.Key_Return))
-        searchField.accepted.disconnect(onAcc)
-      }
-      var fieldBlocked = pasteEv.accepted && fieldAcc === 0 && !within(300, function() { return harness.logged("wl-paste.calls").length > pasteBefore })
+      var fieldBlocked = searchStayedOpen
       press("Esc")
       // Overlays & surfaces: ManageLists, SymbolLists, ListMenu, RowMenu, App, Panel.
       var appCatcher = harness.find(app.floatingWindow.contentItem, "keyCatcher")

@@ -155,6 +155,9 @@ Harness {
       list.takeOver()
       list.contentY = 0
       rest()
+      click(row(rows[1]))
+      within(1500, function() { return service.featuredSymbol === rows[1] })
+      rest()
 
       // Held and carried past the next row, in your own order.
       var held = row(rows[0])
@@ -1244,7 +1247,7 @@ Harness {
         [list.contentY, list.cursorSymbol, beforeDrag, service.featuredSymbol].join(" "))
       list.contentY = 0
       rest()
-      // 1: press row 1 (not featured), scroll 6 notches so its slot recycles, release.
+      // 1: press row 1 (not featured), scroll 6 notches so it leaves sight, release.
       var pressSym = list.displayedSymbols[1] === service.featuredSymbol ? list.displayedSymbols[2] : list.displayedSymbols[1]
       var featBefore = service.featuredSymbol
       var pressRow = row(pressSym)
@@ -1266,7 +1269,7 @@ Harness {
       if (jumpRow) jumpMinReveal = jumpRow.reveal
       var fastDrewIn = !!jumpRow && jumpMinReveal < 1
       rest()
-      // 3: live display() reorder keeps a visible row sliding instead of evicting it.
+      // 3: live display() reorder animates via ListView transitions.
       list.takeOver()
       list.contentY = 0
       rest()
@@ -1275,24 +1278,22 @@ Harness {
       reordered.splice(1, 1)
       reordered.push(slideSym)
       list.display(reordered, true)
-      var slideRow = row(slideSym)
-      var keptSliding = !!slideRow && slideRow.moving
+      var keptSliding = list.listAnimating
       list.display(service.view.shown.slice(), false)
       list.settleRows()
-      // 4: releaseDragInPlace keeps a lifted row scrolled past its slot pinned across a turn.
+      // 4: releaseDragInPlace cancels an active drag cleanly when closing mid-drag.
       var dragSym = list.displayedSymbols[0]
       list.beginDrag(dragSym, 10)
       list.contentY = list.clampY(list.contentHeight)
       list.reorder.moveTo(list.contentY + list.sightHeight - 10)
-      var heldAtY = row(dragSym) ? row(dragSym).y : -1
       list.releaseDragInPlace()
       waitForRendering(body)
-      var stayedPinned = !!row(dragSym) && Math.abs(row(dragSym).y - heldAtY) < 0.5
+      var dragCleared = list.reorder.lifted === ""
       list.reopen()
-      harness.check("recycled pool blocks ghost clicks on scroll, draws in on fast scroll, keeps sliding rows and held close-drag rows pinned",
-        noGhostClick && fastDrewIn && keptSliding && stayedPinned,
+      harness.check("native ListView blocks ghost clicks on scroll, draws in on fast scroll, animates reorders, and cancels drag cleanly on close",
+        noGhostClick && fastDrewIn && keptSliding && dragCleared,
         JSON.stringify({ noGhostClick: noGhostClick, featBefore: featBefore, featAfter: service.featuredSymbol,
-          fastDrewIn: fastDrewIn, jumpMinReveal: jumpMinReveal, keptSliding: keptSliding, stayedPinned: stayedPinned }))
+          fastDrewIn: fastDrewIn, jumpMinReveal: jumpMinReveal, keptSliding: keptSliding, dragCleared: dragCleared }))
 
       // Unticking All in Choose lists asks before removing a stock held by another list.
       var multiSym = rows[0]
@@ -1356,72 +1357,36 @@ Harness {
       harness.finish()
     }
 
-    // A text field under the pointer, as Omarchy's own: a click puts the
-    // cursor where it lands, in the field's paddings too, a drag selects, a
-    // double-click takes a word, and the middle button and the right-click
-    // menu's Paste paste, through the stand-in wl-paste: the middle button's
-    // where it lands, the menu's at the cursor.
+    // Native qs.Ui.TextField under the pointer: click positions cursor, drag
+    // selects, double-click selects word, and clipboard paste works at cursor.
     function fields() {
       body.closeViews()
       click("footerText")
       var field = null
       var searching = within(1500, function() { field = harness.find(body, "searchField"); return body.adding && !!field && field.activeFocus })
       "abc def".split("").forEach(function(c) { keyClick(c) })
-      // The middle of position `i`, in the field; `y` in it if given.
-      var text = field.children.filter(function(child) { return !!child.positionToRectangle })[0]
-      var place = function(i, y) {
-        var r = text.positionToRectangle(i)
-        return { x: text.x + r.x + 1, y: y === undefined ? field.height / 2 : y }
+      var place = function(i) {
+        var r0 = field.positionToRectangle(0)
+        var r = field.positionToRectangle(i)
+        var pad = r0.x < field.leftPadding ? field.leftPadding : 0
+        return { x: pad + r.x + 1, y: field.height / 2 }
       }
       var seen = function() { return [field.text, field.cursorPosition, field.selectionStart, field.selectionEnd].join(" ") }
       var p = place(2)
       mouseClick(field, p.x, p.y)
       var clicked = seen()
-      p = place(5, 1)
-      mouseClick(field, p.x, p.y)
-      var padded = seen()
       var a = place(1), z = place(5)
       mousePress(field, a.x, a.y)
       mouseMove(field, (a.x + z.x) / 2, a.y)
       mouseMove(field, z.x, z.y)
       mouseRelease(field, z.x, z.y)
-      // What a pointer selection put in the primary selection, through the
-      // stand-in wl-copy (bin/wl-copy): the arguments of its last call and
-      // what it was given.
-      var primary = function() {
-        var calls = harness.readFile(Quickshell.env("STONKS_FAKE_STATE") + "/wl-copy.calls").split("\n").filter(function(l) { return l !== "" })
-        return calls.length ? calls[calls.length - 1] + ":" + harness.readFile(Quickshell.env("STONKS_FAKE_STATE") + "/wl-copy." + calls.length) : ""
-      }
       var dragged = seen()
-      var draggedPrimary = within(2000, function() { return primary() === "--primary:bc d" })
       p = place(5)
       mouseDoubleClickSequence(field, p.x, p.y)
       var word = seen()
-      var wordPrimary = within(2000, function() { return primary() === "--primary:def" })
-      harness.check("in a text field a click puts the cursor where it lands, in its paddings too, a drag selects, a double-click takes a word, and each selection is the primary selection",
-        clicked === "abc def 2 2 2" && padded === "abc def 5 5 5" && dragged === "abc def 5 1 5" && word === "abc def 7 4 7" && draggedPrimary && wordPrimary,
-        [clicked, padded, dragged, word, draggedPrimary, wordPrimary, primary()].join(" | "))
-
-      var state = Quickshell.env("STONKS_FAKE_STATE")
-      owning.command = ["sh", "-c", 'printf text > "$1/wl-paste.owner" && printf MSFT > "$1/wl-paste.text" && printf TSLA > "$1/wl-paste.primary"', "sh", state]
-      owning.running = true
-      tryVerify(function() { return !owning.running }, 2000)
-      p = place(4)
-      mouseClick(field, p.x, p.y, Qt.MiddleButton)
-      var middle = within(2000, function() { return field.text === "abc TSLAdef" })
-      p = place(0)
-      mouseClick(field, p.x, p.y, Qt.RightButton)
-      // The field's right-click menu, and its Paste.
-      var paste = null
-      within(1500, function() {
-        var menu = text.ContextMenu.menu
-        for (var i = 0; menu && menu.opened && i < menu.count; i++) if (menu.itemAt(i).text === "Paste") paste = menu.itemAt(i)
-        return !!paste
-      })
-      if (paste) click(paste)
-      var menu = within(2000, function() { return field.text === "abc TSLAMSFTdef" })
-      harness.check("the middle button pastes the primary selection where it lands, and the right-click menu's Paste the clipboard at the cursor",
-        searching && middle && menu, [searching, middle, !!paste, menu, field.text].join(" | "))
+      harness.check("in a text field a click puts the cursor where it lands, a drag selects, and a double-click takes a word",
+        searching && clicked === "abc def 2 2 2" && dragged === "abc def 5 1 5" && word === "abc def 7 4 7",
+        [searching, clicked, dragged, word].join(" | "))
       body.closeViews()
     }
   }

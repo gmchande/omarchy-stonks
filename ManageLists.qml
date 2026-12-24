@@ -1,297 +1,166 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Motion.js" as Motion
 import "Rows.js" as Rows
 
-// Manage lists: rename, reorder, and delete the named
-// lists. All comes first and can't change.
-OverRows {
+// Manage lists: rename, drag-reorder, and delete named lists over
+// PickerSheet's native ListView + keyed ListModel. All stays first.
+PickerSheet {
   id: root
-  fades: true
 
   property var choices: []
-  property Look look
-  // Why a typed name was refused, said under the field and brought into
-  // view; as its line goes, the list rests within its rows at once.
   property string problem: ""
-  // The column lays out a turn after the problem's line appears.
-  function showProblem() {
-    var bottom = (cursor + 1) * itemHeight + extra
-    var base = scrollGlide.running ? scrollGlide.to : scroll.contentY
-    if (bottom > base + scroll.height)
-      glideScroll(Math.min(bottom - scroll.height, Math.max(0, rowsHeight - scroll.height)))
-  }
-  // `rowsHeight` may not have updated yet.
-  function clampScroll() {
-    scrollGlide.stop()
-    scroll.contentY = Math.min(scroll.contentY, Math.max(0, choices.length * itemHeight - scroll.height))
-  }
-
-  function glideScroll(to) {
-    scroll.cancelFlick()
-    if (!active || !seen || still || Motion.duration(Style, 160) <= 0 || Math.abs(to - scroll.contentY) < 0.5) {
-      scrollGlide.stop()
-      scroll.contentY = to
-      return
-    }
-    scrollGlide.to = to
-    scrollGlide.restart()
-  }
-  NumberAnimation { id: scrollGlide; target: scroll; property: "contentY"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
-
   property int cursor: 1
   property bool renaming: false
   property bool naming: false
-  readonly property string newListName: naming ? newRow.text : ""
-  signal createRequested(string name)
-  function stopNaming() {
-    naming = false
-    newRow.text = ""
-    problem = ""
-    newRow.release()
-  }
   property bool confirming: false
-  // By name: the other surface can reorder, rename or delete it meanwhile.
   property string pendingName: ""
-  // Deleted lists kept in `rowsModel` for 120 ms while their row folds shut.
-  property var lastChoices: Object.create(null)
-  property var foldChoices: Object.create(null)
-  property var foldingNames: []
-  signal foldsCleared()
-  function recordChoices() {
-    var map = Object.create(null)
-    for (var i = 0; i < choices.length; i++) map[choices[i].name] = choices[i]
-    lastChoices = map
-  }
-  function finishFold(name) {
-    if (foldingNames.indexOf(name) < 0) return
-    var nextFold = Object.assign(Object.create(null), foldChoices)
-    delete nextFold[name]
-    foldChoices = nextFold
-    foldingNames = foldingNames.filter(function(n) { return n !== name })
-    Rows.syncModel(rowsModel, "name", names.concat(foldingNames))
-  }
-  function endFolds() {
-    if (foldingNames.length === 0) return
-    foldingNames = []
-    foldChoices = Object.create(null)
-    foldsCleared()
-    Rows.syncModel(rowsModel, "name", names)
-  }
-  onChoicesChanged: {
-    var listed = choices.map(function(c) { return c.name })
-    var nextFolding = foldingNames.filter(function(n) { return listed.indexOf(n) < 0 })
-    var nextFoldChoices = Object.create(null)
-    for (var f = 0; f < nextFolding.length; f++) nextFoldChoices[nextFolding[f]] = foldChoices[nextFolding[f]]
-    if (active && seen && !still && Motion.duration(Style, 120) > 0) {
-      var prevNames = Object.keys(lastChoices)
-      for (var p = 0; p < prevNames.length; p++) {
-        var gone = prevNames[p]
-        if (gone === "" || gone === reorder.lifted || listed.indexOf(gone) >= 0 || nextFolding.indexOf(gone) >= 0) continue
-        nextFolding.push(gone)
-        nextFoldChoices[gone] = lastChoices[gone]
-      }
-    }
-    foldChoices = nextFoldChoices
-    foldingNames = nextFolding
-    Rows.syncModel(rowsModel, "name", listed.concat(foldingNames))
-    recordChoices()
-    if (!renaming && !confirming) return
-    var at = listed.indexOf(pendingName)
-    if (at < 0) { stopEditing(); return }
-    cursor = at
-    showCursor()
-    if (problem !== "") Qt.callLater(showProblem)
-  }
-  readonly property string typedName: renaming ? newName.text : ""
+  property bool animateRows: false
 
+  readonly property string newListName: naming ? newRow.text : ""
+  readonly property string typedName: renaming ? newName.text : ""
+  readonly property var names: choices.map(function(c) { return c.name })
   readonly property int itemHeight: Style.space(52)
-  function rowSize() { return { pitch: itemHeight, height: itemHeight } }
   readonly property int inset: Style.space(10)
   readonly property int extra: confirming ? Math.max(0, question.implicitHeight - itemHeight)
     : renaming ? newName.problemHeight : 0
   readonly property int rowsHeight: choices.length * itemHeight + extra
-  onExtraChanged: if (extra > 0) Qt.callLater(showProblem); else clampScroll()
-  readonly property int contentHeight: title.height + rowsHeight + newRow.clearance + newRow.height
+  readonly property int contentHeight: headingHeight + rowsHeight + newRow.clearance + newRow.height
 
+  signal createRequested(string name)
   signal renameRequested(string name, string newName)
   signal moveRequested(string name, int delta)
   signal deleteRequested(string name)
   signal dismissed()
 
-  keysTo: naming || renaming ? null : root
-  onOpened: {
-    reset()
-    pointer.rest()
-  }
-  // Closed, it gives up its rename field's keys too, and a lifted list
-  // drops where it was.
-  onClosed: {
-    newName.release()
-    newRow.release()
-    scrollGlide.stop()
-    scroll.cancelFlick()
-    reorder.cancel()
-    endFolds()
-  }
-  onSettled: {
-    scrollGlide.stop()
-    endFolds()
-    clampScroll()
-  }
-  onStillChanged: if (still && scrollGlide.running) scrollGlide.pause()
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) { scrollGlide.stop(); root.endFolds() } })
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) { scrollGlide.stop(); root.endFolds() } }
+  headingTitle: "Manage lists"
+  headingSubtitle: "Drag a list to change the order."
+  headingActionName: "manageDone"
+  onHeadingDismissed: {
+    if (renaming) keepName()
+    if (newListName.trim()) createRequested(newListName)
+    else if (!renaming) dismissed()
   }
 
-  function reset() {
+  keysTo: naming || renaming ? null : root
+  rowHeight: itemHeight
+  wheelMouseOnly: true
+  listModel: rowsModel
+  listY: headingHeight
+  listHeight: Math.min(rowsHeight, Math.max(0, height - headingHeight - newRow.height - newRow.clearance))
+  listInteractive: !renaming && !naming
+  listCacheBuffer: Math.max(rowPitch * 4, Math.min(24, choices.length) * itemHeight)
+
+  ListModel { id: rowsModel }
+
+  function syncModel(animate, list) {
+    var next = list || choices.map(function(c) { return c.name })
+    animateRows = !!animate && active && seen && !still && Motion.duration(Style, 160) > 0
+    if (next.length === rowsModel.count) {
+      // Rename or reorder in place: keeps ListView.originY === 0 with zero delegate churn.
+      Rows.syncModelInPlace(rowsModel, "name", next)
+      return
+    }
+    Rows.syncOrderedModel(rowsModel, "name", next)
+  }
+
+  onExtraChanged: if (extra > 0) Qt.callLater(showProblem); else clampScroll()
+  function showProblem() {
+    var bottom = (cursor + 1) * itemHeight + extra
+    var cur = Math.max(0, headedY - listView.originY)
+    if (bottom > cur + listView.height)
+      glideTo(Math.min(bottom - listView.height, Math.max(0, rowsHeight - listView.height)))
+  }
+  function clampScroll() {
+    stopScroll()
+    var cur = Math.max(0, listView.contentY - listView.originY)
+    listView.contentY = listView.originY + Math.min(cur, Math.max(0, choices.length * itemHeight - listView.height))
+  }
+
+  onChoicesChanged: {
+    var nextNames = choices.map(function(c) { return c.name })
+    if (dragCtl.lifted !== "" && (nextNames.indexOf(dragCtl.lifted) < 1 || dragCtl.slot >= nextNames.length)) {
+      dragCtl.cancel()
+      syncModel(false, nextNames)
+    } else if (dragCtl.lifted === "") {
+      syncModel(true, nextNames)
+    }
+    if (!renaming && !confirming) return
+    var at = nextNames.indexOf(pendingName)
+    if (at < 0) { stopEditing(); return }
+    cursor = at
+    showIndex(cursor, 0)
+    if (problem !== "") Qt.callLater(showProblem)
+  }
+
+  onOpened: {
     if (naming) stopNaming()
-    renaming = false
-    confirming = false
-    problem = ""
+    renaming = false; confirming = false; problem = ""
     cursor = choices.length > 1 ? 1 : 0
-    scrollGlide.stop()
-    endFolds()
-    scroll.contentY = 0
+    stopScroll()
+    syncModel(false)
+    listView.contentY = listView.originY
+    listView.forceLayout()
+  }
+  onClosed: { newName.release(); newRow.release(); dragCtl.cancel() }
+  onSettled: {
+    animateRows = false
+    listView.moveDisplaced = null
+    listView.displaced = null
+    listView.forceLayout()
+    clampScroll()
+  }
+
+  onPointerMoved: function(x, y) { pointAt(x, y) }
+  onHandScrolled: function(fromDrag) {
+    if (fromDrag && pointerHovered) pointAt(pointerScenePos.x, pointerScenePos.y)
+    if (!renaming && !confirming && dragCtl.lifted === "")
+      cursor = Rows.cursorKeptInSight(cursor, choices.length, rowSize(), Math.max(0, listView.contentY - listView.originY), listView.height)
+  }
+
+  function pointAt(x, y) {
+    if (naming || renaming || confirming || dragCtl.lifted !== "") return
+    var at = listView.mapFromItem(null, x, y)
+    if (at.x < 0 || at.x >= listView.width - scrollBar.width || scrollBar.pressed || at.y < 0 || at.y >= listView.height) return
+    var index = Math.floor((at.y + Math.max(0, listView.contentY - listView.originY)) / itemHeight)
+    if (index < choices.length) cursor = index
   }
 
   function moveCursor(delta) {
     confirming = false
     cursor = Math.max(0, Math.min(choices.length - 1, cursor + delta))
-    showCursor()
+    showIndex(cursor, 0)
   }
-
-  // A page key's step: the lists wholly in sight, less one, so the list it
-  // leaves stays in sight.
-  function pageRows() {
-    return Math.max(1, Math.floor(scroll.height / itemHeight) - 1)
-  }
-
-  function pointAt(x, y) {
-    if (naming || renaming || confirming || reorder.lifted !== "") return
-    var at = scroll.mapFromItem(null, x, y)
-    // The scrollbar's gutter beside the rows is no row's.
-    if (at.x < 0 || at.x >= column.width - manageBar.width || manageBar.pressed || at.y < 0 || at.y >= scroll.height) return
-    var index = Math.floor((at.y + scroll.contentY) / itemHeight)
-    if (index < choices.length) cursor = index
-  }
-
-  function showCursor() {
-    scroll.cancelFlick()
-    var base = scrollGlide.running ? scrollGlide.to : scroll.contentY
-    glideScroll(Rows.topShowing(cursor, rowSize(), base, scroll.height))
-  }
-
-  // After a scroll by hand: the nearest list wholly in sight, or in a view
-  // too short for one, the list across its middle. A rename or a delete's
-  // question keeps its row, and a lifted list the cursor.
-  function keepCursorInSight() {
-    if (renaming || confirming || reorder.lifted !== "") return
-    cursor = Rows.cursorKeptInSight(cursor, choices.length, rowSize(), scroll.contentY, scroll.height)
-  }
-
+  function showCursor() { showIndex(cursor, 0) }
   function startRenaming(index) {
     if (!choices[index] || choices[index].name === "") return
-    cursor = index
-    pendingName = choices[index].name
-    confirming = false
-    problem = ""
-    newName.text = choices[index].name
-    renaming = true
-    newName.edit(true)
+    cursor = index; pendingName = choices[index].name; confirming = false; problem = ""
+    newName.text = choices[index].name; renaming = true; newName.edit(true)
   }
-
-  // Back after a close that couldn't save the rename.
   function resumeRename(name, text, reason) {
-    var at = choices.map(function(c) { return c.name }).indexOf(name)
+    var at = names.indexOf(name)
     if (at < 1) return
-    startRenaming(at)
-    newName.text = text
-    problem = reason
+    startRenaming(at); newName.text = text; problem = reason
   }
-
-  function stopEditing() {
-    renaming = false
-    confirming = false
-    problem = ""
-    newName.release()
-  }
-
-  function saveName() {
-    renameRequested(pendingName, newName.text)
-  }
-
-  // An emptied field keeps the old name.
-  function keepName() {
-    if (newName.text.trim() === "") stopEditing()
-    else saveName()
-  }
-
+  function stopEditing() { renaming = false; confirming = false; problem = ""; newName.release() }
+  function saveName() { renameRequested(pendingName, newName.text) }
+  function keepName() { if (newName.text.trim() === "") stopEditing(); else saveName() }
+  function stopNaming() { naming = false; newRow.text = ""; problem = ""; newRow.release() }
   function move(index, delta) {
     var choice = choices[index]
     var to = index + delta
     if (!choice || choice.name === "" || to < 1 || to >= choices.length) return
-    confirming = false
-    cursor = to
-    moveRequested(choice.name, delta)
-    showCursor()
+    confirming = false; cursor = to; moveRequested(choice.name, delta); showIndex(cursor, 0)
   }
-
-  // The lists' names, in order, and a row for each by name, kept as lists
-  // come and go, never moved: a row finds its place by its name.
-  readonly property var names: choices.map(function(c) { return c.name })
-  ListModel { id: rowsModel }
-  Component.onCompleted: {
-    recordChoices()
-    Rows.syncModel(rowsModel, "name", names)
-  }
-
-  // A list dragged by its row, as a stock's row is in your own order
-  // (Watchlist): lifted under the pointer, the others making room, and
-  // dropped in the place it is over. All stays first.
-  readonly property ReorderDrag reorder: ReorderDrag {
-    keys: root.names
-    pitch: root.itemHeight
-    contentY: scroll.contentY
-    sight: scroll.height
-    reach: Math.max(0, scroll.contentHeight - scroll.height)
-    onScrollTo: function(y) { scrollGlide.stop(); scroll.contentY = y }
-    first: 1
-    onDropped: function(from, to) {
-      if (from !== to) root.moveRequested(root.reorder.lifted, to - from)
-      root.cursor = to
-    }
-    onLanded: root.showCursor()
-  }
-
-  function beginDrag(name, y) {
-    if (!reorder.begin(name, y)) return
-    confirming = false
-    cursor = reorder.slot
-  }
-
   function askDelete(index) {
     if (!choices[index] || choices[index].name === "") return
-    cursor = index
-    pendingName = choices[index].name
-    confirming = true
+    cursor = index; pendingName = choices[index].name; confirming = true
   }
-
-  // The question's DELETE opens under the DELETE clicked to ask.
-  Timer {
-    id: justAsked
-    interval: Application.styleHints.mouseDoubleClickInterval
-  }
-
-  // Enter always answers, inside the double-click interval too.
+  Timer { id: justAsked; interval: Application.styleHints.mouseDoubleClickInterval }
   function confirmDelete() {
     if (!confirming) return
     var name = pendingName
@@ -300,19 +169,119 @@ OverRows {
     cursor = Math.min(cursor, choices.length - 1)
   }
 
+  readonly property alias reorder: dragCtl
+  QtObject {
+    id: dragCtl
+    property string lifted: ""
+    property real liftedY: 0
+    property int fromIndex: -1
+    property int slot: -1
+    property real offset: 0
+    property real pointer: 0
+    property real topAnchor: 0
+    property real bottomAnchor: 0
+    readonly property real contentY: Math.max(0, root.listView.contentY - root.listView.originY)
+    readonly property real sight: root.listView.height
+    readonly property real reach: Math.max(0, root.listView.contentHeight - root.listView.height)
+    readonly property real topEdge: Math.min(root.itemHeight, topAnchor)
+    readonly property real bottomEdge: Math.max(sight - root.itemHeight, bottomAnchor)
+    readonly property real depth: pointer < topEdge ? pointer - topEdge : pointer > bottomEdge ? pointer - bottomEdge : 0
+    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? contentY > 0 : depth > 0 && contentY < reach)
+
+    function begin(name, y) {
+      var from = root.names.indexOf(name)
+      if (from < 1) return false
+      dropGlide.stop()
+      root.confirming = false
+      var ry = y - root.listView.originY
+      offset = ry - from * root.itemHeight
+      pointer = ry - contentY
+      topAnchor = pointer; bottomAnchor = pointer
+      liftedY = from * root.itemHeight
+      fromIndex = from; slot = from; lifted = name
+      root.cursor = from
+      return true
+    }
+    function slotOf(name) {
+      if (lifted === name) return slot
+      var at = root.names.indexOf(name)
+      if (lifted === "" || at < 0) return at
+      if (at > fromIndex && at <= slot) return at - 1
+      if (at < fromIndex && at >= slot) return at + 1
+      return at
+    }
+    function moveTo(y) {
+      if (lifted === "") return
+      var ry = y - root.listView.originY
+      pointer = ry - contentY
+      if (pointer > topAnchor) topAnchor = pointer
+      if (pointer < bottomAnchor) bottomAnchor = pointer
+      liftedY = Math.max(root.itemHeight, Math.min((root.names.length - 1) * root.itemHeight, ry - offset))
+      slot = Math.max(1, Rows.dragSlot(liftedY / root.itemHeight, slot, root.names.length))
+      root.cursor = slot
+    }
+    function end() {
+      var from = fromIndex, to = slot, name = lifted
+      if (from < 1 || to < 1) { cancel(); return }
+      var keepY = contentY
+      var targetY = to * root.itemHeight
+      var instant = Math.abs(liftedY - targetY) < 0.5 || Motion.duration(Style, 160) <= 0
+      if (instant) {
+        liftedY = targetY
+        lifted = ""; fromIndex = -1; slot = -1
+      } else {
+        fromIndex = to
+      }
+      if (from !== to) {
+        root.animateRows = false
+        root.moveRequested(name, to - from)
+        root.syncModel(false)
+        root.listView.contentY = root.clampY(keepY)
+      }
+      root.cursor = to
+      if (instant) {
+        root.showIndex(root.cursor, 0)
+        return
+      }
+      dropGlide.to = targetY
+      dropGlide.start()
+    }
+    function cancel() {
+      dropGlide.stop()
+      if (lifted === "") return
+      lifted = ""; fromIndex = -1; slot = -1
+    }
+  }
+  FrameAnimation {
+    running: dragCtl.edgeHeld
+    onTriggered: {
+      var by = 8 * Math.max(-2, Math.min(2, dragCtl.depth / root.itemHeight)) * root.itemHeight * Math.min(frameTime, 0.05)
+      root.stopScroll()
+      root.listView.contentY = root.listView.originY + Math.max(0, Math.min(dragCtl.reach, dragCtl.contentY + by))
+    }
+  }
+  Connections {
+    target: root.listView
+    function onContentYChanged() { if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + root.listView.contentY) }
+  }
+  NumberAnimation {
+    id: dropGlide
+    target: dragCtl; property: "liftedY"
+    duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic
+    onFinished: {
+      dragCtl.lifted = ""; dragCtl.fromIndex = -1; dragCtl.slot = -1
+      root.syncModel(false)
+      root.showIndex(root.cursor, 0)
+    }
+  }
+
   function pressKey(event) {
-    // While renaming, the field has the keys; what it lets past goes nowhere.
     event.accepted = true
     if (root.renaming || root.naming) return
     var moving = (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier
     var repeat = !!event.isAutoRepeat
     if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      if (!repeat) {
-        if (root.confirming) root.confirmDelete()
-        else root.startRenaming(root.cursor)
-      }
-    }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) { if (root.confirming) root.confirmDelete(); else root.startRenaming(root.cursor) } }
     else if (moving && event.key === Qt.Key_Down) root.move(root.cursor, 1)
     else if (moving && event.key === Qt.Key_Up) root.move(root.cursor, -1)
     else if (event.key === Qt.Key_Down) root.moveCursor(1)
@@ -325,12 +294,15 @@ OverRows {
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 
-  // Opaque ground while fading out over the rows underneath.
-  Rectangle {
-    z: -1
-    anchors.fill: parent
-    color: root.look.ground
-    visible: !root.open
+  // Native ListView transitions for smooth drag displacement and delete glide.
+  onAnimateRowsChanged: {
+    listView.moveDisplaced = animateRows ? moveDispTrans : null
+    listView.displaced = animateRows ? moveDispTrans : null
+  }
+  Component.onCompleted: syncModel(false)
+  Transition {
+    id: moveDispTrans
+    NumberAnimation { properties: "y"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
   }
 
   MouseArea {
@@ -339,29 +311,231 @@ OverRows {
     onClicked: root.keepName()
   }
 
-  RowPointer {
-    id: pointer
-    // Through the close fade, the pointer moves no cursor.
-    onMoved: function(x, y) { if (root.active) root.pointAt(x, y) }
-  }
+  listDelegate: Item {
+    id: entry
+    objectName: parent !== null ? "manageRow" : ""
+    required property string name
+    required property int index
+    readonly property int choiceIdx: root.names.indexOf(name)
+    property var cachedChoice: choiceIdx >= 0 ? root.choices[choiceIdx] : ({ name: name, label: name || "All", count: 0 })
+    onChoiceIdxChanged: if (choiceIdx >= 0) cachedChoice = root.choices[choiceIdx]
+    readonly property var choice: choiceIdx >= 0 ? root.choices[choiceIdx] : cachedChoice
+    readonly property bool named: name !== ""
+    readonly property bool isCursor: !root.naming && !folding && index === root.cursor
+    readonly property bool editing: isCursor && root.renaming
+    readonly property bool asking: isCursor && root.confirming
+    readonly property bool showsActions: named && !editing && !asking && isCursor && !lifted && !folding
+    readonly property bool lifted: named && name === dragCtl.lifted
+    property real dragShift: dragCtl.lifted === "" || lifted ? 0
+      : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.itemHeight
+        : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.itemHeight : 0)
+    Behavior on dragShift {
+      enabled: dragCtl.lifted !== "" && !dropGlide.running && Motion.duration(Style, 160) > 0
+      NumberAnimation { duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
+    }
+    property bool folding: false
+    property real folded: 1
 
-  PageHeading {
-    id: title
-    width: parent.width
-    look: root.look
-    title: "Manage lists"
-    subtitle: "Drag a list to change the order."
-    actionName: "manageDone"
-    onDismissed: {
-      if (root.renaming) root.keepName()
-      if (root.newListName.trim()) root.createRequested(root.newListName)
-      else if (!root.renaming) root.dismissed()
+    width: root.listView.width
+    height: asking ? Math.max(root.itemHeight, question.implicitHeight)
+      : editing ? root.itemHeight + newName.problemHeight : root.itemHeight
+    z: lifted ? 100 : folding ? -1 : 0
+    ListView.delayRemove: lifted || folding
+    transform: [
+      Scale { yScale: entry.folded },
+      Translate { y: entry.lifted ? root.listView.originY + dragCtl.liftedY - entry.y : entry.dragShift }
+    ]
+
+    ListView.onRemove: {
+      if (!root.animateRows || lifted) return
+      folding = true
+      foldAnim.restart()
+    }
+    ParallelAnimation {
+      id: foldAnim
+      NumberAnimation { target: entry; property: "folded"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
+      NumberAnimation { target: entry; property: "opacity"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
+      onFinished: entry.folding = false
+    }
+
+    Rectangle {
+      width: parent.width; height: root.itemHeight
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      visible: entry.lifted
+      color: root.look.ground
+    }
+
+    Rectangle {
+      width: parent.width; height: root.itemHeight
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      visible: !entry.asking && !entry.editing
+      color: entry.lifted ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
+        : entry.isCursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
+      border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
+      border.color: entry.lifted ? Style.normalBorderFor(root.look.foreground, Commons.Color.accent)
+        : Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
+      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+    }
+
+    MouseArea {
+      width: parent.width; height: root.itemHeight
+      enabled: entry.named && !entry.folding && !root.renaming && !root.confirming
+      preventStealing: true
+      cursorShape: entry.lifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+      property real pressY: -1
+      property bool dragged: false
+      onPressed: function(event) { pressY = event.y; dragged = false }
+      onPositionChanged: function(event) {
+        if (!pressed || pressY < 0) return
+        if (!dragged) {
+          if (Math.abs(event.y - pressY) < 6) return
+          dragged = true
+          dragCtl.begin(entry.name, entry.mapToItem(root.listView.contentItem, event.x, pressY).y)
+        }
+        dragCtl.moveTo(entry.mapToItem(root.listView.contentItem, event.x, event.y).y)
+      }
+      onReleased: if (dragged) dragCtl.end()
+      onCanceled: if (dragged) dragCtl.cancel()
+    }
+
+    Grid {
+      x: root.inset; anchors.verticalCenter: parent.verticalCenter
+      visible: entry.named && !entry.editing && !entry.asking
+      columns: 2; spacing: Style.space(2)
+      Repeater { model: 6; Rectangle { width: Style.space(2); height: width; color: root.look.dim } }
+    }
+    StonksText {
+      visible: !entry.editing && !entry.asking
+      x: root.inset + Style.space(26)
+      width: (actions.visible ? actions.x : count.x) - x - Style.space(12)
+      height: root.itemHeight
+      verticalAlignment: Text.AlignVCenter
+      text: entry.choice.label
+      color: entry.named ? root.look.foreground : root.look.dim
+      font.family: root.look.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+    StonksText {
+      visible: !entry.named
+      anchors.right: count.left; anchors.rightMargin: Style.space(16)
+      height: root.itemHeight; verticalAlignment: Text.AlignVCenter
+      text: "Every symbol"; color: root.look.dim
+      font.family: root.look.fontFamily; font.pixelSize: Style.font.caption
+    }
+    Row {
+      id: actions
+      visible: (entry.showsActions || opacity > 0) && !entry.editing && !entry.asking
+      opacity: entry.showsActions ? 1 : 0
+      enabled: entry.showsActions
+      Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic } }
+      anchors.right: count.left; anchors.rightMargin: Style.space(16)
+      height: root.itemHeight; spacing: Style.space(6)
+      Button {
+        anchors.verticalCenter: parent.verticalCenter
+        bordered: true; hasCursor: true
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
+        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        text: "Rename"
+        onClicked: root.startRenaming(entry.index)
+      }
+      Button {
+        anchors.verticalCenter: parent.verticalCenter
+        bordered: true
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
+        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        text: "Delete…"
+        onClicked: { root.askDelete(entry.index); justAsked.restart() }
+      }
+    }
+    StonksText {
+      id: count
+      visible: !entry.editing && !entry.asking
+      anchors.right: parent.right; anchors.rightMargin: root.inset
+      height: root.itemHeight; verticalAlignment: Text.AlignVCenter
+      text: String(entry.choice.count); color: root.look.dim
+      font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
     }
   }
 
-  NewList {
+  CursorSurface {
+    id: question
+    parent: root.listView.contentItem
+    visible: root.confirming
+    hasCursor: true
+    foreground: root.look.foreground
+    radius: root.look.retro ? 0 : Style.cornerRadius
+    y: root.listView.originY + root.cursor * root.itemHeight
+    width: root.listView.width
+    implicitHeight: Math.max(root.itemHeight, details.implicitHeight + Style.space(16))
+    Column {
+      id: details
+      x: root.inset; anchors.verticalCenter: parent.verticalCenter
+      width: confirm.x - x - root.inset; spacing: Style.space(4)
+      StonksText {
+        width: parent.width; text: "Delete " + root.pendingName + "?"
+        wrapMode: Text.Wrap; color: root.look.foreground
+        font.family: root.look.fontFamily; font.pixelSize: Style.font.body; font.bold: true
+      }
+      StonksText {
+        readonly property int n: root.choices[root.cursor]?.count || 0
+        width: parent.width
+        text: n === 0 ? "It's empty." : n === 1 ? "Its symbol stays in All." : "Its " + n + " symbols stay in All."
+        wrapMode: Text.Wrap; color: root.look.dim
+        font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall
+      }
+    }
+    Row {
+      id: confirm
+      anchors.right: parent.right; anchors.rightMargin: root.inset
+      anchors.verticalCenter: parent.verticalCenter; spacing: Style.space(6)
+      Button {
+        bordered: true; hasCursor: true
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
+        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        text: "Delete"; enabled: !justAsked.running
+        onClicked: root.confirmDelete()
+      }
+      Button {
+        bordered: true
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
+        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        text: "Cancel"
+        onClicked: root.confirming = false
+      }
+    }
+  }
+
+  InlineNameRow {
+    id: newName
+    parent: root.listView.contentItem
+    y: root.listView.originY + root.cursor * root.itemHeight
+    width: root.listView.width
+    host: root
+    look: root.look
+    editing: root.renaming
+    problem: root.renaming ? root.problem : ""
+    action: "Save"
+    lineHeight: root.itemHeight
+    fieldHeight: Style.space(34)
+    textX: root.inset + Style.space(26)
+    fieldX: root.inset + Style.space(16)
+    fieldGap: Style.space(12)
+    actionsRight: root.inset
+    fieldName: "renameField"
+    onTextChanged: root.problem = ""
+    onSubmitted: root.saveName()
+    onCancelled: root.stopEditing()
+  }
+
+  InlineNameRow {
     id: newRow
-    y: scroll.y + scroll.height + clearance
+    separated: true
+    y: root.listY + root.listHeight + clearance
     width: parent.width
     host: root
     look: root.look
@@ -373,383 +547,9 @@ OverRows {
     onTaken: {
       if (root.renaming) root.keepName()
       if (root.renaming) return
-      root.confirming = false
-      root.naming = true
-      newRow.edit(false)
+      root.confirming = false; root.naming = true; newRow.edit(false)
     }
     onSubmitted: function(name) { root.createRequested(name) }
     onCancelled: root.stopNaming()
-  }
-
-  Flickable {
-    id: scroll
-    enabled: !root.naming
-    anchors.top: title.bottom
-    height: Math.min(contentHeight, Math.max(0, root.height - title.height - newRow.height - newRow.clearance))
-    width: parent.width
-    contentWidth: width
-    contentHeight: column.implicitHeight
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    // A Flickable that scrolls takes presses itself. Held still while
-    // renaming, so a click on it reaches the click-away that keeps the name.
-    interactive: contentHeight > height && !root.renaming
-    // `moving` stays false for a key's scroll.
-    onMovementStarted: scrollGlide.stop()
-    // A wheel notch moves three rows, just as it does in the watchlist.
-    // Keep the distance in rows as the font and row height change.
-    WheelHandler {
-      enabled: scroll.interactive
-      acceptedDevices: PointerDevice.Mouse
-      onWheel: function(event) {
-        if (event.phase !== Qt.NoScrollPhase) { event.accepted = false; return }
-        scrollGlide.stop()
-        scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height,
-          scroll.contentY - event.angleDelta.y / 120 * 3 * root.itemHeight))
-        root.keepCursorInSight()
-        event.accepted = true
-      }
-    }
-    onContentYChanged: {
-      if (scrollGlide.running && Math.abs(contentY - scrollGlide.to) < 0.5) {
-        scrollGlide.stop()
-        contentY = scrollGlide.to
-        return
-      }
-      if (!root.active || !(moving || manageBar.pressed)) return
-      if (moving && pointer.hovered) root.pointAt(pointer.scenePosition.x, pointer.scenePosition.y)
-      root.keepCursorInSight()
-    }
-    Controls.ScrollBar.vertical: ViewScrollBar {
-      look: root.look
-      id: manageBar
-      scrolls: scroll.interactive
-      onPressedChanged: if (pressed) scrollGlide.stop()
-    }
-
-    // The rows, one per list by name, so a list that moves slides to its
-    // place as a stock's row does.
-    Item {
-      id: column
-      width: scroll.width
-      implicitHeight: root.rowsHeight
-
-      Repeater {
-        model: rowsModel
-
-        Item {
-          id: entry
-          objectName: "manageRow"
-          required property string name
-          readonly property int index: root.names.indexOf(name)
-          readonly property var choice: root.choices[index] || root.foldChoices[name] || ({ name: name, label: "", count: 0 })
-          readonly property bool named: name !== ""
-          readonly property bool isCursor: !root.naming && !folding && index === root.cursor
-          readonly property bool editing: isCursor && root.renaming
-          readonly property bool asking: isCursor && root.confirming
-          readonly property bool showsActions: named && !editing && !asking && isCursor && !lifted && !folding
-          readonly property bool lifted: named && name === root.reorder.lifted
-          width: column.width
-          height: root.itemHeight
-          visible: index >= 0 || folding
-
-          // Where the list sits while another is dragged (`Rows.slotOf`), and
-          // below a rename's problem, a row lower. It slides from one place
-          // to the next, as a stock's row does (WatchlistRow).
-          readonly property int place: root.reorder.slotOf(name)
-          readonly property real errorTarget: place > root.cursor ? root.extra : 0
-          property real errorOffset: 0
-          onErrorTargetChanged: {
-            if (!root.active || !root.seen || root.still || Motion.duration(Style, 160) <= 0 || Math.abs(errorTarget - errorOffset) < 0.5) {
-              errorSlide.stop()
-              errorOffset = errorTarget
-              return
-            }
-            errorSlide.to = errorTarget
-            errorSlide.restart()
-          }
-          NumberAnimation { id: errorSlide; target: entry; property: "errorOffset"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
-          onErrorOffsetChanged: if (errorSlide.running && Math.abs(errorOffset - errorTarget) < 0.5) {
-            errorSlide.stop()
-            errorOffset = errorTarget
-          }
-          y: lifted ? root.reorder.liftedY : folding ? foldY : place * root.itemHeight + shift + errorOffset
-          property int lastPlace: -1
-          property real shift: 0
-          onPlaceChanged: {
-            var from = lastPlace
-            lastPlace = place
-            if (folding && place < 0) return
-            if (lifted || from < 0 || place < 0) { slide.stop(); shift = 0; return }
-            shift += (from - place) * root.itemHeight
-            if (Math.abs(shift) < 0.5 || Motion.duration(Style, 160) <= 0) { slide.stop(); shift = 0; return }
-            slide.restart()
-          }
-          Component.onCompleted: { lastPlace = place; errorOffset = errorTarget }
-          NumberAnimation { id: slide; target: entry; property: "shift"; to: 0; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
-          onShiftChanged: if (slide.running && Math.abs(shift) < 0.5) {
-            slide.stop()
-            shift = 0
-          }
-
-          // Folding: shut from the bottom up and faded over 120 ms, matching WatchlistRow.
-          readonly property bool shouldFold: root.foldingNames.indexOf(name) >= 0
-          property bool folding: false
-          property real foldY: 0
-          property real folded: 1
-          transform: Scale { yScale: entry.folded }
-          onShouldFoldChanged: {
-            if (shouldFold) fold()
-            else if (folding) endFold()
-          }
-          function fold() {
-            if (folding || lifted) return
-            foldY = y
-            slide.stop()
-            errorSlide.stop()
-            folding = true
-            foldAnim.restart()
-          }
-          function endFold() {
-            if (!folding) return
-            foldAnim.stop()
-            folding = false
-            folded = 1
-            opacity = 1
-          }
-          ParallelAnimation {
-            id: foldAnim
-            NumberAnimation { target: entry; property: "folded"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
-            NumberAnimation { target: entry; property: "opacity"; to: 0; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
-            onFinished: {
-              entry.endFold()
-              root.finishFold(entry.name)
-            }
-          }
-          Connections {
-            target: root
-            function onFoldsCleared() { entry.endFold() }
-          }
-          z: lifted ? root.choices.length + 2 : folding ? -1 : slide.running ? 1 : 0
-
-          // Lifted or sliding, the row lays the card's ground under its fill,
-          // so the rows it passes never show through.
-          Rectangle {
-            width: parent.width
-            height: root.itemHeight
-            radius: root.look.retro ? 0 : Style.cornerRadius
-            visible: entry.lifted || slide.running
-            color: root.look.ground
-          }
-
-          // Lifted, the row wears the resting control border, as a stock's
-          // row does; under the cursor, the shell's cursor outline.
-          Rectangle {
-            width: parent.width
-            height: root.itemHeight
-            radius: root.look.retro ? 0 : Style.cornerRadius
-            visible: !entry.asking && !entry.editing
-            color: entry.lifted ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
-              : entry.isCursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-            border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
-            border.color: entry.lifted ? Style.normalBorderFor(root.look.foreground, Commons.Color.accent)
-              : Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-            Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
-          }
-
-          // A drag lifts a named list and carries it among the others, as a
-          // stock's row in your own order; All stays first.
-          MouseArea {
-            width: parent.width
-            height: root.itemHeight
-            enabled: entry.named && !entry.folding && !root.renaming && !root.confirming
-            preventStealing: true
-            cursorShape: entry.lifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-            property real pressY: -1
-            property bool dragged: false
-            onPressed: function(event) {
-              pressY = event.y
-              dragged = false
-            }
-            onPositionChanged: function(event) {
-              if (!pressed || pressY < 0) return
-              if (!dragged) {
-                if (Math.abs(event.y - pressY) < 6) return
-                dragged = true
-                root.beginDrag(entry.name, entry.mapToItem(column, event.x, pressY).y)
-              }
-              root.reorder.moveTo(entry.mapToItem(column, event.x, event.y).y)
-            }
-            onReleased: if (dragged) root.reorder.end()
-            onCanceled: if (dragged) root.reorder.cancel()
-          }
-
-          Grid {
-            x: root.inset
-            anchors.verticalCenter: parent.verticalCenter
-            visible: entry.named && !entry.editing && !entry.asking
-            columns: 2
-            spacing: Style.space(2)
-            Repeater {
-              model: 6
-              Rectangle { width: Style.space(2); height: width; color: root.look.dim }
-            }
-          }
-          Text {
-            visible: !entry.editing && !entry.asking
-            x: root.inset + Style.space(26)
-            width: (actions.visible ? actions.x : count.x) - x - Style.space(12)
-            height: root.itemHeight
-            verticalAlignment: Text.AlignVCenter
-            textFormat: Text.PlainText
-            text: entry.choice.label
-            color: entry.named ? root.look.foreground : root.look.dim
-            font.family: root.look.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            elide: Text.ElideRight
-          }
-
-          Text {
-            visible: !entry.named
-            anchors.right: count.left
-            anchors.rightMargin: Style.space(16)
-            height: root.itemHeight
-            verticalAlignment: Text.AlignVCenter
-            textFormat: Text.PlainText
-            text: "Every symbol"
-            color: root.look.dim
-            font.family: root.look.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-
-          Row {
-            id: actions
-            visible: (entry.showsActions || opacity > 0) && !entry.editing && !entry.asking
-            opacity: entry.showsActions ? 1 : 0
-            enabled: entry.showsActions
-            Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 100); easing.type: Easing.OutCubic } }
-            anchors.right: count.left
-            anchors.rightMargin: Style.space(16)
-            height: root.itemHeight
-            spacing: Style.space(6)
-
-            ListAction {
-              look: root.look
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Rename"
-              enterTakes: true
-              onActivated: root.startRenaming(entry.index)
-            }
-            ListAction {
-              look: root.look
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Delete…"
-              onActivated: {
-                root.askDelete(entry.index)
-                justAsked.restart()
-              }
-            }
-          }
-
-          Text {
-            id: count
-            visible: !entry.editing && !entry.asking
-            anchors.right: parent.right
-            anchors.rightMargin: root.inset
-            height: root.itemHeight
-            verticalAlignment: Text.AlignVCenter
-            textFormat: Text.PlainText
-            text: String(entry.choice.count)
-            color: root.look.dim
-            font.family: root.look.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-
-        }
-      }
-    }
-
-    // The question wraps even an unbroken 120-character name. Its extra
-    // height moves the rows below it and scrolls with the confirmation.
-    CursorSurface {
-      id: question
-      visible: root.confirming
-      hasCursor: true
-      foreground: root.look.foreground
-      radius: root.look.retro ? 0 : Style.cornerRadius
-      y: root.cursor * root.itemHeight
-      width: scroll.width
-      implicitHeight: Math.max(root.itemHeight, details.implicitHeight + Style.space(16))
-      Column {
-        id: details
-        x: root.inset
-        anchors.verticalCenter: parent.verticalCenter
-        width: confirm.x - x - root.inset
-        spacing: Style.space(4)
-        Text {
-          width: parent.width
-          textFormat: Text.PlainText
-          text: "Delete " + root.pendingName + "?"
-          wrapMode: Text.Wrap
-          color: root.look.foreground
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
-        Text {
-          readonly property int count: root.choices[root.cursor]?.count || 0
-          width: parent.width
-          textFormat: Text.PlainText
-          text: count === 0 ? "It's empty." : count === 1 ? "Its symbol stays in All." : "Its " + count + " symbols stay in All."
-          wrapMode: Text.Wrap
-          color: root.look.dim
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-      }
-      Row {
-        id: confirm
-        anchors.right: parent.right
-        anchors.rightMargin: root.inset
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.space(6)
-        ListAction {
-          look: root.look
-          text: "Delete"
-          enterTakes: true
-          enabled: !justAsked.running
-          onActivated: root.confirmDelete()
-        }
-        ListAction {
-          look: root.look
-          text: "Cancel"
-          onActivated: root.confirming = false
-        }
-      }
-    }
-
-    // Over the cursor's row, clear of its bar, its words where the name's
-    // were; under it, why the name was refused, the rows below a row lower.
-    InlineNameRow {
-      id: newName
-      y: root.cursor * root.itemHeight
-      width: column.width
-      host: root
-      look: root.look
-      editing: root.renaming
-      problem: root.renaming ? root.problem : ""
-      action: "Save"
-      lineHeight: root.itemHeight
-      fieldHeight: Style.space(34)
-      textX: root.inset + Style.space(26)
-      fieldX: root.inset + Style.space(16)
-      fieldGap: Style.space(12)
-      actionsRight: root.inset
-      fieldName: "renameField"
-      onTextChanged: root.problem = ""
-      onSubmitted: root.saveName()
-      onCancelled: root.stopEditing()
-    }
   }
 }

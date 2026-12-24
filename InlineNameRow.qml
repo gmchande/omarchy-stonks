@@ -2,29 +2,29 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import qs.Commons
+import qs.Ui
 
-// A list's name, typed in place: "New list…" (`prompt`) until it's taken,
-// or over a list's row as it's renamed. Beside the field, its action and
-// CANCEL; under it, why the name was refused (`problem`). The view it sits
-// in (`host`) keeps whether a name is typed and why it was refused.
+// A list's name, typed in place: "+  New list…" (`prompt`) until taken, or over
+// a list's row while renaming. With `separated: true`, adds a top PanelSeparator
+// and defaults for the pinned New list row below ManageLists / SymbolLists.
 Item {
   id: row
 
-  property OverRows host
+  property PickerSheet host
   property Look look
+  property bool separated: false
   property bool editing: false
   property string problem: ""
-  property string prompt: ""
+  property string prompt: separated ? "+  New list…" : ""
   property string promptMark: ""
   property bool isCursor: false
-  property string placeholder: ""
+  property string placeholder: separated ? "List name" : ""
   property string action: "Create"
-  property int lineHeight: 0
+  property int lineHeight: separated ? Style.space(34) : 0
   property int fieldHeight: lineHeight
   readonly property int problemHeight: Style.space(24)
-  // Where the typed name, the prompt and the problem start; where the
-  // field starts, and its gap to the actions; the actions' room on the right.
-  property real textX: 0
+  readonly property int clearance: Style.space(16) + 1
+  property real textX: separated ? Style.space(10) : 0
   property real promptX: textX
   property real fieldX: 0
   property real fieldGap: Style.space(10)
@@ -34,7 +34,7 @@ Item {
   readonly property Field field: fieldLoader.item as Field
   onEditingChanged: if (editing) fieldLoaded = true
   onTextChanged: if (field && field.text !== text) field.text = text
-  // The names the walks find them by.
+
   property string lineName: ""
   property string fieldName: ""
   property string actionName: ""
@@ -46,8 +46,6 @@ Item {
 
   height: editing ? lineHeight + problemHeight : lineHeight
 
-  // The field takes the keys a turn later, while the view is on and the name
-  // still typed; a rename's name whole selected.
   function edit(selectAll) {
     Qt.callLater(function() {
       var input = row.field
@@ -57,39 +55,50 @@ Item {
     })
   }
 
-  // The field gives the keys back to the view, while it's on. The field lets
-  // go first, or the view's scope hands them straight back.
   function release() {
     if (field) field.focus = false
-    if (row.host.active) row.host.forceActiveFocus()
+    if (row.host && row.host.active) row.host.forceActiveFocus()
   }
 
-  // The line gives way whole to the field while a name is typed.
-  MenuLine {
+  PanelSeparator {
+    visible: row.separated
+    y: -Style.space(8) - 1
+    foreground: row.look.foreground
+  }
+
+  Item {
     objectName: row.lineName
     width: row.width
     height: row.lineHeight
     visible: row.prompt !== "" && !row.editing
-    look: row.look
-    isCursor: row.isCursor || promptHover.hovered
-    HoverHandler { id: promptHover }
-    onTaken: row.taken()
 
-    Text {
+    CursorSurface {
+      anchors.fill: parent
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      foreground: row.look.foreground
+      hasCursor: row.isCursor || promptHover.hovered
+    }
+    HoverHandler { id: promptHover }
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: row.taken()
+    }
+
+    StonksText {
       visible: row.promptMark !== ""
       x: row.textX
       anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
       text: row.promptMark
       color: row.look.dim
       font.family: row.look.fontFamily
       font.pixelSize: Style.font.bodySmall
     }
 
-    Text {
+    StonksText {
       x: row.promptX
       anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
       text: row.prompt
       color: row.look.dim
       font.family: row.look.fontFamily
@@ -119,10 +128,14 @@ Item {
       placeholderText: row.placeholder
       Component.onCompleted: text = row.text
       onTextChanged: if (row.text !== text) row.text = text
-      // The field takes Enter itself, so it goes no further.
-      onAccepted: row.submitted(field.text)
       Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape) { if (!event.isAutoRepeat) row.cancelled(); event.accepted = true }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          if (!event.isAutoRepeat) row.submitted(field.text)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Escape) {
+          if (!event.isAutoRepeat) row.cancelled()
+          event.accepted = true
+        }
       }
     }
   }
@@ -135,24 +148,36 @@ Item {
     height: row.lineHeight
     spacing: Style.space(6)
 
-    ListAction {
+    Button {
       objectName: row.actionName
-      look: row.look
       anchors.verticalCenter: parent.verticalCenter
+      bordered: true
+      hasCursor: true
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      foreground: row.look.foreground
+      fontFamily: row.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(5)
       text: row.action
-      enterTakes: true
-      onActivated: row.submitted(row.text)
+      onClicked: row.submitted(row.text)
     }
-    ListAction {
+    Button {
       objectName: row.cancelName
-      look: row.look
       anchors.verticalCenter: parent.verticalCenter
+      bordered: true
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      foreground: row.look.foreground
+      fontFamily: row.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(5)
       text: "Cancel"
-      onActivated: row.cancelled()
+      onClicked: row.cancelled()
     }
   }
 
-  Text {
+  StonksText {
     objectName: "nameProblem"
     visible: row.problem !== ""
     x: row.textX
@@ -160,7 +185,6 @@ Item {
     width: row.width - x
     height: row.problemHeight
     verticalAlignment: Text.AlignVCenter
-    textFormat: Text.PlainText
     text: row.problem
     color: row.look.foreground
     font.family: row.look.fontFamily

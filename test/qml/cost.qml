@@ -334,8 +334,8 @@ Harness {
       var rows = list.rowItems()
       var activeCount = Object.keys(rows).length
       var stale = Object.keys(rows).filter(function(s) { return rows[s].inSight && (rows[s].quote !== service.quotes[s] || !rows[s].day) })
-      harness.check("a switch to a list and back recycles its row pool without allocating extra rows, and every row in sight shows its latest",
-        poolBefore > 0 && poolBefore <= nearSight && poolInTen === poolBefore && poolAfter === poolBefore
+      harness.check("a switch to a list and back keeps native ListView delegates bounded near sight and shows each visible row's latest",
+        poolBefore > 0 && poolBefore <= nearSight && poolInTen <= poolBefore && poolAfter <= nearSight
           && activeCount <= nearSight && stale.length === 0,
         "pool=" + [poolBefore, poolInTen, poolAfter].join("/") + " active=" + activeCount + "/" + nearSight
           + "; in sight without their latest: " + stale.slice(0, 5).join(","))

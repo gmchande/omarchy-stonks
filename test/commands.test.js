@@ -1,12 +1,11 @@
 import { test, expect } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { load } from "./load.js"
 
-// The commands Stonks runs that carry shell code (Commands.js), run as the
-// shell runs them, each in a scratch folder. A tool that would reach the
-// desktop, such as pw-dump or omarchy, is a stand-in first on PATH.
+// The commands Stonks runs (Commands.js), run in a scratch folder with
+// stand-ins first on PATH for desktop tools.
 const C = load("Commands.js")
 const S = load("Settings.js")
 const root = join(import.meta.dir, "..")
@@ -19,8 +18,6 @@ function run(argv, env, input) {
   const r = Bun.spawnSync(argv, { env, stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe" })
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }
 }
-// A folder of the tools named, linked from the system's, for a PATH that
-// holds nothing else.
 function tools(dir, names) {
   const bin = join(dir, "tools")
   mkdirSync(bin, { recursive: true })
@@ -45,13 +42,9 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
     return r.code === 0 ? C.readScreenshotPrepare(r.out) : null
   }
   const name = "stonks-AAPL-2026-11-11_13-00-00.png"
-  // Omarchy 4.0: Tensaku, in the pictures folder user-dirs.dirs names, or as
-  // OMARCHY_SCREENSHOT_DIR and OMARCHY_SCREENSHOT_EDITOR say.
   expect(prepare({})).toEqual({ editor: "tensaku-edit", file: join(home, "Shots", name) })
   expect(prepare({ OMARCHY_SCREENSHOT_DIR: join(home, "Legacy"), OMARCHY_SCREENSHOT_EDITOR: "my-editor" }))
     .toEqual({ editor: "my-editor", file: join(home, "Legacy", name) })
-  // Omarchy 4.5: Omasnap, in Screenshots in the pictures folder, or its
-  // settings' folder with ~ read as home, or OMASNAP_SCREENSHOT_DIR first.
   const omasnap = join(dir, "omasnap")
   standIn(omasnap, "omasnap", "exit 1\n")
   const with45 = { PATH: omasnap + ":" + base }
@@ -59,14 +52,11 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   expect(prepare(with45, "~/Captures").file).toBe(join(home, "Captures", name))
   expect(prepare({ ...with45, OMASNAP_SCREENSHOT_DIR: join(home, "Snaps"), OMARCHY_SCREENSHOT_DIR: join(home, "Legacy") }, "~/Captures").file)
     .toBe(join(home, "Snaps", name))
-  // A name taken in the same second (including an existing file or dangling
-  // symlink) takes the next free number without overwriting either.
   writeFileSync(join(home, "Shots", name), "KEEP-1")
   symlinkSync(join(dir, "dangling-target"), join(home, "Shots", name.replace(/\.png$/, "-2.png")))
   expect(prepare({}).file).toBe(join(home, "Shots", name.replace(/\.png$/, "-3.png")))
   expect(readFileSync(join(home, "Shots", name), "utf8")).toBe("KEEP-1")
   expect(existsSync(join(dir, "dangling-target"))).toBe(false)
-  // Relative, option-like, or multi-line folders are rejected BEFORE mkdir -p.
   const relDir = join(dir, "cwd")
   mkdirSync(relDir, { recursive: true })
   const relRun = Bun.spawnSync(C.screenshotPrepare("AAPL", "created-before-reject", join(home, "Pictures"), legacyPic), {
@@ -77,13 +67,10 @@ test("a screenshot is named for its stock and the moment, in the folder and for 
   expect(prepare(with45, "-Z")).toBeNull()
   expect(prepare(with45, join(home, "Line1") + "\n" + join(home, "Line2"))).toBeNull()
   expect(existsSync(join(home, "Line1"))).toBe(false)
-  // A folder it can't make names nothing.
   writeFileSync(join(dir, "blocked"), "")
   expect(prepare({ OMARCHY_SCREENSHOT_DIR: join(dir, "blocked/inside") })).toBeNull()
   expect([C.readScreenshotPrepare("tensaku-edit\nrelative.png\n"), C.readScreenshotPrepare("/only-a-file.png\n"), C.readScreenshotPrepare("")]).toEqual([null, null, null])
 
-  // Process 2 copies the saved PNG to wl-copy and announces it; failing
-  // wl-copy returns 2 while a failing notifier still succeeds after copy.
   const shotFile = join(home, "Shots", name)
   const copyBin = join(dir, "copybin")
   const copiedTo = join(dir, "copied.png")
@@ -109,7 +96,6 @@ test("Omasnap's folder is read from omasnap.conf's [output] directory", () => {
   expect(read("[output]\ndirectory = @String(/str)\n")).toBe("/str")
   expect(read("[output]\ndirectory = /first\ndirectory = /second\n")).toBe("/second")
   expect(read("\ufeff[output]\r\ndirectory = /crlf\r\n")).toBe("/crlf")
-  // A list, another type, a commented line, another section's, or none.
   expect([read("[output]\ndirectory = /a,/b\n"), read("[output]\ndirectory = @ByteArray(/b)\n"),
     read("[output]\n; directory = /no\n"), read("[Output]\ndirectory = /no\n"), read("")]).toEqual(["", "", "", "", ""])
 })
@@ -126,152 +112,101 @@ test("wholeText spots lossy UTF-8 decoding while keeping valid UTF-8, BOM, and l
 })
 
 test("bounded skips setpriv for single binaries and keeps setpriv for shell pipelines", () => {
-  const single = C.primaryCopy()
-  expect(single).toEqual(["timeout", "-k", "1", "5", "wl-copy", "--primary"])
+  const single = C.dndCheck()
+  expect(single).toEqual(["timeout", "-k", "1", "3", "omarchy-shell", "notifications", "isDnd"])
   expect(single.includes("setpriv")).toBe(false)
-  const shellCmd = C.pastedText(false, 4096)
-  expect(shellCmd.slice(0, 8)).toEqual(["timeout", "-k", "1", "2", "setpriv", "--pdeathsig", "USR1", "--"])
+  const silence = C.silenceStream(60)
+  expect(silence.slice(0, 5)).toEqual(["timeout", "-k", "1", "60", "pw-cat"])
+  expect(silence.includes("setpriv")).toBe(false)
+  const shellCmd = C.screenshotFinish("/tmp/a.png", "omasnap")
+  expect(shellCmd.slice(0, 8)).toEqual(["timeout", "-k", "1", "5", "setpriv", "--pdeathsig", "USR1", "--"])
 })
 
-// The shell names a plugin's files by qs: URLs, Qt by file: ones, and a
-// harness that loads the plugin inside the shell's folder by "qs:@/qs/": the
-// sounds and the survey of what they're made from find the plugin's files
-// from each.
-test("the sounds and their survey find the plugin's files from the URL the shell, Qt or a harness names them by", () => scratch(dir => {
-  const cache = join(dir, "cache")
-  mkdirSync(cache)
+test("pluginPath resolves qs:, file:, and qs:@/qs/ URLs including spaces", () => scratch(dir => {
   const shellDir = join(dir, "shell")
   mkdirSync(shellDir)
   symlinkSync(root, join(shellDir, "plugin"))
-  const urls = ["qs://" + root + "/", "file://" + root + "/", "qs:@/qs/plugin/"]
-  for (const url of urls) {
-    const folder = C.pluginPath(url, shellDir)
-    const surveyed = C.readSoundSurvey(run(C.soundSurvey(folder, cache), { PATH: process.env.PATH }).out, 5)
-    expect([url, surveyed.sums.smooth.length, existsSync(C.pluginPath(url + "sounds/smooth/bell.wav", shellDir))]).toEqual([url, 8, true])
+  for (const url of ["qs://" + root + "/", "file://" + root + "/", "qs:@/qs/plugin/"]) {
+    expect(existsSync(C.pluginPath(url + "sounds/smooth/bell.wav", shellDir))).toBe(true)
   }
-  // A folder whose name has a space in it, as a URL spells it.
-  expect(C.pluginPath("qs:///home/me/My%20Plugins/grvc.stonks/sounds/smooth/bell.wav", shellDir)).toBe("/home/me/My Plugins/grvc.stonks/sounds/smooth/bell.wav")
+  expect(C.pluginPath("qs:///home/me/My%20Plugins/grvc.stonks/sounds/smooth/bell.wav", shellDir))
+    .toBe("/home/me/My Plugins/grvc.stonks/sounds/smooth/bell.wav")
 }))
 
-test("the sounds made in an earlier run are used again only while what they're made from is unchanged and they are no newer than its stamp", () => scratch(dir => {
-  const cache = join(dir, "cache")
-  mkdirSync(cache)
-  const survey = () => C.readSoundSurvey(run(C.soundSurvey(root, cache), { PATH: process.env.PATH }).out, 5)
-  const first = survey()
-  expect([first.sums.smooth.length, first.sums.retro.length, first.stamps, first.have]).toEqual([8, 8, {}, {}])
-  expect(first.sums.smooth.map(line => line.slice(34)).filter(name => !name.startsWith("sounds/"))).toEqual(["ChartSound.js", "Sounds.qml", "Waking.js"])
-  writeFileSync(join(cache, "stamp-smooth"), "abc123\n")
-  writeFileSync(join(cache, "chime-smooth-1.wav"), "")
-  writeFileSync(join(cache, "chime-smooth-2.wav"), "")
-  utimesSync(join(cache, "chime-smooth-1.wav"), 1000, 1000)
-  utimesSync(join(cache, "stamp-smooth"), 2000, 2000)
-  utimesSync(join(cache, "chime-smooth-2.wav"), 3000, 3000)
-  const later = survey()
-  expect([later.stamps, later.have]).toEqual([{ smooth: "abc123" }, { "chime-smooth-1.wav": true }])
-  expect(C.readSoundSurvey(first.sums.retro.slice(1).join("\n"), 5).sums.retro).toBeNull()
-}))
-
-test("the bell keeps quiet under Do Not Disturb, when Omarchy doesn't answer, and while an app records, and rings only when both clear it", () => scratch(dir => {
+test("dndCheck keeps the bell quiet under Do Not Disturb or when Omarchy doesn't answer", () => scratch(dir => {
   const bin = join(dir, "bin")
-  const ask = (dndScript, dump) => {
+  const ask = dndScript => {
     standIn(bin, "omarchy-shell", dndScript)
-    standIn(bin, "pw-dump", `cat <<'EOF'\n${dump}\nEOF\n`)
-    const r = run(C.bellCheck(), { PATH: bin + ":" + process.env.PATH })
-    return r.code === 0 && !C.recording(r.out)
+    const r = run(C.dndCheck(), { PATH: bin + ":" + process.env.PATH })
+    return r.code === 0 && r.out.trim() === "off"
   }
-  const stream = (mediaClass, state, monitor) => ({ type: "PipeWire:Interface:Node", info: { state, props: { "media.class": mediaClass, ...(monitor ? { "stream.capture.sink": true } : {}) } } })
-  const quiet = JSON.stringify([stream("Stream/Output/Audio", "running")])
-  expect(ask("echo off\n", quiet)).toBe(true)
-  expect(ask("echo on\n", quiet)).toBe(false)
-  expect(ask("exit 1\n", quiet)).toBe(false)
-  expect(ask("echo ''\n", quiet)).toBe(false)
-  expect(ask("sleep 3\n", quiet)).toBe(false)
-  expect(ask("echo off\n", JSON.stringify([stream("Stream/Input/Audio", "running")]))).toBe(false)
-  expect(ask("echo off\n", JSON.stringify([stream("Stream/Input/Audio", "suspended"), stream("Stream/Input/Audio", "running", true)]))).toBe(true)
-  expect(ask("echo off\n", "not json")).toBe(false)
+  expect(ask("echo off\n")).toBe(true)
+  expect(ask("echo on\n")).toBe(false)
+  expect(ask("exit 1\n")).toBe(false)
+  expect(ask("echo ''\n")).toBe(false)
+  expect(ask("sleep 4\n")).toBe(false)
 }))
 
-// The shell stops a command as QProcess::terminate does, with a TERM to the
-// one it started, and kills it outright as it destroys its Process
-// (~Process, QProcess::kill): a KILL to that one alone. Either way, what that
-// started ends with it. Each stand-in hangs, its PID kept.
-test("a bell's check, a paste or the silence, stopped or killed outright by the shell, ends with everything it started", async () => {
+test("a bounded shell pipeline stopped or killed outright ends with everything it started", async () => {
   const dir = mkdtempSync(join(tmpdir(), "stonks-commands-"))
   try {
     const bin = join(dir, "bin")
-    const commands = [
-      ["pw-dump", C.bellCheck()],
-      ["wl-paste", C.pastedText(false, 4096)],
-      ["pw-cat", C.silenceStream(30)]
-    ]
-    for (const [name] of commands) standIn(bin, name, `echo $$ > "${dir}/${name}.pid"\nsleep 3600 &\necho $! > "${dir}/${name}.child"\nwait\n`)
-    standIn(bin, "omarchy-shell", "echo off\n")
+    const argv = C.screenshotFinish("/tmp/shot.png", "omasnap")
+    standIn(bin, "wl-copy", `echo $$ > "${dir}/wl-copy.pid"\nsleep 3600 &\necho $! > "${dir}/wl-copy.child"\nwait\n`)
+    writeFileSync("/tmp/shot.png", "")
     const live = pid => { try { return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")) } catch (e) { return false } }
     for (const signal of ["SIGTERM", "SIGKILL"]) {
-      for (const [name, argv] of commands) {
-        for (const kind of ["pid", "child"]) rmSync(join(dir, `${name}.${kind}`), { force: true })
-        const proc = Bun.spawn(argv, { env: { PATH: bin + ":" + process.env.PATH }, stdout: "ignore", stderr: "ignore" })
-        const pids = () => ["pid", "child"].map(kind => { try { return readFileSync(join(dir, `${name}.${kind}`), "utf8").trim() } catch (e) { return "" } })
-        for (let t = 0; t < 100 && pids().includes(""); t++) await Bun.sleep(20)
-        expect([signal, name, pids().includes("")]).toEqual([signal, name, false])
-        proc.kill(signal)
-        await proc.exited
-        await Bun.sleep(1500)
-        expect([signal, name, pids().filter(live)]).toEqual([signal, name, []])
-      }
+      for (const kind of ["pid", "child"]) rmSync(join(dir, `wl-copy.${kind}`), { force: true })
+      const proc = Bun.spawn(argv, { env: { PATH: bin + ":" + process.env.PATH }, stdout: "ignore", stderr: "ignore" })
+      const pids = () => ["pid", "child"].map(kind => { try { return readFileSync(join(dir, `wl-copy.${kind}`), "utf8").trim() } catch (e) { return "" } })
+      for (let t = 0; t < 100 && pids().includes(""); t++) await Bun.sleep(20)
+      expect([signal, pids().includes("")]).toEqual([signal, false])
+      proc.kill(signal)
+      await proc.exited
+      await Bun.sleep(1500)
+      expect([signal, pids().filter(live)]).toEqual([signal, []])
     }
   } finally {
+    rmSync("/tmp/shot.png", { force: true })
     rmSync(dir, { recursive: true, force: true })
   }
-}, 30000)
+}, 20000)
 
 test("the chimes' player plays each chime it's sent that its names allow, and nothing else", () => scratch(dir => {
   const bin = join(dir, "bin")
   const log = join(dir, "played")
   standIn(bin, "pw-play", `for last; do :; done; echo "$last" >> "${log}"\n`)
-  run(C.chimePlayer("chime-smooth-[0-9].wav|chime-smooth-10.wav", "/sounds"), { PATH: bin + ":" + process.env.PATH },
-    "chime-smooth-3.wav\nchime-smooth-10.wav\n../../etc/passwd\nchime-retro-3.wav\n")
+  run(C.chimePlayer("v1-chime-smooth-[0-9].wav|v1-chime-smooth-10.wav", "/sounds"), { PATH: bin + ":" + process.env.PATH },
+    "v1-chime-smooth-3.wav\nv1-chime-smooth-10.wav\n../../etc/passwd\nv1-chime-retro-3.wav\n")
   Bun.sleepSync(300)
-  expect(readFileSync(log, "utf8").trim().split("\n").sort()).toEqual(["/sounds/chime-smooth-10.wav", "/sounds/chime-smooth-3.wav"])
+  expect(readFileSync(log, "utf8").trim().split("\n").sort()).toEqual(["/sounds/v1-chime-smooth-10.wav", "/sounds/v1-chime-smooth-3.wav"])
 }))
 
-// pw-cat -v says "-> streaming" as its silence reaches the output, and
-// Stonks waits for that to know the chimes play at once.
-test("the silence's word that it reached the output comes while it plays, and what it says stops at 64 KB", async () => {
+test("the silence stream reports -> streaming on stderr while it plays", async () => {
   const dir = mkdtempSync(join(tmpdir(), "stonks-commands-"))
   try {
     const bin = join(dir, "bin")
-    const said = async script => {
-      standIn(bin, "pw-cat", script)
-      const proc = Bun.spawn(C.silenceStream(5), { env: { PATH: bin + ":" + process.env.PATH }, stdout: "pipe", stderr: "ignore" })
-      const reader = proc.stdout.getReader()
-      let text = "", heard = -1
-      const started = Date.now()
-      const reading = (async () => {
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) return
-          text += new TextDecoder().decode(value)
-          if (heard < 0 && text.includes("-> streaming")) heard = Date.now() - started
-        }
-      })()
-      await Bun.sleep(1000)
-      const playing = proc.exitCode === null
-      proc.kill("SIGTERM")
-      await proc.exited
-      await reading
-      return { heard, playing, bytes: Buffer.byteLength(text) }
-    }
-    const quiet = await said("echo 'stream state changed paused -> streaming' >&2\nwhile :; do sleep 0.1; done\n")
-    expect(quiet.playing).toBe(true)
-    expect(quiet.heard).toBeGreaterThanOrEqual(0)
-    expect(quiet.heard).toBeLessThan(500)
-    const prelude = await said("for i in $(seq 24); do echo \"property $i\" >&2; sleep 0.02; done\n"
-      + "echo 'stream state changed paused -> streaming' >&2\nwhile :; do sleep 0.1; done\n")
-    expect(prelude.playing).toBe(true)
-    expect(prelude.heard).toBeGreaterThanOrEqual(0)
-    const chatty = await said("yes 'stream state changed paused -> streaming' >&2\n")
-    expect(chatty.bytes).toBe(65536)
+    standIn(bin, "pw-cat", "echo 'stream state changed paused -> streaming' >&2\nwhile :; do sleep 0.1; done\n")
+    const proc = Bun.spawn(C.silenceStream(5), { env: { PATH: bin + ":" + process.env.PATH }, stdout: "ignore", stderr: "pipe" })
+    const reader = proc.stderr.getReader()
+    let text = "", heard = -1
+    const started = Date.now()
+    const reading = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) return
+        text += new TextDecoder().decode(value)
+        if (heard < 0 && text.includes("-> streaming")) heard = Date.now() - started
+      }
+    })()
+    await Bun.sleep(500)
+    const playing = proc.exitCode === null
+    proc.kill("SIGTERM")
+    await proc.exited
+    await reading
+    expect(playing).toBe(true)
+    expect(heard).toBeGreaterThanOrEqual(0)
+    expect(heard).toBeLessThan(500)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -329,58 +264,15 @@ esac
   expect(said()).toEqual(["plugin update grvc.stonks", "the changes' pager: cat", "omarchy-shell grvc.stonks restartIfSaved"])
 }))
 
-test("a paste takes the clipboard's text up to 4096 bytes, and nothing from one past it, from one that never stops, or from one that never answers", () => scratch(dir => {
-  const state = join(dir, "state")
-  mkdirSync(state)
-  const env = { PATH: join(root, "test/qml/bin") + ":" + process.env.PATH, STONKS_FAKE_STATE: state }
-  const owner = (kind, text, file = "wl-paste.text") => {
-    writeFileSync(join(state, "wl-paste.owner"), kind)
-    if (text !== undefined) writeFileSync(join(state, file), text)
-  }
-  const paste = primary => {
-    const began = Date.now()
-    const r = Bun.spawnSync(C.pastedText(primary, 4096), { env, stdout: "pipe", stderr: "pipe" })
-    return { text: C.readPastedText(r.exitCode, r.stdout.length, r.stdout.toString(), 4096), ms: Date.now() - began }
-  }
-  const whole = "é".repeat(2048)
-  owner("text", whole)
-  expect(paste(false).text).toBe(whole)
-  owner("text", whole + "x")
-  expect(paste(false).text).toBe(null)
-  owner("text", "AAPL\nMSFT\r\nNVDA")
-  expect(paste(false).text).toBe("AAPL MSFT NVDA")
-  owner("text", "TSLA", "wl-paste.primary")
-  expect(paste(true).text).toBe("TSLA")
-  owner("none")
-  expect(paste(false).text).toBe(null)
-  owner("endless")
-  const endless = paste(false)
-  expect(endless.text).toBe(null)
-  expect(endless.ms).toBeLessThan(1000)
-  owner("silent")
-  const silent = paste(false)
-  expect(silent.text).toBe(null)
-  expect(silent.ms).toBeGreaterThanOrEqual(1900)
-  expect(silent.ms).toBeLessThan(3500)
-  const stuck = "/proc/" + readFileSync(join(state, "wl-paste.pid"), "utf8").trim()
-  const until = Date.now() + 1000
-  while (existsSync(stuck) && Date.now() < until) Bun.sleepSync(20)
-  expect(existsSync(stuck)).toBe(false)
-}))
-
 // ---------------------------------------------------------------- waking the sound output
 
 const W = load("Waking.js")
 
-test("a chime as the output wakes keeps its whole lead-in, and as the lead-in shrinks no chime sent 45 ms after another starts before it", () => {
+test("waking uses one 150 ms lead-in while waking and 0 ms once awake", () => {
   const woke = { wokeAt: 0, awakeAt: -1, asleepAfter: 4000, silenceRunning: false }
-  expect([W.leadInAt(0, woke), W.leadInAt(500, woke), W.leadInAt(0, { ...woke, silenceRunning: true })]).toEqual([150, 150, 150])
+  expect([W.leadInAt(0, woke), W.leadInAt(500, woke), W.leadInAt(1000, woke)]).toEqual([150, 150, 0])
   const heard = { ...woke, awakeAt: 200, silenceRunning: true }
-  const starts = Array.from({ length: 20 }, (_, i) => 200 + 45 * i).map(t => t + W.leadInAt(t, heard))
-  expect(starts.every((start, i) => i === 0 || start > starts[i - 1])).toBe(true)
-  expect([W.leadInAt(200, heard), W.leadInAt(650, heard)]).toEqual([150, 0])
-  const leads = new Set(Array.from({ length: 700 }, (_, t) => W.leadInAt(t, heard)))
-  expect([...leads].sort((a, b) => a - b)).toEqual([0, 30, 60, 90, 120, 150])
+  expect([W.leadInAt(200, heard), W.leadInAt(349, heard), W.leadInAt(350, heard)]).toEqual([150, 150, 0])
 })
 
 test("the output counts as awake once the silence has played the lead-in to it, or a second after it woke without one, and asleep 4 s after the last sound", () => {

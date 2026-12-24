@@ -1,92 +1,68 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Motion.js" as Motion
 import "Search.js" as Search
-// Search's field and results. Yahoo's lookup is its feed's
-// (`Feeds.createSearchFeed`). A FocusScope, so that hiding it takes the keys from
-// the field: a hidden field keeps them otherwise.
-OverRows {
-  id: root
-  fades: true
 
-  property Look look
-  property int rowHeight: Style.space(40)
-  // As many as `Search.searchUrl` asks for.
+// Search field and results over PickerSheet's native ListView.
+PickerSheet {
+  id: root
+
   readonly property int maxResults: Search.SHOWN_RESULTS
-  readonly property int rowGap: Style.space(2)
-  readonly property int rowPitch: rowHeight + rowGap
   readonly property int resultsGap: Style.space(10)
   readonly property int desiredHeight: fieldBar.height + resultsGap + rowPitch * maxResults - rowGap
-  // Whole rows only: a row is never cut.
   readonly property int resultsHeight: {
     var rows = Math.floor((Math.max(0, height - fieldBar.height - resultsGap) + rowGap) / rowPitch)
     return rows > 0 ? rows * rowPitch - rowGap : 0
   }
 
-  // Yahoo's answer.
+  rowHeight: Style.space(40)
+  rowGap: Style.space(2)
+  keysTo: searchField
+  listY: fieldBar.height + resultsGap
+  listHeight: Math.max(0, resultsHeight - (messagePinned ? rowPitch : 0))
+  listModel: shown
+  listVisible: shown.length > 0 || note !== ""
+
   property var results: []
-  // Local matches, including a benchmark named by the field. A symbol
-  // Yahoo also sends shows only once, here.
   property var own: []
   readonly property var ownSymbols: own.map(function(r) { return r.symbol })
   readonly property var shown: own.concat(results.filter(function(r) { return ownSymbols.indexOf(r.symbol) < 0 }))
   readonly property int ownCount: own.length
-  // Yahoo's rows dim under a newer query; the list's own follow every letter.
   function dimmed(index) { return stale && index >= own.length }
   property string note: ""
   readonly property bool messageShown: answer === "none" || answer === "failed" || (answer === "" && slow)
-  // What Yahoo said goes under the list's own; with more of them than the
-  // view's rows, it takes the view's last line, so it and its RETRY stay in
-  // sight and the search keeps its height.
   readonly property int viewRows: Math.floor((resultsHeight + rowGap) / rowPitch)
   readonly property bool messagePinned: messageShown && ownCount >= viewRows
-  // For the answer on screen: its query, and "results", "none", "failed",
-  // or "" before any.
   property string resultsQuery: ""
   property string answer: ""
-  // An earlier query's answer, shown dimmed once the field no longer holds
-  // its query.
   readonly property bool stale: answer !== "" && resultsQuery !== searchText.trim()
-  // An Enter kept for the query before its answer; an edit drops it.
   property string enterFor: ""
-  // Set once a lookup has been out a quarter second, so a quick answer shows
-  // no waiting line, and kept through an edit, so the line doesn't blink.
   property bool slow: false
   property int resultIndex: 0
-  // The stock chosen, kept by name, so rows arriving or leaving above and
-  // below it never move the choice off it. The list's own take it, in
-  // sight, from an older query's answer.
   property string chosenSymbol: ""
   onShownChanged: {
     var owned = own.length
-    if (chosenSymbol === "") {
-      if (owned > 0) showResult(0)
-      return
-    }
+    if (chosenSymbol === "") { if (owned > 0) showResult(0); return }
     var at = shown.map(function(r) { return r.symbol }).indexOf(chosenSymbol)
     if (at >= 0 && !(owned > 0 && dimmed(at))) resultIndex = at
     else if (owned > 0) showResult(0)
-    // Until Yahoo answers, the chart stays on what it shows.
     else resultIndex = -1
   }
   property string searchText: ""
   property string placeholder: ""
-  // The list on screen's members, arriving ones too.
   property var members: []
-  // All's symbols offered on an empty field inside a named list: those not
-  // yet in the list first, then its current members.
   property var available: []
-  // The removal on offer, the empty field's one result (`StonksBody.putBack`).
   property var putBack: null
-  // Filling a list just made, search stays open after each add: the field
-  // empties for the next, and the stocks added so far stay marked Added.
   property bool filling: false
   property var added: []
+  property string resumed: ""
+  property var feed
+  property string failure: ""
+
   function actionFor(symbol) {
     if (putBack && symbol === putBack.symbol) return "Undo"
     return members.indexOf(symbol) < 0 ? "Add" : filling ? "Added" : "Show"
@@ -94,18 +70,14 @@ OverRows {
   function emptyResults() {
     var out = []
     var seen = {}
-    var push = function(item) {
-      if (!item || seen[item.symbol]) return
-      seen[item.symbol] = true
-      out.push(item)
-    }
+    var push = function(item) { if (!item || seen[item.symbol]) return; seen[item.symbol] = true; out.push(item) }
     if (putBack) push(putBack)
     var addedBySym = {}
     for (var a = 0; a < added.length; a++) addedBySym[added[a].symbol] = added[a]
     for (var i = 0; i < available.length; i++) {
       var item = available[i]
-      var fallback = addedBySym[item.symbol]
-      push({ symbol: item.symbol, name: item.name || (fallback ? fallback.name : ""), exchange: item.exchange || (fallback ? fallback.exchange : "") })
+      var fb = addedBySym[item.symbol]
+      push({ symbol: item.symbol, name: item.name || (fb ? fb.name : ""), exchange: item.exchange || (fb ? fb.exchange : "") })
     }
     for (var j = 0; j < added.length; j++) push(added[j])
     return out
@@ -118,7 +90,6 @@ OverRows {
     resultsQuery = ""
     choose(0)
   }
-  // An add while filling: listed, and the field emptied for the next.
   function addedOne(symbol) {
     var result = shown.filter(function(r) { return r.symbol === symbol })[0] || { symbol: symbol, name: "", exchange: "" }
     added = added.filter(function(r) { return r.symbol !== symbol }).concat([{ symbol: result.symbol, name: result.name, exchange: result.exchange }])
@@ -127,8 +98,7 @@ OverRows {
   }
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty()
   onAvailableChanged: if (searchText.trim() === "" && active) showEmpty()
-  // Every label takes the widest word's slot, so the exchange codes keep
-  // their column whichever shows.
+
   readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption })
   readonly property int buttonWidth: Math.ceil(Math.max(addMetrics.advanceWidth, showMetrics.advanceWidth,
     putBack ? putBackMetrics.advanceWidth : 0, filling ? addedMetrics.advanceWidth : 0)) + Style.space(12)
@@ -139,7 +109,7 @@ OverRows {
   readonly property int rowPadding: Style.space(10)
   readonly property int columnGap: Style.space(10)
   readonly property int exchangeWidth: {
-    var font = exchangeMetrics.font // read, so a look's new font measures again
+    var font = exchangeMetrics.font
     var widest = 0
     for (var i = 0; i < shown.length; i++)
       widest = Math.max(widest, Math.ceil(exchangeMetrics.advanceWidth(shown[i].exchange || "")))
@@ -148,37 +118,18 @@ OverRows {
   FontMetrics { id: exchangeMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
   readonly property int sharedWidth: width - rowPadding * 2 - columnGap * 2 - exchangeWidth - buttonWidth
 
-  // `pointed`: picked by a click, so the pointer rests where the pick was.
   signal picked(string symbol, bool pointed)
   signal chose(string symbol, var result)
   signal cancelled()
 
-  keysTo: searchField
   onOpened: reset()
-  // Closed, it drops a lookup still out and keeps what it shows for the
-  // close fade.
-  onClosed: {
-    suspend()
-    scrollGlide.stop()
-    searchField.focus = false
-  }
-  onSettled: scrollGlide.stop()
-  onStillChanged: if (still && scrollGlide.running) scrollGlide.pause()
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) scrollGlide.stop() })
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) scrollGlide.stop() }
-  }
+  onClosed: { suspend(); searchField.focus = false }
   Keys.onPressed: function(event) { root.handleKey(event) }
-
-  // Words a close kept, typed back in at the next open.
-  property string resumed: ""
 
   function reset() {
     slow = false
-    scrollGlide.stop()
-    resultsScroll.contentY = 0
+    stopScroll()
+    listView.contentY = 0
     feed.forget()
     enterFor = ""
     added = []
@@ -189,39 +140,19 @@ OverRows {
     if (kept !== "") searchField.text = kept
   }
 
-  function cancel() {
-    feed.forget()
-    enterFor = ""
-    cancelled()
-  }
+  function cancel() { feed.forget(); enterFor = ""; cancelled() }
 
   function handleKey(event) {
     var repeat = !!event.isAutoRepeat
-    if (event.key === Qt.Key_Escape) {
-      if (!repeat) root.cancel()
-      event.accepted = true
-    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      if (!repeat) root.accept(root.resultIndex)
-      event.accepted = true
-    } else if (event.key === Qt.Key_Down) {
-      root.showResult(Math.min(root.shown.length - (root.retryChoosable ? 0 : 1), root.resultIndex + 1))
-      event.accepted = true
-    } else if (event.key === Qt.Key_Up) {
-      root.showResult(Math.max(0, root.resultIndex - 1))
-      event.accepted = true
-    }
+    if (event.key === Qt.Key_Escape) { if (!repeat) root.cancel(); event.accepted = true }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) root.accept(root.resultIndex); event.accepted = true }
+    else if (event.key === Qt.Key_Down) { root.showResult(Math.min(root.shown.length - (root.retryChoosable ? 0 : 1), root.resultIndex + 1)); event.accepted = true }
+    else if (event.key === Qt.Key_Up) { root.showResult(Math.max(0, root.resultIndex - 1)); event.accepted = true }
   }
 
-  // One of the list's own is taken at once, whatever Yahoo has said.
   function accept(index, pointed) {
-    if (index >= 0 && index < ownCount) {
-      picked(shown[index].symbol, !!pointed)
-      return
-    }
-    if (stale || (answer === "" && searchText.trim() !== "")) {
-      enterFor = searchText.trim()
-      return
-    }
+    if (index >= 0 && index < ownCount) { picked(shown[index].symbol, !!pointed); return }
+    if (stale || (answer === "" && searchText.trim() !== "")) { enterFor = searchText.trim(); return }
     if (answer === "failed") retry()
     else if (index >= 0 && index < shown.length) picked(shown[index].symbol, !!pointed)
   }
@@ -232,32 +163,17 @@ OverRows {
     feed.askAgain()
   }
 
-  // The action button takes its own result, even while another is chosen.
-  function take(index) {
-    if (dimmed(index)) return
-    showResult(index)
-    accept(index, true)
-  }
+  function take(index) { if (!dimmed(index)) { showResult(index); accept(index, true) } }
 
-  // An emptied field drops a search still out.
   function setQuery(text) {
     var changed = text.trim() !== searchText.trim()
     searchText = text
     if (!changed) return
     enterFor = ""
     if (text.trim() === "") {
-      suspend()
-      slow = false
-      scrollGlide.stop()
-      resultsScroll.contentY = 0
-      showEmpty()
-      return
+      suspend(); slow = false; stopScroll(); listView.contentY = 0; showEmpty(); return
     }
-    if (resultsQuery === "") {
-      results = []
-      answer = ""
-    }
-    // Typing "gold" can leave GOLD selected from "gol".
+    if (resultsQuery === "") { results = []; answer = "" }
     if (Search.benchmark(text)) showResult(0)
     feed.askSoon()
   }
@@ -269,53 +185,19 @@ OverRows {
     chose(chosenSymbol, result)
   }
 
-  // A failed lookup's RETRY is the choice past the last result, so ↓ and
-  // Enter reach it as a click does. It takes the highlight alone: the chart
-  // stays on what it shows.
   readonly property bool retryChoosable: answer === "failed" && failure !== "missing" && !stale
   readonly property bool retryChosen: retryChoosable && resultIndex === shown.length
 
   function showResult(index) {
     if (index === shown.length && retryChoosable) { resultIndex = index; return }
     if (index < 0 || index >= shown.length) return
-    root.choose(index)
-    var top = index * rowPitch
-    var bottom = top + (index === shown.length - 1 && note !== "" ? rowPitch : 0) + rowHeight
-    var limit = Math.max(0, resultsColumn.implicitHeight - resultsScroll.height)
-    var base = scrollGlide.running ? scrollGlide.to : resultsScroll.contentY
-    var target = base
-    if (top < base) target = Math.min(limit, top)
-    else if (bottom > base + resultsScroll.height)
-      target = Math.max(0, Math.min(limit, bottom - resultsScroll.height))
-    if (target === base) return
-    resultsScroll.cancelFlick()
-    if (!active || !seen || still || Motion.duration(Style, 160) <= 0 || Math.abs(target - resultsScroll.contentY) < 0.5) {
-      scrollGlide.stop()
-      resultsScroll.contentY = target
-      return
-    }
-    scrollGlide.to = target
-    scrollGlide.restart()
-  }
-  NumberAnimation { id: scrollGlide; target: resultsScroll; property: "contentY"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
-
-  // Yahoo's lookup, which the surface holds.
-  property var feed
-  // Why the answer on screen failed (`feed.answered`). Set by the
-  // answer that lands, so a run stopped or overtaken by typing never changes
-  // what the answer on screen says.
-  property string failure: ""
-
-  // Only a lookup that failed for want of Yahoo is asked again as it answers.
-  function yahooBack() {
-    if (active && (failure === "none" || failure === "refused")) retry()
+    choose(index)
+    showIndex(index, index === shown.length - 1 && note !== "" ? rowPitch : 0)
   }
 
-  // The answer for the words in the field, as its feed read it. A null is
-  // no answer, failed for `why`.
+  function yahooBack() { if (active && (failure === "none" || failure === "refused")) retry() }
+
   function land(query, found, why) {
-    // Asked again from RETRY under the list's own, the highlight takes what
-    // lands in its place.
     var fromRetry = root.ownCount > 0 && root.resultIndex === root.shown.length
     root.failure = why
     root.results = found ? found.results : []
@@ -326,12 +208,10 @@ OverRows {
     root.slow = false
     var kept = root.enterFor
     root.enterFor = ""
-    // Yahoo's rows join below the list's own, so the choice stays, unless
-    // an Enter waited for this answer: it takes Yahoo's first.
     var taken = kept === root.resultsQuery && root.answer !== "failed"
     if (root.ownCount === 0 || taken) {
-      scrollGlide.stop()
-      resultsScroll.contentY = 0
+      stopScroll()
+      listView.contentY = 0
       root.choose(found && found.topLeftOut ? -1 : root.ownCount)
     } else if (fromRetry) {
       root.showResult(Math.min(root.ownCount, root.shown.length - (root.retryChoosable ? 0 : 1)))
@@ -340,11 +220,7 @@ OverRows {
     if (taken) root.accept(root.resultIndex)
   }
 
-  function suspend() {
-    slowSearch.stop()
-    enterFor = ""
-    feed.drop()
-  }
+  function suspend() { slowSearch.stop(); enterFor = ""; feed.drop() }
 
   Connections {
     target: root.feed
@@ -352,178 +228,122 @@ OverRows {
     function onEnded() { slowSearch.stop() }
     function onAnswered(query, found, why) { root.land(query, found, why) }
   }
+  Timer { id: slowSearch; interval: 250; onTriggered: if (root.feed.out && root.answer === "") root.slow = true }
 
-  Timer {
-    id: slowSearch
-    interval: 250
-    onTriggered: if (root.feed.out && root.answer === "") root.slow = true
-  }
+  listDelegate: Rectangle {
+    id: resultRow
+    objectName: "searchResult"
+    required property var modelData
+    required property int index
+    readonly property bool chosen: index === root.resultIndex
+    readonly property bool dimmed: root.dimmed(index)
+    opacity: dimmed ? 0.4 : 1
+    Behavior on opacity { enabled: !root.still; NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+    width: root.listView.width
+    height: root.rowHeight
+    radius: root.look.retro ? 0 : Style.cornerRadius
+    color: rowMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
+      : chosen ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
+      : rowMouse.containsMouse ? Style.normalFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
+    Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
+    border.width: chosen ? Style.hoverBorderWidth : 0
+    border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
 
-  // Opaque ground while fading out over the rows underneath.
-  Rectangle {
-    z: -1
-    anchors.fill: parent
-    color: root.look.ground
-    visible: !root.open
-  }
-
-  Flickable {
-    id: resultsScroll
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.top: fieldBar.bottom
-    anchors.topMargin: root.resultsGap
-    height: root.resultsHeight - (root.messagePinned ? root.rowPitch : 0)
-    visible: root.shown.length > 0 || root.note !== ""
-    contentWidth: width
-    contentHeight: resultsColumn.implicitHeight
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    interactive: contentHeight > height
-    onMovementStarted: scrollGlide.stop()
-    onContentYChanged: if (scrollGlide.running && Math.abs(contentY - scrollGlide.to) < 0.5) {
-      scrollGlide.stop()
-      contentY = scrollGlide.to
-    }
-    Controls.ScrollBar.vertical: ViewScrollBar {
-      look: root.look
-      scrolls: resultsScroll.interactive
-      onPressedChanged: if (pressed) scrollGlide.stop()
+    MouseArea {
+      id: rowMouse
+      anchors.fill: parent
+      enabled: !resultRow.dimmed
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: { root.showResult(resultRow.index); searchField.forceActiveFocus() }
     }
 
-    Column {
-      id: resultsColumn
-      width: resultsScroll.width
-      spacing: root.rowGap
-
-      Repeater {
-        model: root.shown
-        Rectangle {
-          id: resultRow
-          objectName: "searchResult"
-          required property var modelData
-          required property int index
-          readonly property bool chosen: index === root.resultIndex
-          readonly property bool dimmed: root.dimmed(index)
-          opacity: dimmed ? 0.4 : 1
-          Behavior on opacity { enabled: !root.still; NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+    Row {
+      anchors.fill: parent
+      anchors.leftMargin: root.rowPadding
+      anchors.rightMargin: root.rowPadding
+      spacing: root.columnGap
+      Column {
+        width: root.sharedWidth
+        anchors.verticalCenter: parent.verticalCenter
+        StonksText {
           width: parent.width
-          height: root.rowHeight
-          radius: root.look.retro ? 0 : Style.cornerRadius
-          color: rowMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
-            : chosen ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
-            : rowMouse.containsMouse ? Style.normalFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-          Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
-          border.width: chosen ? Style.hoverBorderWidth : 0
-          border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-
-          // The pointer only tints a row: one resting over the results never
-          // changes what Enter adds.
-          MouseArea {
-            id: rowMouse
-            anchors.fill: parent
-            enabled: !resultRow.dimmed
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              root.showResult(resultRow.index)
-              searchField.forceActiveFocus()
-            }
-          }
-
-          Row {
-            anchors.fill: parent
-            anchors.leftMargin: root.rowPadding
-            anchors.rightMargin: root.rowPadding
-            spacing: root.columnGap
-            Column {
-              width: root.sharedWidth
-              anchors.verticalCenter: parent.verticalCenter
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                text: resultRow.modelData.symbol
-                color: root.look.foreground
-                font.family: root.look.fontFamily
-                font.pixelSize: Style.font.body
-                font.bold: true
-                elide: Text.ElideRight
-              }
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                text: resultRow.modelData.name
-                color: root.look.dim
-                font.family: root.look.fontFamily
-                font.pixelSize: Style.font.caption
-                elide: Text.ElideRight
-              }
-            }
-            Text {
-              width: root.exchangeWidth
-              anchors.verticalCenter: parent.verticalCenter
-              horizontalAlignment: Text.AlignRight
-              textFormat: Text.PlainText
-              text: resultRow.modelData.exchange || ""
-              color: root.look.dim
-              font.family: root.look.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-            BorderSurface {
-              objectName: "searchAction"
-              anchors.verticalCenter: parent.verticalCenter
-              width: root.buttonWidth
-              height: addLabel.implicitHeight + Style.space(12)
-              radius: root.look.retro ? 0 : Style.cornerRadius
-              borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
-              color: actionMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
-                : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
-                : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-                : Style.normalFillFor(root.look.foreground, Commons.Color.accent)
-              Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
-              Text {
-                id: addLabel
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: root.actionFor(resultRow.modelData.symbol)
-                color: resultRow.chosen ? Style.selectedStateColor(root.look.foreground, Commons.Color.accent) : root.look.foreground
-                font: root.buttonFont
-              }
-              MouseArea {
-                id: actionMouse
-                anchors.fill: parent
-                enabled: !resultRow.dimmed
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.take(resultRow.index)
-              }
-            }
-          }
+          text: resultRow.modelData.symbol
+          color: root.look.foreground
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+          elide: Text.ElideRight
+        }
+        StonksText {
+          width: parent.width
+          text: resultRow.modelData.name
+          color: root.look.dim
+          font.family: root.look.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
         }
       }
-
-      Text {
-        visible: root.note !== ""
-        opacity: root.stale ? 0.4 : 1
-        Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
-        width: parent.width
-        height: root.rowHeight
-        leftPadding: root.rowPadding
-        rightPadding: root.rowPadding
-        verticalAlignment: Text.AlignVCenter
-        textFormat: Text.PlainText
-        text: root.note
+      StonksText {
+        width: root.exchangeWidth
+        anchors.verticalCenter: parent.verticalCenter
+        horizontalAlignment: Text.AlignRight
+        text: resultRow.modelData.exchange || ""
         color: root.look.dim
         font.family: root.look.fontFamily
-        font.pixelSize: Style.font.bodySmall
+        font.pixelSize: Style.font.caption
         elide: Text.ElideRight
+      }
+      BorderSurface {
+        objectName: "searchAction"
+        anchors.verticalCenter: parent.verticalCenter
+        width: root.buttonWidth
+        height: addLabel.implicitHeight + Style.space(12)
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
+        color: actionMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
+          : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
+          : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
+          : Style.normalFillFor(root.look.foreground, Commons.Color.accent)
+        Behavior on color { enabled: !root.still; ColorAnimation { duration: Motion.duration(Style, 60) } }
+        StonksText {
+          id: addLabel
+          anchors.centerIn: parent
+          text: root.actionFor(resultRow.modelData.symbol)
+          color: resultRow.chosen ? Style.selectedStateColor(root.look.foreground, Commons.Color.accent) : root.look.foreground
+          font: root.buttonFont
+        }
+        MouseArea {
+          id: actionMouse
+          anchors.fill: parent
+          enabled: !resultRow.dimmed
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.take(resultRow.index)
+        }
       }
     }
   }
 
-  // What Yahoo said, or that it is still being asked, under any of the
-  // list's own, or on the view's last line (`messagePinned`).
+  listFooter: Item {
+    width: root.listView.width
+    height: root.note !== "" ? root.rowHeight : 0
+    StonksText {
+      visible: root.note !== ""
+      opacity: root.stale ? 0.4 : 1
+      Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
+      anchors.fill: parent
+      leftPadding: root.rowPadding
+      rightPadding: root.rowPadding
+      verticalAlignment: Text.AlignVCenter
+      text: root.note
+      color: root.look.dim
+      font.family: root.look.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+  }
+
   Item {
     id: messageBox
     readonly property string liveText: root.answer === "none" ? (root.ownCount > 0 ? "No other matches for “" : "No matches for “") + root.resultsQuery + "”"
@@ -533,29 +353,20 @@ OverRows {
     readonly property bool liveRetry: root.answer === "failed" && root.failure !== "missing"
     property string heldText: ""
     property bool heldRetry: false
-    function hold() {
-      if (!root.messageShown) return
-      heldText = liveText
-      heldRetry = liveRetry
-    }
+    function hold() { if (root.messageShown) { heldText = liveText; heldRetry = liveRetry } }
     onLiveTextChanged: hold()
     onLiveRetryChanged: hold()
-    Connections {
-      target: root
-      function onMessageShownChanged() { messageBox.hold() }
-    }
+    Connections { target: root; function onMessageShownChanged() { messageBox.hold() } }
     onVisibleChanged: if (!visible && !root.messageShown) { heldText = ""; heldRetry = false }
     visible: root.messageShown || opacity > 0
     opacity: !root.messageShown ? 0 : root.stale ? 0.4 : 1
     Behavior on opacity { NumberAnimation { duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic } }
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: fieldBar.bottom
-    anchors.topMargin: root.resultsGap + (root.messagePinned ? (root.viewRows - 1) * root.rowPitch
-      : root.ownCount * root.rowPitch - resultsScroll.contentY)
+    y: root.listY + (root.messagePinned ? (root.viewRows - 1) * root.rowPitch : root.ownCount * root.rowPitch - root.listView.contentY)
     height: root.rowHeight
 
-    Text {
+    StonksText {
       id: searchMessage
       objectName: "searchMessage"
       visible: messageBox.visible
@@ -564,7 +375,6 @@ OverRows {
       height: parent.height
       leftPadding: root.rowPadding
       verticalAlignment: Text.AlignVCenter
-      textFormat: Text.PlainText
       text: root.messageShown ? messageBox.liveText : messageBox.heldText
       color: root.look.dim
       font.family: root.look.fontFamily
@@ -572,23 +382,28 @@ OverRows {
       elide: Text.ElideRight
     }
 
-    ListAction {
+    Button {
       id: retrySearch
       objectName: "searchRetry"
-      look: root.look
-      still: root.still
+      property bool enterTakes: root.retryChosen
+      bordered: true
+      hasCursor: enterTakes
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      foreground: root.look.foreground
+      fontFamily: root.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(5)
       visible: root.messageShown ? messageBox.liveRetry : messageBox.heldRetry
-      enterTakes: root.retryChosen
       enabled: root.messageShown && !root.stale
       anchors.left: searchMessage.right
       anchors.leftMargin: Style.space(16)
       anchors.verticalCenter: searchMessage.verticalCenter
       text: "Retry"
-      onActivated: root.retry()
+      onClicked: root.retry()
     }
   }
 
-  // No rule under the field: its border is its edge.
   Item {
     id: fieldBar
     anchors.left: parent.left
@@ -606,18 +421,25 @@ OverRows {
       retro: root.look.retro
       foreground: root.look.foreground
       dim: root.look.dim
+      font.family: root.look.fontFamily
       placeholderText: root.placeholder
       onTextChanged: root.setQuery(text)
       Keys.onPressed: function(event) { root.handleKey(event) }
     }
 
-    ListAction {
+    Button {
       id: cancelButton
-      look: root.look
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
+      bordered: true
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      foreground: root.look.foreground
+      fontFamily: root.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(5)
       text: root.filling ? "Done" : "Cancel"
-      onActivated: root.cancel()
+      onClicked: root.cancel()
     }
   }
 }

@@ -104,18 +104,36 @@ Item {
 
   // ---- What the surfaces show
 
+  // Keeps the featured stock's chart referentially stable across background
+  // ticks on the other 153 rows so HeroBand and ChartMotion never rebind
+  // when the featured stock itself did not change.
+  readonly property var featuredSnapCache: ({ prev: null })
+  readonly property var featuredSnap: {
+    var all = fileSettings.symbols
+    var named = String(fileSettings.featured || "").toUpperCase()
+    var featured = all.indexOf(named) >= 0 ? named : (all[0] || "")
+    var range = fileSettings.range
+    var chart = root.chartOf(featured, range, feed)
+    var prev = featuredSnapCache.prev
+    var sameChart = (!prev || !prev.chart) && !chart ? (!!prev && prev.chart === chart)
+      : (!!prev && !!prev.chart && !!chart && prev.chart.symbol === chart.symbol && prev.chart.range === chart.range
+        && prev.chart.quote === chart.quote && prev.chart.day === chart.day && prev.chart.history === chart.history
+        && prev.chart.latest === chart.latest && prev.chart.failed === chart.failed
+        && prev.chart.tradesAtNight === chart.tradesAtNight)
+    if (prev && prev.symbol === featured && prev.range === range && sameChart) return prev
+    var next = { symbol: featured, range: range, chart: chart }
+    featuredSnapCache.prev = next
+    return next
+  }
+
   // What the surfaces show, as one value, so each change of it is whole.
-  // Read from the settings and the feeds, not the bindings above, which may
-  // not have caught up yet.
   readonly property var view: {
     var all = fileSettings.symbols
     var order = Settings.listOrder(fileSettings)
     var reversed = Settings.listReversed(fileSettings)
     var rows = Settings.listSymbols(fileSettings).filter(function(s) { return arriving.indexOf(s) < 0 })
-    var named = String(fileSettings.featured || "").toUpperCase()
-    var featured = all.indexOf(named) >= 0 ? named : (all[0] || "")
-    var range = fileSettings.range
-    var chart = root.chartOf(featured, range, feed)
+    var featured = featuredSnap.symbol
+    var range = featuredSnap.range
     return {
       featured: featured,
       barSymbol: fileSettings.pinned || featured,
@@ -129,10 +147,36 @@ Item {
       shown: Rows.shownOrder(root.heldOrder, Rows.sortedSymbols(rows, feed.quotes, order, reversed,
         order === "pct" ? root.newestTrades : null, fileSettings.changeMode)),
       allSymbols: all,
-      // Null while on its way: each surface keeps the chart it has on screen.
-      chart: chart
+      chart: featuredSnap.chart
     }
   }
+  readonly property var listKeysList: lists.map(function(list) { return root.listKey(list.name) })
+  // Single non-clock snapshot frozen as one Binding while a surface is closed.
+  readonly property var surfaceState: ({
+    quotes: quotes,
+    entries: entries,
+    newestTrades: newestTrades,
+    nights: nights,
+    nightFailed: nightFailed,
+    previewEntries: previewEntries,
+    fundamentals: fundamentals,
+    lists: lists,
+    listKeys: listKeysList,
+    members: symbols,
+    arriving: arriving,
+    removal: lastRemoval,
+    changeMode: changeMode,
+    retro: retro,
+    soundsOn: soundsOn,
+    owed: owed,
+    asking: asking,
+    refreshing: refreshing,
+    listsUnreadable: listsUnreadable,
+    saveFailed: saveFailed,
+    editsUnsaved: editsUnsaved,
+    yahooPause: yahooGateObj.pause,
+    yahooPausedUntil: yahooGateObj.pausedUntil
+  })
   readonly property var previewView: {
     var symbol = root.previewSymbol
     if (!symbol) return view
@@ -1277,11 +1321,41 @@ Item {
     return root.pillInBar && symbols.indexOf(root.barSymbol) < 0 ? symbols.concat([root.barSymbol]) : symbols
   }
   property var pills: []
-  function pillShown(pill, shown) {
+  property var pillLines: []
+  function pillShown(pill, shown, wantsLine) {
     var others = root.pills.filter(function(p) { return p !== pill })
     root.pills = shown ? others.concat([pill]) : others
+    var otherLines = root.pillLines.filter(function(p) { return p !== pill })
+    root.pillLines = shown && wantsLine ? otherLines.concat([pill]) : otherLines
   }
   readonly property bool pillInBar: pills.length > 0
+  readonly property bool pillWantsLine: pillLines.length > 0
+  // Precomputed once across all monitor pills when at least one shows a line.
+  readonly property var barLineCache: ({ symbol: "", quote: null, bars: null, through: null, start: null, end: null, tonight: null, litFrom: null, day: null, geometry: null, out: null })
+  readonly property var barLine: {
+    if (!pillWantsLine || !barSymbol) return null
+    var q = quotes[barSymbol] || null
+    if (!q) return null
+    var next = Chart.lineDay(barSymbol, q, nights, calendars, dayClock)
+    if (!next) return null
+    var night = nights ? nights[barSymbol] : null
+    var bars = night ? night.bars : null
+    var through = night ? night.through : null
+    var start = next.axis ? next.axis.start : null
+    var end = next.axis ? next.axis.end : null
+    var tonight = next.tonight !== undefined ? next.tonight : null
+    var litFrom = next.litFrom !== undefined ? next.litFrom : null
+    var c = barLineCache
+    if (c.out && c.symbol === barSymbol && c.quote === q && c.bars === bars
+        && c.through === through && c.start === start && c.end === end
+        && c.tonight === tonight && c.litFrom === litFrom)
+      return c.out
+    var geom = next.points.length ? Chart.chartGeometry(next, calendars) : null
+    c.symbol = barSymbol; c.quote = q; c.bars = bars; c.through = through
+    c.start = start; c.end = end; c.tonight = tonight; c.litFrom = litFrom
+    c.day = next; c.geometry = geom; c.out = { day: next, geometry: geom }
+    return c.out
+  }
   onBarSymbolChanged: {
     if (root.seedPending && root.openSurfaces.length === 0) {
       updateOvernightSets([barSymbol])

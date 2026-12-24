@@ -78,6 +78,18 @@ function zoned(clock, t, offset, name) {
   return offset === readerOffset(t) ? clock : clock + " " + (name || offsetName(offset))
 }
 
+// Qt's letter key codes are their capitals' character codes. A letter says
+// nothing held with anything but Shift; any other key says nothing held with
+// Ctrl, Alt or Super. AltGr (group switch) types as itself.
+var KEY_A = "A".charCodeAt(0)
+var KEY_Z = "Z".charCodeAt(0)
+function typedKey(event) {
+  if (event.key < KEY_A || event.key > KEY_Z) return event.modifiers & (0x04000000 | 0x08000000 | 0x10000000) ? "" : event.text
+  if (event.modifiers & ~(0x02000000 | 0x20000000)) return ""
+  var letter = String.fromCharCode(event.key)
+  return event.modifiers & 0x02000000 ? letter : letter.toLowerCase()
+}
+
 function zonedHhmm(t, gmtoffset, name) {
   return zoned(hhmm(t, gmtoffset), t, gmtoffset, name)
 }

@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Ui
 import "Cells.js" as Cells
 import "Figures.js" as Figures
 import "Format.js" as Format
@@ -170,16 +171,21 @@ Item {
     font: captionMetrics.font
     elide: Text.ElideLeft
   }
-  ListAction {
+  Button {
     id: retry
     objectName: "rangeRetry"
-    topPadding: Style.space(3)
     visible: root.offersRetry
     anchors.right: parent.right
     anchors.verticalCenter: stamp.verticalCenter
-    look: root.look
+    bordered: true
+    radius: root.look.retro ? 0 : Style.cornerRadius
+    foreground: root.look.foreground
+    fontFamily: root.look.fontFamily
+    fontSize: Style.font.bodySmall
+    horizontalPadding: Style.space(10)
+    verticalPadding: Style.space(3)
     text: "Retry"
-    onActivated: root.retryRequested()
+    onClicked: root.retryRequested()
   }
   // Below the retro comma's tail, one cell under the baseline, in both looks,
   // so the look moves nothing.

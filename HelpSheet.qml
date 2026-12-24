@@ -5,34 +5,47 @@ import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Ui
 
-// The heading stays in reach even on a small screen.
-OverRows {
+// Keyboard shortcuts sheet over PickerSheet, with the 15-row shortcut map
+// folded inline (replacing KeySheet.js and PageHeading.qml).
+PickerSheet {
   id: root
   fades: true
   keysTo: null
+  headingTitle: "Keyboard shortcuts"
+  headingAction: "Close"
+  onHeadingDismissed: closeRequested()
   onOpened: scroll.contentY = 0
-  // KeySheet.sheet: { groups }.
-  property var sheet: ({ groups: [] })
-  property Look look
+
   property string version: ""
   signal closeRequested()
 
-  readonly property var groups: sheet.groups
-  readonly property int split: {
-    var lines = function(group) { return group.rows.length + 1 }
-    var total = 0
-    for (var i = 0; i < groups.length; i++) total += lines(groups[i])
-    var taken = 0
-    for (var j = 0; j < groups.length; j++) {
-      if (taken + lines(groups[j]) / 2 > total / 2) return Math.max(1, j)
-      taken += lines(groups[j])
-    }
-    return groups.length
-  }
+  readonly property var groups: [
+    { title: "Watchlist", rows: [
+      { key: "↑ ↓", does: "Move the selection" },
+      { key: "PgUp PgDn", does: "Move a screenful" },
+      { key: "Home End", does: "First or last row" },
+      { key: "Enter", does: "Show the row's chart" },
+      { key: "p", does: "Pin to bar or unpin" },
+      { key: "a /", does: "Find or add a symbol" },
+      { key: "Del ⌫", does: "Remove the row" },
+      { key: "Ctrl+Z", does: "Undo a removal" },
+      { key: "r", does: "Refresh the prices" }
+    ]},
+    { title: "Chart", rows: [
+      { key: "← →", does: "Move along the chart" },
+      { key: "[ ]", does: "Change the range" },
+      { key: "s", does: "Switch chart style" }
+    ]},
+    { title: "Lists", rows: [
+      { key: "w", does: "Open the list menu" },
+      { key: "o", does: "Open Sort" },
+      { key: "u", does: "Switch % and ±" }
+    ]}
+  ]
+  readonly property int split: 1
   readonly property bool twoColumns: width >= Style.space(420)
   readonly property int columnWidth: twoColumns ? Math.floor((width - columns.spacing) / 2) : width
-  readonly property int contentHeight: title.height + scroll.contentHeight
-  // Both columns leave room for the longest shortcut.
+  readonly property int contentHeight: headingHeight + scroll.contentHeight
   readonly property int keyWidth: {
     var font = keyMetrics.font
     var widest = 0
@@ -41,20 +54,6 @@ OverRows {
     return widest
   }
   FontMetrics { id: keyMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
-
-  Rectangle {
-    anchors.fill: parent
-    color: root.look.ground
-    visible: !root.open
-  }
-  PageHeading {
-    id: title
-    width: parent.width
-    look: root.look
-    title: "Keyboard shortcuts"
-    action: "Close"
-    onDismissed: root.closeRequested()
-  }
 
   component Group: Column {
     id: group
@@ -78,18 +77,16 @@ OverRows {
         width: group.width
         spacing: Style.space(10)
 
-        Text {
+        StonksText {
           width: group.keyWidth
-          textFormat: Text.PlainText
           text: helpRow.modelData.key
           color: root.look.foreground
           font.family: root.look.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
         }
-        Text {
+        StonksText {
           width: parent.width - group.keyWidth - parent.spacing - Style.space(8)
-          textFormat: Text.PlainText
           text: helpRow.modelData.does
           color: root.look.dim
           font.family: root.look.fontFamily
@@ -102,15 +99,31 @@ OverRows {
 
   Flickable {
     id: scroll
-    anchors.top: title.bottom
-    anchors.bottom: parent.bottom
+    y: root.headingHeight
     width: parent.width
+    height: Math.max(0, root.height - root.headingHeight)
     contentWidth: width
     contentHeight: sheetColumn.implicitHeight
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     interactive: contentHeight > height
-    Controls.ScrollBar.vertical: ViewScrollBar { look: root.look; scrolls: scroll.interactive }
+    Controls.ScrollBar.vertical: Controls.ScrollBar {
+      id: helpBar
+      z: 10
+      background: null
+      contentItem: Rectangle {
+        radius: root.look.retro ? 0 : Style.cornerRadius
+        color: root.look.foreground
+        opacity: helpBar.pressed ? 0.9 : helpBar.hovered ? 0.6 : 0.32
+      }
+      onParentChanged: { if (parent) { anchors.right = parent.right; anchors.top = parent.top; anchors.bottom = parent.bottom } }
+      width: Style.space(8)
+      padding: Style.space(2)
+      hoverEnabled: true
+      policy: scroll.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+      visible: scroll.interactive
+      minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
+    }
 
     Column {
       id: sheetColumn
@@ -134,10 +147,9 @@ OverRows {
         }
       }
       PanelSeparator { foreground: root.look.foreground }
-      Text {
+      StonksText {
         objectName: "helpCredit"
         width: parent.width
-        textFormat: Text.PlainText
         text: (root.version ? "Stonks " + root.version + "\n" : "") + "Prices from Yahoo · Overnight from Robinhood"
         color: root.look.dim
         font.family: root.look.fontFamily

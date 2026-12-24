@@ -1,13 +1,11 @@
 import QtQuick
 import qs.Commons
-import qs.Commons as Commons
 import qs.Ui
 import "Motion.js" as Motion
 
-// The pinned "+ Find or add a symbol" bar. A note there says for a moment
-// what just happened, or why a key did nothing; a notice says, until it is
-// fixed, what needs fixing. Painted
-// in its surface's ground, it covers the rows it passes on a growing edge.
+// The pinned "+ Find or add a symbol" bar. A note says for a moment what just
+// happened; a notice says what needs fixing until resolved. Painted over the
+// surface's ground so it covers rows on an easing edge.
 Item {
   id: root
 
@@ -20,18 +18,14 @@ Item {
   property string action: ""
   property string detail: ""
   property string label: "+  Find or add a symbol"
-  // "Undo NVDA", or "" for none.
   property string undoLabel: ""
   property real undoOpacity: 1
-  // The undo stays while the pointer is on it.
-  readonly property bool undoHovered: undoMouse.containsMouse
+  property bool undoHovered: false
   property string updateLabel: ""
   readonly property bool undoing: undoLabel !== ""
   readonly property string sideLabel: undoing ? undoLabel : updateLabel
-  readonly property real undoRoom: sideLabel !== "" ? Math.ceil(undoText.implicitWidth) + Style.space(20) + Style.space(4) : 0
-  // The room the main button and its words leave for the end button: both
-  // glide together on OutCubic, stopping within half a pixel, cleanly
-  // uncovering the side button as it fades in.
+  readonly property bool acts: !note && !notice
+  readonly property real undoRoom: sideLabel !== "" ? Math.ceil(sideButton.implicitWidth) + Style.space(4) : 0
   property real wordsRoom: 0
   property real sideIn: 1
   property real noteIn: 1
@@ -40,84 +34,43 @@ Item {
   onUndoRoomChanged: {
     if (still) return
     if (!seen || !visible || Motion.duration(Style, 160) <= 0 || Math.abs(undoRoom - wordsRoom) < 0.5) {
-      roomAnim.stop()
-      wordsRoom = undoRoom
-      return
+      roomAnim.stop(); wordsRoom = undoRoom; return
     }
-    roomAnim.stop()
-    roomAnim.to = undoRoom
-    roomAnim.start()
+    roomAnim.stop(); roomAnim.to = undoRoom; roomAnim.start()
   }
   onWordsRoomChanged: if (roomAnim.running && Math.abs(wordsRoom - roomAnim.to) < 0.5) {
-    roomAnim.stop()
-    wordsRoom = roomAnim.to
+    roomAnim.stop(); wordsRoom = roomAnim.to
   }
-  NumberAnimation {
-    id: roomAnim
-    target: root
-    property: "wordsRoom"
-    duration: Motion.duration(Style, 160)
-    easing.type: Easing.OutCubic
-  }
+  NumberAnimation { id: roomAnim; target: root; property: "wordsRoom"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic }
 
   onSideLabelChanged: {
     if (still) return
     if (sideLabel !== "" && seen && visible && Motion.duration(Style, 140) > 0) {
-      sideInAnim.stop()
-      sideIn = 0
-      sideInAnim.start()
+      sideInAnim.stop(); sideIn = 0; sideInAnim.start()
     } else {
-      sideInAnim.stop()
-      sideIn = 1
+      sideInAnim.stop(); sideIn = 1
     }
   }
-  onSideInChanged: if (sideInAnim.running && sideIn > 0.99) {
-    sideInAnim.stop()
-    sideIn = 1
-  }
-  NumberAnimation {
-    id: sideInAnim
-    target: root
-    property: "sideIn"
-    to: 1
-    duration: Motion.duration(Style, 140)
-    easing.type: Easing.OutCubic
-  }
+  onSideInChanged: if (sideInAnim.running && sideIn > 0.99) { sideInAnim.stop(); sideIn = 1 }
+  NumberAnimation { id: sideInAnim; target: root; property: "sideIn"; to: 1; duration: Motion.duration(Style, 140); easing.type: Easing.OutCubic }
 
   onNoteChanged: {
     if (still) return
     if (note !== "" && noteOpacity >= 1 && seen && visible && Motion.duration(Style, 120) > 0) {
-      noteInAnim.stop()
-      noteIn = 0
-      noteInAnim.start()
+      noteInAnim.stop(); noteIn = 0; noteInAnim.start()
     } else {
-      noteInAnim.stop()
-      noteIn = 1
+      noteInAnim.stop(); noteIn = 1
     }
   }
-  onNoteOpacityChanged: if (noteOpacity < 1 && noteInAnim.running) {
-    noteInAnim.stop()
-    noteIn = 1
-  }
-  onNoteInChanged: if (noteInAnim.running && noteIn > 0.99) {
-    noteInAnim.stop()
-    noteIn = 1
-  }
-  NumberAnimation {
-    id: noteInAnim
-    target: root
-    property: "noteIn"
-    to: 1
-    duration: Motion.duration(Style, 120)
-    easing.type: Easing.OutCubic
-  }
+  onNoteOpacityChanged: if (noteOpacity < 1 && noteInAnim.running) { noteInAnim.stop(); noteIn = 1 }
+  onNoteInChanged: if (noteInAnim.running && noteIn > 0.99) { noteInAnim.stop(); noteIn = 1 }
+  NumberAnimation { id: noteInAnim; target: root; property: "noteIn"; to: 1; duration: Motion.duration(Style, 120); easing.type: Easing.OutCubic }
 
-  // A note stays while the pointer is on the bar.
-  readonly property bool hovered: addMouse.containsMouse
+  readonly property bool hovered: addMouse.containsMouse || addButtonHovered
+  property bool addButtonHovered: false
   property real noteOpacity: 1
   property real coveredOpacity: 1
   function fadeIn() { coveredIn.restart() }
-  // Closing stops fades and slides where they are; an open shows them whole.
   function freeze() {
     if (coveredIn.running) coveredIn.pause()
     if (roomAnim.running) roomAnim.pause()
@@ -125,14 +78,10 @@ Item {
     if (noteInAnim.running) noteInAnim.pause()
   }
   function settle() {
-    coveredIn.stop()
-    coveredOpacity = 1
-    roomAnim.stop()
-    wordsRoom = undoRoom
-    sideInAnim.stop()
-    sideIn = 1
-    noteInAnim.stop()
-    noteIn = 1
+    coveredIn.stop(); coveredOpacity = 1
+    roomAnim.stop(); wordsRoom = undoRoom
+    sideInAnim.stop(); sideIn = 1
+    noteInAnim.stop(); noteIn = 1
   }
   onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.settle() })
   Connections {
@@ -140,80 +89,56 @@ Item {
     ignoreUnknownSignals: true
     function onReduceMotionChanged() { if (Style.reduceMotion) root.settle() }
   }
-  NumberAnimation {
-    id: coveredIn
-    target: root
-    property: "coveredOpacity"
-    from: 0
-    to: 1
-    duration: Motion.duration(Style, 160)
-    easing.type: Easing.Bezier
-    easing.bezierCurve: Motion.curve(Style)
-  }
-  onCoveredOpacityChanged: if (coveredIn.running && coveredOpacity > 0.99) {
-    coveredIn.stop()
-    coveredOpacity = 1
-  }
+  NumberAnimation { id: coveredIn; target: root; property: "coveredOpacity"; from: 0; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) }
+  onCoveredOpacityChanged: if (coveredIn.running && coveredOpacity > 0.99) { coveredIn.stop(); coveredOpacity = 1 }
 
   signal clicked()
   signal noticeClicked()
   signal undoClicked()
   signal updateClicked()
 
-  // A button as the shell draws one (Ui/Button.qml, `bordered`): the
-  // theme's border at rest, the cursor's border and fill under the pointer,
-  // the pressed fill, and a little give while held. `mouse` is its own.
-  component FooterButton: BorderSurface {
-    property MouseArea mouse: null
-    property bool acts: true
-    property bool retro: false
-    property color foreground: Commons.Color.foreground
-    readonly property bool hot: acts && !!mouse && mouse.containsMouse
-    radius: retro ? 0 : Style.cornerRadius
-    color: !acts || !mouse ? "transparent"
-      : mouse.pressed ? Style.pressedFillFor(foreground, Commons.Color.accent)
-      : hot ? Style.hoverFillFor(foreground, Commons.Color.accent) : "transparent"
-    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 120) } }
-    borderSpec: !acts ? Border.none()
-      : Border.controlSpec(hot ? "hover-cursor" : "normal", foreground, Commons.Color.accent)
-    scale: acts && !!mouse && mouse.pressed ? 0.97 : 1
-    Behavior on scale {
-      NumberAnimation {
-        duration: Motion.duration(Style, 160)
-        easing.type: Easing.Bezier
-        easing.bezierCurve: Motion.curve(Style)
-      }
-    }
-  }
-
   readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight + Style.space(4))
   implicitHeight: barHeight
   height: implicitHeight
 
-  Rectangle {
-    anchors.fill: parent
-    color: root.look.ground
-  }
+  Rectangle { anchors.fill: parent; color: root.look.ground }
 
-  FooterButton {
+  // Outlined add button via qs.Ui.Button when no note or notice covers it.
+  Button {
+    id: addButton
     z: 1
+    visible: root.acts
     anchors.fill: parent
     anchors.rightMargin: root.wordsRoom
-    mouse: addMouse
-    acts: !root.note && !root.notice
-    retro: root.look.retro
+    bordered: true
+    leftAlign: true
+    radius: root.look.retro ? 0 : Style.cornerRadius
     foreground: root.look.foreground
+    fontFamily: root.look.fontFamily
+    fontSize: Style.font.body
+    horizontalPadding: Style.space(10)
+    verticalPadding: 0
+    opacity: root.coveredOpacity
+    text: ""
+    onHovered: function(h) { root.addButtonHovered = h }
+    onClicked: root.clicked()
+  }
 
-    Text {
+  // Words shown over addButton (when acting) or directly on ground (note/notice).
+  Item {
+    z: 2
+    anchors.fill: parent
+    anchors.rightMargin: root.wordsRoom
+
+    StonksText {
       id: footerWords
       objectName: "footerText"
       anchors.left: parent.left
-      anchors.leftMargin: parent.acts ? Style.space(10) : 0
+      anchors.leftMargin: root.acts ? Style.space(10) : 0
       anchors.verticalCenter: parent.verticalCenter
-      width: Math.max(0, root.width - root.undoRoom - (parent.acts ? Style.space(20) : 0)
+      width: Math.max(0, root.width - root.undoRoom - (root.acts ? Style.space(20) : 0)
         - (noticeButton.visible ? noticeButton.width + Style.space(10) : 0))
       elide: Text.ElideRight
-      textFormat: Text.PlainText
       text: root.note || (root.notice ? root.notice + (root.detail ? "\n" + root.detail : "") : root.label)
       color: root.look.foreground
       opacity: root.note ? root.noteOpacity * root.noteIn : root.coveredOpacity
@@ -223,64 +148,49 @@ Item {
 
     MouseArea {
       id: addMouse
-      anchors.left: parent.left
-      anchors.top: parent.top
-      anchors.bottom: parent.bottom
-      // Never steals a click meant for the side button while the border glides.
-      width: Math.min(parent.width, Math.max(0, root.width - root.undoRoom))
-      // Undoes the press's give, so a press near the edge still counts.
-      scale: 1 / parent.scale
+      visible: !root.acts
+      anchors.fill: parent
       hoverEnabled: true
-      cursorShape: parent.acts ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: if (parent.acts) root.clicked()
-      // A double-click is one click: an undo, then not a search.
-      onDoubleClicked: {}
+      cursorShape: Qt.ArrowCursor
+      acceptedButtons: Qt.NoButton
     }
 
-    ListAction {
+    Button {
       id: noticeButton
       objectName: "noticeAction"
-      look: root.look
       visible: !root.note && root.action !== ""
-      text: root.action
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      onActivated: root.noticeClicked()
+      bordered: true
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      foreground: root.look.foreground
+      fontFamily: root.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(5)
+      text: root.action
+      onClicked: root.noticeClicked()
     }
   }
 
-  FooterButton {
+  Button {
+    id: sideButton
     objectName: "footerUndo"
-    z: 0
+    z: 3
     visible: root.sideLabel !== ""
     anchors.top: parent.top
     anchors.bottom: parent.bottom
     anchors.right: parent.right
-    width: root.undoRoom - Style.space(4)
-    opacity: Math.min(1, root.wordsRoom / Math.max(1, root.undoRoom)) * (root.undoing ? root.undoOpacity : 1) * root.sideIn
-    mouse: undoMouse
-    retro: root.look.retro
+    bordered: true
+    radius: root.look.retro ? 0 : Style.cornerRadius
     foreground: root.look.foreground
-
-    Text {
-      id: undoText
-      anchors.centerIn: parent
-      textFormat: Text.PlainText
-      text: root.sideLabel
-      color: root.look.foreground
-      font.family: root.look.fontFamily
-      font.pixelSize: Style.font.bodySmall
-    }
-
-    MouseArea {
-      id: undoMouse
-      anchors.fill: parent
-      scale: 1 / parent.scale
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: root.undoing ? root.undoClicked() : root.updateClicked()
-      // A double-click is one click: the undo or the update, then nothing.
-      onDoubleClicked: {}
-    }
+    fontFamily: root.look.fontFamily
+    fontSize: Style.font.bodySmall
+    horizontalPadding: Style.space(10)
+    verticalPadding: 0
+    opacity: Math.min(1, root.wordsRoom / Math.max(1, root.undoRoom)) * (root.undoing ? root.undoOpacity : 1) * root.sideIn
+    text: root.sideLabel
+    onHovered: function(h) { root.undoHovered = h }
+    onClicked: root.undoing ? root.undoClicked() : root.updateClicked()
   }
 }

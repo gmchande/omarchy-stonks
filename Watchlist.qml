@@ -1,29 +1,26 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "Chart.js" as Chart
 import "Figures.js" as Figures
 import "Freshness.js" as Freshness
 import "Settings.js" as Settings
 import "Rows.js" as Rows
 import "Motion.js" as Motion
-// The scrolling rows: cursor, drag, scroll and wheel. Surfaces pass data in
-// and save what the signals ask. A recycled pool of `WatchlistRow` items sized
-// to the viewport plus a small buffer (and any lifted or folding row) avoids
-// allocating or rebuilding delegates for off-screen rows.
-Flickable {
+
+// Native Qt ListView backed by a keyed ListModel updated via minimal
+// remove/move/insert operations (`Rows.syncOrderedModel`), replacing the
+// custom Flickable row pool, ReorderDrag, RowPointer, and ViewScrollBar.
+ListView {
   id: root
 
-  // Arrives whole, so comparing it with the last says what changed.
-  // Handlers read it, not a binding derived from it, which may lag behind.
   property var view: ({ list: "", listKey: "=", order: "manual", reversed: false, changeMode: "pct", rows: [], shown: [], allSymbols: [] })
   property var quotes: ({})
   property var newestTrades: ({})
-  // Robinhood's answers, by symbol, and the clock a row's 1D runs on to
-  // before the open, five minutes at a time (`Service.viewDayClock`).
   property var nights: ({})
   property int dayClock: 0
   property var entries: ({})
@@ -35,153 +32,170 @@ Flickable {
   property int minuteNow: 0
   property bool overnightList: false
   property var owed: ({})
-  // Symbols asked to refresh under 2 s ago: freshness gives them grace.
   property var asking: ({})
   property var nightFailed: ({})
   property Look look
   property var calendars: null
   property int rowHeight: Style.space(40)
   property int rowGap: Style.space(2)
-  // Closed or closing: a pointer moving over it moves no cursor.
   property bool surfaceOpen: true
-  // A screen shows the rows: out of sight, a removed row goes and the
-  // selected fill moves at once. Hidden while open, or as the shell's
-  // animations turn off, what moves lands; a closing surface holds it
-  // through its fade (`pauseRows`).
   property bool seen: true
-  function landMoves() {
-    settleRows()
-  }
-  // Judged a turn later, once a close has said so too.
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && root.surfaceOpen) root.landMoves() })
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) root.landMoves() }
-  }
-  // The rows' view height while they show. The panel's card shrinks to the
-  // key sheet or a view, hiding the rows, but sight is still judged by this.
   property real sightHeight: height
-  // How far down the view the list menu covers the rows; 0 while it's shut.
   property real menuCovers: 0
-  // Yahoo sends nothing at all: the surface says so once, and no row warns.
   property bool sourceDown: false
+  property bool held: false
 
   property string cursorSymbol: ""
-  // The row the wheel or a removal (`handTo`) brought under a still pointer:
-  // its remove button waits for the pointer to move or a key.
   property string scrolledUnder: ""
   property var displayedSymbols: []
   property var arrangedView: null
+  property bool animateList: false
+  property int transitionMs: 160
+  property bool switching: false
+  property var seenLines: ({})
+  property var places: ({})
+  property var listKeys: []
+  property var liveDelegates: Object.create(null)
+  property int delegateRev: 0
+  property var foldingSymbols: []
 
   readonly property int rowPitch: rowHeight + rowGap
-  // Read at each use: a handler of rowPitch's change runs before a binding
-  // on it would catch up.
   function rowSize() { return { pitch: rowPitch, height: rowHeight } }
+  function rowsLength() { return Math.max(0, displayedSymbols.length * rowPitch - rowGap) }
+  function clampY(y) { return Math.max(0, Math.min(rowsLength() - height, y)) }
+  function snappedY(y) { return clampY(Math.round(y / rowPitch) * rowPitch) }
+  function snapToRow() { takeOver(); contentY = snappedY(contentY) }
+  function pageRows() { return Math.max(1, Math.floor((sightHeight + rowGap) / rowPitch) - 1) }
+  function wholeInSight(index, top) { return Rows.rowWhole(index, rowSize(), top, sightHeight) }
+  function restingTopFor(index, top) { return Rows.restingTop(index, rowSize(), top, sightHeight, rowsLength()) }
+  function sameList(a, b) {
+    if (!a || !b || a.length !== b.length) return false
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
+
   property int lastPitch: 0
-  onRowPitchChanged: {
-    if (lastPitch > 0) {
+  property bool keepingCursor: false
+  function syncPitch() {
+    if (lastPitch > 0 && rowPitch !== lastPitch) {
+      keepingCursor = true
       var top = Math.round(headedY / lastPitch)
       var own = cursorSymbol
+      lastPitch = rowPitch
+      forceLayout()
       takeOver()
       contentY = clampY(top * rowPitch)
       cursorSymbol = own
-      // And keeps the cursor's row whole in sight, as a shorter surface does.
       keepCursorInSight()
-      syncPool()
+      keepingCursor = false
+      return
     }
     lastPitch = rowPitch
   }
+  // Declared before `cursorRow` so font-size pitch/sight changes scroll the
+  // cursor back into sight before `cursorRow` re-evaluates.
+  onRowHeightChanged: syncPitch()
+  onRowPitchChanged: syncPitch()
   readonly property real headedY: glide.running ? glide.to : contentY
-  // Read where the list is headed, so a key gliding the list to its row
-  // keeps it.
-  readonly property string cursorRow: Rows.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === reorder.lifted, featuredSymbol,
-    rowSize(), headedY, sightHeight)
-  // A cursor of your own that leaves sight is let go, on these changes
-  // rather than on cursorRow's, which reads the cursor it would clear.
-  onHeadedYChanged: letGoUnseen()
   onSightHeightChanged: keepCursorInSight()
+  readonly property string cursorRow: Rows.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
+    rowSize(), headedY, sightHeight)
+  onHeadedYChanged: letGoUnseen()
   onDisplayedSymbolsChanged: letGoUnseen()
   function letGoUnseen() {
-    if (cursorSymbol !== "" && !Rows.chosenSeen(displayedSymbols, cursorSymbol, cursorSymbol === reorder.lifted, rowSize(), headedY, sightHeight))
+    if (keepingCursor) return
+    if (cursorSymbol !== "" && !Rows.chosenSeen(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, rowSize(), headedY, sightHeight))
       cursorSymbol = ""
   }
   property real lastSight: 0
   function keepCursorInSight() {
-    var keep = cursorSymbol !== "" ? (cursorSymbol !== reorder.lifted ? cursorSymbol : "")
-      : featuredSymbol
+    var keep = cursorSymbol !== "" ? (cursorSymbol !== dragCtl.lifted ? cursorSymbol : "") : featuredSymbol
     var at = displayedSymbols.indexOf(keep)
-    // The featured row only if it was whole in sight before, so a resize
-    // never pulls the list back to it.
     if (keep !== "" && cursorSymbol === "" && !(at >= 0 && Rows.rowWhole(at, rowSize(), headedY, lastSight))) at = -1
     if (at >= 0 && sightHeight >= rowHeight && !wholeInSight(at, headedY)) {
+      var prevKeeping = keepingCursor
+      keepingCursor = true
       var own = cursorSymbol
-      // Judged from where a key's glide was headed, so stopping the glide
-      // never lets the cursor go on the way.
       var to = restingTopFor(at, headedY)
       takeOver()
       contentY = to
       cursorSymbol = own
+      keepingCursor = prevKeeping
     }
     lastSight = sightHeight
     letGoUnseen()
   }
-  // Set while a row's menu is open: it takes the pointer's hover from the list.
-  property bool held: false
-  readonly property bool sortHeld: listHover.hovered || reorder.lifted !== "" || held
+
+  readonly property bool sortHeld: listHover.hovered || dragCtl.lifted !== "" || held
   readonly property bool manualOrder: view.order === "manual"
+  readonly property bool listAnimating: listAnimTimer.running
+  readonly property bool settling: glide.running || moving
+  readonly property bool hasNightsMap: nights !== null
+
+  Timer {
+    id: listAnimTimer
+    interval: Motion.duration(Style, root.transitionMs) + 20
+    onTriggered: if (root.featuredSymbol) root.rowRested(root.featuredSymbol)
+  }
 
   signal featureRequested(string symbol)
   signal unpinRequested()
   signal removeRequested(string symbol)
-  // x, y in the scene.
   signal menuRequested(string symbol, real x, real y)
   signal listsRequested(string symbol)
   signal manualOrderRequested(var symbols)
-  // A drag, J or K on a sorted order; the surface says why.
   signal moveRefused()
   signal arranged()
   signal rowRested(string symbol)
-  // The pointer moved over the rows.
   signal pointerMoved()
 
+  model: ListModel { id: rowModel }
+  spacing: rowGap
   implicitHeight: rowsLength()
-  contentWidth: width
-  contentHeight: implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
   flickableDirection: Flickable.VerticalFlick
   interactive: contentHeight > height
-  // A drag or a flick takes the list over from a glide.
+  cacheBuffer: glide.running && Math.abs(glide.to - contentY) > height ? 0 : Math.max(rowPitch * 2, Math.ceil(sightHeight))
+
   onMovementStarted: takeOver()
-  // Shown as needed, as Omarchy's own lists show theirs.
-  ScrollBar.vertical: ViewScrollBar {
-    look: root.look
-    scrolls: root.interactive
+  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && root.surfaceOpen) root.settleRows() })
+  Connections {
+    target: Style
+    ignoreUnknownSignals: true
+    function onReduceMotionChanged() { if (Style.reduceMotion) root.settleRows() }
+  }
+  onListKeysChanged: {
+    for (var key in places) if (listKeys.indexOf(key) < 0) delete places[key]
+  }
+
+  // Right-anchored vertical scrollbar (stays anchored across text size changes).
+  Controls.ScrollBar.vertical: Controls.ScrollBar {
     id: scrollBar
     objectName: "watchScroll"
-    active: root.interactive
+    z: 10
+    background: null
+    contentItem: Rectangle {
+      radius: root.look.retro ? 0 : Style.cornerRadius
+      color: root.look.foreground
+      opacity: scrollBar.pressed ? 0.9 : scrollBar.hovered ? 0.6 : 0.32
+    }
+    onParentChanged: { if (parent) { anchors.right = parent.right; anchors.top = parent.top; anchors.bottom = parent.bottom } }
+    width: Style.space(8)
+    padding: Style.space(2)
+    hoverEnabled: true
+    policy: root.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+    visible: root.interactive
+    minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
   }
 
-  // A WheelHandler ignores the touchpad's events unless it accepts TouchPad.
+  // Compact wheel/touchpad scrolling (Omarchy 4.0.6+ safe).
+  readonly property real touchpadFactor: Style.touchpadScrollFactor || 3
   WheelHandler {
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-    onWheel: function(event) {
-      event.accepted = root.wheelEvent(event.phase, event.pixelDelta.y, event.angleDelta.y)
-    }
+    onWheel: function(event) { event.accepted = root.wheelEvent(event.phase, event.pixelDelta.y, event.angleDelta.y) }
   }
-
-  // A touchpad's pixels reach the shell at Hyprland's 0.4 of the fingers'
-  // travel, so Omarchy's menu scales them by its own factor, which Stonks
-  // follows, and by the 3 it chose until its shell has one.
-  readonly property real touchpadFactor: Style.touchpadScrollFactor || 3
-
-  // The wheel and the touchpad move the list at once and leave it where they
-  // stop, as Omarchy's own lists do. Says whether the list took the event.
   function wheelEvent(phase, pixels, angle) {
-    // A wheel's notches come with no scroll phase: 120 units, and three rows,
-    // a notch, or parts of one from a high-resolution wheel. On Wayland a
-    // notch carries 15 pixels too, so only the touchpad moves by pixels.
     var by = phase === Qt.NoScrollPhase ? -angle / 120 * 3 * rowPitch : -pixels * touchpadFactor
     if (by === 0) return false
     endClick()
@@ -192,7 +206,6 @@ Flickable {
     return true
   }
 
-  // A key or a drop glides the list to its row.
   NumberAnimation {
     id: glide
     target: root
@@ -200,46 +213,52 @@ Flickable {
     duration: Motion.duration(Style, 160)
     easing.type: Easing.OutCubic
   }
-
-  RowPointer {
-    id: listHover
-    parent: root
-    onMoved: function(x, y) {
-      if (!root.surfaceOpen) return
-      root.scrolledUnder = ""
-      root.pointAt(x, y)
-      root.pointerMoved()
-    }
+  function takeOver() { glide.stop() }
+  function glideTo(y) {
+    var target = clampY(y)
+    glide.stop()
+    if (target === contentY) return
+    glide.from = contentY
+    glide.to = target
+    glide.start()
+  }
+  function scrollToRow(index) {
+    var at = Rows.topShowing(index, rowSize(), headedY, height)
+    if (at !== headedY) glideTo(snappedY(at))
   }
 
-  // Read where the list is headed: mid-glide, the row that will rest under
-  // the pointer.
+  PointerMoveGate { id: pointerGate; referenceItem: root; threshold: 2 }
+  HoverHandler {
+    id: listHover
+    onPointChanged: {
+      if (!hovered || !root.surfaceOpen) return
+      if (pointerGate.moved(root, point.position)) {
+        root.scrolledUnder = ""
+        root.pointAt(point.scenePosition.x, point.scenePosition.y)
+        root.pointerMoved()
+      }
+    }
+    onHoveredChanged: if (!hovered) pointerGate.reset()
+  }
+
   function pointAt(x, y) {
-    var seen = mapFromItem(null, x, y)
-    // A lifted row is the drag's, and the trailing edge the scrollbar's: neither
-    // moves the cursor.
-    if (reorder.lifted !== "" || scrollBar.pressed || (scrollBar.visible && seen.x >= scrollBar.x)) return false
-    var at = Math.floor((seen.y + headedY) / rowPitch)
+    var pos = mapFromItem(null, x, y)
+    if (dragCtl.lifted !== "" || scrollBar.pressed || (scrollBar.visible && pos.x >= scrollBar.x)) return false
+    var at = Math.floor((pos.y + headedY) / rowPitch)
     if (at < 0 || at >= displayedSymbols.length) return false
     cursorSymbol = displayedSymbols[at]
     return true
   }
-
   function pointAtPointer(scrolled) {
-    if (listHover.hovered && surfaceOpen && pointAt(listHover.scenePosition.x, listHover.scenePosition.y) && scrolled)
+    if (listHover.hovered && surfaceOpen && pointAt(listHover.point.scenePosition.x, listHover.point.scenePosition.y) && scrolled)
       scrolledUnder = cursorSymbol
   }
 
-  function entryOf(symbol) {
-    return entries && entries[symbol] ? entries[symbol] : null
-  }
-
-  // Its time is the price's the row shows at rest (`Figures.listRow`).
+  function entryOf(symbol) { return entries && entries[symbol] ? entries[symbol] : null }
   function freshnessOf(symbol, quote, newestTrade) {
     var q = quote !== undefined ? quote : (quotes[symbol] || null)
     var nt = newestTrade !== undefined ? newestTrade : (newestTrades[symbol] || null)
-    return Freshness.freshness(entryOf(symbol), q, now, owed[symbol] || 0, !!asking[symbol],
-      nt, !!nightFailed[symbol], calendars)
+    return Freshness.freshness(entryOf(symbol), q, now, owed[symbol] || 0, !!asking[symbol], nt, !!nightFailed[symbol], calendars)
   }
 
   function moveCursor(delta) {
@@ -249,66 +268,11 @@ Flickable {
     var next = Math.max(0, Math.min(displayedSymbols.length - 1, current < 0 ? 0 : current + delta))
     select(displayedSymbols[next])
   }
-
-  // Home and End.
   function moveCursorTo(index) {
     endClick()
     if (displayedSymbols.length === 0) return
     select(displayedSymbols[Math.max(0, Math.min(displayedSymbols.length - 1, index))])
   }
-
-  // A page key's step: the rows wholly in sight, less one, so the row it
-  // leaves stays in sight.
-  function pageRows() {
-    return Math.max(1, Math.floor((sightHeight + rowGap) / rowPitch) - 1)
-  }
-
-  // Not contentHeight, which lags a pitch behind while onRowPitchChanged runs.
-  function rowsLength() {
-    return Math.max(0, displayedSymbols.length * rowPitch - rowGap)
-  }
-
-  function clampY(y) {
-    return Math.max(0, Math.min(rowsLength() - height, y))
-  }
-
-  function snappedY(y) {
-    return clampY(Math.round(y / rowPitch) * rowPitch)
-  }
-
-  function snapToRow() {
-    takeOver()
-    contentY = snappedY(contentY)
-  }
-
-  // A glide stopped and restarted in one turn passes through false, so a
-  // reader waits a turn.
-  readonly property bool settling: glide.running || moving
-
-  // Another hand moves the list: a glide stops.
-  function takeOver() {
-    glide.stop()
-  }
-
-  function glideTo(y) {
-    var target = clampY(y)
-    glide.stop()
-    if (target === contentY) return
-    glide.from = contentY
-    glide.to = target
-    glide.start()
-  }
-
-  // Glides to bring the row whole into view, resting on a row boundary. A
-  // row already whole leaves the list where it is, between rows too.
-  function scrollToRow(index) {
-    var at = Rows.topShowing(index, rowSize(), headedY, height)
-    if (at !== headedY) glideTo(snappedY(at))
-  }
-
-  // Heads for the row first, so the cursor is set on a row in sight. A row
-  // picked by a click (`pointed`) may come to rest under the pointer that
-  // picked it, so its remove button waits as one scrolled under it does.
   function select(symbol, pointed) {
     var index = displayedSymbols.indexOf(symbol)
     if (index < 0) return
@@ -316,9 +280,6 @@ Flickable {
     cursorSymbol = symbol
     scrolledUnder = pointed ? symbol : ""
   }
-
-  // A removal hands the cursor on: a row in sight keeps the list where the
-  // click stopped it, even between rows.
   function handTo(symbol) {
     var index = displayedSymbols.indexOf(symbol)
     if (index >= 0 && Rows.rowSeen(index, rowSize(), headedY, sightHeight)) cursorSymbol = symbol
@@ -326,448 +287,297 @@ Flickable {
     scrolledUnder = symbol
   }
 
-  // A click stops the list and puts the cursor on its row, under the
-  // pointer. A double-click is one click: a press near the last click within
-  // the double-click interval does nothing, and so does a press Qt calls a
-  // double-click's `second`, unless its first was this list's last click and
-  // the wheel, a key or a row's move came between (endClick).
+  // Click deduplication.
   property real lastClickTime: 0
   property point lastClickPlace: Qt.point(-1, -1)
   property real rowClickAt: 0
   property real clickEndedAt: 0
-  function clickRow(symbol, x, y, second) {
-    return takeClick(symbol, x, y, clickCounts(x, y, second))
-  }
-  // Changes nothing, so a press can ask and act on the answer at release.
+  property string removeArmed: ""
+  function clickRow(symbol, x, y, second) { return takeClick(symbol, x, y, clickCounts(x, y, second)) }
   function clickCounts(x, y, second) {
-    var now = Date.now()
+    var t = Date.now()
     var interval = Application.styleHints.mouseDoubleClickInterval
     var near = Application.styleHints.startDragDistance
-    return second ? clickEndedAt >= rowClickAt && clickEndedAt > 0 && now - rowClickAt < interval
-      : !(now - lastClickTime < interval
-        && Math.abs(x - lastClickPlace.x) <= near && Math.abs(y - lastClickPlace.y) <= near)
+    return second ? clickEndedAt >= rowClickAt && clickEndedAt > 0 && t - rowClickAt < interval
+      : !(t - lastClickTime < interval && Math.abs(x - lastClickPlace.x) <= near && Math.abs(y - lastClickPlace.y) <= near)
   }
   function takeClick(symbol, x, y, counts) {
-    var now = Date.now()
-    lastClickTime = now
-    lastClickPlace = Qt.point(x, y)
-    rowClickAt = now
+    var t = Date.now()
+    lastClickTime = t; lastClickPlace = Qt.point(x, y); rowClickAt = t
     if (!counts || displayedSymbols.indexOf(symbol) < 0) return false
-    takeOver()
-    cancelFlick()
+    takeOver(); cancelFlick()
     cursorSymbol = symbol
     if (scrolledUnder !== "") scrolledUnder = symbol
     return true
   }
-  property string removeArmed: ""
-  function endClick() {
-    lastClickTime = 0
-    clickEndedAt = Date.now()
-  }
-  function forgetClicks() {
-    lastClickTime = 0
-    rowClickAt = 0
-    clickEndedAt = 0
-  }
-  // Rows hidden behind a view forget the last click, so the next one acts.
-  onVisibleChanged: {
-    forgetClicks()
-    if (visible) listHover.rest()
-  }
+  function endClick() { lastClickTime = 0; clickEndedAt = Date.now() }
+  function forgetClicks() { lastClickTime = 0; rowClickAt = 0; clickEndedAt = 0 }
+  onVisibleChanged: { forgetClicks(); if (visible) pointerGate.reset() }
 
-  // Against sightHeight, so the card's edge easing past moves no cursor.
-  function wholeInSight(index, top) {
-    return Rows.rowWhole(index, rowSize(), top, sightHeight)
-  }
-
-  // The rows drawn where the list is headed, a row past each edge as a row
-  // in sight is (`inSight`), which the service fetches ahead. From row
-  // numbers, so it changes only as a row crosses the edge.
+  // Rows in sight (+1 each edge), held across list switches.
   readonly property int sightFirst: Rows.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).first
   readonly property int sightLast: Rows.rowsSeen(rowSize(), headedY - rowPitch, sightHeight + 2 * rowPitch).last
-  // Pool window: visible rows around `contentY` (+1 each side) plus a small
-  // buffer around `headedY`, computed atomically so jumping `contentY` never
-  // sees a half-updated (first, last) pair.
-  readonly property var viewWindow: Rows.rowsSeen(rowSize(), contentY - rowPitch, sightHeight + 2 * rowPitch)
-  readonly property int bufPad: Math.min(sightHeight, 2 * rowPitch)
-  readonly property var bufWindow: Rows.rowsSeen(rowSize(), headedY - bufPad, sightHeight + 2 * bufPad)
-  readonly property string poolRangeKey: viewWindow.first + ":" + viewWindow.last + "|" + bufWindow.first + ":" + bufWindow.last
-  onPoolRangeKeyChanged: if (!switching && arrangedView) syncPool()
-  // Held while a list switch or reopen restores its scroll position so the
-  // service never sees an intermediate slice at the old scroll offset.
   readonly property var sightSymbolsNow: displayedSymbols.slice(sightFirst, Math.max(sightFirst, sightLast + 1))
-  property bool switching: false
   property var sightSymbols: []
   onSightSymbolsNowChanged: if (!switching) sightSymbols = sightSymbolsNow
   onSwitchingChanged: if (!switching) sightSymbols = sightSymbolsNow
 
-  function restingTopFor(index, top) {
-    return Rows.restingTop(index, rowSize(), top, sightHeight, rowsLength())
+  // O(1) delegate registry & folding tracker.
+  function registerRow(sym, item) {
+    if (!sym || !item) return
+    liveDelegates[sym] = item
+    delegateRev++
   }
-
-  function sameList(a, b) {
-    if (!a || !b || a.length !== b.length) return false
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-    return true
-  }
-
-  // With `animate`, a new row fades in at its place and the rest slide. A
-  // list that shortens under its scroll is pulled back, its rows held on
-  // screen, then sliding down to close the gap.
-  function display(next, animate) {
-    var before = displayedSymbols
-    if (sameList(before, next)) return
-    var scrolled = contentY
-    var rows = animate && visible ? rowItems() : null
-    var nextSet = {}
-    for (var n = 0; n < next.length; n++) nextSet[next[n]] = true
-    var beforeSet = {}
-    for (var b = 0; b < before.length; b++) beforeSet[before[b]] = true
-    // A row that leaves folds away where it stood (and stays pinned in the pool
-    // until its fold ends).
-    for (var f = 0; rows && seen && f < before.length; f++) {
-      if (!nextSet[before[f]] && rows[before[f]]) rows[before[f]].fold()
+  function unregisterRow(sym, item) {
+    if (sym && liveDelegates[sym] === item) {
+      delete liveDelegates[sym]
+      delegateRev++
     }
-    displayedSymbols = next
-    contentY = clampY(contentY)
-    if (!switching) syncPool()
+    syncFolding()
+  }
+  function rowItem(symbol) { return symbol ? (liveDelegates[symbol] || null) : null }
+  function rowItems() {
+    var out = {}
+    for (var s in liveDelegates) if (liveDelegates[s]) out[s] = liveDelegates[s]
+    return out
+  }
+  function rowResting(symbol) {
+    if (displayedSymbols.indexOf(symbol) < 0) return false
+    var row = rowItem(symbol)
+    return !listAnimating && (!row || !row.lifted)
+  }
+  function syncFolding() {
+    var out = []
+    for (var s in liveDelegates) if (liveDelegates[s] && liveDelegates[s].folding) out.push(s)
+    if (!sameList(out, foldingSymbols)) foldingSymbols = out
+  }
+
+  function display(next, animate, ms, targetY) {
+    if (sameList(displayedSymbols, next)) return
+    var anim = !!animate && visible && seen && !switching && Motion.duration(Style, ms || 160) > 0
+    animateList = anim
+    transitionMs = ms || 160
+    displayedSymbols = next.slice()
+    var keepY = targetY !== undefined ? targetY : contentY
+    if (anim) {
+      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
+      contentY = clampY(keepY)
+      listAnimTimer.restart()
+    } else {
+      // Reset to top before shrinking/growing rowModel so ListView never
+      // removes items above contentY and shifts originY negative.
+      if (contentY > 0) contentY = 0
+      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+      contentY = clampY(keepY)
+      forceLayout()
+      listAnimTimer.stop()
+    }
     if (glide.running && glide.to > clampY(glide.to)) glideTo(glide.to)
-    if (!rows) return
-    var afterRows = rowItems()
-    for (var i = 0; i < next.length; i++) {
-      if (!beforeSet[next[i]] && afterRows[next[i]]) afterRows[next[i]].join()
-    }
-    var pulled = scrolled - contentY
-    if (pulled <= 0) return
-    for (var j = 0; j < next.length; j++) {
-      if (afterRows[next[j]]) afterRows[next[j]].carry(pulled)
-    }
-    for (var k = 0; k < rowRepeater.count; k++) {
-      var gone = rowRepeater.itemAt(k) as WatchlistRow
-      if (gone && gone.folding) gone.foldY -= pulled
-    }
   }
 
   function pauseRows() {
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var row = rowRepeater.itemAt(i) as WatchlistRow
-      if (row && row.symbol !== "") row.pause()
-    }
+    listAnimTimer.stop()
+    for (var s in liveDelegates) if (liveDelegates[s]) liveDelegates[s].pause()
     if (highlightSlide.running) highlightSlide.pause()
   }
-
   function settleRows() {
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var row = rowRepeater.itemAt(i) as WatchlistRow
-      if (!row || row.symbol === "") continue
-      row.settle()
-      if (row.inSight && !!row.geometry) {
-        row.lineSeen = true
-        seenLines[row.symbol] = true
+    animateList = false
+    listAnimTimer.stop()
+    forceLayout()
+    var baseY = originY
+    for (var s in liveDelegates) {
+      var r = liveDelegates[s]
+      if (!r) continue
+      r.settle()
+      if (r.parent !== null && !r.lifted) {
+        r.opacity = 1
+        if (r.index >= 0) r.y = baseY + r.index * rowPitch
       }
+      if (r.inSight && !!r.geometry) { r.lineSeen = true; seenLines[r.symbol] = true }
     }
     highlightSlide.stop()
     highlightShift = 0
   }
-
-  function forgetGoneCursor() {
-    if (cursorSymbol && view.rows.indexOf(cursorSymbol) < 0) cursorSymbol = ""
-  }
-
-  function applyShown() {
-    display(view.shown.slice(), true)
-    forgetGoneCursor()
-  }
-
+  function forgetGoneCursor() { if (cursorSymbol && view.rows.indexOf(cursorSymbol) < 0) cursorSymbol = "" }
+  function applyShown() { display(view.shown.slice(), true, 160); forgetGoneCursor() }
   function applyMembership() {
     var next = displayedSymbols.filter(function(s) { return view.rows.indexOf(s) >= 0 })
     var joining = view.shown.filter(function(s) { return next.indexOf(s) < 0 })
-    for (var i = 0; i < joining.length; i++)
-      next.splice(Math.min(view.shown.indexOf(joining[i]), next.length), 0, joining[i])
-    display(next, true)
+    for (var i = 0; i < joining.length; i++) next.splice(Math.min(view.shown.indexOf(joining[i]), next.length), 0, joining[i])
+    display(next, true, 160)
     forgetGoneCursor()
   }
 
   function commitManualOrder(next) {
     if (!manualOrder) return
+    var keepY = contentY
     displayedSymbols = next.slice()
-    syncPool()
+    animateList = false
+    listAnimTimer.stop()
+    Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+    contentY = clampY(keepY)
     manualOrderRequested(next)
   }
-
   function moveSymbol(symbol, delta) {
     endClick()
     if (!manualOrder) { moveRefused(); return }
     var from = displayedSymbols.indexOf(symbol)
     var to = from + delta
     if (from < 0 || to < 0 || to >= displayedSymbols.length) return
-    commitManualOrder(Settings.movedSymbols(displayedSymbols, from, to))
+    var next = Settings.movedSymbols(displayedSymbols, from, to)
+    display(next, true, 160)
+    manualOrderRequested(next)
     scrollToRow(to)
     cursorSymbol = symbol
   }
+  function moveSelected(delta) { if (cursorRow) moveSymbol(cursorRow, delta) }
 
-  function moveSelected(delta) {
-    if (cursorRow) moveSymbol(cursorRow, delta)
-  }
+  readonly property alias reorder: dragCtl
+  QtObject {
+    id: dragCtl
+    property string lifted: ""
+    property real liftedY: 0
+    property int fromIndex: -1
+    property int slot: -1
+    property real offset: 0
+    property real pointer: 0
+    property real topAnchor: 0
+    property real bottomAnchor: 0
+    readonly property real reach: Math.max(0, root.rowsLength() - root.height)
+    readonly property real topEdge: Math.min(root.rowPitch, topAnchor)
+    readonly property real bottomEdge: Math.max(root.sightHeight - root.rowPitch, bottomAnchor)
+    readonly property real depth: pointer < topEdge ? pointer - topEdge : pointer > bottomEdge ? pointer - bottomEdge : 0
+    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? root.contentY > 0 : depth > 0 && root.contentY < reach)
 
-  function rowItem(symbol) {
-    if (!symbol) return null
-    var idx = slotBySymbol[symbol]
-    if (idx === undefined) return null
-    var item = rowRepeater.itemAt(idx) as WatchlistRow
-    return item && item.symbol === symbol ? item : null
-  }
-
-  function rowItems() {
-    var rows = {}
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var item = rowRepeater.itemAt(i) as WatchlistRow
-      if (item && item.symbol !== "") rows[item.symbol] = item
+    function begin(symbol, y) {
+      var from = root.displayedSymbols.indexOf(symbol)
+      if (from < 0) return false
+      dropGlide.stop()
+      offset = y - from * root.rowPitch
+      pointer = y - root.contentY
+      topAnchor = pointer; bottomAnchor = pointer
+      liftedY = from * root.rowPitch
+      fromIndex = from; slot = from; lifted = symbol
+      return true
     }
-    return rows
+    function moveTo(y) {
+      if (lifted === "") return
+      pointer = y - root.contentY
+      if (pointer > topAnchor) topAnchor = pointer
+      if (pointer < bottomAnchor) bottomAnchor = pointer
+      liftedY = Math.max(0, Math.min((root.displayedSymbols.length - 1) * root.rowPitch, y - offset))
+      slot = Rows.dragSlot(liftedY / root.rowPitch, slot, root.displayedSymbols.length)
+    }
+    function end() {
+      var from = fromIndex, to = slot
+      if (from < 0 || to < 0) { cancel(); return }
+      if (from !== to) {
+        fromIndex = to
+        root.commitManualOrder(Settings.movedSymbols(root.displayedSymbols, from, to))
+      }
+      dropGlide.to = to * root.rowPitch
+      dropGlide.start()
+    }
+    function cancel() {
+      dropGlide.stop()
+      if (lifted === "") return
+      lifted = ""; fromIndex = -1; slot = -1
+    }
   }
-
-  function rowResting(symbol) {
-    if (displayedSymbols.indexOf(symbol) < 0) return false
-    var row = rowItem(symbol)
-    return !row || (row.place >= 0 && row.resting)
-  }
-
-  // A row dragged in your own order: lifted under the pointer, the others
-  // making room, and dropped in the place it is over.
-  readonly property ReorderDrag reorder: ReorderDrag {
-    keys: root.displayedSymbols
-    pitch: root.rowPitch
-    contentY: root.contentY
-    sight: root.sightHeight
-    reach: Math.max(0, root.rowsLength() - root.height)
-    onLiftedChanged: if (lifted === "" && !root.switching && root.arrangedView) Qt.callLater(root.syncPool)
-    onScrollTo: function(y) {
+  FrameAnimation {
+    running: dragCtl.edgeHeld
+    onTriggered: {
+      var by = 8 * Math.max(-2, Math.min(2, dragCtl.depth / root.rowPitch)) * root.rowPitch * Math.min(frameTime, 0.05)
       root.takeOver()
-      root.contentY = y
+      root.contentY = Math.max(0, Math.min(dragCtl.reach, root.contentY + by))
     }
-    onDropped: function(from, to) {
-      if (from !== to) root.commitManualOrder(Settings.movedSymbols(root.displayedSymbols, from, to))
+  }
+  onContentYChanged: if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + contentY)
+  NumberAnimation {
+    id: dropGlide
+    target: dragCtl; property: "liftedY"
+    duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic
+    onFinished: {
+      var at = root.displayedSymbols.indexOf(dragCtl.lifted)
+      dragCtl.lifted = ""; dragCtl.fromIndex = -1; dragCtl.slot = -1
+      if (at >= 0) root.scrollToRow(at)
     }
-    // The dropped row comes whole into view, as a key's row does.
-    onLanded: function(at) { if (at >= 0) root.scrollToRow(at) }
   }
 
   function beginDrag(symbol, y) {
     if (!manualOrder) { moveRefused(); return }
     if (displayedSymbols.indexOf(symbol) < 0) return
     takeOver()
-    reorder.begin(symbol, y)
+    dragCtl.begin(symbol, y)
     cursorSymbol = symbol
   }
+  function releaseDragInPlace() { dragCtl.cancel() }
 
-  // Closing mid-drag, every row, the lifted one too, stays where it is on
-  // screen until the next open.
-  function releaseDragInPlace() {
-    if (reorder.lifted === "") return
-    var rows = []
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var row = rowRepeater.itemAt(i) as WatchlistRow
-      if (row && row.symbol !== "") rows.push({ row: row, y: row.y })
-    }
-    reorder.cancel()
-    rows.forEach(function(r) { r.row.holdAt(r.y) })
-  }
-
-  // Another list or an opening surface is a new arrangement: the rows take
-  // their places at once.
-  function layOut() {
-    display(view.shown.slice(), false)
-    settleRows()
-    forgetGoneCursor()
-  }
-
+  function layOut() { display(view.shown.slice(), false); settleRows(); forgetGoneCursor() }
   function focusFeatured() {
     cursorSymbol = ""
     var at = displayedSymbols.indexOf(featuredSymbol)
     if (at < 0 || sightHeight < rowHeight || wholeInSight(at, contentY)) return
     takeOver()
     contentY = restingTopFor(at, contentY)
-    syncPool()
   }
-
-  // Sorting or reversing glides rows staying in sight, eases arriving rows
-  // into place without leaving a gap, and settles off-screen rows at once.
-  // Keeps the shown stock in sight so sorting never hides it or moves the
-  // cursor to another row.
-  property bool sorting: false
   function reorderRows() {
     var next = view.shown.slice()
-    var same = next.length === displayedSymbols.length && next.every(function(s, i) { return s === displayedSymbols[i] })
-    if (same || !seen || !visible || Motion.duration(Style, 220) <= 0) {
-      layOut()
-      focusFeatured()
-      settleRows()
-      return
+    if (sameList(next, displayedSymbols) || !seen || !visible || Motion.duration(Style, 220) <= 0) {
+      layOut(); focusFeatured(); settleRows(); return
     }
-    var beforeRows = rowItems()
-    var oldTop = contentY
-    var oldBottom = oldTop + sightHeight
-    var wasY = {}
-    var wasSeen = {}
-    for (var i = 0; i < displayedSymbols.length; i++) {
-      var s = displayedSymbols[i]
-      var r = beforeRows[s]
-      var at = r ? r.y : i * rowPitch
-      wasY[s] = at
-      wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
-    }
+    var baseY = contentY
+    var at = next.indexOf(featuredSymbol)
+    var targetY = baseY
+    if (at >= 0 && sightHeight >= rowHeight && !wholeInSight(at, baseY))
+      targetY = Rows.restingTop(at, rowSize(), baseY, sightHeight, Math.max(0, next.length * rowPitch - rowGap))
+    cursorSymbol = ""
     highlightSlide.stop()
     highlightShift = 0
-    sorting = true
-    display(next, false)
-    focusFeatured()
-    sorting = false
+    displayedSymbols = next.slice()
+    // Keep ListView originY === 0: animated model.move only at top (contentY === 0
+    // and staying at 0); scrolled sorts update in place without originY drift.
+    if (baseY === 0 && targetY === 0) {
+      animateList = true
+      transitionMs = 220
+      Rows.syncOrderedModel(rowModel, "symbol", displayedSymbols)
+      listAnimTimer.restart()
+    } else {
+      animateList = false
+      listAnimTimer.stop()
+      Rows.syncModelInPlace(rowModel, "symbol", displayedSymbols)
+      takeOver()
+      contentY = clampY(targetY)
+      forceLayout()
+    }
     forgetGoneCursor()
-    var rows = rowItems()
-    var newTop = contentY
-    var newBottom = newTop + sightHeight
-    var seenNext = {}
-    for (var j = 0; j < next.length; j++) {
-      var sym = next[j]
-      seenNext[sym] = true
-      var row = rows[sym]
-      if (!row) continue
-      var targetY = j * rowPitch
-      var fromY = wasY[sym] !== undefined ? wasY[sym] : targetY
-      var fromSeen = !!wasSeen[sym]
-      var toSeen = targetY + rowHeight > newTop && targetY < newBottom
-      if (fromSeen && toSeen) {
-        row.sortGlide((fromY - oldTop) - (targetY - newTop))
-      } else if (!fromSeen && toSeen) {
-        row.sortArrive(fromY < targetY ? -0.4 * rowPitch : 0.4 * rowPitch)
-      } else {
-        row.settle()
-      }
-    }
-    for (var k in rows) if (!seenNext[k]) rows[k].settle()
-  }
-
-  // Each list's scroll, by its key, for the session: only lists that are
-  // there keep one.
-  property var places: ({})
-  property var listKeys: []
-  onListKeysChanged: {
-    for (var key in places) if (listKeys.indexOf(key) < 0) delete places[key]
-  }
-
-  // Recycled pool of `WatchlistRow` items: grows only to the peak active
-  // viewport + buffer + pinned (lifted/folding) count, never shrinks mid-run.
-  ListModel { id: poolModel }
-  property var poolSlots: []
-  property var slotBySymbol: ({})
-  property var seenLines: ({})
-  property int poolRev: 0
-  property var foldingSymbols: []
-  function syncFolding() {
-    var out = []
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var r = rowRepeater.itemAt(i) as WatchlistRow
-      if (r && r.symbol !== "" && r.folding) out.push(r.symbol)
-    }
-    if (!sameList(out, foldingSymbols)) foldingSymbols = out
-  }
-
-  function wantedSymbols() {
-    var out = []
-    var have = {}
-    var addRange = function(r) {
-      if (displayedSymbols.length === 0) return
-      var lo = Math.max(0, r.first)
-      var hi = Math.min(displayedSymbols.length - 1, r.last)
-      for (var i = lo; i <= hi; i++) {
-        var sym = displayedSymbols[i]
-        if (!have[sym]) {
-          have[sym] = true
-          out.push(sym)
-        }
-      }
-    }
-    if (sightHeight > 0) {
-      var sz = rowSize()
-      addRange(Rows.rowsSeen(sz, contentY - rowPitch, sightHeight + 2 * rowPitch))
-      var pad = Math.min(sightHeight, 2 * rowPitch)
-      addRange(Rows.rowsSeen(sz, headedY - pad, sightHeight + 2 * pad))
-    }
-    if (featuredSymbol !== "" && displayedSymbols.indexOf(featuredSymbol) >= 0 && !have[featuredSymbol]) {
-      have[featuredSymbol] = true
-      out.push(featuredSymbol)
-    }
-    if (reorder.lifted !== "" && !have[reorder.lifted]) {
-      have[reorder.lifted] = true
-      out.push(reorder.lifted)
-    }
-    return out
-  }
-
-  function assignSlot(row, sym) {
-    if (!row || row.symbol === sym) return
-    row.beginRebind()
-    var nextPlace = sym !== "" ? root.reorder.slotOf(sym) : -1
-    row.finishRebind(sym, nextPlace, sym !== "" && root.seenLines[sym] === true, !switching && !sorting)
-  }
-
-  function syncPool() {
-    var wanted = wantedSymbols()
-    var pinned = {}
-    if (reorder.lifted !== "") pinned[reorder.lifted] = true
-    for (var i = 0; i < rowRepeater.count; i++) {
-      var r = rowRepeater.itemAt(i) as WatchlistRow
-      if (r && r.symbol !== "" && (r.folding || r.moving || Math.abs(r.shift) >= 0.5)) pinned[r.symbol] = true
-    }
-    var plan = Rows.assignPool(poolSlots, wanted, pinned)
-    if (!plan.changed) return
-    for (var g = 0; g < plan.grew; g++) poolModel.append({})
-    var by = {}
-    for (var s = 0; s < plan.slots.length; s++) {
-      var sym = plan.slots[s]
-      var item = rowRepeater.itemAt(s) as WatchlistRow
-      if (item) assignSlot(item, sym)
-      if (sym !== "") by[sym] = s
-    }
-    poolSlots = plan.slots
-    slotBySymbol = by
-    poolRev++
   }
 
   onViewChanged: {
     var before = arrangedView
     arrangedView = view
     if (!before) return
-    // A rename keeps the key. StonksBody holds a closed surface's view, so
-    // this runs only while open or opening, before reopen().
     var switched = view.listKey !== before.listKey
     var reordered = view.order !== before.order || view.reversed !== before.reversed
       || (view.order === "pct" && view.changeMode !== before.changeMode)
     if (!sameList(before.allSymbols, view.allSymbols)) {
-      var allSet = {}
+      var allSet = Object.create(null)
       for (var a = 0; a < view.allSymbols.length; a++) allSet[view.allSymbols[a]] = true
       for (var seenSym in seenLines) if (!allSet[seenSym]) delete seenLines[seenSym]
     }
+    if (dragCtl.lifted !== "" && (switched || reordered || view.rows.indexOf(dragCtl.lifted) < 0 || dragCtl.slot >= view.rows.length))
+      dragCtl.cancel()
     if (switched) {
       places[before.listKey] = headedY
-      reorder.cancel()
-      cursorSymbol = ""
-      forgetClicks()
-      takeOver()
-      settleRows()
+      cursorSymbol = ""; forgetClicks(); takeOver(); settleRows()
       switching = true
-      display(view.shown.slice(), false)
-      contentY = clampY(places[view.listKey] || 0)
-      syncPool()
-      settleRows()
-      forgetGoneCursor()
+      display(view.shown.slice(), false, 0, places[view.listKey] || 0)
+      settleRows(); forgetGoneCursor()
       switching = false
     } else if (reordered) {
-      reorder.cancel()
       reorderRows()
     } else if (sameList(before.shown, view.shown) && sameList(before.rows, view.rows)) {
-      // Only featured or range changed: row order and membership are untouched.
+      // Only featured or range changed.
     } else if (sortHeld) {
       applyMembership()
     } else {
@@ -778,10 +588,7 @@ Flickable {
   onSortHeldChanged: if (!sortHeld && surfaceOpen) applyShown()
 
   function reopen() {
-    cursorSymbol = ""
-    forgetClicks()
-    listHover.rest()
-    settleRows()
+    cursorSymbol = ""; forgetClicks(); pointerGate.reset(); settleRows()
     switching = true
     layOut()
     var featuredAt = displayedSymbols.indexOf(featuredSymbol)
@@ -789,7 +596,6 @@ Flickable {
       takeOver()
       contentY = restingTopFor(featuredAt, contentY)
     }
-    syncPool()
     settleRows()
     switching = false
   }
@@ -801,19 +607,22 @@ Flickable {
     sightSymbols = sightSymbolsNow
   }
 
-  readonly property bool hasNightsMap: nights !== null
+  // Native ListView transitions (detached when !animateList so settleRows
+  // cancels any queued or in-flight transition cleanly).
+  Transition { id: moveTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, root.transitionMs); easing.type: Easing.OutCubic } }
+  Transition { id: moveDispTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, root.transitionMs); easing.type: Easing.OutCubic } }
+  Transition { id: dispTrans; NumberAnimation { properties: "y"; duration: Motion.duration(Style, 160); easing.type: Easing.OutCubic } }
+  Transition { id: addTrans; NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Motion.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Motion.curve(Style) } }
+  move: animateList ? moveTrans : null
+  moveDisplaced: animateList ? moveDispTrans : null
+  displaced: animateList ? dispTrans : null
+  add: animateList ? addTrans : null
 
-  // The selected row's fill and outline, drawn here rather than by the row,
-  // so it slides from the row it was on to the row clicked, on the switch's
-  // beat, and then follows its row wherever the row goes: a scroll, a
-  // neighbour's slide, an add or a removal. A lifted row draws its own. With
-  // the row moving it lays the card's ground under it, as the row would,
-  // just under that row.
-  readonly property WatchlistRow featuredItem: poolRev >= 0 ? rowItem(featuredSymbol) : null
+  // Sliding selection highlight inside ListView.contentItem.
+  readonly property WatchlistRow featuredItem: delegateRev >= 0 ? rowItem(featuredSymbol) : null
   property string highlightedSymbol: ""
   property real highlightShift: 0
   onFeaturedSymbolChanged: {
-    if (!switching && arrangedView) syncPool()
     var from = rowItem(highlightedSymbol)
     var to = rowItem(featuredSymbol)
     var was = from ? from.y + highlightShift : 0
@@ -824,126 +633,114 @@ Flickable {
     highlightShift = was - to.y
     highlightSlide.start()
   }
-  NumberAnimation {
-    id: highlightSlide
-    target: root
-    property: "highlightShift"
-    to: 0
-    duration: Motion.duration(Style, Motion.SWITCH_MS)
-    easing.type: Easing.OutCubic
+  NumberAnimation { id: highlightSlide; target: root; property: "highlightShift"; to: 0; duration: Motion.duration(Style, Motion.SWITCH_MS); easing.type: Easing.OutCubic }
+
+  Rectangle {
+    id: highlight
+    objectName: "rowHighlight"
+    parent: root.contentItem
+    readonly property WatchlistRow row: root.featuredItem
+    readonly property bool moving: !!row && row.moving
+    visible: !!row && row.visible && row.highlighted
+    z: moving ? row.z - 0.25 : -1
+    width: row ? row.width : 0
+    height: row ? row.height : 0
+    y: row ? row.y + (moving ? 0 : root.highlightShift) : 0
+    opacity: row ? row.opacity : 1
+    radius: root.look.retro ? 0 : Style.cornerRadius
+    color: Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
+    border.width: row && row.cursor ? Style.hoverBorderWidth : 0
+    border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
+    Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
+    Rectangle { z: -1; anchors.fill: parent; radius: parent.radius; visible: highlight.moving; color: root.look.ground }
   }
 
-  Item {
-    id: rowsBox
+  delegate: WatchlistRow {
+    id: rowDelegate
+    required property var model
+    required property int index
+    symbol: model.symbol
     width: root.width
-    height: root.implicitHeight
-
-    Rectangle {
-      id: highlight
-      objectName: "rowHighlight"
-      readonly property WatchlistRow row: root.featuredItem
-      readonly property bool moving: !!row && row.moving
-      visible: !!row && row.visible && row.highlighted
-      // Under the rows at rest; under its own row alone while that moves.
-      z: moving ? row.z - 0.25 : -1
-      width: row ? row.width : 0
-      height: row ? row.height : 0
-      y: row ? row.y + (moving ? 0 : root.highlightShift) : 0
-      opacity: row ? row.opacity : 1
-      radius: root.look.retro ? 0 : Style.cornerRadius
-      color: Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-      border.width: row && row.cursor ? Style.hoverBorderWidth : 0
-      border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Motion.duration(Style, 60) } }
-
-      Rectangle {
-        z: -1
-        anchors.fill: parent
-        radius: parent.radius
-        visible: highlight.moving
-        color: root.look.ground
-      }
+    height: root.rowHeight
+    scrollWidth: scrollBar.visible ? scrollBar.width : 0
+    calendars: root.calendars
+    look: root.look
+    lifted: symbol === dragCtl.lifted
+    liftedY: dragCtl.liftedY
+    dragShiftAnim: dragCtl.lifted !== "" && !dropGlide.running
+    dragShift: dragCtl.lifted === "" || lifted ? 0
+      : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.rowPitch
+        : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.rowPitch : 0)
+    listAnimating: root.listAnimating
+    lineSeen: root.seenLines[symbol] === true
+    ListView.delayRemove: lifted || folding
+    ListView.onRemove: {
+      if (root.animateList && root.seen && root.visible && !lifted && Motion.duration(Style, 120) > 0) startFold()
     }
-
-    Repeater {
-      id: rowRepeater
-      model: poolModel
-
-      WatchlistRow {
-        id: rowDelegate
-        height: root.rowHeight
-        scrollWidth: scrollBar.visible ? scrollBar.width : 0
-        calendars: root.calendars
-        sorting: root.sorting
-        place: symbol !== "" ? root.reorder.slotOf(symbol) : -1
-        visible: symbol !== "" && (place >= 0 || folding)
-        onFoldingChanged: root.syncFolding()
-        onFoldEnded: Qt.callLater(root.syncPool)
-        onLineDrawn: function(sym) { root.seenLines[sym] = true }
-        pitch: root.rowPitch
-        liftedY: root.reorder.liftedY
-        rowCount: root.displayedSymbols.length
-        onRested: {
-          if (symbol !== "") root.rowRested(symbol)
-          if (!root.switching && root.arrangedView) Qt.callLater(root.syncPool)
-        }
-        look: root.look
-        width: parent.width
-        required property int index
-        // Whether the row lies within `above` and `below` of the view at
-        // `top`. From its place, not `y`, which a new place may not have
-        // reached yet; a folding row's is where it folds.
-        function near(top, above, below) {
-          var at = folding ? foldY : place * pitch + shift
-          return symbol !== "" && (place >= 0 || folding) && at + height > top - above && at < top + root.sightHeight + below
-        }
-        inSight: symbol !== "" && (lifted || near(root.contentY, root.rowPitch, root.rowPitch))
-        inView: inSight && root.surfaceOpen && root.seen
-        menuCovers: root.menuCovers > 0 ? root.menuCovers - (y - root.contentY) : 0
-        readonly property bool live: symbol !== "" && inSight
-        readonly property var night: live ? (root.nights ? (root.nights[symbol] || null) : null) : null
-        readonly property var newestTrade: live ? (root.newestTrades[symbol] || null) : null
-        quote: live ? (root.quotes[symbol] || null) : null
-        day: live && quote ? Chart.lineDay(symbol, quote,
-          root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
-          root.calendars, root.dayClock) : null
-        readonly property int sightScrub: inSight ? root.scrubShown : 0
-        view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade,
-          sightScrub ? day : null, sightScrub) : null
-        status: live ? (root.entryOf(symbol) ? root.entryOf(symbol).status : "loading") : "loading"
-        freshness: live ? root.freshnessOf(symbol, quote, newestTrade) : null
-        newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
-        overnightList: root.overnightList
-        minuteNow: rowDelegate.inSight && root.overnightList ? root.minuteNow : 0
-        sourceDown: root.sourceDown
-        pinned: symbol !== "" && symbol === root.pinned
-        featuredRow: symbol !== "" && symbol === root.featuredSymbol
-        cursor: symbol !== "" && symbol === root.cursorRow
-        // Only a cursor of your own shows the remove button, not the resting one.
-        removable: symbol !== "" && symbol === root.cursorRow && symbol === root.cursorSymbol && symbol !== root.scrolledUnder
-          && root.reorder.lifted === ""
-        lifted: symbol !== "" && symbol === root.reorder.lifted
-        scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
-        onFeatureRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.featureRequested(symbol) }
-        onUnpinRequested: function(x, y, second) {
-          if (!root.clickRow(symbol, x, y, second)) return
-          // Don't arm the × that takes the pin's place under the pointer.
-          root.scrolledUnder = symbol
-          root.unpinRequested()
-        }
-        onMenuRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.menuRequested(symbol, x, y) }
-        onRemovePressed: function(x, y, second) { root.removeArmed = root.clickCounts(x, y, second) ? symbol : "" }
-        onRemoveReleased: function(x, y) {
-          var armed = root.removeArmed === symbol
-          root.removeArmed = ""
-          if (root.takeClick(symbol, x, y, armed)) root.removeRequested(symbol)
-        }
-        onListsRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.listsRequested(symbol) }
-        onDragStarted: function(y) { root.beginDrag(symbol, y) }
-        onDragMoved: function(y) { root.reorder.moveTo(y) }
-        onDragEnded: root.reorder.end()
-        onDragCanceled: root.reorder.cancel()
-      }
+    property string registeredSym: ""
+    function syncRegistration() {
+      if (registeredSym === symbol) return
+      if (registeredSym !== "") root.unregisterRow(registeredSym, rowDelegate)
+      registeredSym = symbol
+      if (symbol !== "" && parent !== null) root.registerRow(symbol, rowDelegate)
     }
+    onSymbolChanged: {
+      if (registeredSym !== "") {
+        hadLine = true
+        reveal = 1
+      }
+      syncRegistration()
+    }
+    Component.onCompleted: syncRegistration()
+    onParentChanged: {
+      if (!parent && registeredSym !== "") { root.unregisterRow(registeredSym, rowDelegate); registeredSym = "" }
+      else if (parent && registeredSym === "" && symbol !== "") syncRegistration()
+    }
+    Component.onDestruction: if (registeredSym !== "") { root.unregisterRow(registeredSym, rowDelegate); registeredSym = "" }
+    onFoldingChanged: root.syncFolding()
+    onLineDrawn: function(sym) { root.seenLines[sym] = true }
+
+    inSight: parent !== null && (lifted || (y + height > root.contentY - root.rowPitch && y < root.contentY + root.sightHeight + root.rowPitch))
+    inView: inSight && root.surfaceOpen && root.seen
+    menuCovers: root.menuCovers > 0 ? root.menuCovers - (y - root.contentY) : 0
+    readonly property bool live: parent !== null && (inSight || folding)
+    readonly property var night: live ? (root.nights ? (root.nights[symbol] || null) : null) : null
+    readonly property var newestTrade: live ? (root.newestTrades[symbol] || null) : null
+    quote: live ? (root.quotes[symbol] || null) : null
+    day: live && quote ? Chart.lineDay(symbol, quote,
+      root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
+      root.calendars, root.dayClock) : null
+    readonly property int sightScrub: inSight ? root.scrubShown : 0
+    view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade, sightScrub ? day : null, sightScrub) : null
+    status: live ? (root.entryOf(symbol) ? root.entryOf(symbol).status : "loading") : "loading"
+    freshness: live ? root.freshnessOf(symbol, quote, newestTrade) : null
+    newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
+    overnightList: root.overnightList
+    minuteNow: rowDelegate.inSight && root.overnightList ? root.minuteNow : 0
+    sourceDown: root.sourceDown
+    pinned: symbol === root.pinned
+    featuredRow: symbol === root.featuredSymbol
+    cursor: symbol === root.cursorRow
+    removable: symbol === root.cursorRow && symbol === root.cursorSymbol && symbol !== root.scrolledUnder && dragCtl.lifted === ""
+    scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
+
+    onFeatureRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.featureRequested(symbol) }
+    onUnpinRequested: function(x, y, second) {
+      if (!root.clickRow(symbol, x, y, second)) return
+      root.scrolledUnder = symbol
+      root.unpinRequested()
+    }
+    onMenuRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.menuRequested(symbol, x, y) }
+    onRemovePressed: function(x, y, second) { root.removeArmed = root.clickCounts(x, y, second) ? symbol : "" }
+    onRemoveReleased: function(x, y) {
+      var armed = root.removeArmed === symbol
+      root.removeArmed = ""
+      if (root.takeClick(symbol, x, y, armed)) root.removeRequested(symbol)
+    }
+    onListsRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.listsRequested(symbol) }
+    onDragStarted: function(y) { root.beginDrag(symbol, y) }
+    onDragMoved: function(y) { dragCtl.moveTo(y) }
+    onDragEnded: dragCtl.end()
+    onDragCanceled: dragCtl.cancel()
   }
 }

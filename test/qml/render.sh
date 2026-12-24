@@ -18,7 +18,7 @@ if [ "${1:-}" = --anchors ]; then
   cp -r "$shell/Ui" "$root/Ui"
   patch_copy Ui/KeyboardPanel.qml 's/readonly property real screenW: screen ? screen.width : 0/readonly property real screenW: 1000/; s/readonly property real screenH: screen ? screen.height : 0/readonly property real screenH: 900/'
   patch_copy Ui/KeyboardPanel.qml 's/readonly property var anchorWindow: /property var anchorWindow: /'
-  patch_copy plugin/HeldAnchor.qml 's/readonly property var barWindow: /property var barWindow: /'
+  patch_copy plugin/Panel.qml 's/readonly property var barWindow: /property var barWindow: /'
   # A shell whose bar has no barSize (Omarchy 4.0) measures the bar by its
   # window alone.
   if ! grep -q 'property int barSize' "$shell/Ui/PluginBarApi.qml"; then
