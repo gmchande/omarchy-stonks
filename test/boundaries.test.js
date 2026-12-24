@@ -35,9 +35,13 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
       'Controls.Label {}', 'Label {}', 'TextArea {}', 'TextEdit {}', 'Image {}', 'BorderImage {}', 'AnimatedImage {}',
     ]
     writeFileSync(probe, cases.join("\n") + "\nComponent.onCompleted: runner.startDetached()")
+    writeFileSync(join(cwd, "Regex.qml"), 'Item { function strip(s) { return s.replace(/"/g, "") }\n Image { source: "x" }\n Text { text: x }\n property string tail: "end" }')
     const bindings = [
       'command: ok ? ["unexpected"] : []',
       'command: getCommand()',
+      'command: Commands.dndCheck()\n  instanceof Array ? ["unexpected"] : []',
+      'command: Commands.dndCheck()\n  in other ? ["unexpected"] : []',
+      'onReady: command = ["unexpected"]',
       'command: Commands.dndCheck()\n  , ["unexpected"]',
       'command: Commands.dndCheck() || ["unexpected"]',
       'command: Commands.bounded(4, ok ? ["unexpected"] : [])',
@@ -47,6 +51,8 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
     const unsafe = run()
     expect(unsafe.code).toBe(1)
     expect(unsafe.report).toContain("startDetached")
+    expect(unsafe.report).toContain("Regex.qml:2:")
+    expect(unsafe.report).toContain("Regex.qml:3:")
     cases.forEach((source, i) => expect(unsafe.report, source).toContain("Probe.qml:" + (i + 1) + ":"))
     expect(unsafe.report.match(/Camera.qml:\d+: .*command/g)?.length).toBe(bindings.length)
   } finally {

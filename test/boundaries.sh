@@ -80,11 +80,17 @@ done
 # command builder call with simple arguments, never arbitrary expressions.
 qml_hits=$(bun -e '
 import fs from "fs";
-const quoted = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\\])*\x60/g;
+const comments = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/;
+const strings = /"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\\])*\x60/;
+// A slash starting an expression can open a regex. Leave division alone.
+const regex = /(?<=(?:^|[(:,=!?;{\[&|]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/;
+const quoted = new RegExp([comments, strings, regex].map(re => re.source).join("|"), "gm");
 const command = /^Commands\.(?:privateLists|privateCache|screenshotPrepare|screenshotDiscard|screenshotFinish|play|dndCheck|chimePlayer|restartShell|update)\([\w., \t]*\)$/;
 for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
-  const code = fs.readFileSync(path, "utf8").replace(quoted, s => s.replace(/[^\n]/g, s.startsWith("/") ? " " : "#"));
+  const code = fs.readFileSync(path, "utf8").replace(quoted, (s, comment) => s.replace(/[^\n]/g, comment ? " " : "#"));
   const report = (at, reason) => console.log(path + ":" + code.slice(0, at).split("\n").length + ": " + reason);
+  for (const assignment of code.matchAll(/\bcommand\s*=(?!=)/g))
+    report(assignment.index, "dynamic command assignment");
   const stack = [];
   for (const match of code.matchAll(/\b(\w+)\s*\{|[{}]|\b(command|textFormat)\s*:\s*/g)) {
     const [token, type, key] = match;
@@ -98,7 +104,7 @@ for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
     } else {
       const rest = code.slice(match.index + token.length);
       const value = rest.match(/^[^;\n}]*/)[0].trimEnd();
-      const ended = /^\s*(?:[;}]|$|\w)/.test(rest.slice(value.length));
+      const ended = /^\s*(?:[;}]|$|(?!(?:in|instanceof)\b)\w)/.test(rest.slice(value.length));
       if (key === "command" && (!ended || !command.test(value))) report(match.index, "unsafe command binding");
       if (key === "textFormat" && stack.length && !code.slice(0, match.index).trimEnd().endsWith("."))
         stack.at(-1).plain = ended && value === "Text.PlainText";
@@ -150,10 +156,6 @@ done <<< "$started"
 while read -r program; do
   grep -qxF -- "$program" <<< "$started" || fail "$program: a program in boundaries.sh's list that no code runs"
 done <<< "$programs"
-# No production QML assigns Process.command dynamically at runtime.
-while read -r hit; do
-  [ -n "$hit" ] && fail "$hit: dynamic .command = assignment is not allowed"
-done <<< "$(rg -n '\.command\s*=' -- *.qml)"
 
 # The rule files (every *.js here) are data rules: no Qt, no wall clock of
 # their own, and no colour of their own.
