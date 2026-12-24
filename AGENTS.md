@@ -30,28 +30,26 @@ truer, lighter, quicker, simpler or better made.
   or Robinhood sent, in the listing's currency and its exchange's time,
   naming the zone when it isn't the reader's. It never converts, adjusts or
   guesses, and leaves out what isn't known. The README names the two
-  exceptions: a Yahoo rate may sit inside a ratio, such as the P/E, and the
-  market cap moves with the price from Yahoo's last figure, since shares
-  change only when the company reports. A "!" means only that a refresh
-  failed or is late.
+  exceptions: a Yahoo rate may sit inside the P/E, and the market cap and
+  P/E or P/S move with the price from Yahoo's last figures. A "!" means
+  only that a refresh failed or is late.
 - **Sources.** Market data comes only from Yahoo's and Robinhood's public
   endpoints, with no account or key, as the README says. Robinhood's logo
   never shows.
 - **Color.** Up is the theme's green and down its red, never its accent,
   which means "selected". Where a theme has no usable pair, Stonks uses its
   own for that ground, and it never changes the theme's colors.
-- **Calm.** Nothing jumps, and no picture snaps. When the look, range, list
-  or stock changes, everything keeps its place and size. What's read
-  changes at once where it stands, such as a price or another list's rows,
-  since words in motion can't be read. A picture travels, such as the chart
-  to its new shape or a row to its new place, and a message that comes and
+- **Calm.** Nothing jumps, and no picture snaps. When the look, range or
+  stock changes, everything keeps its place and size. What's read changes
+  at once where it stands, such as a price or another list's rows, since
+  words in motion can't be read. A picture travels, such as the chart to
+  its new shape or a row to its new place, and a message that comes and
   goes fades, each briefly.
 - **1D at night.** Through the night a stock's chart keeps the day that
   closed, with tonight joined at its end. Tonight's trades belong to the
   day ahead, so they count from that close, the chart's one dashed line,
   and every colour reads against it. A row and the pill show what the
-  panel shows for their stock. The README's "Reading the chart" says the
-  rest.
+  panel shows for their stock.
 - **Character.** The bull and the bear, their sleep while the market rests,
   the live dot and the day's named moments survive any cleanup: each says
   something true, and none cheers a number.
