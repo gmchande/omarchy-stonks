@@ -260,8 +260,11 @@ Item {
   property var wordsShown: wordsNow
   property bool troubleShown: false
   property real wordsIn: 1
-  onWordsNowChanged: Qt.callLater(takeWords)
+  property bool destroying: false
+  Component.onDestruction: { destroying = true; wordSwap.stop(); lensAnim.stop() }
+  onWordsNowChanged: if (!destroying) Qt.callLater(takeWords)
   function takeWords() {
+    if (destroying) return
     var was = wordsShown
     var now = wordsNow
     var trouble = root.trouble
@@ -291,8 +294,8 @@ Item {
   // Hidden while open, nothing moves; closing, the words hold through the
   // fade, and land at the next open (`settle`). Judged a turn later, once
   // a close has said so too.
-  onSeenChanged: if (!seen) Qt.callLater(function() {
-    if (root.seen || root.still) return
+  onSeenChanged: if (!seen && !destroying) Qt.callLater(function() {
+    if (root.destroying || root.seen || root.still) return
     if (wordSwap.running) root.endSwap()
     if (lensAnim.running) { lensAnim.stop(); root.lensBloom = root.cameraLit ? 1 : 0 }
   })

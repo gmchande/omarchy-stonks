@@ -84,9 +84,11 @@ Item {
   readonly property bool showing: reading && onScreen
   readonly property bool previewing: previewSymbol !== "" && !!service && service.previewSurface === root
 
+  property bool destroying: false
+
   Binding on view {
     when: root.showing
-    value: root.previewing ? root.service?.previewView : root.service?.view
+    value: (root.previewing ? root.service?.previewView : root.service?.view) ?? root.emptyView
     restoreMode: Binding.RestoreNone
   }
   Binding on live {
@@ -167,6 +169,7 @@ Item {
   onDrawingInChanged: if (service) service.drawingIn(root, drawingIn)
 
   Component.onDestruction: {
+    destroying = true
     if (sounds) sounds.stopReplay(root)
     if (service) { service.surfaceShown(root, false); service.preview(root, "") }
   }
@@ -968,9 +971,9 @@ Item {
     owed: root.owed; asking: root.asking; nightFailed: root.nightFailed
     look: root.look; rowHeight: root.listRowHeight; rowGap: root.rowGap
     surfaceOpen: root.surfaceOpen; seen: root.seen; sourceDown: root.yahooDown
-    onArranged: Qt.callLater(root.land)
-    onSettlingChanged: Qt.callLater(root.featureLanding)
-    onRowRested: Qt.callLater(root.featureLanding)
+    onArranged: if (!root.destroying) Qt.callLater(function() { if (!root.destroying) root.land() })
+    onSettlingChanged: if (!root.destroying) Qt.callLater(function() { if (!root.destroying) root.featureLanding() })
+    onRowRested: if (!root.destroying) Qt.callLater(function() { if (!root.destroying) root.featureLanding() })
     onFeatureRequested: function(symbol) { root.featureSymbol(symbol) }
     onUnpinRequested: root.togglePin(root.pinned)
     onRemoveRequested: function(symbol) { root.removeRow(symbol) }

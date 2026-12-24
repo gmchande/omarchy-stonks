@@ -727,7 +727,7 @@ Harness {
       var unloadPillComp = Qt.createComponent("plugin/BarWidget.qml")
       var unloadBodyComp = Qt.createComponent("plugin/StonksBody.qml")
       var uPill = unloadPillComp.createObject(unloadHost, { bar: barApi, moduleName: "grvc.stonks" })
-      var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, surfaceOpen: true })
+      var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, surfaceOpen: true, onScreen: true })
       wait(50)
       uBody.service = null
       uPill.bar = null

@@ -196,10 +196,12 @@ QtObject {
       if (fidgeting) fidgetClock.restart()
       else fidgetClock.stop()
     }
+    property bool destroying: false
+    Component.onDestruction: { destroying = true; fidgetClock.stop(); shutting.stop() }
     // Each open starts with the greeting, running or not.
     onSeenChanged: {
       if (seen) fidgetAnew()
-      else Qt.callLater(function() { if (!headerAnimal.seen && !headerAnimal.still) headerAnimal.settle() })
+      else if (!destroying) Qt.callLater(function() { if (!headerAnimal.destroying && !headerAnimal.seen && !headerAnimal.still) headerAnimal.settle() })
     }
     onFidgetingChanged: {
       if (seen) fidgetAnew()
@@ -268,9 +270,9 @@ QtObject {
     // surface works the animal out a piece at a time as a stock arrives, its
     // kind before its chart, so it is taken once those land together: a new
     // kind on the old chart would read as a turn.
-    onAnimalChanged: if (!still) Qt.callLater(take)
+    onAnimalChanged: if (!still && !destroying) Qt.callLater(take)
     function take() {
-      if (still) return
+      if (still || destroying) return
       var had = shownChart !== ""
       var before = drawn(shownKind)
       var wasZ = shownKind !== "" && shownAsleep
