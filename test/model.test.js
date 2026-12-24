@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test"
-import { readFileSync, readdirSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { load, rules } from "./load.js"
 
@@ -2957,6 +2958,31 @@ test("older quotes without clocks, dropped times or a recorded open still seed a
   const kept = M.keptQuotes({ X: { quote, receivedAt: 0 } })
   expect(kept.X).toBeDefined()
   expect(M.sparkQuote(answer.chart.result[0], kept.X.quote.verdict).quote.points).toEqual(quote.points)
+})
+
+test("two cameras reserve private, distinct files without following links or overwriting a shot", async () => {
+  const C = load("Commands.js")
+  const folder = mkdtempSync(join(tmpdir(), "stonks shots-"))
+  const stamp = "2026-11-11_13-00-00"
+  const base = join(folder, "stonks-X-" + stamp)
+  try {
+    symlinkSync(join(folder, "missing"), base + ".png")
+    writeFileSync(base + "-2.png", "keep")
+    const reserve = async () => {
+      const proc = Bun.spawn(C.screenshotPrepare("X", stamp, "", "", ""), {
+        env: { ...process.env, OMASNAP_SCREENSHOT_DIR: folder, OMARCHY_SCREENSHOT_DIR: folder }
+      })
+      const text = await new Response(proc.stdout).text()
+      expect(await proc.exited).toBe(0)
+      return C.readScreenshotPrepare(text).file
+    }
+    const files = await Promise.all([reserve(), reserve()])
+    expect(files.sort()).toEqual([base + "-3.png", base + "-4.png"])
+    for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(readFileSync(base + "-2.png", "utf8")).toBe("keep")
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
 })
 
 test("Commands parsers, screenshot stamp validation, UTF-8 wholeText, pluginPath, and update pluginId safety", () => {

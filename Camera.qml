@@ -110,26 +110,32 @@ Item {
       id: namingOut
       onStreamFinished: {
         var named = namingOut.data.byteLength > 8192 ? null : Commands.readScreenshotPrepare(text)
-        if (!root.shotItem || !named) return root.finish(1)
+        if (!named) return root.finish(1)
         root.shotEditor = named.editor
         root.shotFile = named.file
         var item = root.shotItem
-        if (!item.grabToImage(function(result) {
+        if (!item || !item.grabToImage(function(result) {
           var taken = root.shotTaken
           root.shotTaken = null
           root.shotItem = null
           if (taken) {
             try { taken() } catch (e) {}
           }
-          if (!result || !result.saveToFile(root.shotFile)) return root.finish(1)
+          if (!result || !result.saveToFile(root.shotFile)) { discard.running = true; return }
           finishShot.code = -1
           finishShot.running = true
         })) {
-          root.finish(1)
+          discard.running = true
         }
       }
     }
     onRunningChanged: if (!running && root.shotDone && root.shotFile === "") root.finish(1)
+  }
+
+  Process {
+    id: discard
+    command: Commands.screenshotDiscard(root.shotFile)
+    onRunningChanged: if (!running) root.finish(1)
   }
 
   // Process 2 of 2: copy saved PNG to clipboard and send click-to-edit notice.

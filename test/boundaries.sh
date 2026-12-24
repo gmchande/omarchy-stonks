@@ -55,7 +55,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
 none 'command:\s*\[' Camera.qml Storage.qml Sounds.qml
-for made in screenshotPrepare screenshotFinish dndCheck; do
+for made in screenshotPrepare screenshotFinish screenshotDiscard dndCheck; do
   rg -qUP "function $made\\([^)]*\\) \\{(?:\\n  if [^\\n]+)?\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -117,7 +117,7 @@ done <<< "$sites"
 
 # The external programs Stonks is allowed to start, enforced directly against
 # all production QML and JS sources.
-programs="timeout setpriv sh bash mkdir chmod pw-play
+programs="timeout setpriv sh bash mkdir chmod rm pw-play
   omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 scripted() {

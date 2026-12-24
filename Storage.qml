@@ -6,9 +6,8 @@ import "Settings.js" as Settings
 import "Quote.js" as Quote
 
 // The lists file (~/.config/omarchy/<id>.json), read, watched, and atomically
-// written asynchronously via native Quickshell FileView (0 forks on boot or
-// steady-state saves). Reloads before writing so unheard external edits or
-// malformed JSON are preserved, and sets 0600 once on first write.
+// written asynchronously via native Quickshell FileView. Reloads before
+// writing so unheard external edits or malformed JSON are preserved.
 Item {
   id: root
 
@@ -152,7 +151,7 @@ Item {
       fileView.reload()
       return
     }
-    if (root.unreadable || root.pending.length === 0 || settleWrite.running) return
+    if (root.unreadable || root.pending.length === 0 || settleWrite.running || chmodProc.running) return
     if (root.savePaused && !root.userRetry) return
     if (!root.prechecked) {
       root.busy = "precheck"
@@ -267,6 +266,7 @@ Item {
     onLoaded: {
       if (root.destroying) return
       var wasPrecheck = root.busy === "precheck"
+      if (!root.chmodDone && !chmodProc.running) chmodProc.running = true
       var text = String(fileView.text() || "")
       var bytes = fileView.data().byteLength
       root.busy = "idle"
@@ -298,10 +298,7 @@ Item {
       root.writeJob = null
       if (job) {
         root.disk = { status: "ok", text: job.body, settings: job.settings }
-        if ((job.created || !root.chmodDone) && !chmodProc.running) {
-          root.chmodDone = true
-          chmodProc.running = true
-        }
+        if (job.created || !root.chmodDone) chmodProc.running = true
       }
       root.saveFailed = false
       root.savePaused = false
@@ -351,10 +348,12 @@ Item {
     root.scheduleStep()
   }
 
-  // Sets 0600 once on brand-new creation or first write; atomicWrites keeps 0600 thereafter.
+  // Tighten an existing file before the first edit, and a new one on creation.
   Process {
     id: chmodProc
-    command: root.path !== "" ? Commands.bounded(5, ["chmod", "600", "--", root.path]) : []
+    command: Commands.privateLists(root.path)
+    onExited: function(code) { root.chmodDone = code === 0 }
+    onRunningChanged: if (!running) root.scheduleStep()
   }
 
   Component.onCompleted: if (root.path !== "") root.busy = "reading"
@@ -374,10 +373,8 @@ Item {
     readonly property int cap: 16777216
 
     // Shared async-write surface (also used by `Sounds` as `service.files`).
-    property bool made: true
     property bool failed: false
     property bool dirPrivate: false
-    property bool dirRetried: false
     property bool asyncWriting: false
     property var asyncQueued: Object.create(null)
     property var activeWrite: null
@@ -388,9 +385,8 @@ Item {
     property bool seeded: false
 
     Component.onDestruction: { quotesCache.destroying = true; textStep.stop() }
-    function makeFolder() {}
 
-    // ---- Boot seed read (zero OS forks)
+    // ---- Boot seed read
 
     FileView {
       id: reader
@@ -402,8 +398,6 @@ Item {
         if (quotesCache.destroying) return
         var bytes = reader.data().byteLength
         var text = bytes <= quotesCache.cap ? String(reader.text() || "") : ""
-        quotesCache.dirPrivate = true
-        quotesCache.dirRetried = true
         quotesCache.savedAnswer = { text: text }
         reader.path = ""
         quotesCache.seed()
@@ -434,7 +428,7 @@ Item {
       }
     }
 
-    // ---- Serialized async FileView writer (0 forks when cache folder exists)
+    // ---- Serialized async FileView writer
 
     function writeAsync(filePath, data, done) {
       if (quotesCache.destroying || quotesCache.folder === "" || !filePath) {
@@ -455,10 +449,28 @@ Item {
       quotesCache.asyncGen++
       quotesCache.failed = false
       quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice() }
+      // FileView can recreate a removed cache as 0755/0644 without a
+      // save error. Recheck at each quote flush, at most once in ten minutes.
+      if (filePath === quotesCache.path || !quotesCache.dirPrivate) dirProc.running = true
+      else quotesCache.writeActive()
+    }
+
+    function writeActive() {
+      var job = quotesCache.activeWrite
       asyncFile.path = ""
-      asyncFile.path = filePath
-      if (typeof data === "string") asyncFile.setText(data)
-      else asyncFile.setData(data)
+      asyncFile.path = job.path
+      if (typeof job.data === "string") asyncFile.setText(job.data)
+      else asyncFile.setData(job.data)
+    }
+
+    function completeWrite(ok) {
+      if (quotesCache.destroying) return
+      var gen = quotesCache.asyncGen
+      var callbacks = quotesCache.activeWrite.callbacks
+      quotesCache.activeWrite = null
+      quotesCache.failed = !ok
+      for (var i = 0; i < callbacks.length; i++) callbacks[i](ok)
+      Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
     }
 
     function finishAsync(gen) {
@@ -477,62 +489,27 @@ Item {
       preload: false
       blockWrites: false
       atomicWrites: true
-      onSaved: {
-        if (quotesCache.destroying) return
-        var gen = quotesCache.asyncGen
-        var cbs = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
-        quotesCache.activeWrite = null
-        if (!quotesCache.dirPrivate && !dirProc.running) {
-          quotesCache.dirPrivate = true
-          dirProc.retrying = false
-          dirProc.running = true
-        }
-        quotesCache.dirRetried = true
-        for (var i = 0; i < cbs.length; i++) cbs[i](true)
-        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
-      }
+      onSaved: quotesCache.completeWrite(true)
       onSaveFailed: {
         if (quotesCache.destroying) return
-        if (!quotesCache.dirRetried && quotesCache.activeWrite && !dirProc.running) {
-          quotesCache.dirRetried = true
-          quotesCache.dirPrivate = true
-          dirProc.retrying = true
-          dirProc.running = true
-          return
-        }
-        var gen = quotesCache.asyncGen
-        var cbs = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
-        quotesCache.activeWrite = null
-        quotesCache.failed = true
-        for (var i = 0; i < cbs.length; i++) cbs[i](false)
-        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+        quotesCache.dirPrivate = false
+        if (quotesCache.activeWrite.retried) return quotesCache.completeWrite(false)
+        quotesCache.activeWrite.retried = true
+        dirProc.running = true
       }
     }
 
-    // Ensures 0700 once when creating a new cache dir (or on first write failure).
+    // A sound may arrive before the first quote. Both wait for the same
+    // private folder and quote file, including after a missing-folder retry.
     Process {
       id: dirProc
-      property bool retrying: false
-      property int code: -1
-      command: quotesCache.folder !== "" ? Commands.bounded(5, ["sh", "-c", "mkdir -p -m 700 -- \"$1\" && chmod 700 -- \"$1\" && { [ ! -f \"$2\" ] || chmod 600 -- \"$2\"; }", "sh", quotesCache.folder, quotesCache.path]) : []
-      onExited: function(code) { dirProc.code = code }
+      command: Commands.privateCache(quotesCache.folder, quotesCache.path)
+      running: quotesCache.path !== ""
+      onExited: function(code) { quotesCache.dirPrivate = code === 0 }
       onRunningChanged: {
-        if (running || quotesCache.destroying || !dirProc.retrying) return
-        dirProc.retrying = false
-        var job = quotesCache.activeWrite
-        if (dirProc.code === 0 && job) {
-          asyncFile.path = ""
-          asyncFile.path = job.path
-          if (typeof job.data === "string") asyncFile.setText(job.data)
-          else asyncFile.setData(job.data)
-          return
-        }
-        var gen = quotesCache.asyncGen
-        var cbs = job ? job.callbacks : []
-        quotesCache.activeWrite = null
-        quotesCache.failed = true
-        for (var i = 0; i < cbs.length; i++) cbs[i](false)
-        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+        if (running || quotesCache.destroying || !quotesCache.activeWrite) return
+        if (quotesCache.dirPrivate) quotesCache.writeActive()
+        else quotesCache.completeWrite(false)
       }
     }
 

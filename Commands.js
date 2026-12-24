@@ -18,6 +18,22 @@ function bounded(seconds, argv) {
     + "wait $!", argv[3] || argv[0]].concat(argv.slice(4))
 }
 
+// FileView preserves permissions on atomic replacement. Secure the old
+// files at startup, reserving the cache file before any writer can use it.
+function privateLists(path) {
+  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && [ -f \"$1\" ] && chmod -h 600 -- \"$1\"", "sh", path])
+}
+
+function privateCache(folder, path) {
+  return bounded(5, ["sh", "-c",
+    "umask 077\n"
+    + "[ ! -L \"$1\" ] && mkdir -p -m 700 -- \"$1\" && chmod -h 700 -- \"$1\" || exit 1\n"
+    + "[ ! -L \"$2\" ] || exit 1\n"
+    + "if [ -f \"$2\" ]; then chmod -h 600 -- \"$2\"\n"
+    + "else [ ! -e \"$2\" ] && set -C && : > \"$2\"; fi",
+    "sh", folder, path])
+}
+
 // Reads [output] directory= from omasnap.conf (loaded asynchronously via
 // FileView), matching Omasnap's output folder setting without a full QSettings
 // parser. Strips BOM, ignores comments, handles optional quotes, and rejects
@@ -68,7 +84,7 @@ function userDirsPictures(text) {
 
 // Process 1 of 2 for screenshots: resolves editor and target folder (for
 // Omarchy 4.5 Omasnap or Omarchy 4.0 Tensaku), validates and creates the
-// folder, and picks a non-colliding timestamped PNG path.
+// folder, and reserves a private timestamped PNG before the asynchronous grab.
 function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures) {
   if (!/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(String(stamp || ""))) return []
   return bounded(5, ["sh", "-c",
@@ -86,11 +102,13 @@ function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPicture
     + "fi\n"
     + "nl='\n'\n"
     + "case $dir in /*) ;; *) exit 1 ;; esac\n"
+    + "case $editor in ''|*\"$nl\"*) exit 1 ;; esac\n"
     + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
     + "mkdir -p -- \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
     + "file=$dir/stonks-$1-$2.png\n"
     + "n=1\n"
-    + "while [ -e \"$file\" ] || [ -L \"$file\" ]; do\n"
+    + "while [ -e \"$file\" ] || [ -L \"$file\" ] || ! (umask 077 && set -C && : > \"$file\") 2>/dev/null; do\n"
+    + "  [ -e \"$file\" ] || [ -L \"$file\" ] || exit 1\n"
     + "  n=$((n + 1))\n"
     + "  [ \"$n\" -le 1000 ] || exit 1\n"
     + "  file=$dir/stonks-$1-$2-$n.png\n"
@@ -106,6 +124,11 @@ function readScreenshotPrepare(text) {
   var file = printed.slice(cut + 1)
   if (cut < 1 || file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
   return { editor: printed.slice(0, cut), file: file }
+}
+
+// A failed grab or save leaves the reservation empty.
+function screenshotDiscard(file) {
+  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ ! -s \"$1\" ] && rm -- \"$1\"", "sh", file])
 }
 
 // Process 2 of 2 for screenshots: copies the saved PNG to the clipboard and

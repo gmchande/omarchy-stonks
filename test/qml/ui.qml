@@ -80,6 +80,9 @@ Harness {
 
   Component { id: restartService; Stonks.Service { pluginId: "grvc.stonks" } }
   Item { id: restartHost }
+  Stonks.Camera { id: failedShot }
+  Component { id: linkedStorage; Stonks.Storage {} }
+  Component { id: cacheProbe; Stonks.Storage.QuotesCache {} }
   FileView { id: otherWriter; preload: false; atomicWrites: true; blockWrites: true; printErrors: false }
 
   Process {
@@ -173,6 +176,47 @@ Harness {
       harness.check("cold boot leaves Sounds unallocated and Updates deferred until first open",
         bootSoundsOff && bootUpdatesDeferred, [bootSoundsOff, bootUpdatesDeferred].join(" "))
 
+      if (!harness.scaleOnly) {
+        var modes = ""
+        within(1500, function() {
+          modes = sh('stat -c %a "$1" "$3" "$3/quotes.json"', service.files.folder)
+          return modes === "600\n700\n600"
+        })
+        harness.check("boot tightens existing lists and cache before any edit", modes === "600\n700\n600", modes)
+
+        for (var first of ["quotes", "sound", "retry"]) {
+          var cache = cacheProbe.createObject(restartHost, { pluginId: "test." + first })
+          if (first === "sound") {
+            var heard = false
+            cache.writeAsync(cache.folder + "/v1-silence.wav", new ArrayBuffer(4), function(ok) { heard = ok })
+            tryVerify(function() { return heard })
+            tryVerify(function() { return sh('stat -c %a "$3"', cache.folder) === "700" })
+          }
+          if (first === "retry") {
+            var written = false
+            cache.writeAsync(cache.path, "{}", function(ok) { written = ok })
+            tryVerify(function() { return written })
+            sh('mv "$3" "$3.old"', cache.folder)
+          }
+          var saved = false
+          cache.writeAsync(cache.path, '{"version":1,"quotes":{}}', function(ok) { saved = ok })
+          within(3000, function() { return saved })
+          modes = sh('stat -c %a "$3" "$3/quotes.json"', cache.folder)
+          harness.check("private cache (" + first + ")", saved && modes === "700\n600", modes)
+          cache.destroy()
+        }
+
+        var linked = cacheProbe.createObject(restartHost, { pluginId: "test.link" })
+        var linkedLists = linkedStorage.createObject(restartHost, { pluginId: "test.link" })
+        tryVerify(function() { return linkedLists.ready })
+        linkedLists.persist({ range: "5Y" })
+        tryVerify(function() { return !linkedLists.saving })
+        var linkModes = sh('stat -c %a "$2/target.json" "$3/target.json" "$3"', linked.folder)
+        harness.check("permissions never follow a symlink", linkModes === "644\n644\n700", linkModes)
+        linkedLists.destroy()
+        linked.destroy()
+      }
+
       // 2. Camera 2400x1350 widescreen screenshot (works at scale 1 and scale 2).
       panel.open()
       var pBody = panel.body
@@ -203,13 +247,28 @@ Harness {
       var otherRows = service.allSymbols.filter(function(s) { return s !== pBody.featuredSymbol })
       var leaked = cardSeen ? cardSeen.texts.filter(function(t) { return otherRows.indexOf(t) >= 0 }) : ["no-card"]
       harness.check("camera saves a 2400x1350 widescreen screenshot, copies PNG, notifies, and leaks no list rows",
-        shotDone && shotSize === "2400x1350" && copiedOk && leaked.length === 0,
+        shotDone && shotSize === "2400x1350" && sh('stat -c %a "$3"', shotFile) === "600" && copiedOk && leaked.length === 0,
         JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, shotFile: shotFile }))
 
       if (harness.scaleOnly) {
         panel.close()
         harness.finish()
         return
+      }
+
+      for (var failGrab of [true, false]) {
+        var reserved = ""
+        var code = -1
+        var target = { grabToImage: function(callback) {
+          reserved = failedShot.shotFile
+          if (failGrab) return false
+          callback({ saveToFile: function() { return false } })
+          return true
+        } }
+        failedShot.shoot(target, "FAIL", null, function(result) { code = result })
+        within(3000, function() { return code !== -1 })
+        harness.check("a failed " + (failGrab ? "grab" : "save") + " frees its reservation",
+          code === 1 && reserved !== "" && sh('[ ! -e "$3" ] && echo gone', reserved) === "gone", reserved)
       }
 
       // 3. Everyday keys, ? sheet, scrub + Esc order, pin to bar, delete + Ctrl+Z, range & look.

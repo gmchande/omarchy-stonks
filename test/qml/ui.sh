@@ -10,6 +10,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 plugin_tree ui.qml
 card_window
 scratch_home v1-data.json grvc.stonks.json
+# Simulate an upgrade from files created under umask 022.
+mkdir -p "$XDG_CACHE_HOME/grvc.stonks"
+echo '{"version":1,"quotes":{}}' > "$XDG_CACHE_HOME/grvc.stonks/quotes.json"
+chmod 755 "$XDG_CACHE_HOME/grvc.stonks"
+chmod 644 "$XDG_CACHE_HOME/grvc.stonks/quotes.json" "$HOME/.config/omarchy/grvc.stonks.json"
+cp "$HOME/.config/omarchy/grvc.stonks.json" "$HOME/.config/omarchy/target.json"
+ln -s target.json "$HOME/.config/omarchy/test.link.json"
+mkdir -p "$XDG_CACHE_HOME/test.link"
+echo '{}' > "$XDG_CACHE_HOME/test.link/target.json"
+ln -s target.json "$XDG_CACHE_HOME/test.link/quotes.json"
+chmod 644 "$HOME/.config/omarchy/target.json" "$XDG_CACHE_HOME/test.link/target.json"
 echo off > "$STONKS_FAKE_STATE/dnd"
 export STONKS_DATA_FILES="$plugin/test/data-files/1.0.0.json $plugin/test/data-files/1.4.6.json"
 export QT_QPA_PLATFORM=offscreen
