@@ -341,6 +341,13 @@ Harness {
         return service.soundsOn && plugin.sounds !== null && typeof plugin.sounds.micRecording() === "boolean"
           && plugin.sounds.bellHeardAt === 1791403140
       })
+      // Deterministic idle microphone for bell check, plus simulated active-mic suppression check.
+      var micSuppressed = false
+      if (plugin.sounds) {
+        plugin.sounds.pipewireNodes = []
+        micSuppressed = plugin.sounds.micRecording([{ isStream: true, isSink: false, audio: { muted: false },
+          properties: { "media.class": "Stream/Input/Audio", "node.name": "obs" } }]) === true
+      }
       harness.time = 1791403200 // 16:00 New York closing bell
       service.tick()
       var bellPlayed = within(3000, function() {
@@ -351,9 +358,9 @@ Harness {
       service.persist({ sounds: false })
       within(1500, function() { return !service.soundsOn && plugin.sounds === null })
       body.closeViews()
-      harness.check("More menu toggles lazy Sounds with PipeWire mic probe and rings closing bell when enabled just before close",
-        moreOpened && soundsActivated && bellPlayed,
-        JSON.stringify({ moreOpened: moreOpened, soundsActivated: soundsActivated, bellPlayed: bellPlayed,
+      harness.check("More menu toggles lazy Sounds with PipeWire mic suppression and rings closing bell when enabled just before close",
+        moreOpened && soundsActivated && micSuppressed && bellPlayed,
+        JSON.stringify({ moreOpened: moreOpened, soundsActivated: soundsActivated, micSuppressed: micSuppressed, bellPlayed: bellPlayed,
           played: harness.lines("played").slice(playedBefore) }))
 
       // 1Y featuredSnap identity: updating another stock's quote does not rebuild AAPL's 1Y snapshot.
@@ -564,7 +571,7 @@ Harness {
       quiet()
       rest(body)
 
-      // Drag survival when an earlier row disappears mid-drag.
+      // Drag survival when an earlier row disappears mid-drag: stays lifted and saves into the dropped slot.
       list.setScrollY(4 * list.rowPitch)
       rest(body)
       var dragSurvSym = list.displayedSymbols[6]
@@ -574,12 +581,16 @@ Harness {
       mouseMove(list, dsPos.x, dsPos.y)
       mousePress(list, dsPos.x, dsPos.y)
       mouseMove(list, dsPos.x, dsPos.y + 14)
-      mouseMove(list, dsPos.x, dsPos.y + 2 * list.rowPitch)
-      within(1000, function() { return list.reorder.lifted === dragSurvSym })
+      var dropY = Math.min(list.height - list.rowPitch, dsPos.y + list.rowPitch)
+      mouseMove(list, dsPos.x, dropY)
+      var dragLifted = within(1000, function() { return list.reorder.lifted === dragSurvSym })
       service.removeSymbol(dragEarlySym)
       wait(40)
-      mouseRelease(list, dsPos.x, dsPos.y + 2 * list.rowPitch)
-      var dragSurvivedRemoval = within(1500, function() { return list.reorder.lifted === "" && !list.settling && service.allSymbols.indexOf(dragSurvSym) >= 0 })
+      var stillLiftedBeforeDrop = dragLifted && list.reorder.lifted === dragSurvSym
+      var dropSlot = list.reorder.slot
+      mouseRelease(list, dsPos.x, dropY)
+      var dragSurvivedRemoval = stillLiftedBeforeDrop && dropSlot > 5
+        && within(1500, function() { return list.reorder.lifted === "" && !list.settling && service.symbols[dropSlot] === dragSurvSym })
       service.addSymbol(dragEarlySym)
       quiet()
       rest(body)

@@ -29,6 +29,7 @@ Item {
   readonly property string cachePrefix: "v1-"
 
   // Market open/close bell on the stock you last looked at.
+  property var pipewireNodes: undefined
   property int bellHeardAt: 0
   function initBellClock() { if (service && bellHeardAt === 0) bellHeardAt = service.now }
   Component.onCompleted: initBellClock()
@@ -75,7 +76,7 @@ Item {
   PwObjectTracker { objects: root.captureStreams }
 
   function micRecording(nodeList) {
-    var nodes = nodeList !== undefined ? nodeList : (Pipewire.nodes ? Pipewire.nodes.values : [])
+    var nodes = nodeList !== undefined ? nodeList : (pipewireNodes !== undefined ? pipewireNodes : (Pipewire.nodes ? Pipewire.nodes.values : []))
     var audioNodes = Commons.AudioNodes
     var names = []
     for (var i = 0; i < nodes.length; i++)

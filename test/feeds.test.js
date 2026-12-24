@@ -445,7 +445,7 @@ describe("Feeds.js controllers", () => {
     feed.destroy()
   })
 
-  test("quoteFeed recovers from a malformed spark payload without stalling future refreshes", () => {
+  test("quoteFeed automatically retries a malformed spark payload and still marks validly omitted symbols missing", () => {
     const clock = makeClock()
     let malformedOnce = true
     const urls = []
@@ -470,17 +470,16 @@ describe("Feeds.js controllers", () => {
     const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
     feed.setFeatured("AAPL")
     feed.setCharted(["AAPL"])
-    feed.setSymbols(["AAPL", "MSFT", "NVDA"])
-    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), false)
+    feed.setSymbols(["AAPL", "MSFT", "NVDA", "ZZZZ"])
+    feed.ask(["AAPL", "MSFT", "NVDA", "ZZZZ"], clock.now(), false)
     clock.flush()
-    clock.advance(60000)
-    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), true)
-    clock.flush()
+    // Automatic retry (before any manual refresh) recovers MSFT and NVDA while ZZZZ stays missing.
     expect(feed.state.quotes.AAPL.price).toBe(210)
     expect(feed.state.quotes.MSFT.price).toBe(100)
     expect(feed.state.quotes.NVDA.price).toBe(101)
+    expect(feed.state.entries.ZZZZ.missing).toBe(true)
     expect(feed.busy()).toBe(false)
-    expect(urls.length).toBeGreaterThanOrEqual(4)
+    expect(urls.length).toBe(3)
     feed.destroy()
   })
 

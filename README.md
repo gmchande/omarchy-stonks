@@ -15,7 +15,7 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
   right-click to switch bar styles, middle-click for a tiled window, or
   press `p` to pin one stock to the bar while browsing others.
 - **Charts and overnight trading:** Switch across nine ranges from `1D`
-  to `All`. On `1D`, point at the chart to see what the other stocks
+  to `ALL`. On `1D`, point at the chart to see what the other stocks
   showed then. Click the bull or bear to replay the chart. When a US stock
   trades overnight, the closed day dims and tonight joins past the dashed
   close.
