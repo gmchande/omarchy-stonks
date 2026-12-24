@@ -335,7 +335,7 @@ Harness {
           scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, noBlinkOnToggle: noBlinkOnToggle, noBlinkBack: noBlinkBack,
           unitToggled: unitToggled, pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
 
-      // 4. Bar pill right-click style cycle (5 clicks in place without shrinking icon out from under pointer) & wheel walk, plus Panel More -> inline "In the bar" drill-in.
+      // 4. Bar pill right-click style cycle (5 clicks in place without shrinking icon out from under pointer) & wheel walk, plus the bar's looks at the top of the panel's ⋯ menu.
       var beforeWheel = service.barSymbol
       mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
       var pillWheeled = within(1500, function() { return service.barSymbol !== beforeWheel })
@@ -356,18 +356,31 @@ Harness {
       tryVerify(function() { return pBody.surfaceOpen }, 3000)
       click(pBody, "moreButton")
       var pMore = null
-      var pMoreOpened = within(1500, function() { pMore = harness.find(pBody, "moreMenu"); return !!pMore && pMore.visible && pMore.full && !!harness.find(pMore, "inTheBar") })
-      click(pMore, "inTheBar")
-      var barSubShown = within(1500, function() { return !!harness.find(pMore, "barLookMenu") && harness.find(pMore, "barLookMenu").visible && !!harness.find(pMore, "bar-text") })
+      var pMoreOpened = within(1500, function() { pMore = harness.find(pBody, "moreMenu"); return !!pMore && pMore.visible && pMore.full })
+      var looks = ["bar-icon", "bar-arrow", "bar-sparkline", "bar-text", "bar-full"]
+        .map(function(name) { return harness.find(pMore, name) })
+      var leastToMost = looks.every(function(look, i) { return look && look.visible && (i === 0 || look.y > looks[i - 1].y) })
+      var unlitByMouse = !pMore.cursorActive
+      keyClick(Qt.Key_Down)
+      var litByKey = pMore.cursorActive && pMore.items[pMore.cursor].objectName === "bar-sparkline"
+      mouseMove(looks[3], 30, 10)
+      mouseMove(looks[3], 40, 14)
+      var litByPointer = pMore.items[pMore.cursor].objectName === "bar-text"
       var savesMoreBefore = harness.entrySaves
       click(pMore, "bar-text")
-      var barMoreSaved = within(1500, function() { return harness.entrySaves > savesMoreBefore })
+      var barMoreSaved = within(1500, function() { return harness.entrySaves > savesMoreBefore && pill.barStyle === "text" && pMore.visible })
+      keyClick(Qt.Key_M)
+      var closedByKey = within(1500, function() { return !pMore.visible })
+      keyInPanel(Qt.Key_M)
+      var litWhenOpenedByKey = within(1500, function() { return pMore.active && pMore.cursorActive })
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
-      harness.check("bar pill wheel/right-click and Panel More inline In the bar drill-in work",
-        pillWheeled && pillStyleSaved && iconHeldWhileHovered && iconSettledOnExit && pMoreOpened && barSubShown && barMoreSaved,
+      harness.check("The pill's wheel and right-click work, and the ⋯ menu offers its looks and lights a row only for the pointer or a key",
+        pillWheeled && pillStyleSaved && iconHeldWhileHovered && iconSettledOnExit && pMoreOpened && leastToMost
+          && unlitByMouse && litByKey && litByPointer && barMoreSaved && closedByKey && litWhenOpenedByKey,
         JSON.stringify({ pillWheeled: pillWheeled, pillStyleSaved: pillStyleSaved, iconHeldWhileHovered: iconHeldWhileHovered,
-          iconSettledOnExit: iconSettledOnExit, pMoreOpened: pMoreOpened, barSubShown: barSubShown, barMoreSaved: barMoreSaved }))
+          iconSettledOnExit: iconSettledOnExit, pMoreOpened: pMoreOpened, leastToMost: leastToMost, unlitByMouse: unlitByMouse,
+          litByKey: litByKey, litByPointer: litByPointer, barMoreSaved: barMoreSaved, closedByKey: closedByKey, litWhenOpenedByKey: litWhenOpenedByKey }))
 
       // 5. Open App window: combined [ Sort | % ] menu (Change ranks by % vs Amount) + Sounds lazy activation.
       plugin.windowHost.open("{}")
@@ -540,8 +553,7 @@ Harness {
       var lm = null
       var lmOpen = within(1500, function() { lm = harness.find(pBody, "listMenu"); return pBody.listMenuOpen && !!lm && lm.visible && lm.full })
       var lmAllFirst = lmOpen && harness.texts(lm).indexOf("All") >= 0
-        && harness.texts(lm).join(" ").indexOf("New list") >= 0
-        && harness.texts(lm).join(" ").indexOf("Manage lists") >= 0
+        && harness.texts(lm).indexOf("New watchlist") >= 0 && harness.texts(lm).indexOf("Manage") >= 0
       var pListCtl = harness.find(pBody, "listControl")
       var pHero = harness.find(pBody, "heroBand")
       var lmFlippedUp = lmOpen && !!pHero && lm.y + lm.height <= pListCtl.mapToItem(pBody, 0, 0).y + 1 && lm.y >= pHero.y - 1
@@ -659,7 +671,7 @@ Harness {
       var lines = harness.findAll(menu, "rowMenuLine")
       click(menu, lines[lines.length - 1])
       var askedHere = within(500, function() {
-        return body.rowMenu && body.rowMenu.startLine === 0 && menu.x === menuX
+        return body.rowMenu && body.rowMenu.asks && menu.x === menuX
           && menu.width === menuWidthBefore && menu.height < menuHeightBefore
       })
       body.closeViews()
@@ -678,9 +690,18 @@ Harness {
       pBody.openListMenu()
       tryVerify(function() { return lm.full })
       var menuY = lm.y, menuHeight = lm.height
+      var lmUnlit = !lm.cursorActive
       click(lm, "newListLine")
-      harness.check("Naming a fifth list keeps the menu in place",
-        lm.naming && lm.height === menuHeight && lm.y === menuY, [menuY, lm.y, menuHeight, lm.height].join(" "))
+      var inPlace = lm.naming && lm.height === menuHeight && lm.y === menuY
+      var nameField = null
+      within(500, function() { nameField = harness.find(lm, "listNameField"); return !!nameField && nameField.activeFocus })
+      nameField.text = "Income"
+      keyClick(Qt.Key_Return)
+      var saysTaken = within(1000, function() { return harness.texts(lm).indexOf("Income already exists") >= 0 && lm.height > menuHeight })
+      click(lm, "namingCancel")
+      var tookBack = within(1000, function() { return !lm.naming && lm.height === menuHeight && pBody.listMenuOpen })
+      harness.check("The menu opens unlit, its bar turns into the name in place, a taken name says so below, and ✕ takes it back",
+        lmUnlit && inPlace && saysTaken && tookBack, [lmUnlit, inPlace, saysTaken, tookBack, menuY, lm.y, menuHeight, lm.height].join(" "))
       pBody.closeListMenu()
       panel.close()
       extras.forEach(function(name) { service.deleteList(name) })

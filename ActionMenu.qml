@@ -9,9 +9,8 @@ import "Format.js" as Format
 import "Layout.js" as Layout
 import "Chart.js" as Chart
 
-// Shared popup action menu powering More ("more"), Sort ("sort"), and the
-// row context/remove menu ("row"). Owns card chrome, opening and closing, focus,
-// keyboard navigation, PointerMoveGate hover, and More's inline BarLookMenu.
+// The ⋯ menu ("more"), Sort ("sort") and a row's menu ("row"): their cards,
+// opening and closing, focus, keys and rows.
 FocusScope {
   id: root
 
@@ -19,6 +18,9 @@ FocusScope {
   property string mode: "more"
   property Look look
   property bool open: false
+  // Opened from the keyboard, it lights its row at once. Opened by mouse, it
+  // lights nothing until the pointer moves onto a row or a key is pressed.
+  property bool byKey: false
   property bool active: false
   property bool seen: true
   property bool still: false
@@ -40,7 +42,6 @@ FocusScope {
 
   // "row" inputs
   property var lines: []
-  property int startLine: -1
   property int maxWidth: 0
 
   signal soundsRequested()
@@ -51,67 +52,62 @@ FocusScope {
   signal dismissed()
 
   readonly property int inset: Style.space(4)
-  readonly property int pad: Style.space(10)
-  readonly property int itemHeight: mode === "row" ? Style.space(32) : Style.space(28)
-  readonly property var barNames: ({ sparkline: "Sparkline", full: "Sparkline & price", arrow: "Arrow",
-    text: "Price", icon: "Icon", stacked: "Symbol & change" })
 
   property int cursor: 0
-  property bool choosingBar: false
+  property bool cursorActive: false
 
   readonly property var entries: {
     var out = []
-    var idx = 0
     if (mode === "sort") {
-      var selectedSort = Layout.sortIndex(order, reversed)
+      var chosen = Layout.sortIndex(order, reversed)
       out.push({ kind: "section", label: "SORT" })
-      for (var i = 0; i < Layout.SORTS.length; i++) {
-        var s = Layout.SORTS[i]
-        out.push({ kind: "item", actionIndex: idx++, id: "sort:" + i, sort: s,
-          objectName: "order-" + s.order + (s.reversed ? "-reversed" : ""),
-          label: s.label, checked: selectedSort === i, detail: i === 0 ? "drag rows" : "", detailColor: look.dim })
-      }
-      out.push({ kind: "sep" })
-      out.push({ kind: "section", label: "SHOW CHANGE AS" })
-      var units = ["pct", "abs"]
-      for (var u = 0; u < units.length; u++) {
-        var unit = units[u]
+      Layout.SORTS.forEach(function(sort, i) {
+        out.push({ kind: "item", sort: sort, objectName: "order-" + sort.order + (sort.reversed ? "-reversed" : ""),
+          label: sort.label, ticked: i === chosen, detail: i === 0 ? "drag rows" : "" })
+      })
+      out.push({ kind: "sep" }, { kind: "section", label: "SHOW CHANGE AS" })
+      ;["pct", "abs"].forEach(function(unit) {
         var move = quote ? Figures.rowModel(quote, 0, unit, newest) : null
-        var ink = move?.tone === "up" ? look.upColor : move?.tone === "down" ? look.downColor : look.dim
-        out.push({ kind: "item", actionIndex: idx++, id: "unit:" + unit, unit: unit,
-          objectName: "unit-" + unit, label: unit === "pct" ? "Percent" : "Amount",
-          checked: changeMode === unit, detail: move ? Format.lookSigns(move.changeText, look.retro) : "", detailColor: ink })
-      }
+        out.push({ kind: "item", unit: unit, objectName: "unit-" + unit, label: unit === "pct" ? "Percent" : "Amount",
+          ticked: changeMode === unit, detail: move ? Format.lookSigns(move.changeText, look.retro) : "",
+          detailColor: move?.tone === "up" ? look.upColor : move?.tone === "down" ? look.downColor : look.dim })
+      })
     } else if (mode === "more") {
-      out.push({ kind: "item", actionIndex: windowHost ? idx++ : -1, hidden: !windowHost, id: "window", objectName: "openWindow", label: "Open in a window" })
-      out.push({ kind: "sep", hidden: !windowHost })
-      out.push({ kind: "item", actionIndex: idx++, id: "sounds", objectName: "soundToggle", label: "Sounds", toggle: true, toggleOn: soundsOn })
-      out.push({ kind: "item", actionIndex: barPill ? idx++ : -1, hidden: !barPill, id: "bar", objectName: "inTheBar", label: "In the bar",
-        detail: barPill ? (barNames[barPill.barStyle] || "") + "  ›" : "", detailColor: look.dim, submenu: true })
-      out.push({ kind: "sep" })
-      out.push({ kind: "item", actionIndex: idx++, id: "help", objectName: "shortcuts", label: "Keyboard shortcuts", detail: "?", detailColor: look.dim })
-    } else {
-      for (var r = 0; r < lines.length; r++) {
-        if (r === 2 && lines.length > 2) out.push({ kind: "sep" })
-        out.push({ kind: "item", actionIndex: idx++, id: "row:" + r, rowIndex: r, objectName: "rowMenuLine", label: lines[r] })
+      if (barPill) {
+        out.push({ kind: "section", label: "IN THE BAR" })
+        barPill.barStyles.forEach(function(form) {
+          out.push({ kind: "item", form: form, objectName: "bar-" + form, ticked: form === barPill.barStyle })
+        })
+        out.push({ kind: "sep" })
       }
+      out.push({ kind: "item", id: "sounds", objectName: "soundToggle", label: "Sounds", toggle: true, on: soundsOn })
+      if (windowHost) out.push({ kind: "item", id: "window", objectName: "openWindow", label: "Open in a window" })
+      out.push({ kind: "item", id: "help", objectName: "shortcuts", label: "Keyboard shortcuts", detail: "?" })
+    } else {
+      lines.forEach(function(line, i) {
+        if (i === 2) out.push({ kind: "sep" })
+        out.push({ kind: "item", objectName: "rowMenuLine", label: line })
+      })
     }
+    var items = 0
+    out.forEach(function(entry) { if (entry.kind === "item") entry.at = items++ })
     return out
   }
+  readonly property var items: entries.filter(function(entry) { return entry.kind === "item" })
+  readonly property bool ticks: items.some(function(item) { return item.ticked !== undefined })
+  // The menu can lose rows while it's open, as when removing everywhere asks.
+  onItemsChanged: cursor = Math.max(0, Math.min(cursor, items.length - 1))
 
-  readonly property var actionEntries: entries.filter(function(e) { return e.kind === "item" && !e.hidden })
-
-  FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall }
+  FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
 
   implicitWidth: {
     if (mode === "more") return Style.space(232)
     if (mode === "sort") return Style.space(236)
     var font = rowMetrics.font
-    var widest = Style.space(120)
-    for (var i = 0; i < lines.length; i++) widest = Math.max(widest, rowMetrics.advanceWidth(lines[i]))
-    return Math.min(maxWidth > 0 ? maxWidth : 10000, Math.ceil(widest) + pad * 2 + inset * 2)
+    var widest = lines.reduce(function(most, line) { return Math.max(most, rowMetrics.advanceWidth(line)) }, Style.space(120))
+    return Math.min(maxWidth > 0 ? maxWidth : 10000, Math.ceil(widest) + Style.space(20) + inset * 2)
   }
-  height: mode === "more" && choosingBar && flyout.implicitHeight > 0 ? flyout.implicitHeight : contents.implicitHeight + 2 * inset
+  height: contents.implicitHeight + 2 * inset
 
   visible: reveal.drawn
   enabled: active
@@ -123,76 +119,52 @@ FocusScope {
   }
   function settle() { reveal.settle() }
 
-  onVisibleChanged: if (!visible) choosingBar = false
   onActiveChanged: {
     if (active) {
-      cursor = mode === "sort" ? Layout.sortIndex(order, reversed) : mode === "row" ? startLine : 0
+      cursor = Math.max(0, items.findIndex(function(item) { return item.ticked }))
+      cursorActive = byKey
       pointerGate.reset()
       Qt.callLater(function() { if (root.active) root.forceActiveFocus() })
     } else {
       root.focus = false
     }
   }
-  onStartLineChanged: if (active && mode === "row") cursor = startLine
 
   // ---- Actions & keys
 
-  function activate(index) {
-    var entry = index >= 0 && index < actionEntries.length ? actionEntries[index] : null
-    if (!entry) return
-    if (mode === "sort") {
-      if (entry.sort) orderChosen(entry.sort.order, entry.sort.reversed)
-      else if (entry.unit) unitChosen(entry.unit)
-    } else if (mode === "row") {
-      lineTaken(entry.rowIndex)
-    } else {
-      if (entry.id === "window") { var host = windowHost; dismissed(); if (host) host.open("{}") }
-      else if (entry.id === "sounds") soundsRequested()
-      else if (entry.id === "bar") choosingBar = !choosingBar
-      else if (entry.id === "help") helpRequested()
-    }
+  function light(index) {
+    cursor = index
+    cursorActive = true
   }
 
+  function activate(index) {
+    var item = items[index]
+    if (!item) return
+    light(index)
+    if (item.sort) orderChosen(item.sort.order, item.sort.reversed)
+    else if (item.unit) unitChosen(item.unit)
+    else if (item.form) barPill.persistBarStyle(item.form)
+    else if (item.id === "sounds") soundsRequested()
+    else if (item.id === "help") helpRequested()
+    else if (item.id === "window") { var host = windowHost; dismissed(); if (host) host.open("{}") }
+    else lineTaken(index)
+  }
+
+  // The first key lights the row it starts from.
   function moveCursor(delta) {
-    var count = actionEntries.length
-    if (count === 0) return
     pointerGate.reset()
-    if (cursor < 0) cursor = delta > 0 ? 0 : count - 1
-    else cursor = Math.max(0, Math.min(count - 1, cursor + delta))
+    light(cursorActive ? Math.max(0, Math.min(items.length - 1, cursor + delta)) : cursor)
   }
 
   function pressKey(event) {
     var k = event.key
     var t = Format.typedKey(event)
-    var repeat = !!event.isAutoRepeat
-    event.accepted = true
-    if (mode === "row") {
-      if (k === Qt.Key_Escape) { if (!repeat) dismissed() }
-      else if (k === Qt.Key_Down) moveCursor(1)
-      else if (k === Qt.Key_Up) moveCursor(-1)
-      else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && cursor >= 0 && !repeat) activate(cursor)
-      return
-    }
     var step = k === Qt.Key_Up || t === "k" ? -1 : k === Qt.Key_Down || t === "j" ? 1 : 0
-    var left = k === Qt.Key_Left || t === "h"
-    var right = k === Qt.Key_Right || t === "l"
-    var take = k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space
-    if (repeat && !step) return
-    if (mode === "sort") {
-      if (step) moveCursor(step)
-      else if (k === Qt.Key_Escape || t === "o") dismissed()
-      else if (take) activate(cursor)
-      return
-    }
-    if (t === "m") dismissed()
-    else if (choosingBar) {
-      if (step) (flyout.item as BarLookMenu).move(step)
-      else if (take) (flyout.item as BarLookMenu).choose()
-      else if (k === Qt.Key_Escape || left || right) choosingBar = false
-    } else if (k === Qt.Key_Escape) dismissed()
-    else if (step) moveCursor(step)
-    else if (take) activate(cursor)
-    else if (actionEntries[cursor] && actionEntries[cursor].submenu && (left || right)) choosingBar = true
+    event.accepted = true
+    if (step) moveCursor(step)
+    else if (event.isAutoRepeat) return
+    else if (k === Qt.Key_Escape || (mode === "more" && t === "m") || (mode === "sort" && t === "o")) dismissed()
+    else if (cursorActive && (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space)) activate(cursor)
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 
@@ -209,11 +181,9 @@ FocusScope {
   Column {
     id: contents
     parent: reveal.stage
-    visible: !(root.mode === "more" && root.choosingBar)
     x: root.inset
     y: root.opensUp ? root.height - implicitHeight - root.inset : root.inset
     width: parent.width - 2 * root.inset
-    spacing: root.mode === "more" ? root.inset : 0
 
     Repeater {
       model: root.entries.length
@@ -221,332 +191,101 @@ FocusScope {
       Item {
         id: slot
         required property int index
-        readonly property var entry: index >= 0 && index < root.entries.length ? root.entries[index] : ({ kind: "sep" })
-        readonly property string kind: entry.kind
-        readonly property string modelData: kind === "item" ? (entry.label || "") : ""
-        readonly property int actionIndex: kind === "item" ? entry.actionIndex : -1
-        readonly property bool isCursor: kind === "item" && !entry.hidden && actionIndex === root.cursor
-        objectName: kind === "item" ? (entry.objectName || "") : ""
-        visible: !entry.hidden
+        readonly property var entry: root.entries[index] || ({ kind: "sep" })
+        objectName: entry.objectName || ""
         width: contents.width
-        height: entry.hidden ? 0 : kind === "section" ? Style.space(24)
-          : kind === "sep" ? (root.mode === "more" ? 1 : Style.space(9))
-          : root.itemHeight
+        height: entry.kind === "section" ? Style.space(24) : entry.kind === "sep" ? Style.space(9)
+          : entry.form === "stacked" ? content.implicitHeight + root.inset * 2 : row.implicitHeight
 
         PanelSeparator {
-          visible: slot.kind === "sep"
+          visible: slot.entry.kind === "sep"
           anchors.verticalCenter: parent.verticalCenter
           foreground: root.look.foreground
         }
 
         StonksText {
-          visible: slot.kind === "section"
-          x: Style.space(8)
+          visible: slot.entry.kind === "section"
+          x: Style.space(10)
           height: parent.height
           verticalAlignment: Text.AlignVCenter
-          text: slot.kind === "section" ? (slot.entry.label || "") : ""
+          text: slot.entry.kind === "section" ? slot.entry.label : ""
           font.family: root.look.fontFamily
           font.pixelSize: Style.font.caption
           color: root.look.dim
         }
 
-        CursorSurface {
-          visible: slot.kind === "item"
+        MenuRow {
+          id: row
+          visible: slot.entry.kind === "item"
           anchors.fill: parent
-          radius: root.look.retro ? 0 : Style.cornerRadius
-          foreground: root.look.foreground
-          hasCursor: slot.isCursor
-        }
+          look: root.look
+          lit: root.cursorActive && slot.entry.at === root.cursor
+          marks: root.ticks
+          mark: slot.entry.ticked ? "✓" : ""
+          label: slot.entry.kind === "item" ? slot.entry.label || "" : ""
+          detail: slot.entry.detail || ""
+          detailColor: slot.entry.detailColor || root.look.dim
+          onPointed: function(mouse) { if (root.active && pointerGate.moved(row, mouse)) root.light(slot.entry.at) }
+          onTaken: root.activate(slot.entry.at)
 
-        StonksText {
-          visible: slot.kind === "item" && root.mode === "sort"
-          x: Style.space(8)
-          anchors.verticalCenter: parent.verticalCenter
-          text: slot.entry.checked ? "✓" : ""
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.caption
-          color: root.look.foreground
-        }
+          Loader {
+            id: content
+            active: root.visible && !!slot.entry.form
+            width: parent.width
+            height: parent.height
+            sourceComponent: Item {
+              implicitHeight: face.implicitHeight
+              PillFace {
+                id: face
+                width: form === "stacked" ? implicitWidth : parent.width
+                height: parent.height
+                room: parent.width
+                lineSlot: Style.space(16)
+                form: slot.entry.form || ""
+                look: root.look
+                symbol: root.symbol
+                quote: root.quote
+                stock: root.stock
+                geometry: root.geometry
+              }
+              StonksText {
+                visible: face.form === "icon"
+                x: face.implicitWidth + Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Bull or bear"
+                color: root.look.foreground
+                font.family: root.look.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+          }
 
-        StonksText {
-          visible: slot.kind === "item"
-          x: root.mode === "sort" ? Style.space(26) : root.pad
-          width: root.mode === "row" ? parent.width - root.pad * 2 : implicitWidth
-          elide: root.mode === "row" ? Text.ElideRight : Text.ElideNone
-          anchors.verticalCenter: parent.verticalCenter
-          text: slot.modelData
-          font.family: root.look.fontFamily
-          font.pixelSize: root.mode === "row" ? Style.font.bodySmall : Style.font.body
-          color: root.look.foreground
-        }
-
-        StonksText {
-          visible: slot.kind === "item" && !!slot.entry.detail
-          anchors.right: parent.right
-          anchors.rightMargin: root.pad
-          anchors.verticalCenter: parent.verticalCenter
-          text: slot.entry.detail || ""
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.caption
-          color: slot.entry.detailColor || root.look.dim
-        }
-
-        Rectangle {
-          visible: slot.kind === "item" && !!slot.entry.toggle
-          anchors.right: parent.right
-          anchors.rightMargin: root.pad
-          anchors.verticalCenter: parent.verticalCenter
-          width: Style.space(28)
-          height: Style.space(14)
-          radius: height / 2
-          color: slot.entry.toggleOn ? Commons.Color.accent : Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
           Rectangle {
-            y: Style.space(2)
-            x: slot.entry.toggleOn ? parent.width - width - y : y
-            width: parent.height - 2 * y
-            height: width
-            radius: width / 2
-            color: slot.entry.toggleOn ? root.look.ground : root.look.dim
+            visible: !!slot.entry.toggle
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(28)
+            height: Style.space(14)
+            radius: height / 2
+            color: slot.entry.on ? Commons.Color.accent : Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
             Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-            Behavior on x { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-          }
-        }
-
-        MouseArea {
-          visible: slot.kind === "item"
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onPositionChanged: function(mouse) {
-            if (root.active && !(root.mode === "more" && root.choosingBar) && pointerGate.moved(slot, mouse))
-              root.cursor = slot.actionIndex
-          }
-          onClicked: root.activate(slot.actionIndex)
-        }
-      }
-    }
-  }
-
-  Loader {
-    id: flyout
-    parent: reveal.stage
-    active: root.mode === "more" && root.choosingBar
-    width: root.width
-    sourceComponent: BarLookMenu {
-      objectName: "barLookMenu"
-      look: root.look
-      pill: root.barPill
-      symbol: root.symbol
-      quote: root.quote
-      day: root.day
-      newest: root.newest
-      calendars: root.calendars
-      changeMode: root.changeMode
-      onBackRequested: root.choosingBar = false
-      onChosen: function(style) {
-        root.barPill.persistBarStyle(style)
-        root.choosingBar = false
-      }
-    }
-  }
-
-  component BarLookMenu: Item {
-    id: barLook
-    property Look look
-    property var pill
-    property string symbol
-    property var quote
-    property var day
-    property var newest
-    property var calendars
-    property string changeMode
-    signal backRequested()
-    signal chosen(string style)
-
-    readonly property var styles: pill.barStyles
-    readonly property var stock: quote ? Figures.rowModel(quote, 0, changeMode, newest) : null
-    readonly property var geometry: day ? Chart.chartGeometry(day, calendars) : null
-    readonly property color ink: stock?.tone === "up" ? look.upColor : stock?.tone === "down" ? look.downColor : look.dim
-    readonly property int inset: Style.space(4)
-    property int cursor: Math.max(0, styles.indexOf(pill.barStyle))
-    implicitHeight: barContents.implicitHeight + 2 * inset
-
-    function move(step) { cursor = Math.max(-1, Math.min(styles.length - 1, cursor + step)) }
-    function choose() { if (cursor < 0) barLook.backRequested(); else barLook.chosen(styles[cursor]) }
-
-
-    Column {
-      id: barContents
-      x: barLook.inset
-      y: barLook.inset
-      width: parent.width - 2 * barLook.inset
-      spacing: barLook.inset
-      BarChoiceLine { look: barLook.look;
-        objectName: "barLookBack"
-        width: barContents.width
-        height: Style.space(28)
-        isCursor: barLook.cursor === -1
-        onTaken: barLook.backRequested()
-        HoverHandler { onHoveredChanged: if (hovered) barLook.cursor = -1 }
-        BarWord { look: barLook.look;
-          x: Style.space(10)
-          text: "‹  In the bar"
-          color: barLook.look.dim
-        }
-      }
-      PanelSeparator { foreground: barLook.look.foreground }
-      Column {
-        width: barContents.width
-        Repeater {
-          model: barLook.styles
-          BarChoiceLine { look: barLook.look;
-            id: line
-            required property int index
-            required property string modelData
-            objectName: "bar-" + modelData
-            width: barContents.width
-            height: modelData === "stacked" ? stacked.implicitHeight + barLook.inset * 2 : Style.space(28)
-            isCursor: barLook.cursor === index
-            onTaken: barLook.chosen(modelData)
-            HoverHandler { onHoveredChanged: if (hovered) barLook.cursor = line.index }
-            BarWord { look: barLook.look;
-              x: Style.space(6)
-              text: line.modelData === barLook.pill.barStyle ? "✓" : ""
-            }
-            Animals.Bar {
-              visible: line.modelData === "icon"
-              x: Style.space(24)
-              anchors.verticalCenter: parent.verticalCenter
-              kind: Figures.animalKind(barLook.stock)
-              upColor: barLook.look.upColor
-              downColor: barLook.look.downColor
-              cell: Math.max(1, Math.round(Style.effectiveSpacingScale))
-              Rectangle {
-                visible: parent.kind === ""
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width
-                height: Style.space(2)
-                color: barLook.look.dim
-              }
-            }
-            Column {
-              id: stacked
-              visible: line.modelData === "stacked"
-              x: Style.space(24)
-              y: barLook.inset
-              StonksText {
-                text: stacked.visible ? Format.stackedSymbol(barLook.symbol).join("\n") : ""
-                color: barLook.look.foreground
-                font.family: barLook.look.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                font.bold: true
-              }
-              StonksText {
-                text: !stacked.visible || !barLook.stock ? "…" : (barLook.changeMode === "abs"
-                  ? Format.stackedMoney(barLook.stock.abs, barLook.quote.priceDigits)
-                  : Format.stackedPct(barLook.stock.pct)).lines.join("\n")
-                color: barLook.ink
-                font.family: barLook.look.fontFamily
-                font.pixelSize: Style.font.caption
-              }
-            }
-            Row {
-              visible: line.modelData !== "icon" && !stacked.visible
-              x: Style.space(24)
-              height: line.height
-              spacing: Style.space(5)
-              transformOrigin: Item.Left
-              scale: Math.min(1, (line.width - x - barLook.inset) / Math.max(1, implicitWidth))
-              Loader {
-                active: line.modelData === "sparkline" || line.modelData === "full"
-                visible: active
-                width: Style.space(36)
-                height: Style.space(13)
-                anchors.verticalCenter: parent.verticalCenter
-                sourceComponent: barLook.look.retro ? retroLine : smoothLine
-              }
-              BarWord { look: barLook.look;
-                visible: line.modelData === "arrow"
-                text: "➜"
-                rotation: barLook.stock ? -Figures.arrowAngle(barLook.stock.pct) : 0
-                color: barLook.ink
-              }
-              BarWord { look: barLook.look; text: barLook.symbol; font.bold: true }
-              BarWord { look: barLook.look;
-                visible: line.modelData === "full" || line.modelData === "text"
-                text: barLook.stock ? barLook.stock.priceText : "…"
-              }
-              BarWord { look: barLook.look;
-                text: barLook.stock ? Format.lookSigns(barLook.stock.changeText, barLook.look.retro) : "…"
-                color: barLook.ink
-                font.bold: true
-              }
+            Rectangle {
+              y: Style.space(2)
+              x: slot.entry.on ? parent.width - width - y : y
+              width: parent.height - 2 * y
+              height: width
+              radius: width / 2
+              color: slot.entry.on ? root.look.ground : root.look.dim
+              Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
+              Behavior on x { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
             }
           }
         }
       }
-      PanelSeparator { foreground: barLook.look.foreground }
-      StonksText {
-        width: barContents.width
-        height: Style.space(28)
-        text: "Drag it in the bar to move it"
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        font.family: barLook.look.fontFamily
-        font.pixelSize: Style.font.caption
-        color: barLook.look.dim
-      }
-    }
-    Component {
-      id: smoothLine
-      SmoothChart.Sparkline {
-        geometry: barLook.geometry
-        lineColor: barLook.ink
-        greyColor: barLook.look.dim
-        baselineColor: barLook.look.dimmer
-      }
-    }
-    Component {
-      id: retroLine
-      RetroChart {
-        geometry: barLook.geometry
-        upColor: barLook.ink
-        downColor: barLook.ink
-        baselineColor: barLook.look.dimmer
-        greyAside: true
-        greyColor: barLook.look.dim
-        pixel: 2
-        gap: 1
-        solid: true
-      }
     }
   }
 
-  component BarWord: StonksText {
-    property Look look
-    anchors.verticalCenter: parent.verticalCenter
-    color: look.foreground
-    font.family: look.fontFamily
-    font.pixelSize: Style.font.bodySmall
-  }
-
-  component BarChoiceLine: Item {
-    id: barChoice
-    property Look look
-    property bool isCursor: false
-    signal taken()
-    CursorSurface {
-      anchors.fill: parent
-      radius: barChoice.look.retro ? 0 : Style.cornerRadius
-      foreground: barChoice.look.foreground
-      hasCursor: barChoice.isCursor
-    }
-    MouseArea {
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: barChoice.taken()
-    }
-  }
+  // Every look shares one chart, worked out only while the menu shows.
+  readonly property var geometry: visible && barPill && day ? Chart.chartGeometry(day, calendars) : null
+  readonly property var stock: visible && barPill && quote ? Figures.rowModel(quote, 0, changeMode, newest) : null
 }

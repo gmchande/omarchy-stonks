@@ -352,7 +352,7 @@ PickerSheet {
         text: parent.choice.label
         color: root.look.foreground
         font.family: root.look.fontFamily
-        font.pixelSize: Style.font.bodySmall
+        font.pixelSize: Style.font.body
         elide: Text.ElideRight
       }
       StonksText {
@@ -475,7 +475,7 @@ PickerSheet {
       text: entry.choice.label
       color: entry.named ? root.look.foreground : root.look.dim
       font.family: root.look.fontFamily
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: Style.font.body
       elide: Text.ElideRight
     }
     StonksText {
@@ -583,10 +583,8 @@ PickerSheet {
     problem: root.renaming ? root.problem : ""
     action: "Save"
     lineHeight: root.itemHeight
-    fieldHeight: Style.space(34)
     textX: root.inset + Style.space(26)
     fieldX: root.inset + Style.space(16)
-    fieldGap: Style.space(12)
     actionsRight: root.inset
     fieldName: "renameField"
     onTextChanged: root.problem = ""

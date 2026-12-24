@@ -365,6 +365,8 @@ Item {
   property string overlayMode: ""
   // "" | "order" | "more" | "row"
   property string popupMenu: ""
+  // A menu opened from the keyboard lights its row at once (`ActionMenu.byKey`).
+  property bool menuByKey: false
   property string previewSymbol: ""
   property string listsSymbol: ""
   property string heldListsSymbol: ""
@@ -416,7 +418,7 @@ Item {
     rowMenuData = null
   }
   function closeHelp() { if (overlayMode === "help") overlayMode = "" }
-  function openMore() { popupMenu = "more" }
+  function openMore(byKey) { menuByKey = !!byKey; popupMenu = "more" }
   function keepRename() {
     if (managingLists && manageLists && manageLists.renaming) manageLists.keepName()
     return !(managingLists && manageLists && manageLists.renaming)
@@ -535,9 +537,10 @@ Item {
 
   // ---- List menu & list editors
 
-  function openListMenu() {
+  function openListMenu(byKey) {
     if (!keepRename()) return
     closeViews()
+    menuByKey = !!byKey
     watchlist.forgetClicks()
     overlayMode = "listMenu"
   }
@@ -611,8 +614,10 @@ Item {
       lines.unshift({ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true }, { label: "Choose lists…", lists: true })
       if (listsHolding(symbol) > 1) lines[lines.length - 1].label += "…"
     }
-    rowMenuData = { symbol: symbol, lines: lines, ground: rowMenuGround(symbol), startLine: point ? -1 : 0, x: at.x,
+    // `asks` once it holds only the line that removes the symbol everywhere.
+    rowMenuData = { symbol: symbol, lines: lines, ground: rowMenuGround(symbol), asks: !point, x: at.x,
       below: point ? at.y : top.y + row.height, above: at.y }
+    menuByKey = !point
     popupMenu = "row"
   }
   function takeRowMenu(index) {
@@ -620,9 +625,9 @@ Item {
     var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
     if (line && line.lists) openSymbolLists(menu.symbol)
     else if (line && line.pin) togglePin(menu.symbol)
-    else if (line && line.everywhere && menu.startLine < 0 && listsHolding(menu.symbol) > 1) {
+    else if (line && line.everywhere && !menu.asks && listsHolding(menu.symbol) > 1) {
       rowMenuData = Object.assign({}, menu, {
-        lines: rowMenuLines(menu.symbol).slice(-1), startLine: 0,
+        lines: rowMenuLines(menu.symbol).slice(-1), asks: true,
         x: rowMenuView.x, width: rowMenuView.width, opensUp: rowMenuView.opensUp
       })
       return
@@ -657,10 +662,10 @@ Item {
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
     else if (t === "s") { if (!repeat) toggleStyle() }
-    else if (t === "m") { if (!repeat) openMore() }
-    else if (t === "o") { if (!repeat) openOrderMenu() }
+    else if (t === "m") { if (!repeat) openMore(true) }
+    else if (t === "o") { if (!repeat) openOrderMenu(true) }
     else if (t === "u") { if (!repeat) cycleChangeMode() }
-    else if (t === "w") { if (!repeat) openListMenu() }
+    else if (t === "w") { if (!repeat) openListMenu(true) }
     else return false
     return true
   }
@@ -676,7 +681,7 @@ Item {
     if (on) sound("add")
   }
   function sound(name) { if (sounds) sounds.play(name) }
-  function openOrderMenu() { closeViews(); watchlist.forgetClicks(); popupMenu = "order" }
+  function openOrderMenu(byKey) { closeViews(); watchlist.forgetClicks(); menuByKey = !!byKey; popupMenu = "order" }
   function togglePin(symbol) { if (service && symbol) service.persist({ pinned: pinned === symbol ? "" : symbol }) }
   function featureSymbol(symbol) { closeHelp(); cancelAdding(); if (service && symbol) service.feature(symbol) }
   function moveCursor(delta) { closeHelp(); watchlist.moveCursor(delta) }
@@ -1208,7 +1213,7 @@ Item {
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
       y: !menu ? 0 : opensUp ? Math.max(root.margins, menu.above - height) : menu.below
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
-      startLine: menu ? menu.startLine : -1
+      byKey: root.menuByKey
       look: root.look
       onLineTaken: function(index) { root.takeRowMenu(index) }
       onDismissed: { root.popupMenu = ""; root.rowMenuData = null }
@@ -1231,7 +1236,7 @@ Item {
       opensUp: belowRoom < enoughBelow && aboveRoom > belowRoom
       y: opensUp ? listHeader.y - root.fit.listMenuGap - height : root.fit.listMenuTop
       maxHeight: opensUp ? aboveRoom : belowRoom
-      choices: root.lists; current: root.listName; look: root.look
+      choices: root.lists; current: root.listName; look: root.look; byKey: root.menuByKey
       onChosen: function(name) { root.chooseList(name) }
       onCreateRequested: function(name) { root.createList(name) }
       onManageRequested: root.openManageLists()
@@ -1249,7 +1254,7 @@ Item {
       x: root.width - root.margins - width
       y: root.fit.listMenuTop + height <= root.edge - root.margins
         ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
-      look: root.look; open: root.orderMenuOpen; active: root.orderMenuOpen && root.surfaceOpen
+      look: root.look; byKey: root.menuByKey; open: root.orderMenuOpen; active: root.orderMenuOpen && root.surfaceOpen
       order: root.order; reversed: root.reversed; changeMode: root.changeMode
       quote: root.featuredQuote; newest: root.featuredNewest
       onUnitChosen: function(mode) { root.popupMenu = ""; if (root.service) root.service.persist({ changeMode: mode }) }
@@ -1267,7 +1272,7 @@ Item {
       mode: "more"; seen: root.seen; still: !root.surfaceOpen
       x: root.width - root.margins - width
       y: header.y + header.height + Style.space(6)
-      look: root.look; open: root.moreOpen; active: root.moreOpen && root.surfaceOpen
+      look: root.look; byKey: root.menuByKey; open: root.moreOpen; active: root.moreOpen && root.surfaceOpen
       windowHost: root.windowHost; barPill: root.barPill; soundsOn: root.soundsOn
       symbol: header.symbol; quote: root.featuredQuote; day: root.featuredDay
       newest: root.featuredNewest; changeMode: root.changeMode; calendars: root.calendars

@@ -219,7 +219,7 @@ PickerSheet {
       text: entry.choice.label
       color: root.look.foreground
       font.family: root.look.fontFamily
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: Style.font.body
       elide: Text.ElideRight
     }
 

@@ -203,9 +203,8 @@ Harness {
       body.openOrderMenu()
     } else if (stateName.indexOf("popup-more-") === 0) {
       body.windowHost = stub
-      body.barPill = { barStyles: ["sparkline", "full", "arrow", "text", "icon"], barStyle: "sparkline" }
+      body.barPill = { barStyles: ["icon", "arrow", "sparkline", "text", "full"], barStyle: "sparkline" }
       body.openMore()
-      find(body, "moreMenu").choosingBar = true
     } else if (stateName.indexOf("popup-lists-menu-") === 0) {
       Qt.callLater(function() { body.watchlist.cursorSymbol = stub.shown[2] })
       body.openListMenu()

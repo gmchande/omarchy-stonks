@@ -330,6 +330,17 @@ FocusScope {
     anchors.fill: parent
   }
 
+  component NameWord: StonksText {
+    property Look look
+    color: look.foreground
+    font.family: look.fontFamily
+    font.pixelSize: Style.font.body
+    verticalAlignment: Text.AlignVCenter
+  }
+
+  // Where a watchlist is named, new or again: a field with its ✕ inside, one
+  // button beside it, and a line below that opens only for a problem. On a page
+  // a rule sets it apart (`separated`), and it waits as "+  New watchlist…".
   component InlineNameRow: Item {
     id: row
 
@@ -337,24 +348,21 @@ FocusScope {
     property Look look
     property bool separated: false
     property bool editing: false
-    property string problem: ""
-    property string prompt: separated ? "+  New list…" : ""
-    property string promptMark: ""
     property bool isCursor: false
-    property string placeholder: separated ? "List name" : ""
+    property string problem: ""
+    // "Save" renames, so the field carries no +.
     property string action: "Create"
-    property int lineHeight: separated ? Style.space(34) : 0
-    property int fieldHeight: lineHeight
-    property int problemHeight: problem === "" ? 0 : Style.space(24)
+    property int lineHeight: Style.space(34)
+    readonly property int fieldHeight: Style.space(28)
+    property int problemHeight: problem === "" ? 0 : Style.space(20)
     Behavior on problemHeight {
       enabled: row.host.active && row.host.seen
       NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
     }
     readonly property int clearance: Style.space(16) + 1
-    property real textX: separated ? Style.space(10) : 0
-    property real promptX: textX
+    readonly property bool naming: action === "Create"
     property real fieldX: 0
-    property real fieldGap: Style.space(10)
+    property real textX: Style.space(26)
     property real actionsRight: 0
     property string text: ""
     property bool fieldLoaded: false
@@ -397,7 +405,7 @@ FocusScope {
       objectName: row.lineName
       width: row.width
       height: row.lineHeight
-      visible: row.prompt !== "" && !row.editing
+      visible: row.separated && !row.editing
 
       CursorSurface {
         anchors.fill: parent
@@ -412,25 +420,7 @@ FocusScope {
         cursorShape: Qt.PointingHandCursor
         onClicked: row.taken()
       }
-
-      StonksText {
-        visible: row.promptMark !== ""
-        x: row.textX
-        anchors.verticalCenter: parent.verticalCenter
-        text: row.promptMark
-        color: row.look.dim
-        font.family: row.look.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-
-      StonksText {
-        x: row.promptX
-        anchors.verticalCenter: parent.verticalCenter
-        text: row.prompt
-        color: row.look.dim
-        font.family: row.look.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
+      NameWord { look: row.look; x: row.textX; height: parent.height; text: "New watchlist…" }
     }
 
     Loader {
@@ -439,7 +429,7 @@ FocusScope {
       visible: row.editing
       x: row.fieldX
       y: Math.round((row.lineHeight - height) / 2)
-      width: actions.x - x - row.fieldGap
+      width: submit.x - x - Style.space(6)
       height: row.fieldHeight
       Binding { target: fieldLoader.item; when: !!fieldLoader.item; property: "r"; value: row }
       sourceComponent: Field {
@@ -450,12 +440,13 @@ FocusScope {
         visible: !!r && r.editing
         verticalPadding: 0
         leftPadding: r ? r.textX - r.fieldX : 0
+        rightPadding: Style.space(28)
         retro: !!r && r.look.retro
         foreground: r ? r.look.foreground : Commons.Color.foreground
         dim: r ? r.look.dim : Commons.Color.foreground
         font.family: r ? r.look.fontFamily : Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        placeholderText: r ? r.placeholder : ""
+        font.pixelSize: Style.font.body
+        placeholderText: "Name"
         Component.onCompleted: if (r) text = r.text
         onTextChanged: if (r && r.text !== text) r.text = text
         Keys.onPressed: function(event) {
@@ -470,58 +461,64 @@ FocusScope {
         }
       }
     }
-
-    Row {
-      id: actions
-      visible: row.editing
-      anchors.right: parent.right
-      anchors.rightMargin: row.actionsRight
+    NameWord {
+      look: row.look
+      visible: row.naming && (row.separated || row.editing)
+      color: row.editing ? look.dim : look.foreground
+      x: Style.space(10)
       height: row.lineHeight
-      spacing: Style.space(6)
-
-      Button {
-        objectName: row.actionName
-        anchors.verticalCenter: parent.verticalCenter
-        bordered: true
-        hasCursor: true
-        radius: row.look.retro ? 0 : Style.cornerRadius
-        foreground: row.look.foreground
-        fontFamily: row.look.fontFamily
-        fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10)
-        verticalPadding: Style.space(5)
-        text: row.action
-        onClicked: row.submitted(row.text)
-      }
-      Button {
-        objectName: row.cancelName
-        anchors.verticalCenter: parent.verticalCenter
-        bordered: true
-        radius: row.look.retro ? 0 : Style.cornerRadius
-        foreground: row.look.foreground
-        fontFamily: row.look.fontFamily
-        fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10)
-        verticalPadding: Style.space(5)
-        text: "Cancel"
-        onClicked: row.cancelled()
-      }
+      text: "+"
     }
 
-    StonksText {
+    Button {
+      id: cancel
+      objectName: row.cancelName
+      visible: row.editing
+      x: fieldLoader.x + fieldLoader.width - width - Style.space(4)
+      y: fieldLoader.y + Style.space(4)
+      width: Style.space(20)
+      height: width
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      foreground: row.look.dim
+      fontFamily: row.look.fontFamily
+      horizontalPadding: 0
+      verticalPadding: 0
+      text: "✕"
+      onClicked: row.cancelled()
+    }
+    Button {
+      id: submit
+      objectName: row.actionName
+      visible: row.editing
+      x: row.width - row.actionsRight - width
+      y: fieldLoader.y
+      width: Style.space(60)
+      height: row.fieldHeight
+      bordered: true
+      hasCursor: true
+      radius: row.look.retro ? 0 : Style.cornerRadius
+      foreground: row.look.foreground
+      fontFamily: row.look.fontFamily
+      fontSize: Style.font.bodySmall
+      horizontalPadding: Style.space(4)
+      verticalPadding: 0
+      text: row.action
+      onClicked: row.submitted(row.text)
+    }
+
+    NameWord {
       objectName: "nameProblem"
+      look: row.look
       visible: row.problem !== ""
       x: row.textX
-      y: row.lineHeight
+      y: fieldLoader.y + row.fieldHeight
       width: row.width - x
       height: row.problemHeight
       clip: true
-      verticalAlignment: Text.AlignVCenter
       text: row.problem
-      color: row.look.foreground
-      font.family: row.look.fontFamily
-      font.pixelSize: Style.font.caption
-      elide: Text.ElideRight
+      font.pixelSize: Style.font.bodySmall
+      // A long name gives way in the middle, so what's wrong with it still shows.
+      elide: Text.ElideMiddle
     }
   }
 }
