@@ -648,14 +648,25 @@ Harness {
       rest()
       fillFollows("sorting by change")
       var next = service.changeMode === "pct" ? "abs" : "pct"
-      var byChange = shown()
       click("orderControl")
       within(1500, function() { return body.orderMenuOpen && !!at("unit-" + next) })
       click("unit-" + next)
-      harness.check("Sort switches between Percent and Amount without changing the order of the rows",
-        ordered && reverseOrdered && losers && within(1500, function() { return service.changeMode === next && !body.orderMenuOpen })
-        && at("unitLabel").text === (next === "abs" ? "±" : "%")
-        && shown() === byChange, [ordered, reverseOrdered, losers, shown(), service.changeMode, "wanted " + next].join(" "))
+      var unitChanged = within(1500, function() { return service.changeMode === next && !body.orderMenuOpen })
+      rest()
+      var movesAscending = (function() {
+        var vals = []
+        for (var i = 0; i < list.displayedSymbols.length; i++) {
+          var r = row(list.displayedSymbols[i])
+          if (r && r.view && r.view[next] !== null) vals.push(r.view[next])
+        }
+        for (var j = 1; j < vals.length; j++) if (vals[j - 1] > vals[j]) return false
+        return vals.length >= 2
+      })()
+      harness.check("Sort switches between Percent and Amount and ranks Change by the unit shown",
+        ordered && reverseOrdered && losers && unitChanged && movesAscending
+        && at("orderLabel").text === "↑ Change"
+        && at("unitLabel").text === (next === "abs" ? "±" : "%"),
+        [ordered, reverseOrdered, losers, unitChanged, movesAscending, shown(), service.changeMode, "wanted " + next].join(" "))
       // Sorting when scrolled down brings the shown stock into sight instead of hiding it.
       var deepSym = aToZ[aToZ.length - 1]
       service.setOrder("symbol")

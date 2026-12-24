@@ -1355,10 +1355,10 @@ test("membership across several lists", () => {
   expect(M.listReversed(M.withManualOrder(losers, ["IRIS", "BO"]))).toBe(false)
 })
 
-test("the order label names the sort and its direction, including percent change and symbol in either direction", () => {
+test("the order label names the sort and its direction, including change and symbol in either direction", () => {
   expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["↑↓ Manual", "↓ A to Z", "↓ % change"])
-  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["↑ Z to A", "↑ % change"])
+    .toEqual(["↑↓ Manual", "↓ A to Z", "↓ Change"])
+  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["↑ Z to A", "↑ Change"])
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1563,11 +1563,12 @@ test("sorting ranks the rows as a view over the manual list", () => {
   const tie = { FL2: { ...quotes.FL, symbol: "FL2" }, FL: quotes.FL }
   expect(M.sortedSymbols(["FL2", "FL"], tie, "pct")).toEqual(["FL2", "FL"])
   expect(M.sortedSymbols(["FL2", "FL"], tie, "pct", true)).toEqual(["FL2", "FL"])
-  // Lumen is up 10%, NVIDIA 2%: by percent Lumen leads, though NVIDIA's
-  // amount is larger, and it still leads with amounts showing: they can't
-  // be ranked across currencies.
+  // Lumen is up 10% (+1.00), NVIDIA 2% (+3.60): Percent puts Lumen first,
+  // and Amount puts NVIDIA first so the column on screen stays in order.
   const pair = { LUMA: q("LUMA", "Lumen", 10, 11), NVDA: q("NVDA", "NVIDIA", 180, 183.6) }
   expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct")).toEqual(["LUMA", "NVDA"])
+  expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct", false, null, "abs")).toEqual(["NVDA", "LUMA"])
+  expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct", true, null, "abs")).toEqual(["LUMA", "NVDA"])
   // While an open's prices come in, the rows keep the order they opened in,
   // then move once; a row added or gone meanwhile ends the wait.
   const sorted = M.sortedSymbols(manual, quotes, "pct")

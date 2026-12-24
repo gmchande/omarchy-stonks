@@ -123,9 +123,10 @@ Item {
       listKey: root.listKey(fileSettings.list),
       order: order,
       reversed: reversed,
+      changeMode: fileSettings.changeMode,
       rows: rows,
       shown: Rows.shownOrder(root.heldOrder, Rows.sortedSymbols(rows, feed.quotes, order, reversed,
-        order === "pct" ? root.newestTrades : null)),
+        order === "pct" ? root.newestTrades : null, fileSettings.changeMode)),
       allSymbols: all,
       // Null while on its way: each surface keeps the chart it has on screen.
       chart: chart
@@ -301,6 +302,7 @@ Item {
   }
   onOrderChanged: root.heldOrder = null
   onReversedChanged: root.heldOrder = null
+  onChangeModeChanged: root.heldOrder = null
   onListNameChanged: {
     root.heldOrder = null
     Qt.callLater(root.askOvernight)

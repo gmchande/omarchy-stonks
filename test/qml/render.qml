@@ -947,7 +947,7 @@ Harness {
       if (root.orderState) {
         stub.order = "pct"
         stub.reversed = root.stateName.indexOf("-rises-") > 0
-        stub.shown = Rows.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed)
+        stub.shown = Rows.sortedSymbols(stub.symbols, stub.quotes, stub.order, stub.reversed, stub.newestTrades, stub.changeMode)
       }
       if (root.w22 && root.w22.range === "5y") {
         root.shownRange = "5Y"

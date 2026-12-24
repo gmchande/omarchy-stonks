@@ -90,7 +90,7 @@ Item {
   // ---- What the service says, held still while the surface is closed
 
   readonly property var emptyView: ({ featured: "", range: "1D", list: "", listKey: "=", order: "manual", reversed: false,
-    rows: [], shown: [], allSymbols: [], chart: null })
+    changeMode: "pct", rows: [], shown: [], allSymbols: [], chart: null })
   // One value, so each change of the rows, hero, range, and chart is whole.
   property var view: emptyView
   property var quotes: ({})

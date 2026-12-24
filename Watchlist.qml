@@ -19,7 +19,7 @@ Flickable {
 
   // Arrives whole, so comparing it with the last says what changed.
   // Handlers read it, not a binding derived from it, which may lag behind.
-  property var view: ({ list: "", listKey: "=", order: "manual", reversed: false, rows: [], shown: [], allSymbols: [] })
+  property var view: ({ list: "", listKey: "=", order: "manual", reversed: false, changeMode: "pct", rows: [], shown: [], allSymbols: [] })
   property var quotes: ({})
   property var newestTrades: ({})
   // Robinhood's answers, by symbol, and the clock a row's 1D runs on to
@@ -743,6 +743,7 @@ Flickable {
     // this runs only while open or opening, before reopen().
     var switched = view.listKey !== before.listKey
     var reordered = view.order !== before.order || view.reversed !== before.reversed
+      || (view.order === "pct" && view.changeMode !== before.changeMode)
     if (!sameList(before.allSymbols, view.allSymbols)) {
       var allSet = {}
       for (var a = 0; a < view.allSymbols.length; a++) allSet[view.allSymbols[a]] = true

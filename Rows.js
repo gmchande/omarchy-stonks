@@ -8,8 +8,8 @@
 
 var SORTS = [
   { label: "Manual", button: "↑↓ Manual", order: "manual", reversed: false },
-  { label: "% change: high to low", button: "↓ % change", order: "pct", reversed: false },
-  { label: "% change: low to high", button: "↑ % change", order: "pct", reversed: true },
+  { label: "Change: high to low", button: "↓ Change", order: "pct", reversed: false },
+  { label: "Change: low to high", button: "↑ Change", order: "pct", reversed: true },
   { label: "Symbol: A to Z", button: "↓ A to Z", order: "symbol", reversed: false },
   { label: "Symbol: Z to A", button: "↑ Z to A", order: "symbol", reversed: true }
 ]
@@ -24,13 +24,13 @@ function orderLabel(order, reversed) {
 
 // `newest`: each symbol's newest trade since the close
 // (`Overnight.newestTrade`), read as the rows read it at rest.
-function sortedSymbols(symbols, quotes, order, reversed, newest) {
+function sortedSymbols(symbols, quotes, order, reversed, newest, changeMode) {
   order = Settings.normalizeOrder(order)
   if (order === "manual") return symbols.slice()
   var keyed = []
   for (var i = 0; i < symbols.length; i++) {
     var q = quotes[symbols[i]]
-    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null) : null })
+    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null, changeMode) : null })
   }
   var first = (order === "pct") !== !!reversed ? 1 : -1
   keyed.sort(function(a, b) {
@@ -52,10 +52,11 @@ function shownOrder(held, sorted) {
   return held
 }
 
-function sortKey(quote, order, newest) {
+function sortKey(quote, order, newest, changeMode) {
   if (order === "symbol") return quote.symbol.toUpperCase()
   var read = Quote.restingRead(quote, newest)
-  return Quote.change(read.base, read.price).pct
+  var chg = Quote.change(read.base, read.price, quote.priceDigits)
+  return changeMode === "abs" ? chg.abs : chg.pct
 }
 
 // The slot a dragged row takes when its top is `rows` rows down the list,
