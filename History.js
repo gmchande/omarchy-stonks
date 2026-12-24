@@ -136,7 +136,9 @@ function parseHistory(json, range, centExchanges) {
     bars = filtered.bars
     droppedTimes = filtered.droppedTimes
   }
-  var baseline = Quote.knownPrice(meta.chartPreviousClose) || (bars.length ? bars[0].c : null)
+  // On All the previous close can predate the returned bars by decades.
+  var truncated = range === "All" && firstTrade !== null && bars.length && bars[0].t > firstTrade + intervalSeconds
+  var baseline = truncated ? bars[0].c : Quote.knownPrice(meta.chartPreviousClose) || (bars.length ? bars[0].c : null)
   return {
     symbol: Format.fetchedText(meta.symbol, Format.MOST_CODE),
     range: range,

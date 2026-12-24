@@ -148,9 +148,8 @@ function filterStrayCloses(bars, periods, tick) {
 }
 
 // How many bars from `from` never happened: their closes leave the accepted
-// price and the next bar opens back at it, where a real move opens from its
-// own close. The newest bar is never judged, and neither is a run across a
-// session break or a night, where prices really move. Yahoo can leave out a
+// price and the next bar returns to it. The newest bar is never judged,
+// and neither is a run across a session break or a night. Yahoo can leave out a
 // bucket between two strays, so a gap inside a session doesn't end the run.
 function strayRun(bars, level, from, tick, periods) {
   var price = bars[level].c
@@ -159,13 +158,26 @@ function strayRun(bars, level, from, tick, periods) {
   for (var length = 1; length <= STRAY_RUN; length++) {
     var end = from + length - 1
     var back = end + 1 < bars.length ? bars[end + 1] : null
-    if (!back || !Format.isFiniteNumber(back.o) || traded(bars[end]) || sameLevel(bars[end].c, price, tick)) return 0
-    var opensBack = sameLevel(back.o, price, tick) && !sameLevel(back.o, bars[end].c, tick)
-    if (back.t - bars[end].t !== step) {
-      if (opensBack && session && sessionAt(periods, back.t) === session) continue
+    var bar = bars[end]
+    if (!back || !Format.isFiniteNumber(back.o) || traded(bar) || sameLevel(bar.c, price, tick)) return 0
+    var opensBack = sameLevel(back.o, price, tick) && !sameLevel(back.o, bar.c, tick)
+    var inside = session && sessionAt(periods, back.t) === session
+    var post = inside && session === "post" && bar.v === 0 && back.v === 0
+    if (back.t - bar.t !== step) {
+      // A gap before an isolated print makes step too long. Require two
+      // distinct prices back at the level: thin stocks bounce on just one.
+      if (post && bar.o === bar.c) {
+        if (opensBack && back.o !== back.c && sameLevel(back.c, price, tick)) return length
+        if (back.o === bar.c && back.c === bar.c) continue
+      }
+      if (opensBack && inside) continue
       return 0
     }
     if (opensBack) return length
+    // SPY carried a stray low into the next open. Unlike a simple
+    // reversal, that bar ranged well past it before closing back.
+    if (post && bar.c === bar.l && back.o === bar.c && Format.isFiniteNumber(back.l) && back.l < bar.c
+        && !sameLevel(back.l, bar.c, tick) && sameLevel(bar.o, price, tick) && sameLevel(back.c, price, tick)) return length
   }
   return 0
 }

@@ -55,6 +55,40 @@ test("a stray run is the one the series carries on past", () => {
     { t: 0, o: 100, c: 100 }, { t: 300, o: 100, c: 99.2 }, { t: 600, o: 99.2, c: 100 }
   ]
   expect(keptBars(small)).toEqual(small)
+
+  // Yahoo, 23 Dec 2026. SPY's next bar opened at the stray low,
+  // printed even lower and closed back among the surrounding prices.
+  const post = { post: { start: 0, end: 4 * 3600 } }
+  const dropped = bars => M.filterStrayCloses(bars, post, 0.01).droppedTimes
+  const spy = [
+    { t: 3900, o: 735.52, c: 735.48, h: 735.54, l: 735.45, v: 0 },
+    { t: 4200, o: 735.46, c: 711.4601, h: 735.65, l: 711.4601, v: 0 },
+    { t: 4500, o: 711.4601, c: 735.61, h: 735.77, l: 695.2401, v: 0 }
+  ]
+  expect(dropped(spy)).toEqual([4200])
+  expect(dropped(spy.slice(0, 2))).toEqual([])
+  expect(dropped([spy[0], { ...spy[1], v: 100 }, spy[2]])).toEqual([])
+  expect(dropped(real.map(b => ({ ...b, l: Math.min(b.o, b.c), v: 0 })))).toEqual([])
+  // REED trades sparsely at both prices. One print back proves little.
+  expect(dropped([
+    { t: 300, o: 22.2, c: 22.2, v: 0 }, { t: 1200, o: 22.5, c: 22.5, v: 0 }, { t: 3000, o: 22.2, c: 22.2, v: 0 }
+  ])).toEqual([])
+  // BRK-B missed two buckets before the pair. SNOW missed one
+  // before each single print, and three after the second.
+  expect(dropped([
+    { t: 3300, o: 585.0114, c: 585.0114, v: 0 },
+    { t: 4200, o: 547.8319, c: 547.8319, v: 0 },
+    { t: 4500, o: 547.8319, c: 547.8319, v: 0 },
+    { t: 4800, o: 585.8, c: 585.6625, v: 0 }
+  ])).toEqual([4200, 4500])
+  expect(dropped([
+    { t: 2700, o: 293.1232, c: 293.1232, v: 0 },
+    { t: 3300, o: 279.737, c: 279.737, v: 0 },
+    { t: 3600, o: 293.14, c: 293.01, v: 0 },
+    { t: 3900, o: 293.2, c: 293.2, v: 0 },
+    { t: 4500, o: 279.737, c: 279.737, v: 0 },
+    { t: 5700, o: 293.5, c: 293.74, v: 0 }
+  ])).toEqual([3300, 4500])
 })
 
 test("stray filtering never judges the newest bar or an uneven gap", () => {
@@ -938,6 +972,19 @@ test("parseHistory drops null closes, and without a previous close the first clo
   expect(hist.bars.map(b => b.t)).toEqual([100, 300])
   expect(hist.bars.map(b => b.c)).toEqual([1, 3])
   expect(hist.baseline).toBe(1)
+
+  // Yahoo's S&P 500 starts in 1927 but the quarters begin in 1984.
+  const first = Date.parse("1984-12-01T05:00Z") / 1000
+  const quarters = historyBody({
+    meta: { symbol: "^GSPC", chartPreviousClose: 17.66, firstTradeDate: Date.parse("1927-12-30T14:30Z") / 1000, dataGranularity: "3mo" },
+    timestamp: [first, first + 90 * DAY], quote: { close: [181.17999267578125, 189.5500030517578] }
+  })
+  const all = M.withStart(M.parseHistory(quarters, "All"))
+  expect(all.baseline).toBe(all.bars[0].c)
+  expect(M.historyBarAt(all, 0)).toEqual(all.bars[0])
+  expect(M.parseHistory(quarters, "5Y").baseline).toBe(17.66)
+  quarters.chart.result[0].meta.firstTradeDate = first - 90 * DAY
+  expect(M.parseHistory(quarters, "All").baseline).toBe(17.66)
 })
 
 test("parseHistory drops a duplicate of the last bar", () => {
