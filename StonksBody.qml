@@ -149,18 +149,19 @@ Item {
 
   // ---- Service lifecycle hooks
 
-  onSurfaceOpenChanged: {
-    if (service) service.surfaceShown(root, surfaceOpen && onScreen)
-    if (!surfaceOpen) {
-      previewTo("")
-      if (!shotRequested) shareLoader.source = ""
-    }
+  // Detaching mid-animation must release the old service's wait for the chart.
+  property var registeredService: null
+  readonly property var visibleService: showing ? service : null
+  onVisibleServiceChanged: {
+    if (registeredService) registeredService.surfaceShown(root, false)
+    registeredService = visibleService
+    if (registeredService) registeredService.surfaceShown(root, true)
   }
-  onOnScreenChanged: {
-    if (service) service.surfaceShown(root, surfaceOpen && onScreen)
-    if (onScreen) searchFeed.sendWaiting()
+  onSurfaceOpenChanged: if (!surfaceOpen) {
+    previewTo("")
+    if (!shotRequested) shareLoader.source = ""
   }
-  onServiceChanged: if (service && surfaceOpen && onScreen) service.surfaceShown(root, true)
+  onOnScreenChanged: if (onScreen) searchFeed.sendWaiting()
 
   readonly property bool seen: surfaceOpen && onScreen && !(service && service.screensOff)
   readonly property var rowsInSight: surfaceOpen && onScreen && rowsShown ? watchlist.sightSymbols : []
@@ -171,7 +172,8 @@ Item {
   Component.onDestruction: {
     destroying = true
     if (sounds) sounds.stopReplay(root)
-    if (service) { service.surfaceShown(root, false); service.preview(root, "") }
+    if (registeredService) registeredService.surfaceShown(root, false)
+    if (service) service.preview(root, "")
   }
 
   property bool pendingRestart: false

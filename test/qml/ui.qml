@@ -792,12 +792,13 @@ Harness {
       var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, surfaceOpen: true, onScreen: true })
       wait(50)
       uBody.service = null
+      var released = service.openSurfaces.indexOf(uBody) < 0 && service.drawing.indexOf(uBody) < 0
       uPill.bar = null
       uBody.destroy()
       uPill.destroy()
       wait(50)
       unloadHost.destroy()
-      harness.check("live plugin unload tears down BarWidget and Hero cleanly", true, "unloaded")
+      harness.check("Unloading the plugin releases the chart and pending quotes", released)
 
       // 10. 154-stock real priced list: all 154 quotes land, ListView virtualizes delegates across scroll, and refresh stays batched.
       var reqBefore154 = harness.mockHttp.requests.length
