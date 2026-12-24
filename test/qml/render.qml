@@ -1889,7 +1889,7 @@ Harness {
       else if (control === "list") target = one("listLabel")
       else if (control === "orderword") target = one("orderLabel")
       else if (control === "orderarrow") target = one("orderChevron")
-      else if (control === "unit") target = one("unitControl")
+      else if (control === "unit") target = one("unitLabel")
       else if (control === "manualorder") { stub.order = "manual"; target = one("orderLabel") }
       else if (control === "look") target = one("lookIcon")
       else if (control === "more") target = one("moreButton")

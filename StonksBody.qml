@@ -1336,7 +1336,6 @@ Item {
     seen: root.seen
     onListClicked: root.openListMenu()
     onOrderClicked: root.openOrderMenu()
-    onUnitClicked: root.cycleChangeMode()
   }
 
   Watchlist {
@@ -1667,7 +1666,7 @@ Item {
     z: 10
     sourceComponent: SortMenu {
       objectName: "orderMenu"
-      x: Math.max(root.margins, listHeader.x + listHeader.orderRight - width)
+      x: root.width - root.margins - width
       y: root.fit.listMenuTop + height <= root.edge - root.margins
         ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
       look: root.look
@@ -1675,6 +1674,13 @@ Item {
       active: root.orderMenuOpen && root.surfaceOpen
       order: root.order
       reversed: root.reversed
+      changeMode: root.changeMode
+      quote: root.featuredQuote
+      newest: root.featuredNewest
+      onUnitChosen: function(mode) {
+        root.orderMenuOpen = false
+        if (root.service) root.service.persist({ changeMode: mode })
+      }
       onChosen: function(order, reversed) {
         root.orderMenuOpen = false
         if (root.service) root.service.setOrder(order, reversed)

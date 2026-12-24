@@ -92,9 +92,9 @@ Stonks knows the holidays and early closes for New York, US over-the-counter
 stocks, Toronto, London, Frankfurt, Tokyo, Hong Kong and Sydney.
 
 Pick one of nine ranges, from 1D to ALL. Stonks keeps that range as
-you switch stocks. The rows always show the day. Click **%** (or **±**)
-at the right of the list header, or press `u`, to switch between percent
-and amount. On 1D, clicking the change beside the price switches too.
+you switch stocks. The rows always show the day. Choose **Percent** or
+**Amount** in the sort menu, or press `u`, to switch between them. On 1D,
+clicking the change beside the price switches too.
 
 **Price.** US stocks include the latest trades outside regular hours.
 Elsewhere the price comes from the regular session. A saved price waiting

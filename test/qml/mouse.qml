@@ -649,8 +649,10 @@ Harness {
       fillFollows("sorting by change")
       var next = service.changeMode === "pct" ? "abs" : "pct"
       var byChange = shown()
-      click("unitControl")
-      harness.check("The unit button switches between % and ± without changing the order of the rows",
+      click("orderControl")
+      within(1500, function() { return body.orderMenuOpen && !!at("unit-" + next) })
+      click("unit-" + next)
+      harness.check("Sort switches between Percent and Amount without changing the order of the rows",
         ordered && reverseOrdered && losers && within(1500, function() { return service.changeMode === next && !body.orderMenuOpen })
         && at("unitLabel").text === (next === "abs" ? "±" : "%")
         && shown() === byChange, [ordered, reverseOrdered, losers, shown(), service.changeMode, "wanted " + next].join(" "))
