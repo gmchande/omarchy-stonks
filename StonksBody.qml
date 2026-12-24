@@ -1117,7 +1117,9 @@ Item {
     sourceComponent: HelpSheet {
       objectName: "helpSheet"
       anchors.fill: parent; open: root.showingHelp; active: root.showingHelp && root.surfaceOpen
-      seen: root.seen; still: !root.surfaceOpen; version: root.updates && root.updates.runningVersion || ""; look: root.look
+      seen: root.seen; still: !root.surfaceOpen
+      pluginName: root.updates && root.updates.runningName || "Stonks"
+      version: root.updates && root.updates.runningVersion || ""; look: root.look
       onCloseRequested: root.closeHelp()
     }
   }
@@ -1599,6 +1601,7 @@ Item {
     onHeadingDismissed: closeRequested()
     onOpened: scroll.contentY = 0
 
+    property string pluginName: "Stonks"
     property string version: ""
     signal closeRequested()
 
@@ -1695,7 +1698,7 @@ Item {
         StonksText {
           objectName: "helpCredit"
           width: parent.width
-          text: (helpSheet.version ? "Stonks " + helpSheet.version + "\n" : "") + "Prices from Yahoo · Overnight from Robinhood"
+          text: (helpSheet.version ? (helpSheet.pluginName || "Stonks") + " " + helpSheet.version + "\n" : "") + "Prices from Yahoo · Overnight from Robinhood"
           color: helpSheet.look.dim
           font.family: helpSheet.look.fontFamily
           font.pixelSize: Style.font.caption

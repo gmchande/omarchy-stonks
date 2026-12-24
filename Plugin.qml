@@ -328,6 +328,7 @@ Item {
     property string pluginId: ""
     property bool updatable: false
     property bool gitChecked: false
+    property string runningName: ""
     property string runningVersion: ""
     property string newVersion: ""
     property string mainVersion: ""
@@ -354,7 +355,12 @@ Item {
 
     function takeManifest(text) {
       var version = ""
-      try { version = String(JSON.parse(text).version || "") } catch (e) {}
+      var name = ""
+      try {
+        var parsed = JSON.parse(text)
+        version = String(parsed.version || "")
+        name = String(parsed.name || "")
+      } catch (e) {}
       if (version === "") {
         if (reread.tries < 4) {
           reread.tries++
@@ -362,6 +368,7 @@ Item {
         }
         return
       }
+      if (runningName === "" && name !== "") runningName = name
       if (runningVersion === "") runningVersion = version
       newVersion = version !== runningVersion ? version : ""
     }

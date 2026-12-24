@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "grvc.stonks",
   "name": "Stonks",
-  "version": "1.4.6",
+  "version": "1.5.0",
   "author": "Gaurav Chande",
   "license": "MIT",
   "description": "Stocks, crypto, FX & charts: free, no API key. Follow US 24/5 overnight trades, futures, indexes and world markets in each listing's own currency. Scroll or pin a ticker in the bar. Data from Yahoo Finance and Robinhood.",
