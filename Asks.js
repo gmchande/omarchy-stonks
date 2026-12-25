@@ -97,13 +97,19 @@ function firstAnswer(entry) {
   return !entry || entry.status === "saved"
 }
 
+// Keeps asks for watched symbols, in-flight runs, and (while any surface or
+// pill is visible, i.e., `watched.length > 0`) one initial cold-boot warm
+// across `firstAnswer` symbols so the first pill wheel-scroll or panel open
+// lands on fresh prices without a stale flash. Drops everything when nothing
+// is visible (`watched.length === 0`) and drops steady-state unwatched asks.
 function keptAsks(asked, watched, entries, running) {
   var watchedSet = toSet(watched)
   var runningSet = toSet(running)
+  var warm = watched && watched.length > 0
   var next = {}
   var dropped = false
   for (var s in asked) {
-    if (watchedSet[s] === true || runningSet[s] === true) next[s] = asked[s]
+    if (watchedSet[s] === true || runningSet[s] === true || (warm && firstAnswer(entries[s]))) next[s] = asked[s]
     else dropped = true
   }
   return dropped ? next : asked

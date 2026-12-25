@@ -59,6 +59,7 @@ Item {
     active: false
     sourceComponent: Camera {}
   }
+  Binding { target: cameraLoader.item; when: !!cameraLoader.item; property: "pluginId"; value: root.pluginId }
 
   QtObject {
     id: shutter

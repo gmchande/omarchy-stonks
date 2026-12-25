@@ -90,11 +90,27 @@ function userDirsPictures(text) {
   return found
 }
 
-// Process 1 of 2 for screenshots: resolves editor and target folder (for
-// Omarchy 4.5 Omasnap or Omarchy 4.0 Tensaku), validates and creates the
-// folder, and reserves a private timestamped PNG before the asynchronous grab.
-function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures) {
-  if (!/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(String(stamp || ""))) return []
+function validShotSymbol(symbol) {
+  var s = String(symbol || "")
+  return /^[a-z0-9][a-z0-9.-]{0,31}$/.test(s) && s.indexOf("..") < 0
+}
+
+function validShotStamp(stamp) {
+  return /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(String(stamp || ""))
+}
+
+function validEditor(editor) {
+  var e = String(editor || "")
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(e)
+}
+
+// Process 1 of 3 for screenshots: resolves editor and verified user-owned
+// target folder (Omarchy 4.5 Omasnap or Omarchy 4.0 Tensaku) and reserves a
+// private 0600 staging PNG inside Stonks' 0700 cache directory.
+function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures, cacheDir) {
+  if (!validShotSymbol(symbol) || !validShotStamp(stamp)) return []
+  var cache = String(cacheDir || "")
+  if (cache !== "" && (cache.charAt(0) !== "/" || cache.indexOf("\n") >= 0)) return []
   return bounded(5, ["sh", "-c",
     "if command -v omasnap > /dev/null; then\n"
     + "  editor=omasnap\n"
@@ -105,71 +121,102 @@ function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPicture
     + "else\n"
     + "  editor=${OMARCHY_SCREENSHOT_EDITOR:-tensaku-edit}\n"
     + "  dir=${OMARCHY_SCREENSHOT_DIR:-$5}\n"
-    + "  case $dir in '$HOME'*) dir=$HOME${dir#'$HOME'} ;; '${HOME}'*) dir=$HOME${dir#'${HOME}'} ;; esac\n"
+    + "  case $dir in '$HOME') dir=$HOME ;; '$HOME/'*) dir=$HOME${dir#'$HOME'} ;; '${HOME}') dir=$HOME ;; '${HOME}/'*) dir=$HOME${dir#'${HOME}'} ;; esac\n"
     + "  dir=${dir:-$HOME/Pictures}\n"
     + "fi\n"
     + "nl='\n'\n"
     + "case $dir in /*) ;; *) exit 1 ;; esac\n"
-    + "case $editor in ''|*\"$nl\"*) exit 1 ;; esac\n"
     + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
-    + "mkdir -p -- \"$dir\" && [ -w \"$dir\" ] || exit 1\n"
-    + "file=$dir/stonks-$1-$2.png\n"
+    + "case $editor in ''|-*|*[!A-Za-z0-9._-]*) exit 1 ;; esac\n"
+    + "mkdir -p -- \"$dir\" && [ ! -L \"$dir\" ] && [ -d \"$dir\" ] && [ -O \"$dir\" ] && [ -w \"$dir\" ] || exit 1\n"
+    + "cache=$6\n"
+    + "if [ -z \"$cache\" ]; then\n"
+    + "  case ${XDG_CACHE_HOME:-} in /*) base=$XDG_CACHE_HOME ;; *) base=$HOME/.cache ;; esac\n"
+    + "  cache=$base/grvc.stonks\n"
+    + "fi\n"
+    + "case $cache in /*) ;; *) exit 1 ;; esac\n"
+    + "case $cache in *\"$nl\"*) exit 1 ;; esac\n"
+    + "umask 077\n"
+    + "[ ! -L \"$cache\" ] && mkdir -p -m 700 -- \"$cache\" && chmod -h 700 -- \"$cache\" && [ -d \"$cache\" ] && [ -O \"$cache\" ] || exit 1\n"
+    + "stage=$cache/shot-$1-$2.png\n"
     + "n=1\n"
-    + "while [ -e \"$file\" ] || [ -L \"$file\" ] || ! (umask 077 && set -C && : > \"$file\") 2>/dev/null; do\n"
-    + "  [ -e \"$file\" ] || [ -L \"$file\" ] || exit 1\n"
+    + "while [ -e \"$stage\" ] || [ -L \"$stage\" ] || ! (umask 077 && set -C && : > \"$stage\") 2>/dev/null; do\n"
+    + "  [ -e \"$stage\" ] || [ -L \"$stage\" ] || exit 1\n"
     + "  n=$((n + 1))\n"
     + "  [ \"$n\" -le 1000 ] || exit 1\n"
-    + "  file=$dir/stonks-$1-$2-$n.png\n"
+    + "  stage=$cache/shot-$1-$2-$n.png\n"
     + "done\n"
-    + "printf '%s\\n%s\\n' \"$editor\" \"$file\"\n",
-    "sh", symbol, stamp, omasnapDir, xdgPictures, legacyPictures])
+    + "printf '%s\\n%s\\n%s\\n' \"$editor\" \"$stage\" \"$dir\"\n",
+    "sh", symbol, stamp, omasnapDir, xdgPictures, legacyPictures, cache])
 }
 
-// { editor, file }, or null for an answer that names no whole file.
+// { editor, stage, dir }, or null for an incomplete or invalid answer.
 function readScreenshotPrepare(text) {
-  var printed = String(text).replace(/\n$/, "")
-  var cut = printed.indexOf("\n")
-  var file = printed.slice(cut + 1)
-  if (cut < 1 || file.charAt(0) !== "/" || file.indexOf("\n") >= 0) return null
-  return { editor: printed.slice(0, cut), file: file }
+  var lines = String(text || "").replace(/\n$/, "").split("\n")
+  if (lines.length !== 3) return null
+  var editor = lines[0], stage = lines[1], dir = lines[2]
+  if (!validEditor(editor) || stage.charAt(0) !== "/" || dir.charAt(0) !== "/") return null
+  return { editor: editor, stage: stage, dir: dir }
 }
 
-// A failed grab or save leaves the reservation empty.
-function screenshotDiscard(file) {
-  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ ! -s \"$1\" ] && rm -- \"$1\"", "sh", file])
+// A failed grab or save removes the empty staging reservation.
+function screenshotDiscard(stage) {
+  if (!stage || String(stage).charAt(0) !== "/") return []
+  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ ! -s \"$1\" ] && rm -- \"$1\"", "sh", stage])
 }
 
-// Process 2 of 2 for screenshots: copies the saved PNG to the clipboard and
-// announces it with Omarchy's click-to-edit notification. Exits 2 if wl-copy
-// fails, 0 once copied (notification is best effort).
-function screenshotFinish(file, editor) {
+// Process 2 of 3 for screenshots: copies the PNG to the clipboard strictly
+// from Stonks' 0700 staging file, then atomically places it into the verified
+// target folder via hardlink (`ln`) + `rm` (or O_EXCL copy across filesystems),
+// printing the committed path. Exits 0 on save+copy, 2 on save with copy
+// failure, or 1 if commit fails.
+function screenshotCommit(stage, dir, symbol, stamp) {
+  if (!stage || String(stage).charAt(0) !== "/" || !dir || String(dir).charAt(0) !== "/") return []
+  if (!validShotSymbol(symbol) || !validShotStamp(stamp)) return []
   return bounded(5, ["sh", "-c",
-    "wl-copy --type image/png < \"$1\" || exit 2\n"
-    + "omarchy-notification-send 'Screenshot saved to clipboard and file' 'Click to edit'"
-    + " --image \"$1\" --exec \"$2\" \"$1\" || true\n",
-    "sh", file, editor])
+    "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ -O \"$1\" ] || exit 1\n"
+    + "copied=0\n"
+    + "wl-copy --type image/png < \"$1\" || copied=1\n"
+    + "[ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] && [ -w \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
+    + "dest=$2/stonks-$3-$4.png\n"
+    + "n=1\n"
+    + "while :; do\n"
+    + "  if ln -- \"$1\" \"$dest\" 2>/dev/null; then\n"
+    + "    rm -- \"$1\" 2>/dev/null || true\n"
+    + "    break\n"
+    + "  fi\n"
+    + "  if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then\n"
+    + "    [ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
+    + "    (\n"
+    + "      umask 077\n"
+    + "      set -C\n"
+    + "      exec > \"$dest\" 2>/dev/null || exit 11\n"
+    + "      cat -- \"$1\" || { rm -f -- \"$dest\" 2>/dev/null || true; exit 12; }\n"
+    + "    )\n"
+    + "    rc=$?\n"
+    + "    if [ \"$rc\" -eq 0 ]; then rm -- \"$1\" 2>/dev/null || true; break; fi\n"
+    + "    if [ \"$rc\" -eq 12 ]; then rm -f -- \"$1\" 2>/dev/null || true; exit 1; fi\n"
+    + "  fi\n"
+    + "  [ -e \"$dest\" ] || [ -L \"$dest\" ] || { rm -f -- \"$1\" 2>/dev/null || true; exit 1; }\n"
+    + "  n=$((n + 1))\n"
+    + "  [ \"$n\" -le 1000 ] || { rm -f -- \"$1\" 2>/dev/null || true; exit 1; }\n"
+    + "  dest=$2/stonks-$3-$4-$n.png\n"
+    + "done\n"
+    + "printf '%s\\n' \"$dest\"\n"
+    + "[ \"$copied\" -eq 0 ] || exit 2\n",
+    "sh", stage, dir, symbol, stamp])
 }
 
-// Qt reads each byte that isn't UTF-8 as U+FFFD, three bytes, and drops a
-// byte-order mark at the start, three bytes: a text holding U+FFFD is the
-// file's whole only if it comes to the bytes read, or three fewer.
-function wholeText(text, bytes) {
-  if (text.indexOf("\ufffd") < 0) return true
-  var made = fileBytes(text)
-  return made === bytes || made === bytes - 3
+function readScreenshotCommit(text) {
+  var file = String(text || "").replace(/\n$/, "")
+  return file.charAt(0) === "/" && file.indexOf("\n") < 0 ? file : ""
 }
 
-// How many bytes `text` takes in a file, as UTF-8.
-function fileBytes(text) {
-  var bytes = 0
-  for (var i = 0; i < text.length; i++) {
-    var c = text.charCodeAt(i)
-    if (c < 0x80) bytes += 1
-    else if (c < 0x800) bytes += 2
-    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) { bytes += 4; i++ }
-    else bytes += 3
-  }
-  return bytes
+// Process 3 of 3 for screenshots: direct argv click-to-edit notification (no shell).
+function screenshotNotify(file, editor) {
+  if (!file || String(file).charAt(0) !== "/" || !validEditor(editor)) return []
+  return bounded(5, ["omarchy-notification-send", "Screenshot saved to clipboard and file", "Click to edit",
+    "--image", file, "--exec", editor, file])
 }
 
 // A file of the plugin's as a path a command can take, from the URL QML
@@ -188,12 +235,13 @@ function dndCheck() {
 
 function play(file) {
   if (!file) return []
-  return bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", file])
+  return bounded(4, ["pw-play", "--media-role", "Notification", "--latency", "30ms", "--", file])
 }
 
-function chimePlayer(names, folder) {
-  return ["sh", "-c", "while read -r name; do case $name in " + names + ") "
-    + "( timeout -k 1 2 pw-play --media-role Notification --latency 30ms \"$1/$name\" & ) ;; esac; done", "sh", folder]
+// Continuous silent raw PCM stream holding PipeWire awake during scrubbing/replay.
+function silence() {
+  return ["pw-play", "-a", "--rate", "24000", "--channels", "1", "--format", "s16",
+    "--media-role", "Notification", "--latency", "30ms", "--", "/dev/zero"]
 }
 
 function restartShell() {
@@ -201,8 +249,10 @@ function restartShell() {
 }
 
 // Updates the plugin in Omarchy's floating presentation terminal, validating
-// `pluginId` strictly and passing it as positional argument `$1` rather than
-// interpolating it into shell syntax.
+// `pluginId` strictly and passing it as positional argument `$1`. Positional
+// `$1` is used rather than an environment variable because `omarchy launch
+// floating terminal` goes through `uwsm-app` and `xdg-terminal-exec`, where
+// single-instance terminal daemons drop caller environment variables.
 function update(pluginId, restart) {
   if (!Settings.validPluginId(pluginId)) return []
   return ["omarchy", "launch", "floating", "terminal", "with", "presentation",

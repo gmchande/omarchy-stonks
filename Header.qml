@@ -193,18 +193,16 @@ Item {
     readonly property real spaced: spacedWords.implicitWidth
     readonly property real tight: tightWords.implicitWidth
     visible: false
-    Text {
+    StonksText {
       id: spacedWords
-      textFormat: Text.PlainText
       text: parent.words
       font.family: parent.family
       font.pixelSize: Style.font.caption
       font.bold: true
       font.letterSpacing: 1
     }
-    Text {
+    StonksText {
       id: tightWords
-      textFormat: Text.PlainText
       text: parent.words
       font.family: parent.family
       font.pixelSize: Style.font.caption
@@ -214,12 +212,11 @@ Item {
   FormWidths { id: form0; words: String(root.statusForms[0] || "").toUpperCase(); family: root.look.fontFamily }
   FormWidths { id: form1; words: String(root.statusForms[1] || "").toUpperCase(); family: root.look.fontFamily }
   FormWidths { id: form2; words: String(root.statusForms[2] || "").toUpperCase(); family: root.look.fontFamily }
-  Text {
+  StonksText {
     id: symbolText
     x: root.textStart
     y: root.titled ? 0 : Math.round((root.contentHeight - implicitHeight) / 2)
     width: Math.min(implicitWidth, root.titled ? root.lineWidth : root.lineWidth / 2)
-    textFormat: Text.PlainText
     text: root.symbol || "—"
     color: root.look.foreground
     font.family: root.look.fontFamily
@@ -237,14 +234,13 @@ Item {
     elideWidth: root.titleRoom
   }
 
-  Text {
+  StonksText {
     id: titleText
     visible: root.titled
     anchors.left: symbolText.right
     anchors.leftMargin: Style.space(10)
     anchors.baseline: symbolText.baseline
     width: Math.min(implicitWidth, root.titleRoom)
-    textFormat: Text.PlainText
     text: titleMetrics.elidedText.replace(/\s+(\u2026|\.\.\.)$/, "$1")
     color: root.look.dim
     font: symbolText.font
@@ -304,14 +300,13 @@ Item {
     if (lensAnim.running) lensAnim.pause()
   }
 
-  Text {
+  StonksText {
     id: statusWords
     objectName: "marketStatus"
     x: root.titled ? root.textStart : symbolText.x + symbolText.width + Style.space(10)
     opacity: root.wordsIn
     width: Math.min(implicitWidth, root.wordsRoom)
     y: root.titled ? root.statusTop : Math.round((root.contentHeight - implicitHeight) / 2)
-    textFormat: Text.PlainText
     text: root.wordsShown.text
     color: root.wordsShown.bright ? root.look.foreground : root.look.dim
     font.family: root.look.fontFamily

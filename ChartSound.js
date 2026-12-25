@@ -375,11 +375,3 @@ function withLeadIn(bytes, ms) {
   d.setUint32(40, out.byteLength - 44, true)
   return out
 }
-
-// Plain 16-bit mono silent WAV used to hold PipeWire awake during scrubbing.
-function silenceWav(seconds) {
-  var n = Math.max(1, Math.round(RATE * seconds))
-  var bytes = new ArrayBuffer(44 + n * 2)
-  writeWavHeader(bytes, n)
-  return bytes
-}

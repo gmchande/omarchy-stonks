@@ -1345,13 +1345,12 @@ Item {
         : listHdr.listMenuOpen || listMouse.containsMouse ? Style.hoverFillFor(listHdr.look.foreground, Commons.Color.accent) : "transparent"
       Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
 
-      Text {
+      StonksText {
         id: listWords
         objectName: "listLabel"
         x: listHdr.pad
         width: Math.max(0, parent.width - listButton.extra)
         anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
         text: listHdr.listLabel
         font.family: listHdr.look.fontFamily
         font.pixelSize: Style.font.body
@@ -1359,13 +1358,12 @@ Item {
         color: listHdr.look.foreground
         elide: Text.ElideRight
       }
-      Text {
+      StonksText {
         id: listChevron
         objectName: "listChevron"
         anchors.right: parent.right
         anchors.rightMargin: listHdr.pad
         anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
         text: "󰅀"
         font.family: listHdr.look.fontFamily
         font.pixelSize: Style.font.body
@@ -1399,12 +1397,11 @@ Item {
       borderSpec: Border.controlSpec(hot ? "hover-cursor" : "normal", listHdr.look.foreground, Commons.Color.accent)
       Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
 
-      Text {
+      StonksText {
         id: orderWords
         objectName: "orderLabel"
         x: listHdr.pad
         anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
         text: Layout.orderLabel(listHdr.order, listHdr.reversed)
         font.family: listHdr.look.fontFamily
         font.pixelSize: Style.font.body
@@ -1418,26 +1415,24 @@ Item {
         color: listHdr.look.foreground
         opacity: 0.22
       }
-      Text {
+      StonksText {
         id: unitWords
         objectName: "unitLabel"
         x: listHdr.pad + Math.ceil(orderWords.implicitWidth) + listHdr.pad * 2 - 1
         width: listHdr.signRoom
         horizontalAlignment: Text.AlignHCenter
         anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
         text: listHdr.changeMode === "abs" ? "±" : "%"
         font.family: listHdr.look.fontFamily
         font.pixelSize: Style.font.body
         color: listHdr.look.foreground
       }
-      Text {
+      StonksText {
         id: orderChevron
         objectName: "orderChevron"
         anchors.right: parent.right
         anchors.rightMargin: listHdr.pad
         anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
         text: "󰅀"
         font.family: listHdr.look.fontFamily
         font.pixelSize: Style.font.body

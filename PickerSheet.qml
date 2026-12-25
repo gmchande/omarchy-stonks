@@ -446,7 +446,7 @@ FocusScope {
         dim: r ? r.look.dim : Commons.Color.foreground
         font.family: r ? r.look.fontFamily : Style.font.family
         font.pixelSize: Style.font.body
-        placeholderText: "Name"
+        hintText: "Name"
         Component.onCompleted: if (r) text = r.text
         onTextChanged: if (r && r.text !== text) r.text = text
         Keys.onPressed: function(event) {

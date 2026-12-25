@@ -434,7 +434,7 @@ PickerSheet {
       foreground: root.look.foreground
       dim: root.look.dim
       font.family: root.look.fontFamily
-      placeholderText: root.placeholder
+      hintText: root.placeholder
       onTextChanged: root.setQuery(text)
       Keys.onPressed: function(event) { root.handleKey(event) }
     }

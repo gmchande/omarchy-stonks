@@ -820,14 +820,24 @@ describe("DataEngine.js unified store and runners", () => {
     clock.flush()
     expect(urls.length).toBe(0)
 
-    // Visible pill watching only NEWCO: fetches ONLY NEWCO (1 request), not OLDCO/OTHER.
+    // Visible pill watching only NEWCO: warms the watchlist once on boot
+    // (prioritizing NEWCO chart first, then batching OLDCO/OTHER via spark),
+    // and keeps steady-state closed refreshes strictly on `watched`.
     engine.setBarSymbol("NEWCO")
     engine.setFeatured("NEWCO")
     engine.setCharted(["NEWCO"])
     engine.setWatched(["NEWCO"])
     clock.flush()
-    expect(urls.length).toBe(1)
+    expect(urls.length).toBe(2)
     expect(urls[0]).toContain("/chart/NEWCO")
+    expect(urls[1]).toContain("/spark")
+    expect(urls[1]).toContain("OLDCO")
+    expect(urls[1]).toContain("OTHER")
+    const afterWarm = urls.length
+    clock.advance(60000)
+    engine.askQuotes(["OLDCO", "OTHER"], clock.now(), false)
+    clock.flush()
+    expect(urls.length).toBe(afterWarm)
 
     // Robinhood listDate arrives for NEWCO; subsequent Yahoo refresh must preserve listDate!
     engine.fetchListDates(["NEWCO"], clock.now())

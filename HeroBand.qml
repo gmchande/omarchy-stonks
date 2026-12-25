@@ -366,12 +366,11 @@ Item {
         color: root.veil
       }
 
-      Text {
+      StonksText {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, parent.width)
         visible: root.waitingText !== "" && (!root.held || root.dimmed > 0)
         opacity: root.held ? root.dimmed : 1
-        textFormat: Text.PlainText
         text: root.waitingText
         color: root.look.foreground
         font.family: root.look.fontFamily
@@ -394,11 +393,10 @@ Item {
         visible: text !== "" && !(root.held && root.dimmed > 0)
         color: root.look.ground
 
-        Text {
+        StonksText {
           id: dayNoteText
           anchors.centerIn: parent
           width: Math.min(implicitWidth, parent.width)
-          textFormat: Text.PlainText
           text: parent.text
           color: root.look.dim
           font.family: root.look.fontFamily
@@ -575,10 +573,9 @@ Item {
           Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
         }
 
-        Text {
+        StonksText {
           id: token
           anchors.centerIn: fill
-          textFormat: Text.PlainText
           text: String(parent.modelData).toUpperCase()
           color: parent.chosen ? selector.look.foreground : selector.look.dim
           font: selector.wordFont
@@ -651,21 +648,19 @@ Item {
           TextMetrics { id: priceInk; font: priceText.font; text: priceText.text }
           TextMetrics { id: dateInk; font: dateText.font; text: dateText.text }
 
-          Text {
+          StonksText {
             id: priceText
             objectName: "markPrice"
-            textFormat: Text.PlainText
             text: mark.modelData.price
             color: marksItem.look.foreground
             font.family: marksItem.look.fontFamily
             font.pixelSize: Style.font.caption
             font.bold: true
           }
-          Text {
+          StonksText {
             id: dateText
             objectName: "markDate"
             x: priceText.implicitWidth + mark.gap
-            textFormat: Text.PlainText
             text: mark.modelData.date
             color: marksItem.look.dim
             font.family: marksItem.look.fontFamily

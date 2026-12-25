@@ -7,6 +7,14 @@ sleeper=""
 trap '[ -n "$sleeper" ] && kill "$sleeper" 2> /dev/null; exit 0' TERM INT
 file="${!#}"
 echo "$file" >> "$STONKS_FAKE_STATE/played"
+if [ ! -f "$file" ]; then
+  while :; do
+    sleep 0.2 &
+    sleeper=$!
+    wait "$sleeper"
+  done
+  exit 0
+fi
 size=$(stat -c %s "$file" 2> /dev/null || echo 44)
 rate=$(od -An -t u4 -j 24 -N 4 "$file" 2> /dev/null | tr -d ' ')
 sleep "$(awk -v s="$size" -v r="${rate:-48000}" 'BEGIN { printf "%.3f", (s - 44) / 2 / (r > 0 ? r : 48000) }')" &

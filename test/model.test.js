@@ -996,7 +996,7 @@ test("the data file reads as written and repairs hand edits", () => {
   expect(M.readListsFile("  " + JSON.stringify(v1, null, 2) + "\n")).toEqual(read)
   expect(["", "null", "[]", '["NEST"]', "7", '"NEST"', '{"symbols": ['].map(M.readListsFile)).toEqual([null, null, null, null, null, null, null])
   for (const name of ["Tech", "Énergie", "日本株", "Rockets 🚀", "x".repeat(4096)])
-    expect(load("Commands.js").fileBytes(JSON.stringify({ name }))).toBe(Buffer.byteLength(JSON.stringify({ name })))
+    expect(M.utf8Bytes(JSON.stringify({ name }))).toBe(Buffer.byteLength(JSON.stringify({ name })))
   expect(read).toMatchObject({ ...v1, reversed: false, lists: [], list: "", range: "1D", hinted: false, sounds: false, updateCheck: true })
   for (const [old, range] of [["2Y", "1Y"], ["10Y", "5Y"]]) {
     const saved = { ...v1, range: old, lists: [{ name: "Tech", symbols: ["SILK"] }], extra: { keep: true } }
@@ -1780,7 +1780,8 @@ test("a quote run charts the featured stock's quote first and the other charted 
 
 test("a refresh for a quote no longer watched leaves the queue unless its run is out", () => {
   const entries = { GONE: answered(1), OUT: answered(1), KEPT: answered(1) }
-  expect(M.keptAsks({ NEW: 5, GONE: 5, OUT: 5, KEPT: 5 }, ["KEPT"], entries, ["OUT"])).toEqual({ OUT: 5, KEPT: 5 })
+  expect(M.keptAsks({ NEW: 5, GONE: 5, OUT: 5, KEPT: 5 }, ["KEPT"], entries, ["OUT"])).toEqual({ NEW: 5, OUT: 5, KEPT: 5 })
+  expect(M.keptAsks({ NEW: 5, GONE: 5, OUT: 5, KEPT: 5 }, [], entries, [])).toEqual({})
 })
 
 test("a bad quote answer is tried three times in all, a missing symbol fails at once, and a refusal waits for its host", () => {
@@ -2990,56 +2991,69 @@ test("older quotes without clocks, dropped times or a recorded open still seed a
   expect(M.sparkQuote(answer.chart.result[0], kept.X.quote.verdict).quote.points).toEqual(quote.points)
 })
 
-test("two cameras reserve private, distinct files without following links or overwriting a shot", async () => {
+test("two cameras stage in private 0700 cache and commit distinct 0600 files without following links or overwriting a shot", async () => {
   const C = load("Commands.js")
   const folder = mkdtempSync(join(tmpdir(), "stonks shots-"))
+  const cache = mkdtempSync(join(tmpdir(), "stonks cache-"))
   const stamp = "2026-11-11_13-00-00"
-  const base = join(folder, "stonks-X-" + stamp)
+  const base = join(folder, "stonks-x-" + stamp)
   try {
     symlinkSync(join(folder, "missing"), base + ".png")
     writeFileSync(base + "-2.png", "keep")
-    const reserve = async () => {
-      const proc = Bun.spawn(C.screenshotPrepare("X", stamp, "", "", ""), {
-        env: { ...process.env, OMASNAP_SCREENSHOT_DIR: folder, OMARCHY_SCREENSHOT_DIR: folder }
-      })
-      const text = await new Response(proc.stdout).text()
-      expect(await proc.exited).toBe(0)
-      return C.readScreenshotPrepare(text).file
+    const shoot = async (tag) => {
+      const env = { ...process.env, OMASNAP_SCREENSHOT_DIR: folder, OMARCHY_SCREENSHOT_DIR: folder }
+      const prep = Bun.spawn(C.screenshotPrepare("x", stamp, "", "", "", cache), { env })
+      const prepText = await new Response(prep.stdout).text()
+      expect(await prep.exited).toBe(0)
+      const named = C.readScreenshotPrepare(prepText)
+      expect(named).not.toBeNull()
+      expect(named.stage.startsWith(cache + "/")).toBe(true)
+      expect(statSync(named.stage).mode & 0o777).toBe(0o600)
+      writeFileSync(named.stage, "PNG-" + tag)
+      const commit = Bun.spawn(C.screenshotCommit(named.stage, named.dir, "x", stamp), { env })
+      const out = await new Response(commit.stdout).text()
+      const rc = await commit.exited
+      expect(rc === 0 || rc === 2).toBe(true)
+      return C.readScreenshotCommit(out)
     }
-    const files = await Promise.all([reserve(), reserve()])
+    const files = await Promise.all([shoot("a"), shoot("b")])
     expect(files.sort()).toEqual([base + "-3.png", base + "-4.png"])
     for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(readFileSync(base + "-2.png", "utf8")).toBe("keep")
+    expect(statSync(cache).mode & 0o777).toBe(0o700)
   } finally {
     rmSync(folder, { recursive: true })
+    rmSync(cache, { recursive: true })
   }
 })
 
-test("Commands parsers, screenshot stamp validation, UTF-8 wholeText, pluginPath, and update pluginId safety", () => {
+test("Commands parsers, screenshot symbol/stamp/editor validation, silence stream, pluginPath, and update pluginId safety", () => {
   const C = load("Commands.js")
   expect(C.omasnapFolder("[colors]\ndirectory = /colors\n[output]\n# note\ndirectory = ~/Captures ; end\n[later]\ndirectory = /later\n")).toBe("~/Captures")
   expect(C.omasnapFolder('[output]\ndirectory = "  /a b  "\n')).toBe("/a b")
   expect(C.omasnapFolder("[output]\ndirectory = @String(/str)\n")).toBe("/str")
   expect([C.omasnapFolder("[output]\ndirectory = /a,/b\n"), C.omasnapFolder("[output]\ndirectory = @ByteArray(/b)\n"), C.omasnapFolder("[Output]\ndirectory = /no\n")]).toEqual(["", "", ""])
   expect(C.userDirsPictures('XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_PICTURES_DIR="$HOME/Shots"\n')).toBe("$HOME/Shots")
-  expect(C.screenshotPrepare("AAPL", "bad;stamp", "", "/p", "")).toEqual([])
-  expect(C.screenshotPrepare("AAPL", "2026-11-11_13-00-00", "", "/p", "").slice(0, 8))
+  expect(C.screenshotPrepare("aapl", "bad;stamp", "", "/p", "", "/c")).toEqual([])
+  for (const badSym of ["", "AAPL", "../x", "a..b", "-a", "a/b", "a".repeat(33)])
+    expect(C.screenshotPrepare(badSym, "2026-11-11_13-00-00", "", "/p", "", "/c")).toEqual([])
+  expect(C.screenshotPrepare("aapl", "2026-11-11_13-00-00", "", "/p", "", "rel/cache")).toEqual([])
+  expect(C.screenshotPrepare("aapl", "2026-11-11_13-00-00", "", "/p", "", "/c").slice(0, 8))
     .toEqual(["timeout", "-k", "1", "5", "setpriv", "--pdeathsig", "USR1", "--"])
-  expect(C.readScreenshotPrepare("omasnap\n/tmp/a.png\n")).toEqual({ editor: "omasnap", file: "/tmp/a.png" })
-  expect([C.readScreenshotPrepare("omasnap\nrelative.png\n"), C.readScreenshotPrepare("/only.png\n"), C.readScreenshotPrepare("")]).toEqual([null, null, null])
+  expect(C.readScreenshotPrepare("omasnap\n/c/shot.png\n/tmp\n")).toEqual({ editor: "omasnap", stage: "/c/shot.png", dir: "/tmp" })
+  expect([C.readScreenshotPrepare("-bad\n/c/a.png\n/tmp\n"), C.readScreenshotPrepare("omasnap\nrel.png\n/tmp\n"), C.readScreenshotPrepare("omasnap\n/c/a.png\n"), C.readScreenshotPrepare("")]).toEqual([null, null, null, null])
+  expect(C.screenshotNotify("/tmp/a.png", "omasnap")).toEqual(["timeout", "-k", "1", "5", "omarchy-notification-send", "Screenshot saved to clipboard and file", "Click to edit", "--image", "/tmp/a.png", "--exec", "omasnap", "/tmp/a.png"])
+  expect(C.screenshotNotify("/tmp/a.png", "--evil")).toEqual([])
+  expect(C.play("/tmp/a.wav").slice(-2)).toEqual(["--", "/tmp/a.wav"])
+  expect(C.silence().slice(-2)).toEqual(["--", "/dev/zero"])
   expect(C.dndCheck()).toEqual(["timeout", "-k", "1", "3", "omarchy-shell", "notifications", "isDnd"])
-  const latin1 = Buffer.from('{"name":"Caf\xe9"}', "latin1")
-  expect(C.wholeText(new TextDecoder().decode(latin1), latin1.length)).toBe(false)
-  expect(C.wholeText('{"name":"Café"}', Buffer.from('\ufeff{"name":"Café"}', "utf8").length)).toBe(true)
-  expect(C.wholeText('{"name":"\ufffd"}', Buffer.from('{"name":"\ufffd"}', "utf8").length)).toBe(true)
-  expect(C.fileBytes("Café 📈")).toBe(Buffer.byteLength("Café 📈", "utf8"))
   expect(C.pluginPath("qs:///home/me/My%20Plugins/grvc.stonks/a.wav", "/sh")).toBe("/home/me/My Plugins/grvc.stonks/a.wav")
   expect(C.pluginPath("qs:@/qs/plugin/a.wav", "/sh")).toBe("/sh/plugin/a.wav")
   for (const bad of ["", "../etc", "grvc..stonks", "grvc.stonks; id", "-dash", "a".repeat(65)]) expect(C.update(bad, true)).toEqual([])
   expect(C.update("grvc.stonks", true).at(-1)).toContain("' bash 'grvc.stonks'")
 })
 
-test("ChartSound waking lead-in and generated silence WAV match rate and timing rules", () => {
+test("ChartSound waking lead-in matches rate and timing rules", () => {
   const CS = load("ChartSound.js")
   const woke = { wokeAt: 0, awakeAt: -1, asleepAfter: 4000, silenceRunning: false }
   expect([CS.leadInAt(0, woke), CS.leadInAt(500, woke), CS.leadInAt(1000, woke)]).toEqual([150, 150, 0])
@@ -3052,9 +3066,6 @@ test("ChartSound waking lead-in and generated silence WAV match rate and timing 
   const led = CS.withLeadIn(wav, 150)
   expect(led.byteLength).toBe(44 + 7200 + 8)
   expect([...new Uint8Array(led, 44 + 7200)]).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-  const silence = CS.silenceWav(0.15)
-  expect(silence.byteLength).toBe(44 + Math.round(0.15 * CS.RATE) * 2)
-  expect([...new Uint8Array(silence, 44)].every(b => b === 0)).toBe(true)
 })
 
 test("UTF-8 validation, compact verdict cache round-trip, holiday overnight pruning, DST exchangeDay, and tightened bounds", () => {

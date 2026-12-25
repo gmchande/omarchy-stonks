@@ -11,10 +11,20 @@ Ui.TextField {
   property bool retro: false
   property color dim: foreground
   property int maxLength: 4096
+  property string hintText: ""
+  property bool plainReady: false
 
   maximumLength: maxLength
+  placeholderText: plainReady ? hintText : ""
   placeholderTextColor: dim
   selectByMouse: true
+
+  function setPlain(item) {
+    if (!item) return
+    if (item !== root && "textFormat" in item) item.textFormat = Text.PlainText
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) setPlain(kids[i])
+  }
 
   background: Ui.BorderSurface {
     color: Style.controlFill(root.activeFocus, root.hovered || root.hasCursor, root.foreground, root.accent)
@@ -23,9 +33,10 @@ Ui.TextField {
   }
 
   Component.onCompleted: {
-    for (var i = 0; i < children.length; i++)
-      if (children[i] && "textFormat" in children[i]) children[i].textFormat = Text.PlainText
+    setPlain(root)
+    plainReady = true
   }
+  onChildrenChanged: setPlain(root)
 
   onTextChanged: {
     if (!/[\r\n\u2028\u2029]/.test(text)) return

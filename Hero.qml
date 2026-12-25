@@ -152,23 +152,21 @@ Item {
   readonly property int overlineHeight: Math.ceil(captionMetrics.height) + Style.space(5)
   readonly property int baselineY: overlineHeight + boxHeight
 
-  Text {
+  StonksText {
     objectName: "listingMeta"
     anchors.left: parent.left
     width: Math.max(0, stamp.x - Style.space(8))
-    textFormat: Text.PlainText
     text: root.quote ? Figures.listingMeta(root.quote) : ""
     color: root.look.dim
     font: captionMetrics.font
     elide: Text.ElideRight
   }
-  Text {
+  StonksText {
     id: stamp
     objectName: "listingNote"
     anchors.right: parent.right
     anchors.rightMargin: root.offersRetry ? retry.width + Style.space(10) : 0
     width: Math.min(implicitWidth, Math.max(0, root.width - anchors.rightMargin))
-    textFormat: Text.PlainText
     text: root.readout
     horizontalAlignment: Text.AlignRight
     color: root.bright ? root.look.foreground : root.look.dim
@@ -291,39 +289,35 @@ Item {
     y: root.baselineY + root.captionDrop - extendedLabel.baselineOffset
     spacing: Style.space(6)
 
-    Text {
+    StonksText {
       id: extendedLabel
-      textFormat: Text.PlainText
       text: root.extended ? Figures.stripLabel(root.extended.label) : ""
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.letterSpacing: 0
     }
-    Text {
+    StonksText {
       id: extendedTime
       visible: text !== ""
-      textFormat: Text.PlainText
       text: root.extended ? root.extended.time : ""
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.letterSpacing: 0
     }
-    Text {
+    StonksText {
       id: extendedPrice
       visible: text !== ""
-      textFormat: Text.PlainText
       text: root.extended ? root.extended.price : ""
       color: extendedLine.old ? root.look.dim : root.look.foreground
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true
     }
-    Text {
+    StonksText {
       id: extendedMove
       visible: text !== ""
-      textFormat: Text.PlainText
       text: root.extended ? Format.lookSigns(root.extended.changeText, root.look.retro) : ""
       color: extendedLine.old ? root.look.dim : root.toneColor(root.extended ? root.extended.tone : "flat")
       font.family: root.look.fontFamily
@@ -331,20 +325,18 @@ Item {
       font.bold: true
     }
     // The part since the close: · After hours +1.35%.
-    Text {
+    StonksText {
       id: sinceLabel
       visible: root.sinceShown
-      textFormat: Text.PlainText
       text: root.since ? "· " + Figures.stripLabel(root.since.label) : ""
       color: root.look.dim
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.letterSpacing: 0
     }
-    Text {
+    StonksText {
       id: sinceMove
       visible: root.sinceShown
-      textFormat: Text.PlainText
       text: root.since ? Format.lookSigns(root.since.changeText, root.look.retro) : ""
       color: root.toneColor(root.since ? root.since.tone : "flat")
       font.family: root.look.fontFamily
@@ -353,11 +345,10 @@ Item {
     }
   }
 
-  Text {
+  StonksText {
     id: baselineLegend
     visible: (root.scrubbing || root.extended === null) && root.baselineText !== ""
     y: root.baselineY + root.captionDrop - baselineOffset
-    textFormat: Text.PlainText
     text: root.baselineText
     color: root.look.dim
     font.family: root.look.fontFamily
@@ -372,10 +363,9 @@ Item {
     y: root.baselineY + root.captionDrop - captionLabel.baselineOffset
     spacing: Style.space(6)
 
-    Text {
+    StonksText {
       id: captionLabel
       visible: text !== ""
-      textFormat: Text.PlainText
       text: Figures.stripLabel(root.caption.label)
       color: root.look.dim
       font.family: root.look.fontFamily
@@ -445,10 +435,9 @@ Item {
     readonly property real inkTop: Math.floor(label.baselineOffset + ink.tightBoundingRect.y) - 1
     readonly property real inkHeight: Math.ceil(label.baselineOffset + ink.tightBoundingRect.y + ink.tightBoundingRect.height) + 1 - inkTop
 
-    Text {
+    StonksText {
       id: label
       visible: !rollText.rolling
-      textFormat: Text.PlainText
       text: rollText.text
       color: rollText.color
       font: rollText.font
@@ -529,9 +518,8 @@ Item {
     width: owner.place(from, at + 1) - x
     height: owner.inkHeight
     clip: offset !== 0
-    Text {
+    StonksText {
       y: glyphCell.offset * glyphCell.height - glyphCell.owner.inkTop
-      textFormat: Text.PlainText
       text: glyphCell.glyph
       color: glyphCell.owner.color
       font: glyphCell.owner.font

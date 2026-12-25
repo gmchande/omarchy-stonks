@@ -47,9 +47,8 @@ Item {
   implicitWidth: form === "icon" ? dayAnimal.implicitWidth : form === "stacked" ? Style.bar.iconSlot : words.implicitWidth
   implicitHeight: form === "icon" ? iconForm.implicitHeight : form === "stacked" ? stackedHeight : words.implicitHeight
 
-  component Word: Text {
+  component Word: StonksText {
     anchors.verticalCenter: parent.verticalCenter
-    textFormat: Text.PlainText
     color: face.look.foreground
     font.family: face.look.fontFamily
     font.pixelSize: face.fontSize
@@ -175,10 +174,9 @@ Item {
       color: face.look.dim
     }
 
-    Text {
+    StonksText {
       visible: !face.stock && !face.warns
       anchors.centerIn: dayAnimal
-      textFormat: Text.PlainText
       text: "…"
       color: face.look.dim
       font.family: face.look.fontFamily
@@ -187,7 +185,7 @@ Item {
 
     // Right of the animal on a top or bottom bar, under it on a side bar.
     // A badge on its corner would blur into the cells at this size.
-    Text {
+    StonksText {
       id: warning
       readonly property bool under: face.onSide && !!face.stock
       visible: face.warns
@@ -195,7 +193,6 @@ Item {
         : face.stock ? dayAnimal.width + 1 : (dayAnimal.width - width) / 2)
       y: Math.round(under ? dayAnimal.height + iconForm.warningGap - baselineOffset - iconForm.warningInk.y
         : (dayAnimal.height - height) / 2)
-      textFormat: Text.PlainText
       text: "!"
       color: face.look.foreground
       font.family: face.look.fontFamily

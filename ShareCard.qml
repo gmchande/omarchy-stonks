@@ -73,8 +73,7 @@ Rectangle {
   height: 675 * u
   color: ground
 
-  component Word: Text {
-    textFormat: Text.PlainText
+  component Word: StonksText {
     visible: text !== ""
     color: root.look.dim
     font.family: root.fontFamily
@@ -127,12 +126,11 @@ Rectangle {
       font.letterSpacing: -3
       text: big.figure
     }
-    Text {
+    StonksText {
       id: letters
       visible: !root.retro
       x: -Math.round(measure.tightBoundingRect.x * root.headScale) * root.px
       y: root.headBase - baselineOffset
-      textFormat: Text.PlainText
       text: big.figure
       color: big.ink
       font.family: root.fontFamily
@@ -267,10 +265,9 @@ Rectangle {
       width: Math.min(parent.width / (tradeX < 0 ? 1 : 2), noteText.implicitWidth + 32 * root.u)
       height: noteText.implicitHeight
       color: root.ground
-      Text {
+      StonksText {
         id: noteText
         anchors.centerIn: parent
-        textFormat: Text.PlainText
         text: parent.text
         color: root.look.dim
         font.family: root.fontFamily

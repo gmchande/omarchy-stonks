@@ -3,25 +3,40 @@ import QtCore
 import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
+import "Figures.js" as Figures
+import "Format.js" as Format
 
 // Screenshot hand-off: reads omasnap.conf and user-dirs.dirs asynchronously
-// via native FileView, then runs two finite processes: (1) resolve editor and
-// non-colliding path, grab + saveToFile; (2) copy PNG to clipboard + notify.
+// via native FileView, stages the grabbed PNG inside Stonks' 0700 cache dir,
+// copies PNG to the clipboard from that private file and atomically commits
+// it to the verified destination folder, then notifies via direct argv.
 Item {
   id: root
 
+  property string pluginId: ""
   property string shotSymbol: ""
   property string shotStamp: ""
   property var shotItem: null
   property string shotOmasnapFolder: ""
   property string shotPictures: ""
   property string shotLegacyPictures: ""
+  property string shotStage: ""
+  property string shotDir: ""
   property string shotFile: ""
   property string shotEditor: ""
   property var shotTaken: null
   property var shotDone: null
   property int confPending: 0
   readonly property bool busy: shotDone !== null
+
+  function absEnv(name) {
+    var v = String(Quickshell.env(name) || "")
+    return v.charAt(0) === "/" ? v : ""
+  }
+
+  readonly property string homeDir: absEnv("HOME")
+  readonly property string cacheBase: absEnv("XDG_CACHE_HOME") || (homeDir ? homeDir + "/.cache" : "")
+  readonly property string cacheFolder: cacheBase ? cacheBase + "/" + (pluginId || "grvc.stonks") : ""
 
   function localPath(location) {
     return decodeURIComponent(String(StandardPaths.writableLocation(location)).replace(/^file:\/\//, ""))
@@ -39,7 +54,8 @@ Item {
     blockLoading: false
     printErrors: false
     onLoaded: {
-      var text = omasnapConf.data().byteLength <= 65536 ? String(omasnapConf.text() || "") : ""
+      var raw = omasnapConf.data()
+      var text = raw && raw.byteLength <= 65536 && Format.validUtf8(raw) ? String(omasnapConf.text() || "") : ""
       root.shotOmasnapFolder = Commands.omasnapFolder(text)
       omasnapConf.path = ""
       root.confReadDone()
@@ -58,7 +74,8 @@ Item {
     blockLoading: false
     printErrors: false
     onLoaded: {
-      var text = userDirs.data().byteLength <= 65536 ? String(userDirs.text() || "") : ""
+      var raw = userDirs.data()
+      var text = raw && raw.byteLength <= 65536 && Format.validUtf8(raw) ? String(userDirs.text() || "") : ""
       root.shotLegacyPictures = Commands.userDirsPictures(text)
       userDirs.path = ""
       root.confReadDone()
@@ -74,19 +91,22 @@ Item {
   // 0 (saved, copied, announced), 1 (not saved), or 2 (saved, copy failed).
   function shoot(item, symbol, taken, done) {
     if (busy) return false
-    shotSymbol = symbol
+    shotSymbol = Figures.fileSymbol(symbol)
     shotStamp = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss")
     shotItem = item
     shotOmasnapFolder = ""
     shotPictures = localPath(StandardPaths.PicturesLocation)
     shotLegacyPictures = ""
+    shotStage = ""
+    shotDir = ""
     shotFile = ""
     shotEditor = ""
     shotTaken = taken
     shotDone = done
-    confPending = 2
+    var dirsPath = homeDir ? homeDir + "/.config/user-dirs.dirs" : ""
+    confPending = dirsPath ? 2 : 1
     omasnapConf.path = localPath(StandardPaths.ConfigLocation) + "/omasnap/omasnap.conf"
-    userDirs.path = Quickshell.env("HOME") + "/.config/user-dirs.dirs"
+    if (dirsPath) userDirs.path = dirsPath
     return true
   }
 
@@ -95,6 +115,8 @@ Item {
     shotDone = null
     shotTaken = null
     shotItem = null
+    shotStage = ""
+    shotDir = ""
     shotFile = ""
     shotEditor = ""
     if (done) {
@@ -102,17 +124,19 @@ Item {
     }
   }
 
-  // Process 1 of 2: resolve editor + non-colliding path, then grab & save PNG.
+  // Process 1 of 3: resolve editor + verified target folder, reserve 0600
+  // staging PNG inside Stonks' 0700 cache dir, then grab & save PNG there.
   Process {
     id: naming
-    command: Commands.screenshotPrepare(root.shotSymbol, root.shotStamp, root.shotOmasnapFolder, root.shotPictures, root.shotLegacyPictures)
+    command: Commands.screenshotPrepare(root.shotSymbol, root.shotStamp, root.shotOmasnapFolder, root.shotPictures, root.shotLegacyPictures, root.cacheFolder)
     stdout: StdioCollector {
       id: namingOut
       onStreamFinished: {
         var named = namingOut.data.byteLength > 8192 ? null : Commands.readScreenshotPrepare(text)
         if (!named) return root.finish(1)
         root.shotEditor = named.editor
-        root.shotFile = named.file
+        root.shotStage = named.stage
+        root.shotDir = named.dir
         var item = root.shotItem
         if (!item || !item.grabToImage(function(result) {
           var taken = root.shotTaken
@@ -121,32 +145,50 @@ Item {
           if (taken) {
             try { taken() } catch (e) {}
           }
-          if (!result || !result.saveToFile(root.shotFile)) { discard.running = true; return }
-          finishShot.code = -1
-          finishShot.running = true
+          if (!result || !result.saveToFile(root.shotStage)) { discard.running = true; return }
+          commitShot.code = -1
+          commitShot.running = true
         })) {
           discard.running = true
         }
       }
     }
-    onRunningChanged: if (!running && root.shotDone && root.shotFile === "") root.finish(1)
+    onRunningChanged: if (!running && root.shotDone && root.shotStage === "") root.finish(1)
   }
 
   Process {
     id: discard
-    command: Commands.screenshotDiscard(root.shotFile)
+    command: Commands.screenshotDiscard(root.shotStage)
     onRunningChanged: if (!running) root.finish(1)
   }
 
-  // Process 2 of 2: copy saved PNG to clipboard and send click-to-edit notice.
+  // Process 2 of 3: copy staged PNG to clipboard and atomically commit to destination.
   Process {
-    id: finishShot
+    id: commitShot
     property int code: -1
-    command: Commands.screenshotFinish(root.shotFile, root.shotEditor)
-    onExited: function(code) { finishShot.code = code }
+    command: Commands.screenshotCommit(root.shotStage, root.shotDir, root.shotSymbol, root.shotStamp)
+    stdout: StdioCollector { id: commitOut }
+    onExited: function(code) { commitShot.code = code }
     onRunningChanged: {
       if (running) return
-      root.finish(finishShot.code === 0 ? 0 : 2)
+      var dest = commitOut.data.byteLength <= 8192 ? Commands.readScreenshotCommit(commitOut.text) : ""
+      if (!dest || (commitShot.code !== 0 && commitShot.code !== 2)) {
+        root.finish(1)
+        return
+      }
+      root.shotFile = dest
+      if (commitShot.code === 2) {
+        root.finish(2)
+        return
+      }
+      notifyShot.running = true
     }
+  }
+
+  // Process 3 of 3: direct argv click-to-edit notification (best effort).
+  Process {
+    id: notifyShot
+    command: Commands.screenshotNotify(root.shotFile, root.shotEditor)
+    onRunningChanged: if (!running) root.finish(0)
   }
 }

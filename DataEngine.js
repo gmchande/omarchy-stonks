@@ -866,9 +866,10 @@ function createEngine(cfg) {
 
   function sendQuoteRun(first) {
     if (applying || !state.ready || (first ? state.firstRun : state.refreshRun).length > 0) return
+    if (state.watched.length === 0) return
     var held = state.retrying.concat(state.firstRun, state.refreshRun, state.previewRun)
     var waiting = Asks.runWaiting(state.symbols, state.asked, state.entries, first, held)
-      .filter(function(s) { return state.watchedSet[s] === true })
+    if (!first) waiting = waiting.filter(function(s) { return state.watchedSet[s] === true })
     var judging = first ? [] : Asks.runJudging(state.toJudge, state.asked, held, state.watched)
     if ((waiting.length === 0 && judging.length === 0) || (cfg.mayAsk && !cfg.mayAsk())) return
     var order = cfg.reading ? cfg.reading() : state.symbols
@@ -930,12 +931,12 @@ function createEngine(cfg) {
     askQuotes(Asks.sparkCharted(state.charted, state.quotes, state.entries, afterLanding), host.now(), false)
   }
 
-  function enqueueWatchedFirstAnswers() {
-    if (!state.ready) return
+  function enqueueFirstAnswers() {
+    if (!state.ready || state.watched.length === 0) return
     var next = null, now = host.now()
-    for (var i = 0; i < state.watched.length; i++) {
-      var s = state.watched[i]
-      if (state.symbolSet[s] !== true || s in state.asked) continue
+    for (var i = 0; i < state.symbols.length; i++) {
+      var s = state.symbols[i]
+      if (s in state.asked) continue
       var l = listings[s]
       if (Asks.firstAnswer(l ? l.quoteEntry : null)) {
         if (!next) next = Object.assign({}, state.asked)
@@ -1508,7 +1509,7 @@ function createEngine(cfg) {
       if (state.ready === next) return
       state.ready = next
       if (state.ready) {
-        enqueueWatchedFirstAnswers()
+        enqueueFirstAnswers()
         sendWaiting()
       }
       emit({ ready: true })
@@ -1528,7 +1529,7 @@ function createEngine(cfg) {
       setAsked(allowedAsk)
       var projCh = rebuildWatchlistProjections()
       var derivCh = syncDerived(false)
-      enqueueWatchedFirstAnswers()
+      enqueueFirstAnswers()
       emit(Object.assign({}, projCh, derivCh))
       sendWaiting()
     },
@@ -1537,7 +1538,7 @@ function createEngine(cfg) {
       state.watched = list ? list.slice() : []
       state.watchedSet = toSet(state.watched)
       dropUnwatched()
-      enqueueWatchedFirstAnswers()
+      enqueueFirstAnswers()
       sendWaiting()
     },
 

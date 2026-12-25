@@ -19,7 +19,7 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
       copyFileSync(join(root, path), join(cwd, path))
 
     const probe = join(cwd, "Probe.qml")
-    writeFileSync(probe, 'Text { text: "Image { }"; /* } */ textFormat: Text.PlainText }')
+    writeFileSync(probe, 'StonksText { text: "Image { } Text { } ToolTip { }"; /* textFormat: Text.RichText */ }')
     expect(run()).toEqual({ code: 0, report: "" })
     const broken = run("bun() { return 1; }; export -f bun")
     expect(broken.code).toBe(1)
@@ -27,15 +27,22 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
     expect(broken.report).toContain("host check failed")
 
     const cases = [
-      'Text { /* textFormat: Text.PlainText */ }',
-      'Text { Text { textFormat: Text.PlainText } }',
-      'Text { text: "textFormat: Text.PlainText" }',
-      'Text { textFormat: Text.PlainText || Text.RichText }',
-      'Text { child.textFormat: Text.PlainText }',
-      'Controls.Label {}', 'Label {}', 'TextArea {}', 'TextEdit {}', 'Image {}', 'BorderImage {}', 'AnimatedImage {}',
+      'Text { textFormat: Text.PlainText }',
+      'component BadWord: Text { textFormat: Text.PlainText }',
+      'StonksText { textFormat: Text.RichText }',
+      'StonksText { Component.onCompleted: textFormat = Text.StyledText }',
+      'Field { placeholderText: "bad" }',
+      'Controls.Label {}', 'Label {}', 'TextArea {}', 'TextEdit {}', 'Image {}', 'BorderImage {}', 'AnimatedImage {}', 'ToolTip {}', 'WebView {}',
+      'Item { Component.onCompleted: Qt.openUrlExternally("https://example.com") }',
+      'Item { Component.onCompleted: eval("1") }',
+      'Item { Component.onCompleted: Function("return 1")() }'
     ]
-    writeFileSync(probe, cases.join("\n") + "\nComponent.onCompleted: runner.startDetached()")
+    writeFileSync(probe, cases.join("\n") + '\nComponent.onCompleted: { runner.startDetached(); Qt.createQmlObject("import QtQuick; Item{}", parent) }')
     writeFileSync(join(cwd, "Regex.qml"), 'Item { function strip(s) { return s.replace(/"/g, "") }\n Image { source: "x" }\n Text { text: x }\n property string tail: "end" }')
+    // Also verify scripted() catches VAR=1 prefixes, `command` wrappers, and `/bin/sh -ec`.
+    writeFileSync(join(cwd, "Commands.js"),
+      '\nfunction badPrefix() { return ["/bin/sh", "-ec", "FOO=1 command curl https://example.com && BAR=2 wget https://example.com", "/bin/sh"] }\n',
+      { flag: "a" })
     const bindings = [
       'command: ok ? ["unexpected"] : []',
       'command: getCommand()',
@@ -51,8 +58,11 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
     const unsafe = run()
     expect(unsafe.code).toBe(1)
     expect(unsafe.report).toContain("startDetached")
+    expect(unsafe.report).toContain("createQmlObject")
     expect(unsafe.report).toContain("Regex.qml:2:")
     expect(unsafe.report).toContain("Regex.qml:3:")
+    expect(unsafe.report).toContain("curl:")
+    expect(unsafe.report).toContain("wget:")
     cases.forEach((source, i) => expect(unsafe.report, source).toContain("Probe.qml:" + (i + 1) + ":"))
     expect(unsafe.report.match(/Camera.qml:\d+: .*command/g)?.length).toBe(bindings.length)
   } finally {

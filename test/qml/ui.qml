@@ -276,7 +276,7 @@ Harness {
         var reserved = ""
         var code = -1
         var target = { grabToImage: function(callback) {
-          reserved = failedShot.shotFile
+          reserved = failedShot.shotStage
           if (failGrab) return false
           callback({ saveToFile: function() { return false } })
           return true

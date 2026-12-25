@@ -24,7 +24,6 @@ Item {
   property var files: null
   readonly property string folder: files ? files.folder : ""
   readonly property string replayPath: folder + "/v1-replay.wav"
-  readonly property string silencePath: folder + "/v1-silence.wav"
   readonly property string voice: retro ? "retro" : "smooth"
   readonly property string cachePrefix: "v1-"
 
@@ -52,10 +51,6 @@ Item {
   property bool scrubHeld: false
   property var replayOwner: null
   property var madeThisRun: ({})
-
-  readonly property string chimeNames:
-    "v1-chime-smooth-[0-9].wav|v1-chime-smooth-10.wav|v1-chime-lead150-smooth-[0-9].wav|v1-chime-lead150-smooth-10.wav|"
-    + "v1-chime-retro-[0-9].wav|v1-chime-retro-10.wav|v1-chime-lead150-retro-[0-9].wav|v1-chime-lead150-retro-10.wav"
 
   readonly property int chimeGap: 45
   property real lastChime: 0
@@ -226,18 +221,15 @@ Item {
     chimeWait.stop()
     waiting = -1
     lastChime = Date.now()
-    if (!root.surfaceOpen) {
-      root.chimerUsed = true
-      chimeIdle.restart()
-    }
     var lead = starting()
     var file = fileOf(voice, bar, lead)
+    var path = folder + "/" + file
     if (madeThisRun[file]) {
-      if (chimer.running) chimer.write(file + "\n")
+      playChime(path)
       return
     }
-    ensureWritten(voice, bar, lead, function(ok) {
-      if (ok && root.turnedOn && chimer.running) chimer.write(file + "\n")
+    ensureWritten(voice, bar, lead, function(ok, written) {
+      if (ok && root.turnedOn) playChime(written)
     })
   }
 
@@ -304,9 +296,11 @@ Item {
     playGen++
     replayOwner = null
     player.running = false
+    for (var i = 0; i < chimePool.count; i++) {
+      var p = chimePool.objectAt(i) as Process
+      if (p) p.running = false
+    }
     chimeWait.stop()
-    chimeIdle.stop()
-    chimerUsed = false
     waiting = -1
   }
 
@@ -323,28 +317,35 @@ Item {
     player.exec(Commands.play(file))
   }
 
-  Process { id: player }
+  // 16-slot direct Process pool so rapid scrub sweeps (up to 1 chime / 45 ms
+  // with 600 ms ring + 150 ms wake lead-in) decay naturally without clipping.
+  property int chimeSlot: 0
+  function playChime(file) {
+    var proc = chimePool.objectAt(chimeSlot % chimePool.count) as Process
+    chimeSlot = (chimeSlot + 1) % chimePool.count
+    if (proc) proc.exec(Commands.play(file))
+  }
 
-  property bool silenceReady: false
+  Process { id: player }
+  Instantiator {
+    id: chimePool
+    model: 16
+    delegate: Process {}
+  }
+
   Timer { id: afterScrub; interval: 1000; onTriggered: root.scrubHeld = false }
   function startSilence() {
-    if (!root.keepingAwake || !root.files || root.folder === "" || silence.running) return
-    if (root.silenceReady) { silence.running = true; return }
-    root.files.writeAsync(root.silencePath, ChartSound.silenceWav(2), function(ok) {
-      if (!ok) return
-      root.silenceReady = true
-      if (root.keepingAwake && !silence.running) silence.running = true
-    })
+    if (!root.keepingAwake || silence.running) return
+    silenceAgain.stop()
+    silence.running = true
   }
   onKeepingAwakeChanged: {
     if (keepingAwake) startSilence()
-    else silence.running = false
+    else { silenceAgain.stop(); silence.running = false }
   }
   Process {
     id: silence
-    property int code: -1
-    command: Commands.play(root.silencePath)
-    onExited: function(exitCode) { silence.code = exitCode }
+    command: Commands.silence()
     onRunningChanged: {
       if (running) {
         root.starting()
@@ -352,11 +353,8 @@ Item {
         root.asleepAfter = Infinity
         return
       }
-      var renewed = silence.code === 0 && root.keepingAwake
-      silence.code = -1
-      root.asleepAfter = Date.now() + (root.keepingAwake && !renewed ? 0 : 4000)
-      if (renewed) Qt.callLater(function() { if (root.keepingAwake) root.startSilence() })
-      else if (root.keepingAwake) silenceAgain.restart()
+      root.asleepAfter = Date.now() + (root.keepingAwake ? 0 : 4000)
+      if (root.keepingAwake) silenceAgain.restart()
     }
   }
   Timer {
@@ -389,14 +387,5 @@ Item {
         if (ok) root.play("bell")
       }
     }
-  }
-
-  property bool chimerUsed: false
-  Timer { id: chimeIdle; interval: 5000; onTriggered: root.chimerUsed = false }
-  Process {
-    id: chimer
-    running: root.turnedOn && (root.surfaceOpen || root.chimerUsed)
-    stdinEnabled: true
-    command: Commands.chimePlayer(root.chimeNames, root.folder)
   }
 }

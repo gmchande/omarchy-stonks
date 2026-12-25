@@ -27,8 +27,7 @@ Item {
 
   function settle() { rule.settle() }
 
-  component Caption: Text {
-    textFormat: Text.PlainText
+  component Caption: StonksText {
     color: root.look.dim
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
