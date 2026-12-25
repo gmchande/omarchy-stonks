@@ -205,53 +205,62 @@ Rectangle {
     width: root.width - root.margin * 2
     height: 272 * root.u
 
-    SmoothChart {
-      id: smoothChart
-      objectName: "shareSmoothChart"
-      visible: !root.retro
+    // Load only the active look synchronously so Smooth screenshots never
+    // allocate Retro's hidden ~5 MB ghost Canvas.
+    Loader {
+      id: chartLoader
       anchors.fill: parent
-      weight: root.u
-      dashUnit: 2
-      geometry: root.retro ? null : root.geometry
-      up: root.view ? root.view.dayUp : true
-      upColor: root.upColor
-      downColor: root.downColor
-      baselineColor: root.look.dimmer
-      hairlineColor: root.foreground
-      ground: root.ground
-      scrubX: root.scrubX
-      surfaceOpen: false
-      still: true
+      sourceComponent: root.retro ? retroShare : smoothShare
     }
-    RetroChart {
-      id: retroChart
-      visible: root.retro
-      anchors.fill: parent
-      pixel: 8 * root.u
-      gap: 2 * root.u
-      geometry: root.retro ? root.geometry : null
-      up: root.view ? root.view.dayUp : true
-      upColor: root.upColor
-      downColor: root.downColor
-      baselineColor: root.look.dimmer
-      hairlineColor: root.foreground
-      ghostColor: root.look.ghost
-      ground: root.ground
-      glow: true
-      fullSession: true
-      scrubX: root.scrubX
-      surfaceOpen: false
-      still: true
+
+    Component {
+      id: smoothShare
+      SmoothChart {
+        objectName: "shareSmoothChart"
+        weight: root.u
+        dashUnit: 2
+        geometry: root.geometry
+        up: root.view ? root.view.dayUp : true
+        upColor: root.upColor
+        downColor: root.downColor
+        baselineColor: root.look.dimmer
+        hairlineColor: root.foreground
+        ground: root.ground
+        scrubX: root.scrubX
+        surfaceOpen: false
+        still: true
+      }
+    }
+
+    Component {
+      id: retroShare
+      RetroChart {
+        pixel: 8 * root.u
+        gap: 2 * root.u
+        geometry: root.geometry
+        up: root.view ? root.view.dayUp : true
+        upColor: root.upColor
+        downColor: root.downColor
+        baselineColor: root.look.dimmer
+        hairlineColor: root.foreground
+        ghostColor: root.look.ghost
+        ground: root.ground
+        glow: true
+        fullSession: true
+        scrubX: root.scrubX
+        surfaceOpen: false
+        still: true
+      }
     }
 
     // What came after the moment steps back.
     Rectangle {
-      readonly property var chart: root.retro ? retroChart : smoothChart
-      parent: chart.underScrub
-      visible: root.scrubX >= 0
+      readonly property var chart: chartLoader.item
+      parent: chart ? chart.underScrub : null
+      visible: !!chart && root.scrubX >= 0
       x: visible ? chart.xAt(root.scrubX) : 0
-      width: chart.width - x + root.u
-      height: chart.height
+      width: chart ? chart.width - x + root.u : 0
+      height: chart ? chart.height : 0
       color: root.ground
       opacity: 0.62
     }

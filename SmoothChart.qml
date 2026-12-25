@@ -184,14 +184,26 @@ Item {
   // Plain joins and one stroke pass during a morph keep 120 Hz frames under
   // budget; a resting, live-tail, held or replayed chart always draws exact.
   readonly property bool moving: !still && morphing
+  function repaintBase() {
+    if (root.visible) { base.dirty = false; base.requestPaint() }
+    else base.dirty = true
+  }
+  function repaintInk() {
+    if (root.visible) { ink.dirty = false; ink.requestPaint() }
+    else ink.dirty = true
+  }
+  onVisibleChanged: if (visible) {
+    if (base.dirty) { base.dirty = false; base.requestPaint() }
+    if (ink.dirty) { ink.dirty = false; ink.requestPaint() }
+  }
   readonly property string baseKey: hasBaseline
     ? [Math.round(width), Math.round(height), baselineColor, weight, dashUnit, aheadTicksKey,
        morphing ? "m" : Math.round((baselinePx - Math.floor(baselinePx - basePad)) * 16)].join("|")
     : ""
-  onBaseKeyChanged: base.requestPaint()
+  onBaseKeyChanged: repaintBase()
 
-  onShownChanged: ink.requestPaint()
-  onMovingChanged: ink.requestPaint()
+  onShownChanged: repaintInk()
+  onMovingChanged: repaintInk()
   onGeometryChanged: {
     var prev = prevGeometry
     var wasStock = prevStock
@@ -226,13 +238,13 @@ Item {
     tailT = 0
     tailAnim.start()
   }
-  onBaselineColorChanged: ink.requestPaint()
-  onAboveWashChanged: ink.requestPaint()
-  onBelowWashChanged: ink.requestPaint()
-  onAboveFadeChanged: ink.requestPaint()
-  onBelowFadeChanged: ink.requestPaint()
-  onAboveColorChanged: ink.requestPaint()
-  onBelowColorChanged: ink.requestPaint()
+  onBaselineColorChanged: repaintInk()
+  onAboveWashChanged: repaintInk()
+  onBelowWashChanged: repaintInk()
+  onAboveFadeChanged: repaintInk()
+  onBelowFadeChanged: repaintInk()
+  onAboveColorChanged: repaintInk()
+  onBelowColorChanged: repaintInk()
   onHairlineColorChanged: if (marks) marks.requestPaint()
   onScrubXChanged: if (marks) marks.requestPaint()
 
@@ -288,6 +300,7 @@ Item {
     : Math.floor(root.baselinePx - root.basePad)
   Canvas {
     id: base
+    property bool dirty: false
     visible: root.hasBaseline
     x: 0
     y: root.baseY
@@ -312,18 +325,17 @@ Item {
     Canvas {
       id: ink
       objectName: "ink"
-      property bool drawnMoving: false
+      property bool dirty: false
       width: root.width
       height: root.height
-      onWidthChanged: requestPaint()
-      onHeightChanged: requestPaint()
+      onWidthChanged: root.repaintInk()
+      onHeightChanged: root.repaintInk()
       onPaint: {
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
         if (!root.drawable) return
         var style = root.paintStyle(ink)
         ChartPaint.paintInk(ctx, root.shown, style)
-        drawnMoving = style.moving
         root.lastShown = root.shown
       }
       onPainted: root.inkPainted = true
@@ -479,14 +491,19 @@ Item {
     // Without it, no direction to split by.
     readonly property bool hasBaseline: Chart.hasBaseline(geometry)
 
-    onGeometryChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onLineColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onGreyColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onSplitChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onUpColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onDownColorChanged: { sparkInk.requestPaint(); if (marks) marks.requestPaint() }
-    onBaselineColorChanged: sparkInk.requestPaint()
-    onLineWidthChanged: sparkInk.requestPaint()
+    function repaintSpark() {
+      if (sparkline.visible) { sparkInk.dirty = false; sparkInk.requestPaint() }
+      else sparkInk.dirty = true
+    }
+    onVisibleChanged: if (visible && sparkInk.dirty) { sparkInk.dirty = false; sparkInk.requestPaint() }
+    onGeometryChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onLineColorChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onGreyColorChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onSplitChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onUpColorChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onDownColorChanged: { repaintSpark(); if (marks) marks.requestPaint() }
+    onBaselineColorChanged: repaintSpark()
+    onLineWidthChanged: repaintSpark()
     onCursorXChanged: if (marks) marks.requestPaint()
 
     readonly property real inkRight: drawable
@@ -544,12 +561,13 @@ Item {
 
       Canvas {
         id: sparkInk
+        property bool dirty: false
         renderStrategy: Canvas.Immediate
         width: sparkline.width
         height: sparkline.height
-        onAvailableChanged: if (available) requestPaint()
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        onAvailableChanged: if (available) sparkline.repaintSpark()
+        onWidthChanged: sparkline.repaintSpark()
+        onHeightChanged: sparkline.repaintSpark()
         onPaint: {
           var ctx = getContext("2d")
           ctx.clearRect(0, 0, width, height)

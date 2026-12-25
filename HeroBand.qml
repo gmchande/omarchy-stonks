@@ -71,8 +71,8 @@ Item {
   // Whether the hero's change is the day's, which a click cycles.
   property bool changeCycles: true
   readonly property alias chartItem: heroChart
-  readonly property var smoothChart: smoothLoader.item
-  readonly property var retroChart: retroLoader.item
+  readonly property var smoothChart: smoothSlot.chart
+  readonly property var retroChart: retroSlot.chart
   // A replay's sound and retro wipe read the grid on demand, never eagerly in
   // smooth mode on geometry changes.
   function pixelGridNow() {
@@ -244,106 +244,97 @@ Item {
       width: parent.width
       height: root.chartHeight
 
-      Item {
-        id: smoothWrap
-        readonly property bool outgoing: root.lookWiping && root.look.retro
-        visible: root.keepSmooth
+      // Shared smooth/retro wipe + clip + outgoing-ground slot so both looks
+      // share one chart chrome implementation.
+      component ChartSlot: Item {
+        id: slot
+        property bool active: false
+        property bool outgoing: false
+        property Component chartComponent: null
+        readonly property var chart: slotLoader.item
+        visible: active
         z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
         x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
         y: -rangeMarks.lift
-        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
-        height: parent.height + rangeMarks.lift * 2
+        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, heroChart.width - root.wipeX) : root.wipeX) : heroChart.width
+        height: heroChart.height + rangeMarks.lift * 2
         clip: root.lookWiping && root.wipeReady
 
         Rectangle {
           anchors.fill: parent
-          visible: smoothWrap.outgoing && !root.wipeReady
+          visible: slot.outgoing && !root.wipeReady
           color: root.look.ground
         }
 
         Loader {
-          id: smoothLoader
-          active: root.keepSmooth
-          x: -parent.x
+          id: slotLoader
+          active: slot.active
+          x: -slot.x
           y: rangeMarks.lift
           width: heroChart.width
           height: heroChart.height
-          sourceComponent: SmoothChart {
-            objectName: "smoothChart"
-            plotInset: 16 * weight
-            geometry: root.geometry
-            stock: root.symbol
-            up: root.view ? root.view.dayUp : true
-            upColor: root.look.upColor
-            downColor: root.look.downColor
-            baselineColor: root.look.dimmer
-            hairlineColor: root.look.foreground
-            ground: root.look.ground
-            scrubX: root.scrubX
-            reveal: root.reveal
-            replayX: root.replayX
-            morphFrom: root.morphFrom
-            morph: root.morph
-            live: root.live && !root.look.retro
-            newestPrice: root.newestPrice
-            initialPlayedFor: root.smoothPlayedFor
-            onPlayed: function(price) { root.smoothPlayedFor = price }
-            surfaceOpen: !root.still
-            seen: root.seen
-            still: root.still || root.held
-          }
+          sourceComponent: slot.chartComponent
         }
       }
 
-      Item {
-        id: retroWrap
-        readonly property bool outgoing: root.lookWiping && !root.look.retro
-        visible: root.keepRetro
-        z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
-        x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
-        y: -rangeMarks.lift
-        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, parent.width - root.wipeX) : root.wipeX) : parent.width
-        height: parent.height + rangeMarks.lift * 2
-        clip: root.lookWiping && root.wipeReady
-
-        Rectangle {
-          anchors.fill: parent
-          visible: retroWrap.outgoing && !root.wipeReady
-          color: root.look.ground
+      ChartSlot {
+        id: smoothSlot
+        active: root.keepSmooth
+        outgoing: root.lookWiping && root.look.retro
+        chartComponent: SmoothChart {
+          objectName: "smoothChart"
+          plotInset: 16 * weight
+          geometry: root.geometry
+          stock: root.symbol
+          up: root.view ? root.view.dayUp : true
+          upColor: root.look.upColor
+          downColor: root.look.downColor
+          baselineColor: root.look.dimmer
+          hairlineColor: root.look.foreground
+          ground: root.look.ground
+          scrubX: root.scrubX
+          reveal: root.reveal
+          replayX: root.replayX
+          morphFrom: root.morphFrom
+          morph: root.morph
+          live: root.live && !root.look.retro
+          newestPrice: root.newestPrice
+          initialPlayedFor: root.smoothPlayedFor
+          onPlayed: function(price) { root.smoothPlayedFor = price }
+          surfaceOpen: !root.still
+          seen: root.seen
+          still: root.still || root.held
         }
+      }
 
-        Loader {
-          id: retroLoader
-          active: root.keepRetro
-          x: -parent.x
-          y: rangeMarks.lift
-          width: heroChart.width
-          height: heroChart.height
-          sourceComponent: RetroChart {
-            objectName: "retroChart"
-            geometry: root.geometry
-            upColor: root.look.upColor
-            downColor: root.look.downColor
-            up: root.view ? root.view.dayUp : true
-            baselineColor: root.look.dimmer
-            glow: true
-            fullSession: true
-            live: root.live && root.look.retro
-            newestPrice: root.newestPrice
-            initialPlayedFor: root.retroPlayedFor
-            onPlayed: function(price) { root.retroPlayedFor = price }
-            surfaceOpen: !root.still
-            seen: root.seen
-            still: root.still || root.held
-            hairlineColor: root.look.foreground
-            ghostColor: root.look.ghost
-            ground: root.look.ground
-            scrubX: root.scrubX
-            reveal: root.reveal
-            replayX: root.replayX
-            morphFrom: root.morphFrom
-            morph: root.beat
-          }
+      ChartSlot {
+        id: retroSlot
+        active: root.keepRetro
+        outgoing: root.lookWiping && !root.look.retro
+        chartComponent: RetroChart {
+          objectName: "retroChart"
+          geometry: root.geometry
+          upColor: root.look.upColor
+          downColor: root.look.downColor
+          up: root.view ? root.view.dayUp : true
+          baselineColor: root.look.dimmer
+          glow: true
+          fullSession: true
+          live: root.live && root.look.retro
+          newestPrice: root.newestPrice
+          initialPlayedFor: root.retroPlayedFor
+          onPlayed: function(price) { root.retroPlayedFor = price }
+          surfaceOpen: !root.still
+          seen: root.seen
+          still: root.still || root.held
+          hairlineColor: root.look.foreground
+          ghostColor: root.look.ghost
+          ground: root.look.ground
+          scrubX: root.scrubX
+          reveal: root.reveal
+          replayX: root.replayX
+          morphFrom: root.morphFrom
+          morph: root.beat
         }
       }
 

@@ -95,8 +95,10 @@ BarWidget {
   onFeaturedChanged: {
     var kind = Figures.animalKind(featured)
     var day = animalDay()
-    if (day !== "" && day === shownDay) face.animal.turnTo(kind, shownKind)
-    else face.animal.settle()
+    if (face.animal) {
+      if (day !== "" && day === shownDay) face.animal.turnTo(kind, shownKind)
+      else face.animal.settle()
+    }
     shownDay = day
     shownKind = kind
   }

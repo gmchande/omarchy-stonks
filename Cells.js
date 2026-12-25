@@ -204,11 +204,18 @@ function fidgetMove(n) {
   return { wait: Math.min(4000 * Math.pow(2, n - 1), 60000), steps: FIDGET_AGAIN }
 }
 
+var spriteCache = Object.create(null)
+
 function spriteFor(up, lids, pricked) {
+  var lidState = lids === 2 ? 2 : lids === 1 ? 1 : 0
+  var key = (up ? "u" : "d") + lidState + (pricked ? "p" : "")
+  if (spriteCache[key]) return spriteCache[key]
   var open = up ? BULL_SPRITE : BEAR_SPRITE
   var half = up ? BULL_HALF : BEAR_HALF
   var shut = up ? BULL_SHUT : BEAR_SHUT
-  var rows = lids === 2 ? shut : lids === 1 ? half : open
+  var rows = lidState === 2 ? shut : lidState === 1 ? half : open
   if (pricked) rows = (up ? BULL_PRICKED : BEAR_PRICKED).concat(rows.slice(4))
-  return spritePixels(rows)
+  var pixels = spritePixels(rows)
+  spriteCache[key] = pixels
+  return pixels
 }

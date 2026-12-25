@@ -258,6 +258,7 @@ Rectangle {
   }
 
   Loader {
+    active: !!row.geometry
     x: row.width - row.gap - row.priceWidth - row.gap - row.sparkWidth
     width: row.sparkWidth
     height: Style.space(22)
@@ -281,17 +282,16 @@ Rectangle {
 
   Component {
     id: cellsLine
-    RetroChart {
+    RetroSparkline {
       geometry: row.geometry
       up: row.view ? row.view.dayUp : null
       upColor: row.look.upColor
       downColor: row.look.downColor
       baselineColor: row.look.dimmer
       hairlineColor: row.look.foreground
-      ground: Qt.tint(row.look.ground, row.fill)
+      ground: row.look.ground
       pixel: 2
       gap: 1
-      bells: false
       scrubX: row.scrubX
       reveal: row.reveal
     }

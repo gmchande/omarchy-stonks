@@ -140,23 +140,35 @@ Item {
     }
   }
 
-  onShownGridChanged: { base.requestPaint(); ink.requestPaint() }
-  onBaselineColorChanged: base.requestPaint()
+  function repaintBase() {
+    if (root.visible) { base.dirty = false; base.requestPaint() }
+    else base.dirty = true
+  }
+  function repaintInk() {
+    if (root.visible) { ink.dirty = false; ink.requestPaint() }
+    else ink.dirty = true
+  }
+  onVisibleChanged: if (visible) {
+    if (base.dirty) { base.dirty = false; base.requestPaint() }
+    if (ink.dirty) { ink.dirty = false; ink.requestPaint() }
+  }
+  onShownGridChanged: { repaintBase(); repaintInk() }
+  onBaselineColorChanged: repaintBase()
   // The unlit cells change only with the chart's size, so a new price
   // repaints none of them. Built only when `ghostColor` is visible.
   readonly property Canvas ghost: ghostLoader.item as Canvas
-  readonly property string ghostCells: ghostColor.a > 0 ? [grid.columns, grid.rows, pixel, gap].join(" ") : ""
+  readonly property string ghostCells: visible && ghostColor.a > 0 ? [grid.columns, grid.rows, pixel, gap].join(" ") : ""
   onGhostCellsChanged: if (ghost) ghost.requestPaint()
   onGhostColorChanged: if (ghost) ghost.requestPaint()
-  onAboveColorChanged: ink.requestPaint()
-  onBelowColorChanged: ink.requestPaint()
-  onAboveStemChanged: ink.requestPaint()
-  onBelowStemChanged: ink.requestPaint()
-  onAboveStemDimChanged: ink.requestPaint()
-  onBelowStemDimChanged: ink.requestPaint()
-  onAboveStemAsideChanged: ink.requestPaint()
-  onBelowStemAsideChanged: ink.requestPaint()
-  onGreyColorChanged: ink.requestPaint()
+  onAboveColorChanged: repaintInk()
+  onBelowColorChanged: repaintInk()
+  onAboveStemChanged: repaintInk()
+  onBelowStemChanged: repaintInk()
+  onAboveStemDimChanged: repaintInk()
+  onBelowStemDimChanged: repaintInk()
+  onAboveStemAsideChanged: repaintInk()
+  onBelowStemAsideChanged: repaintInk()
+  onGreyColorChanged: repaintInk()
 
   // How far along the columns `x` is: they end short of the chart's width
   // where it holds no whole number of them. The start's own column reads
@@ -194,20 +206,24 @@ Item {
   Loader {
     id: ghostLoader
     anchors.fill: parent
-    active: root.ghostColor.a > 0
+    active: root.visible && root.ghostColor.a > 0
+    Binding { target: ghostLoader.item; when: !!ghostLoader.item; property: "owner"; value: root }
     sourceComponent: Canvas {
+      property var owner: null
+      onOwnerChanged: requestPaint()
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
       onPaint: {
+        var o = owner
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
-        if (root.ghostColor.a <= 0) return
-        var g = root.grid
-        var pixel = root.pixel
-        var gap = root.gap
+        if (!o || o.ghostColor.a <= 0) return
+        var g = o.grid
+        var pixel = o.pixel
+        var gap = o.gap
         var w = g.columns * g.pitch - gap
         var h = g.rows * pixel - gap
-        ctx.fillStyle = root.ghostColor
+        ctx.fillStyle = o.ghostColor
         ctx.fillRect(0, 0, w, h)
         if (gap <= 0) return
         for (var c = 1; c < g.columns; c++) ctx.clearRect(c * g.pitch - gap, 0, gap, h)
@@ -218,6 +234,7 @@ Item {
 
   Canvas {
     id: base
+    property bool dirty: false
     anchors.fill: parent
     onPaint: {
       var ctx = getContext("2d")
@@ -248,6 +265,7 @@ Item {
     Canvas {
       id: ink
       objectName: "ink"
+      property bool dirty: false
       width: root.width
       height: root.height
       onPainted: root.inkPainted = true

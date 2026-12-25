@@ -351,18 +351,18 @@ function lerp(a, b, t) {
 }
 
 // One chart read along its trades: each trade's place `u`, and the stretches
-// it sets apart there. A flag (`faint`, `dim`, `ext`) holds before `lead`,
-// after `trail`, and inside each of `inner`'s open stretches, which end at
-// the unflagged trades either side, so the line between a flagged trade and
-// the next is flagged too, as the painter's runs draw it. `gaps` are its
-// breaks, open between the trades either side, and `holds` its stretches
-// with no trade, from the trade before to the one after it.
+// it sets apart there. A flag (`faint`, `ext`) holds before `lead`, after
+// `trail`, and inside each of `inner`'s open stretches, which end at the
+// unflagged trades either side, so the line between a flagged trade and the
+// next is flagged too, as the painter's runs draw it. `gaps` are its breaks,
+// open between the trades either side, and `holds` its stretches with no
+// trade, from the trade before to the one after it.
 function read(g, s) {
   var lone = g.points.length === 1
   var pts = lone ? [g.points[0], g.points[0]] : g.points
   var us = lone ? [0, 1] : pts.map(function(p) { return along(s, p.x) })
   var flags = {}
-  ;["faint", "dim", "ext"].forEach(function(key) { flags[key] = stretches(pts, us, key) })
+  ;["faint", "ext"].forEach(function(key) { flags[key] = stretches(pts, us, key) })
   var gaps = []
   var holds = []
   for (var i = 1; i < pts.length; i++) {
@@ -557,7 +557,6 @@ function simplify(points, plotW, plotH, epsPx) {
     var prev = points[i - 1], cur = points[i], next = points[i + 1]
     if (cur.brk || cur.untraded || next.brk || next.untraded
       || cur.faint !== prev.faint || cur.faint !== next.faint
-      || cur.dim !== prev.dim || cur.dim !== next.dim
       || cur.ext !== prev.ext || cur.ext !== next.ext) {
       keep[i] = true
     }
@@ -585,7 +584,6 @@ function frame(p, t, plotW, plotH) {
   var gaps = joined(shrunk(a.gaps, 1 - t).concat(shrunk(b.gaps, t)))
   var holds = toEnd(a.holds, 1 - t).concat(toEnd(b.holds, t))
   var faint = stretchesAt(a.flags.faint, b.flags.faint, t)
-  var dim = stretchesAt(a.flags.dim, b.flags.dim, t)
   var ext = stretchesAt(a.flags.ext, b.flags.ext, t)
   var xAt = function(u) { return lerp(a.s.a + u * (a.s.b - a.s.a), b.s.a + u * (b.s.b - b.s.a), t) }
   var yAt = function(k, u) {
@@ -597,7 +595,7 @@ function frame(p, t, plotW, plotH) {
   // each edge of a stretch, so an edge glides between trades rather than
   // stepping from one to the next.
   var cuts = []
-  ;[faint, dim, ext].forEach(function(f) {
+  ;[faint, ext].forEach(function(f) {
     cuts.push(f.lead, f.trail)
     f.inner.forEach(function(s) { cuts.push(s[0], s[1]) })
   })
@@ -621,10 +619,9 @@ function frame(p, t, plotW, plotH) {
   // the line again.
   var mergedHolds = joinedHolds(holds)
   var faintInner = joinedOpen(faint.inner)
-  var dimInner = joinedOpen(dim.inner)
   var extInner = joinedOpen(ext.inner)
   var points = []
-  var g = 0, h = 0, fi = 0, di = 0, ei = 0
+  var g = 0, h = 0, fi = 0, ei = 0
   for (var i = 0; i < us.length; i++) {
     var u = us[i]
     while (g < gaps.length && gaps[g][1] < u) g++
@@ -633,7 +630,6 @@ function frame(p, t, plotW, plotH) {
     var brk = !!gap && u === gap[1]
     while (h < mergedHolds.length && mergedHolds[h][1] < u) h++
     while (fi < faintInner.length && faintInner[fi][1] <= u) fi++
-    while (di < dimInner.length && dimInner[di][1] <= u) di++
     while (ei < extInner.length && extInner[ei][1] <= u) ei++
     points.push({
       x: xAt(u),
@@ -641,7 +637,6 @@ function frame(p, t, plotW, plotH) {
       brk: brk,
       untraded: !brk && h < mergedHolds.length && u > mergedHolds[h][0] && u <= mergedHolds[h][1],
       faint: u < faint.lead || u > faint.trail || (fi < faintInner.length && u > faintInner[fi][0] && u < faintInner[fi][1]),
-      dim: u < dim.lead || u > dim.trail || (di < dimInner.length && u > dimInner[di][0] && u < dimInner[di][1]),
       ext: u < ext.lead || u > ext.trail || (ei < extInner.length && u > extInner[ei][0] && u < extInner[ei][1])
     })
   }

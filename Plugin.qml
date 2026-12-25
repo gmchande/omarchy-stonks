@@ -200,9 +200,9 @@ Item {
     property var screens: null
     readonly property var monitors: screens ? screens.monitors : []
 
-    readonly property alias app: appWindow
-    readonly property bool opened: appWindow.opened
-    readonly property var toplevel: appWindow.opened ? hyprland.toplevels.values.find(winHost.isWindow) || null : null
+    readonly property var app: appLoader.item
+    readonly property bool opened: !!app && app.opened
+    readonly property var toplevel: opened ? hyprland.toplevels.values.find(winHost.isWindow) || null : null
     readonly property bool elsewhere: !!toplevel && !!toplevel.workspace && toplevel.workspace !== hyprland.focusedWorkspace
     // Until Hyprland lists the window, or with no monitors (a harness), it
     // counts as shown.
@@ -226,14 +226,15 @@ Item {
     }
 
     function toggle() {
-      if (appWindow.opened && !elsewhere && !popupOpen()) appWindow.close()
+      if (opened && !elsewhere && !popupOpen()) app.close()
       else open("{}")
     }
 
     function open(payloadJson) {
-      var shown = appWindow.opened
+      var shown = opened
       if (popupOpen()) shell.hide(winHost.pluginId)
-      appWindow.open(payloadJson)
+      appLoader.active = true
+      if (app) app.open(payloadJson)
       if (shown) focusWindow()
     }
 
@@ -252,16 +253,20 @@ Item {
       }
     }
 
-    App {
-      id: appWindow
-      name: winHost.name
-      service: winHost.service
-      updates: winHost.updates
-      sounds: winHost.sounds
-      camera: winHost.camera
-      trendColors: winHost.trendColors
-      onScreen: winHost.onScreen
+    // Lazy-loaded synchronously on first open/toggle so cold boot allocates
+    // zero FloatingWindow machinery when the user only uses the bar or panel.
+    Loader {
+      id: appLoader
+      active: false
+      source: "App.qml"
     }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "name"; value: winHost.name }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "service"; value: winHost.service }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "updates"; value: winHost.updates }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "sounds"; value: winHost.sounds }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "camera"; value: winHost.camera }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "trendColors"; value: winHost.trendColors }
+    Binding { target: appLoader.item; when: !!appLoader.item; property: "onScreen"; value: winHost.onScreen }
   }
 
   component IpcTarget: Item {

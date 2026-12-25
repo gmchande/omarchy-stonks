@@ -17,13 +17,20 @@ QtObject {
     // screenshot, whose units are fractions of its pixels.
     property real pixelRatio: 1
 
+    property bool dirty: false
+    function repaint() {
+      if (visible) { dirty = false; requestPaint() }
+      else dirty = true
+    }
+
     implicitWidth: width
     implicitHeight: height
 
-    onPixelsChanged: requestPaint()
-    onColorChanged: requestPaint()
-    onWidthChanged: requestPaint()
-    onHeightChanged: requestPaint()
+    onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
+    onPixelsChanged: repaint()
+    onColorChanged: repaint()
+    onWidthChanged: repaint()
+    onHeightChanged: repaint()
 
     onPaint: {
       var ctx = getContext("2d")
@@ -95,6 +102,7 @@ QtObject {
     implicitHeight: rows * cell
 
     Item {
+      id: barShow
       readonly property string shows: barAnimal.turning ? barAnimal.turnKind : barAnimal.kind
       visible: shows !== ""
       width: barAnimal.turnedColumns * barAnimal.cell
@@ -106,26 +114,29 @@ QtObject {
         height: barAnimal.height
         columns: barAnimal.columns
         rows: barAnimal.rows
-        pixels: Cells.spriteFor(parent.shows === "bull", 0)
-        color: barAnimal.inkOf(parent.shows)
+        pixels: Cells.spriteFor(barShow.shows === "bull", 0)
+        color: barAnimal.inkOf(barShow.shows)
       }
     }
 
-    Item {
-      visible: barAnimal.turning
+    Loader {
+      id: turnOutLoader
+      active: barAnimal.turning
+      visible: active
       x: barAnimal.turnedColumns * barAnimal.cell
       width: barAnimal.width - x
       height: barAnimal.height
       clip: true
-
-      Sprite {
-        x: -parent.x
-        width: barAnimal.width
-        height: barAnimal.height
-        columns: barAnimal.columns
-        rows: barAnimal.rows
-        pixels: Cells.spriteFor(barAnimal.fromKind === "bull", 0)
-        color: barAnimal.inkOf(barAnimal.fromKind)
+      Binding { target: turnOutLoader.item; when: !!turnOutLoader.item; property: "owner"; value: barAnimal }
+      sourceComponent: Sprite {
+        property var owner: null
+        x: owner ? -owner.turnedColumns * owner.cell : 0
+        width: owner ? owner.width : 0
+        height: owner ? owner.height : 0
+        columns: owner ? owner.columns : 20
+        rows: owner ? owner.rows : 14
+        pixels: owner ? Cells.spriteFor(owner.fromKind === "bull", 0) : []
+        color: owner ? owner.inkOf(owner.fromKind) : Commons.Color.foreground
       }
     }
   }
@@ -353,40 +364,49 @@ QtObject {
       }
     }
 
-    // Retro's wipe in whole columns of the sprite's 20.
+    // Retro's wipe in whole columns of the sprite's 20. Lazy-loaded so the 3
+    // cross-transition Canvases allocate only during an active stock switch.
     readonly property real crossEdge: headerAnimal.look.retro ? Math.floor(headerAnimal.crossing * 20) / 20 * width : width
-    Item {
-      visible: headerAnimal.crossShown
+    Loader {
+      id: crossLoader
+      active: headerAnimal.crossShown
+      visible: active
       anchors.fill: parent
-      Sprite {
+      Binding { target: crossLoader.item; when: !!crossLoader.item; property: "owner"; value: headerAnimal }
+      sourceComponent: Item {
+        id: crossLayer
+        property var owner: null
         anchors.fill: parent
-        pixels: headerAnimal.crossStaying
-        color: headerAnimal.comingColor
-      }
-      Item {
-        x: headerAnimal.look.retro ? headerAnimal.crossEdge : 0
-        width: parent.width - x
-        height: parent.height
-        clip: true
         Sprite {
-          x: -parent.x
-          width: headerAnimal.width
-          height: headerAnimal.height
-          opacity: headerAnimal.look.retro ? 1 : 1 - headerAnimal.crossing
-          pixels: headerAnimal.crossLeaving
-          color: headerAnimal.leavingColor
+          anchors.fill: parent
+          pixels: crossLayer.owner ? crossLayer.owner.crossStaying : []
+          color: crossLayer.owner ? crossLayer.owner.comingColor : Commons.Color.foreground
         }
-      }
-      Item {
-        width: headerAnimal.crossEdge
-        height: parent.height
-        clip: true
-        Sprite {
-          width: headerAnimal.width
-          height: headerAnimal.height
-          opacity: headerAnimal.look.retro ? 1 : headerAnimal.crossing
-          pixels: headerAnimal.crossComing
-          color: headerAnimal.comingColor
+        Item {
+          x: crossLayer.owner && crossLayer.owner.look.retro ? crossLayer.owner.crossEdge : 0
+          width: parent.width - x
+          height: parent.height
+          clip: true
+          Sprite {
+            x: -parent.x
+            width: crossLayer.owner ? crossLayer.owner.width : 0
+            height: crossLayer.owner ? crossLayer.owner.height : 0
+            opacity: !crossLayer.owner ? 0 : crossLayer.owner.look.retro ? 1 : 1 - crossLayer.owner.crossing
+            pixels: crossLayer.owner ? crossLayer.owner.crossLeaving : []
+            color: crossLayer.owner ? crossLayer.owner.leavingColor : Commons.Color.foreground
+          }
+        }
+        Item {
+          width: crossLayer.owner ? crossLayer.owner.crossEdge : 0
+          height: parent.height
+          clip: true
+          Sprite {
+            width: crossLayer.owner ? crossLayer.owner.width : 0
+            height: crossLayer.owner ? crossLayer.owner.height : 0
+            opacity: !crossLayer.owner ? 0 : crossLayer.owner.look.retro ? 1 : crossLayer.owner.crossing
+            pixels: crossLayer.owner ? crossLayer.owner.crossComing : []
+            color: crossLayer.owner ? crossLayer.owner.comingColor : Commons.Color.foreground
+          }
         }
       }
     }
