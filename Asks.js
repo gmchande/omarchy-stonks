@@ -50,6 +50,39 @@ function readingOrder(featured, sights, shown, allSymbols) {
   return order
 }
 
+// Earliest future second at which `quote`'s session/cadence changes (regular
+// open/close, pre/post boundaries, lunch break end, or weekly market open),
+// or 0 when none is known. Keeps a closed bar pill waking right on session
+// boundaries instead of sleeping past the bell on a slower pre-open cadence.
+function cadenceChangeAt(quote, now, cal, dayOf) {
+  if (!quote || quote.crypto) return 0
+  var best = 0
+  var take = function(t) { if (t > now && (best === 0 || t < best)) best = t }
+  if (Market.weekly(quote)) {
+    var pause = Market.weekBreak(quote, now, cal && cal.calendars)
+    if (pause) take(pause.open)
+    return best
+  }
+  if (cal) {
+    if (cal.breakEnd) take(cal.breakEnd)
+    if (cal.regular) { take(cal.regular.start); take(cal.regular.end) }
+    var raw = cal.cal !== undefined ? cal.cal : cal
+    if (raw) {
+      var day = dayOf(raw, now, cal.dateOf || null)
+      if (day) { take(day.from); take(day.to); take(day.next) }
+    }
+  }
+  var sessions = [Market.clampedSession(quote.session, cal), Market.clampedSession(quote.current, cal)]
+  for (var i = 0; i < sessions.length; i++) {
+    var s = sessions[i]
+    if (!s) continue
+    if (s.pre) { take(s.pre.start); take(s.pre.end) }
+    if (s.regular) { take(s.regular.start); take(s.regular.end) }
+    if (s.post) { take(s.post.start); take(s.post.end) }
+  }
+  return best
+}
+
 // The featured stock skips the quiet wait (`quietUntil`), so a calendar wrong
 // about a session can't leave the pill behind; so does a failed answer,
 // which may answer next time.
@@ -73,8 +106,14 @@ function quotesDue(watched, entries, asked, quotes, charted, featured, now, inte
   var due = []
   for (var i = 0; i < symbols.length; i++) {
     var sym = symbols[i]
-    if (at[sym] <= cutoff) due.push(sym)
-    else if (next === 0 || at[sym] < next) next = at[sym]
+    if (at[sym] <= cutoff) {
+      due.push(sym)
+    } else {
+      var wake = at[sym]
+      var boundary = cadenceChangeAt(quotes[sym], now, calNow(quotes[sym]), dayOf)
+      if (boundary > now && boundary < wake) wake = boundary
+      if (next === 0 || wake < next) next = wake
+    }
   }
   return { due: due, next: next }
 }
@@ -523,7 +562,7 @@ function overnightNext(s) {
     if (ld && !Overnight.listDateSettled(ld, s.now))
       take(ld.at + (ld.status === "ok" ? Overnight.LIST_DATE_INTERVAL : Overnight.OVERNIGHT_INTERVAL))
   }
-  var hole = s.rawYahooHole !== undefined ? s.rawYahooHole : s.yahooHole
+  var hole = s.yahooHole
   if (hole !== null && hole !== undefined) take(hole + Overnight.OVERNIGHT_LAG)
   if (shown.previewing && s.previewQuote && s.previewQuote.session) {
     var pHole = Overnight.yahooHole(s.previewQuote)
@@ -646,6 +685,26 @@ function fundamentalsWanted(charted, quotes, previewQuotes) {
 }
 
 // ---- The clock
+
+// Every discrete wake deadline shared by Service.armClock and the simulator.
+function clockDeadlines(s) {
+  var out = [s.dueAt || 0, s.lastTradeDueAt || 0, s.overnightDueAt || 0]
+  if (s.gates) {
+    for (var i = 0; i < s.gates.length; i++) {
+      var g = s.gates[i]
+      if (!g) continue
+      if (g.pausedUntil) out.push(g.pausedUntil)
+      if (g.budgetDueAt) out.push(g.budgetDueAt)
+    }
+  }
+  if (s.owed) out.push(Market.overdueAt(s.owed, s.now))
+  if (s.quotes && s.visible && s.visible.length) out.push(Market.staleAt(s.quotes, s.visible, s.now, s.calendars))
+  if (s.newestStaleAt) out.push(s.newestStaleAt)
+  if (s.bellWindowEndAt) out.push(s.bellWindowEndAt)
+  if (!s.open && s.soundsOn && s.featured && s.quotes && s.quotes[s.featured])
+    out.push(Market.nextBellAt(s.quotes[s.featured], s.now, s.calendars))
+  return out
+}
 
 // `nowMs` is the wall clock, `now` the service's second. While a surface is
 // open, wakes at least at each minute boundary so relative timestamps stay

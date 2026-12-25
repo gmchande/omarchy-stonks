@@ -55,7 +55,8 @@ Item {
     printErrors: false
     onLoaded: {
       var raw = omasnapConf.data()
-      var text = raw && raw.byteLength <= 65536 && Format.validUtf8(raw) ? String(omasnapConf.text() || "") : ""
+      var bytes = raw ? raw.byteLength : 0
+      var text = bytes > 0 && bytes <= 65536 && Format.validUtf8(raw) ? String(omasnapConf.text() || "") : ""
       root.shotOmasnapFolder = Commands.omasnapFolder(text)
       omasnapConf.path = ""
       root.confReadDone()
@@ -75,7 +76,8 @@ Item {
     printErrors: false
     onLoaded: {
       var raw = userDirs.data()
-      var text = raw && raw.byteLength <= 65536 && Format.validUtf8(raw) ? String(userDirs.text() || "") : ""
+      var bytes = raw ? raw.byteLength : 0
+      var text = bytes > 0 && bytes <= 65536 && Format.validUtf8(raw) ? String(userDirs.text() || "") : ""
       root.shotLegacyPictures = Commands.userDirsPictures(text)
       userDirs.path = ""
       root.confReadDone()

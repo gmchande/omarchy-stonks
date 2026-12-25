@@ -1370,7 +1370,7 @@ test("a run of Robinhood's trades never takes more requests than a day for all w
   expect(M.overnightBatches(["AAPL", "MSFT", "SPY"], { AAPL: warm }, now))
     .toEqual([{ span: "day", symbols: ["MSFT", "SPY", "AAPL"] }])
   const long = names(115)
-  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe(Array(4).fill("day 24").concat(["day 19"]).join(", "))
+  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe(Array(9).fill("day 12").concat(["day 7"]).join(", "))
   const inHand = Object.fromEntries(long.map(s => [s, warm]))
   expect(spans(M.overnightBatches(long, inHand, now))).toBe("hour 75, hour 40")
   expect(spans(M.overnightBatches(long.concat(["N1", "N2", "N3"]), inHand, now))).toBe("day 3, hour 75, hour 40")
@@ -1634,7 +1634,7 @@ test("Robinhood's listing date is asked once, stays settled once over a month ol
   expect(M.overnightNext({
     open: true, pill: true, now: t, calendars, featured: "AAPL", preview: "", previewShown: false, previewQuote: null,
     allSymbols: ["AAPL"], overnightSymbols: ["AAPL"], inSight: ["AAPL"], nights: {},
-    listDates: { AAPL: { status: "ok", listDate: "1990-01-02", at: t } }, rawYahooHole: null
+    listDates: { AAPL: { status: "ok", listDate: "1990-01-02", at: t } }, yahooHole: null
   })).toBe(0)
 })
 
@@ -2964,13 +2964,19 @@ test("two cameras stage in private 0700 cache and commit distinct 0600 files wit
   const C = load("Commands.js")
   const folder = mkdtempSync(join(tmpdir(), "stonks shots-"))
   const cache = mkdtempSync(join(tmpdir(), "stonks cache-"))
+  const binDir = join(folder, "bin")
+  mkdirSync(binDir, { recursive: true })
+  const clipLog = join(folder, "wl-copy.log")
+  writeFileSync(join(binDir, "wl-copy"), "#!/bin/sh\ncat >> \"$STONKS_CLIP_LOG\"\n")
+  chmodSync(join(binDir, "wl-copy"), 0o755)
   const stamp = "2026-11-11_13-00-00"
   const base = join(folder, "stonks-x-" + stamp)
   try {
     symlinkSync(join(folder, "missing"), base + ".png")
     writeFileSync(base + "-2.png", "keep")
     const shoot = async (tag) => {
-      const env = { ...process.env, OMASNAP_SCREENSHOT_DIR: folder, OMARCHY_SCREENSHOT_DIR: folder }
+      const env = { ...process.env, PATH: binDir + ":" + (process.env.PATH || ""), STONKS_CLIP_LOG: clipLog,
+        OMASNAP_SCREENSHOT_DIR: folder, OMARCHY_SCREENSHOT_DIR: folder }
       const prep = Bun.spawn(C.screenshotPrepare("x", stamp, "", "", "", cache), { env })
       const prepText = await new Response(prep.stdout).text()
       expect(await prep.exited).toBe(0)
@@ -2982,13 +2988,14 @@ test("two cameras stage in private 0700 cache and commit distinct 0600 files wit
       const commit = Bun.spawn(C.screenshotCommit(named.stage, named.dir, "x", stamp), { env })
       const out = await new Response(commit.stdout).text()
       const rc = await commit.exited
-      expect(rc === 0 || rc === 2).toBe(true)
+      expect(rc).toBe(0)
       return C.readScreenshotCommit(out)
     }
     const files = await Promise.all([shoot("a"), shoot("b")])
     expect(files.sort()).toEqual([base + "-3.png", base + "-4.png"])
     for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(readFileSync(base + "-2.png", "utf8")).toBe("keep")
+    expect(readFileSync(clipLog, "utf8").length).toBe(10)
     expect(statSync(cache).mode & 0o777).toBe(0o700)
   } finally {
     rmSync(folder, { recursive: true })
@@ -3012,8 +3019,11 @@ test("Commands parsers, screenshot symbol/stamp/editor validation, silence strea
   expect(C.readScreenshotPrepare("omasnap\n/c/shot.png\n/tmp\n")).toEqual({ editor: "omasnap", stage: "/c/shot.png", dir: "/tmp" })
   expect([C.readScreenshotPrepare("-bad\n/c/a.png\n/tmp\n"), C.readScreenshotPrepare("omasnap\nrel.png\n/tmp\n"), C.readScreenshotPrepare("omasnap\n/c/a.png\n"), C.readScreenshotPrepare("")]).toEqual([null, null, null, null])
   expect(C.screenshotNotify("/tmp/a.png", "omasnap")).toEqual(["timeout", "-k", "1", "5", "omarchy-notification-send", "Screenshot saved to clipboard and file", "Click to edit", "--image", "/tmp/a.png", "--exec", "omasnap", "/tmp/a.png"])
-  expect(C.screenshotNotify("/tmp/a.png", "--evil")).toEqual([])
+  expect(C.screenshotNotify("/tmp/a.png", "/usr/bin/satty").slice(-2)).toEqual(["/usr/bin/satty", "/tmp/a.png"])
+  for (const badEd of ["--evil", "../bin/satty", "rel/satty", "/usr/bin/", "satty; id"])
+    expect(C.screenshotNotify("/tmp/a.png", badEd)).toEqual([])
   expect(C.play("/tmp/a.wav").slice(-2)).toEqual(["--", "/tmp/a.wav"])
+  expect(C.silence().slice(0, 5)).toEqual(["setpriv", "--pdeathsig", "TERM", "--", "pw-play"])
   expect(C.silence().slice(-2)).toEqual(["--", "/dev/zero"])
   expect(C.pluginPath("qs:///home/me/My%20Plugins/grvc.stonks/a.wav", "/sh")).toBe("/home/me/My Plugins/grvc.stonks/a.wav")
   expect(C.pluginPath("qs:@/qs/plugin/a.wav", "/sh")).toBe("/sh/plugin/a.wav")
@@ -3044,6 +3054,8 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.validUtf8(new Uint8Array([0xed, 0xa0, 0x80]))).toBe(false)
   expect(M.validUtf8(new Uint8Array([0xf4, 0x90, 0x80, 0x80]))).toBe(false)
   expect(M.validUtf8(Buffer.from('{"name":"Café 📈"}', "utf8"))).toBe(true)
+  expect(M.validUtf8(new ArrayBuffer(0))).toBe(true)
+  expect(M.validUtf8(new Uint8Array(0))).toBe(true)
 
   // Tightened symbol, listName, updatesFromMain, period, and fundamentals bounds.
   for (const bad of ["<img/src=x>", "a/b", "a\\b", "a..b", "日本語", "A".repeat(33)]) expect(M.validSymbol(bad), bad).toBe(false)
@@ -3080,12 +3092,29 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
     expect(M.bellBetween(q, before, wokeAt, calendars)).toBe(expected)
     expect(M.bellBetween(q, before, wokeAt + 60, calendars)).toBe("")
   }
+  // Closed bar-pill wakes right on session/cadence boundaries (09:30, 04:00, 16:00, 20:00) instead of sleeping past the bell.
+  const preOpenAt = at("2026-10-21", "09:27")
+  const preOpenDue = M.quotesDue(["AAPL"], { AAPL: answered(preOpenAt) }, {}, { AAPL: aapl }, [], "AAPL", preOpenAt, 60, M.calendarsAt(calendars, preOpenAt))
+  expect(preOpenDue).toEqual({ due: [], next: at("2026-10-21", "09:30") })
+  const atOpen = at("2026-10-21", "09:30")
+  expect(M.quotesDue(["AAPL"], { AAPL: answered(preOpenAt) }, {}, { AAPL: aapl }, [], "AAPL", atOpen, 60, M.calendarsAt(calendars, atOpen)).due).toEqual(["AAPL"])
+  const preDawnAt = at("2026-10-21", "03:55")
+  expect(M.quotesDue(["AAPL"], { AAPL: answered(preDawnAt) }, {}, { AAPL: prevAapl }, [], "AAPL", preDawnAt, 60, M.calendarsAt(calendars, preDawnAt)).next)
+    .toBe(at("2026-10-21", "04:00"))
+  expect(M.clockDeadlines({ open: false, now: preOpenAt, dueAt: preOpenDue.next, quotes: { AAPL: aapl }, visible: ["AAPL"], soundsOn: true, featured: "AAPL", calendars }))
+    .toContain(at("2026-10-21", "09:30"))
   expect(M.listName("Watch\u202elist\x07  one")).toBe("Watchlist one")
   expect(M.updatesFromMain('[remote "origin"]\n\turl = https://evil-github.com/gmchande/omarchy-stonks.git\n')).toBe(false)
   expect(M.parseChart(chartAnswer(null, [[period(T0 + 300, T0)]]))).toBeNull()
   expect(M.parseChart(chartAnswer(r => { r.meta.symbol = "OTHER" }), [], undefined, undefined, "AAPL")).toBeNull()
+  // Large-unit currencies (KRW/VND/IDR) legitimately exceed 1e15 (Samsung Electronics > 1,000T KRW), while garbage >1e21 is rejected.
+  const samsung = M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "005930.KS", quoteType: "EQUITY", currency: "KRW", financialCurrency: "KRW",
+    regularMarketPrice: 170000, marketCap: 1.02e15, trailingPE: 28, revenue: 3.3e14
+  }] } }, "005930.KS")
+  expect([samsung.cap.value, samsung.sales.value, samsung.pe.ratio]).toEqual([1.02e15, 3.3e14, 28])
   expect(M.parseFundamentals({ quoteResponse: { result: [{
-    symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 100, marketCap: 1e16
+    symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 100, marketCap: 1e22
   }] } }, "AAPL")).toBeNull()
 
   // Calendar.nextOpen rejects dates before validFrom without walking decades.
@@ -3123,23 +3152,58 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
 })
 
-test("Commands.screenshotCommit never diverts into a directory symlink, and privateLists handles symlinked config dirs, symlinked files, and createOnly collisions", async () => {
+test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and privateLists handles symlinked config dirs, symlinked files, and empty/non-empty createOnly collisions", async () => {
   const C = load("Commands.js")
   const dir = mkdtempSync(join(tmpdir(), "stonks-sec-"))
   try {
+    // Stub wl-copy first on PATH so unit tests never touch the developer's Wayland clipboard.
+    const binDir = join(dir, "bin"), clipOut = join(dir, "clip.png")
+    mkdirSync(binDir, { recursive: true })
+    writeFileSync(join(binDir, "wl-copy"), "#!/bin/sh\ncat > \"$STONKS_CLIP_OUT\"\n")
+    chmodSync(join(binDir, "wl-copy"), 0o755)
+    const testEnv = { ...process.env, PATH: binDir + ":" + (process.env.PATH || ""), STONKS_CLIP_OUT: clipOut }
+
     // 1. screenshotCommit with proposed PNG name symlinked to a directory skips to -2.png and leaves the directory empty.
     const outDir = join(dir, "out"), otherDir = join(dir, "other"), stage = join(dir, "shot.png")
     mkdirSync(outDir, { recursive: true }); mkdirSync(otherDir, { recursive: true })
     writeFileSync(stage, "PNGDATA")
     const stamp = "2026-12-24_10-00-00"
     symlinkSync(otherDir, join(outDir, "stonks-aapl-" + stamp + ".png"))
-    const commit = Bun.spawn(C.screenshotCommit(stage, outDir, "aapl", stamp))
+    const commit = Bun.spawn(C.screenshotCommit(stage, outDir, "aapl", stamp), { env: testEnv })
     const committed = C.readScreenshotCommit(await new Response(commit.stdout).text())
-    const commitRc = await commit.exited
-    expect(commitRc === 0 || commitRc === 2).toBe(true)
+    expect(await commit.exited).toBe(0)
     expect(committed).toBe(join(outDir, "stonks-aapl-" + stamp + "-2.png"))
     expect(readFileSync(committed, "utf8")).toBe("PNGDATA")
+    expect(readFileSync(clipOut, "utf8")).toBe("PNGDATA")
     expect(readdirSync(otherDir)).toEqual([])
+
+    // 1b. Symlinked screenshots folder and full-path 4.0.6 OMARCHY_SCREENSHOT_EDITOR=/usr/bin/satty both succeed.
+    const realShots = join(dir, "drive-shots"), linkShots = join(dir, "linked-shots"), shotCache = join(dir, "cache")
+    mkdirSync(realShots, { recursive: true })
+    symlinkSync(realShots, linkShots)
+    const legacyEnv = { ...testEnv, PATH: binDir + ":/usr/bin:/bin",
+      OMARCHY_SCREENSHOT_DIR: linkShots, OMARCHY_SCREENSHOT_EDITOR: "/usr/bin/satty" }
+    // Ensure `omasnap` is shadowed absent in PATH so the 4.0.6 OMARCHY_SCREENSHOT_EDITOR branch executes.
+    const prepBin = join(dir, "no-omasnap-bin")
+    mkdirSync(prepBin, { recursive: true })
+    for (const tool of ["sh", "timeout", "setpriv", "mkdir", "chmod", "ln", "rm", "cat", "wl-copy"]) {
+      const p = tool === "wl-copy" ? join(binDir, "wl-copy") : Bun.which(tool)
+      if (p) symlinkSync(p, join(prepBin, tool))
+    }
+    const prep = Bun.spawn(C.screenshotPrepare("aapl", stamp, "", "", "", shotCache),
+      { env: { ...legacyEnv, PATH: prepBin } })
+    const prepText = await new Response(prep.stdout).text()
+    expect(await prep.exited).toBe(0)
+    const prepped = C.readScreenshotPrepare(prepText)
+    expect(prepped).not.toBeNull()
+    expect(prepped.editor).toBe("/usr/bin/satty")
+    expect(prepped.dir).toBe(linkShots)
+    writeFileSync(prepped.stage, "LINKPNG")
+    const commitLink = Bun.spawn(C.screenshotCommit(prepped.stage, prepped.dir, "aapl", stamp), { env: testEnv })
+    const linkDest = C.readScreenshotCommit(await new Response(commitLink.stdout).text())
+    expect(await commitLink.exited).toBe(0)
+    expect(readFileSync(linkDest, "utf8")).toBe("LINKPNG")
+    expect(readFileSync(join(realShots, "stonks-aapl-" + stamp + ".png"), "utf8")).toBe("LINKPNG")
 
     // 2. privateLists tightens an existing 0644 file inside a dotfiles-symlinked config dir to 0600.
     const realCfg = join(dir, "dotfiles-omarchy"), linkCfg = join(dir, "config-omarchy")
@@ -3151,7 +3215,13 @@ test("Commands.screenshotCommit never diverts into a directory symlink, and priv
     expect(Bun.spawnSync(C.privateLists(listsPath, false)).exitCode).toBe(0)
     expect(statSync(listsPath).mode & 0o777).toBe(0o600)
 
-    // 3. privateLists(createOnly=true) returns exit 3 on collision without touching existing bytes.
+    // 3. privateLists(createOnly=true) tightens a 0-byte leftover file to 0600 (exit 0)
+    //    and returns exit 3 on a non-empty collision without touching existing bytes.
+    const emptyPath = join(realCfg, "empty.json")
+    writeFileSync(emptyPath, "", { mode: 0o644 })
+    chmodSync(emptyPath, 0o644)
+    expect(Bun.spawnSync(C.privateLists(emptyPath, true)).exitCode).toBe(0)
+    expect(statSync(emptyPath).mode & 0o777).toBe(0o600)
     const rawBad = Buffer.from([0x7b, 0xff, 0x7d])
     const colPath = join(realCfg, "collide.json")
     writeFileSync(colPath, rawBad)

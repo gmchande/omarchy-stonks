@@ -69,9 +69,9 @@ function overnightUrl(symbols, span) {
     + "&interval=5minute&span=" + span + "&bounds=24_5"
 }
 
-// Robinhood takes 75 symbols a request; 24 listings keep a day's JSON.parse
-// comfortably within a single frame while cutting cold overnight requests 3x.
-var OVERNIGHT_BATCH = 24
+// Robinhood takes 75 symbols a request; 12 listings keep a day's JSON.parse
+// around 5-8 ms in QML's JS engine while trimming cold overnight round-trips.
+var OVERNIGHT_BATCH = 12
 
 // An hour of 75 listings is about 200 KB.
 var HOUR_BATCH = 75

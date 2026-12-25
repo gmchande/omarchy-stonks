@@ -119,24 +119,22 @@ QtObject {
       }
     }
 
-    Loader {
-      id: turnOutLoader
-      active: barAnimal.turning
-      visible: active
+    Item {
+      id: turnOutClip
+      visible: barAnimal.turning
       x: barAnimal.turnedColumns * barAnimal.cell
       width: barAnimal.width - x
       height: barAnimal.height
       clip: true
-      Binding { target: turnOutLoader.item; when: !!turnOutLoader.item; property: "owner"; value: barAnimal }
-      sourceComponent: Sprite {
-        property var owner: null
-        x: owner ? -owner.turnedColumns * owner.cell : 0
-        width: owner ? owner.width : 0
-        height: owner ? owner.height : 0
-        columns: owner ? owner.columns : 20
-        rows: owner ? owner.rows : 14
-        pixels: owner ? Cells.spriteFor(owner.fromKind === "bull", 0) : []
-        color: owner ? owner.inkOf(owner.fromKind) : Commons.Color.foreground
+
+      Sprite {
+        x: -barAnimal.turnedColumns * barAnimal.cell
+        width: barAnimal.width
+        height: barAnimal.height
+        columns: barAnimal.columns
+        rows: barAnimal.rows
+        pixels: Cells.spriteFor(barAnimal.fromKind === "bull", 0)
+        color: barAnimal.inkOf(barAnimal.fromKind)
       }
     }
   }

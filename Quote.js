@@ -1238,6 +1238,14 @@ function wholeCurrency(currency) {
   return code
 }
 
+// Market caps and revenues in won/dong/rupiah legitimately exceed 1e15
+// (e.g. Samsung Electronics > 1,000T KRW), while still bounding absurd garbage.
+var MAX_FUNDAMENTAL = 1e21
+
+function knownFundamental(value) {
+  return Format.isFiniteNumber(value) && value > 0 && value <= MAX_FUNDAMENTAL ? value : null
+}
+
 // Returns null on any error, empty result, non-equity, wrong symbol, or
 // stripped payload with neither cap nor P/E, so previously cached figures are
 // never overwritten by a broken 200 OK.
@@ -1259,7 +1267,7 @@ function parseFundamentals(json, symbol) {
   if (anchorPrice === null) return null
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
   var whole = wholeCurrency(rawCurrency)
-  var capVal = knownPrice(item.marketCap)
+  var capVal = knownFundamental(item.marketCap)
   var cap = capVal !== null
     ? { value: capVal, price: anchorPrice, currency: whole, quoteCurrency: rawCurrency }
     : null
@@ -1270,7 +1278,7 @@ function parseFundamentals(json, symbol) {
     ? { ratio: peVal, price: anchorPrice, quoteCurrency: rawCurrency }
     : null
   var finCurrency = Format.fetchedText(item.financialCurrency, Format.MOST_CODE)
-  var revVal = knownPrice(item.revenue)
+  var revVal = knownFundamental(item.revenue)
   var sales = whole && finCurrency === whole && revVal !== null
     ? { value: revVal, currency: finCurrency }
     : null

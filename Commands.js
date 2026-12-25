@@ -36,8 +36,9 @@ function privateLists(path, createOnly) {
     + "else [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" && [ -d \"$dir\" ] && [ -O \"$dir\" ] || exit 1; fi\n"
     + "[ ! -L \"$1\" ] || exit 1\n"
     + (createOnly
-      ? "if [ -e \"$1\" ]; then exit 3; fi\n"
-        + "(set -C && : > \"$1\") 2>/dev/null || { [ ! -L \"$1\" ] && [ -e \"$1\" ] && exit 3 || exit 1; }"
+      ? "if [ -f \"$1\" ] && [ ! -s \"$1\" ]; then [ -O \"$1\" ] && chmod -h 600 -- \"$1\" || exit 1\n"
+        + "elif [ -e \"$1\" ]; then exit 3\n"
+        + "else (set -C && : > \"$1\") 2>/dev/null || { [ ! -L \"$1\" ] && [ -e \"$1\" ] && exit 3 || exit 1; }; fi"
       : "if [ -f \"$1\" ]; then [ -O \"$1\" ] && chmod -h 600 -- \"$1\" || exit 1\n"
         + "elif [ ! -e \"$1\" ]; then exit 3\n"
         + "else exit 1; fi"),
@@ -112,14 +113,19 @@ function validShotStamp(stamp) {
   return /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(String(stamp || ""))
 }
 
+// Allows either an executable name (omasnap, tensaku-edit) or an absolute
+// executable path (/usr/bin/satty, Omarchy 4.0.6's default), passed as one
+// direct argv word with no shell expansion.
 function validEditor(editor) {
   var e = String(editor || "")
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(e)
+  if (e.length === 0 || e.length > 256 || e.indexOf("..") >= 0 || e.slice(-1) === "/") return false
+  return /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|\/[A-Za-z0-9._\/-]+)$/.test(e)
 }
 
-// Process 1 of 3 for screenshots: resolves editor and verified user-owned
-// target folder (Omarchy 4.5 Omasnap or Omarchy 4.0 Tensaku) and reserves a
-// private 0600 staging PNG inside Stonks' 0700 cache directory.
+// Process 1 of 3 for screenshots: resolves editor and target folder (allowing a
+// symlinked screenshots folder to a real writable directory while keeping
+// no-follow enforcement on the final target PNG) and reserves a private 0600
+// staging PNG inside Stonks' 0700 cache directory.
 function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures, cacheDir) {
   if (!validShotSymbol(symbol) || !validShotStamp(stamp)) return []
   var cache = String(cacheDir || "")
@@ -140,8 +146,9 @@ function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPicture
     + "nl='\n'\n"
     + "case $dir in /*) ;; *) exit 1 ;; esac\n"
     + "case $dir in *\"$nl\"*) exit 1 ;; esac\n"
-    + "case $editor in ''|-*|*[!A-Za-z0-9._-]*) exit 1 ;; esac\n"
-    + "mkdir -p -- \"$dir\" && [ ! -L \"$dir\" ] && [ -d \"$dir\" ] && [ -O \"$dir\" ] && [ -w \"$dir\" ] || exit 1\n"
+    + "case $editor in ''|-*|*..*|*/|*[!A-Za-z0-9._/-]*) exit 1 ;; /*) ;; */*) exit 1 ;; esac\n"
+    + "if [ ! -d \"$dir\" ]; then [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" || exit 1; fi\n"
+    + "[ -d \"$dir\" ] && [ -w \"$dir\" ] || exit 1\n"
     + "cache=$6\n"
     + "if [ -z \"$cache\" ]; then\n"
     + "  case ${XDG_CACHE_HOME:-} in /*) base=$XDG_CACHE_HOME ;; *) base=$HOME/.cache ;; esac\n"
@@ -190,7 +197,7 @@ function screenshotCommit(stage, dir, symbol, stamp) {
     "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ -O \"$1\" ] || exit 1\n"
     + "copied=0\n"
     + "wl-copy --type image/png < \"$1\" >/dev/null 2>&1 || copied=1\n"
-    + "[ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] && [ -w \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
+    + "[ -d \"$2\" ] && [ -w \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
     + "dest=$2/stonks-$3-$4.png\n"
     + "n=1\n"
     + "while :; do\n"
@@ -200,7 +207,7 @@ function screenshotCommit(stage, dir, symbol, stamp) {
     + "      break\n"
     + "    fi\n"
     + "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then\n"
-    + "      [ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
+    + "      [ -d \"$2\" ] && [ -w \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
     + "      (\n"
     + "        umask 077\n"
     + "        set -C\n"
@@ -254,8 +261,10 @@ function play(file) {
 }
 
 // Continuous silent raw PCM stream holding PipeWire awake during scrubbing/replay.
+// Uses setpriv --pdeathsig TERM so a crashed or killed shell never leaves pw-play
+// holding the audio sink awake.
 function silence() {
-  return ["pw-play", "-a", "--rate", "24000", "--channels", "1", "--format", "s16",
+  return ["setpriv", "--pdeathsig", "TERM", "--", "pw-play", "-a", "--rate", "24000", "--channels", "1", "--format", "s16",
     "--media-role", "Notification", "--latency", "30ms", "--", "/dev/zero"]
 }
 

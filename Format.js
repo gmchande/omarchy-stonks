@@ -83,6 +83,7 @@ function exceedsBytes(text, cap) {
 // sequences that Qt's maximal-subpart decoder turns into a 3-byte U+FFFD).
 function validUtf8(bytes) {
   if (!bytes) return false
+  if (bytes.byteLength === 0) return true
   var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   var len = b.length
   for (var i = 0; i < len; ) {

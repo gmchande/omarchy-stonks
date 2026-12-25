@@ -6,7 +6,6 @@ import "Chart.js" as Chart
 import "DataEngine.js" as DataEngine
 import "History.js" as History
 import "Layout.js" as Layout
-import "Market.js" as Market
 import "Overnight.js" as Overnight
 import "Settings.js" as Settings
 
@@ -84,11 +83,7 @@ Item {
   property var quotes: ({})
   property var entries: ({})
   property var previewEntries: ({})
-  property var previewQuote: null
-  function syncPreviewQuote() {
-    var pq = previewSymbol && engine ? engine.quoteOf(previewSymbol) : null
-    if (root.previewQuote !== pq) root.previewQuote = pq
-  }
+  readonly property var previewQuote: previewSymbol ? quoteOf(previewSymbol) : null
   property var owed: ({})
   property var asking: ({})
   property var nights: ({})
@@ -100,7 +95,7 @@ Item {
   property var historyEntries: ({})
   property var overnightSymbols: []
   property var nightSymbols: []
-  property var rawYahooHole: null
+  property var yahooHole: null
   property bool quotesInFlight: false
   property bool quotesBusy: false
   property bool userOut: false
@@ -128,11 +123,11 @@ Item {
     engine = DataEngine.createEngine({
       host: feedHost(),
       reading: function() { return Asks.readingOrder(root.openSurfaces.length ? root.view.featured : root.barSymbol, root.sights, root.view.shown, root.allSymbols) },
-      mayAsk: function() { return !root.opening && root.screensClear() },
+      mayAsk: function() { return (root.pillInBar || root.openSurfaces.length > 0) && !root.opening && root.screensClear() },
       mayAskPreview: function() { return root.previewShown && root.screensClear() },
-      mayAskHistory: function() { return root.screensClear() },
-      mayAskFundamentals: function() { return root.screensClear() },
-      mayAskRelease: function() { return root.screensClear() },
+      mayAskHistory: function() { return root.openSurfaces.length > 0 && root.screensClear() },
+      mayAskFundamentals: function() { return root.openSurfaces.length > 0 && root.screensClear() },
+      mayAskRelease: function() { return (root.pillInBar || root.openSurfaces.length > 0) && root.screensClear() },
       onChange: function(ch) {
         if (root.tearingDown || !engine) return
         var s = engine.snapshot()
@@ -152,7 +147,7 @@ Item {
         if (ch.histories && root.historyEntries !== s.histories) root.historyEntries = s.histories
         if (ch.overnightSymbols && root.overnightSymbols !== s.overnightSymbols) root.overnightSymbols = s.overnightSymbols
         if (ch.nightSymbols && root.nightSymbols !== s.nightSymbols) root.nightSymbols = s.nightSymbols
-        root.rawYahooHole = s.rawYahooHole
+        root.yahooHole = s.yahooHole
         if (ch.gates) {
           if (root.yahooGate !== s.gates.yahoo) root.yahooGate = s.gates.yahoo
           if (root.robinhoodGate !== s.gates.robinhood) root.robinhoodGate = s.gates.robinhood
@@ -173,7 +168,6 @@ Item {
         root.lastTradeBusy = s.lastTradeBusy
         root.listDateBusy = s.listDateBusy
         root.overnightAskedAt = s.overnightAskedAt
-        if (ch.quotes || ch.entries || ch.previewEntries || ch.overnight) root.syncPreviewQuote()
         if (ch.quotes || ch.entries || ch.previewEntries || ch.nights || ch.histories || ch.overnight) root.engineChartRev++
         if (ch.quotes) { quotesCache.noteQuotesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
         if (ch.entries) { quotesCache.noteEntriesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
@@ -214,17 +208,23 @@ Item {
     })
   }
 
-  function replaceQuotes(qMap) { ensureEngine().replaceQuotes(qMap) }
-
   // ---- View snapshots & per-Listing cached charts
 
   function lineFor(symbol, dc) {
+    var _rev = root.engineChartRev
     return engine ? engine.lineFor(symbol, dc) : null
+  }
+  function chartFor(symbol, r, dc) {
+    var _rev = root.engineChartRev
+    return engine ? engine.chartFor(symbol, r, dc) : null
+  }
+  function quoteOf(symbol) {
+    var _rev = root.engineChartRev
+    return engine ? engine.quoteOf(symbol) : null
   }
 
   readonly property var featuredSnapCache: ({ prev: null, key: null })
   readonly property var featuredSnap: {
-    var _rev = engineChartRev
     var all = fileSettings.symbols
     var named = String(fileSettings.featured || "").toUpperCase()
     var featured = all.indexOf(named) >= 0 ? named : (all[0] || "")
@@ -239,7 +239,7 @@ Item {
     if (prev && k && k.featured === featured && k.range === r && k.q === q && k.entry === entry
         && k.hist === hist && k.night === night && k.lt === lt && k.dayClock === viewDayClock && k.cals === calendars)
       return prev
-    var chart = engine ? engine.chartFor(featured, r, viewDayClock) : null
+    var chart = chartFor(featured, r, viewDayClock)
     var sameChart = (!prev || !prev.chart) && !chart ? (!!prev && prev.chart === chart)
       : (!!prev && !!prev.chart && !!chart && prev.chart.symbol === chart.symbol && prev.chart.range === chart.range
         && prev.chart.quote === chart.quote && prev.chart.day === chart.day && prev.chart.history === chart.history
@@ -276,10 +276,9 @@ Item {
     saveFailed: saveFailed, editsUnsaved: editsUnsaved, yahooPause: yahooGate.pause, yahooPausedUntil: yahooGate.pausedUntil
   })
   readonly property var previewView: {
-    var _rev = engineChartRev
     var sym = previewSymbol
     if (!sym) return view
-    return Object.assign({}, view, { featured: sym, chart: engine ? engine.chartFor(sym, view.range, viewDayClock) : null })
+    return Object.assign({}, view, { featured: sym, chart: chartFor(sym, view.range, viewDayClock) })
   }
   readonly property string featuredSymbol: view.featured
   readonly property string pinned: fileSettings.pinned
@@ -355,7 +354,6 @@ Item {
     previewResult = s && result && String(result.symbol || "").toUpperCase() === s ? result : null
     if (s) previewRest.restart(); else previewRest.stop()
     if (engine) engine.setPreview(previewSymbol, false)
-    syncPreviewQuote()
     showHistory(false)
     if (before && before !== previewSurface && s) previewTaken(before)
   }
@@ -363,7 +361,6 @@ Item {
   function syncPreviewEngine() {
     if (!engine) return
     engine.setPreview(previewSymbol, previewRests && previewSymbol !== "" && allSymbols.indexOf(previewSymbol) < 0)
-    syncPreviewQuote()
   }
   onPreviewShownChanged: if (previewShown) { syncPreviewEngine(); if (engine) engine.sendWaiting(); askOvernight() }
 
@@ -388,13 +385,13 @@ Item {
     var s = String(symbol || "").trim().toUpperCase()
     // Promote an ephemeral preview Listing in place before adding to allSymbols.
     if (s && s === previewSymbol && engine) engine.promoteSymbol(s)
-    var hasKnown = s && engine && (!!engine.quoteOf(s) || !!(engine.entryOf(s) && engine.entryOf(s).status === "failed"))
+    var hasKnown = s && (!!quoteOf(s) || !!(engine && engine.entryOf(s) && engine.entryOf(s).status === "failed"))
     if (s && allSymbols.indexOf(s) < 0 && arriving.indexOf(s) < 0 && !hasKnown) arriving = arriving.concat([s])
     var previewed = s !== "" && s === previewSymbol, coming = previewed && arriving.indexOf(s) >= 0
     var taken = featuredTaken
     var before = taken && taken.symbol === view.featured && !quotes[taken.symbol] ? taken.before : view.featured
     if (coming) featuredTaken = { symbol: s, before: before }
-    var featureAdded = coming || (previewed && !!engine && !!engine.quoteOf(s)), list = listName
+    var featureAdded = coming || (previewed && !!quoteOf(s)), list = listName
     save(function(base) {
       var next = Settings.withSymbolAdded(base, s, list)
       return featureAdded ? Settings.withValues(next, { featured: s }) : next
@@ -568,9 +565,8 @@ Item {
   readonly property bool pillInBar: pills.length > 0
   readonly property bool pillWantsLine: pillLines.length > 0
   readonly property var barLine: {
-    var _rev = engineChartRev
-    if (!pillWantsLine || !barSymbol || !engine) return null
-    return engine.lineFor(barSymbol, dayClock)
+    if (!pillWantsLine || !barSymbol) return null
+    return lineFor(barSymbol, dayClock)
   }
   onBarSymbolChanged: {
     syncEngineContext()
@@ -603,7 +599,7 @@ Item {
     var pq = previewQuote || previewResult
     return {
       open: openSurfaces.length > 0, pill: pillInBar, featured: openSurfaces.length ? view.featured : barSymbol,
-      quoteEntries: entries, quotes: quotes, yahooHole: rawYahooHole,
+      quoteEntries: entries, quotes: quotes, yahooHole: yahooHole,
       overnightSymbols: overnightSymbols, listSymbols: withPill(view.rows), allSymbols: allSymbols,
       inSight: withPill(rowsInSight()), preview: p, previewShown: previewShown, previewQuote: pq,
       listDates: listDateEntries, nights: overnightEntries, lastTrades: lastTradeEntries,
@@ -663,7 +659,7 @@ Item {
     settleArrivals()
     Qt.callLater(forgetLeft)
   }
-  onPreviewSymbolChanged: { syncPreviewQuote(); Qt.callLater(forgetLeft) }
+  onPreviewSymbolChanged: Qt.callLater(forgetLeft)
   onLastRemovalChanged: Qt.callLater(forgetLeft)
 
   function forgetLeft() {
@@ -844,13 +840,14 @@ Item {
     var open = openSurfaces.length > 0
     if (screensOff || (!open && !pillInBar && !soundsOn)) { clock.stop(); return }
     var visible = Array.from(new Set(withPill(chartsOnShow().concat(rowsInSight()))))
-    var bellDeadline = !open && soundsOn && view.featured ? Market.nextBellAt(quotes[view.featured] || null, now, calendars) : 0
     var nowMs = wallClock ? wallSecond() * 1000 : Date.now()
-    var waitMs = Asks.clockWait(open, nowMs, now,
-      [dueAt, lastTradeDueAt, overnightDueAt, yahooGate.pausedUntil, robinhoodGate.pausedUntil, githubGate.pausedUntil,
-        yahooGate.budgetDueAt, robinhoodGate.budgetDueAt, githubGate.budgetDueAt,
-        Market.overdueAt(owed, now), Market.staleAt(quotes, visible, now, calendars),
-        newestStaleAt(visible, now), bellWindowEndAt(now), bellDeadline])
+    var deadlines = Asks.clockDeadlines({
+      open: open, now: now, dueAt: dueAt, lastTradeDueAt: lastTradeDueAt, overnightDueAt: overnightDueAt,
+      gates: [yahooGate, robinhoodGate, githubGate], owed: owed, quotes: quotes, visible: visible,
+      newestStaleAt: newestStaleAt(visible, now), bellWindowEndAt: bellWindowEndAt(now),
+      soundsOn: soundsOn, featured: view.featured, calendars: calendars
+    })
+    var waitMs = Asks.clockWait(open, nowMs, now, deadlines)
     if (waitMs <= 0) { clock.stop(); return }
     clock.interval = waitMs
     clock.restart()

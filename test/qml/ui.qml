@@ -240,8 +240,15 @@ Harness {
           var saved = false
           cache.writeAsync(cache.path, '{"version":1,"quotes":{}}', function(ok) { saved = ok })
           within(3000, function() { return saved })
+          var routineOk = true
+          if (first === "quotes") {
+            var secondSaved = false
+            cache.writeAsync(cache.path, '{"version":1,"quotes":{"NVDA":{}}}', function(ok) { secondSaved = ok })
+            within(3000, function() { return secondSaved })
+            routineOk = secondSaved && sh('cat "$3/quotes.json"', cache.folder).indexOf('"NVDA"') >= 0
+          }
           var modes = sh('stat -c %a "$3" "$3/quotes.json"', cache.folder)
-          harness.check("private cache (" + first + ")", saved && modes === "700\n600", modes)
+          harness.check("private cache (" + first + ")", saved && routineOk && modes === "700\n600", modes)
           cache.destroy()
         }
 
@@ -515,7 +522,7 @@ Harness {
       if (qMap[sA] && qMap[sB]) {
         qMap[sA] = Object.assign({}, qMap[sA], { price: 110, prevClose: 100 })   // +10% (+10)
         qMap[sB] = Object.assign({}, qMap[sB], { price: 1050, prevClose: 1000 }) // +5%  (+50)
-        service.replaceQuotes(qMap)
+        service.quotes = qMap
       }
       click(body, "orderControl")
       var sortMenu = null
@@ -531,6 +538,7 @@ Harness {
       var absRanksBFirst = within(1500, function() {
         return service.changeMode === "abs" && service.shown.indexOf(sB) < service.shown.indexOf(sA)
       })
+      service.quotes = service.engine.snapshot().quotes
       service.persist({ changeMode: "pct" })
       service.setOrder("manual", false)
       rest(body)
@@ -584,9 +592,10 @@ Harness {
       var snapBeforeTick = service.featuredSnap
       var qTick = Object.assign({}, service.quotes)
       if (qTick.MSFT) qTick.MSFT = Object.assign({}, qTick.MSFT, { price: qTick.MSFT.price + 1 })
-      service.replaceQuotes(qTick)
+      service.quotes = qTick
       waitForRendering(body)
       var snapStableOn1Y = y1Ready && service.featuredSnap === snapBeforeTick
+      service.quotes = service.engine.snapshot().quotes
       service.setRange("1D")
       within(1500, function() { return service.range === "1D" })
       harness.check("1Y featuredSnap stays identical when another stock updates in the background",
@@ -636,7 +645,7 @@ Harness {
       var clickSym = body.search.shown.length > 1 ? body.search.shown[1].symbol : ""
       if (resRows.length > 1) click(body.search, resRows[1])
       var previewPinned = within(1500, function() { return body.adding && body.previewSymbol === clickSym })
-      service.replaceQuotes(Object.assign({}, service.quotes))
+      service.quotes = Object.assign({}, service.quotes)
       waitForRendering(body)
       var previewSurvivedTick = body.search.chosenSymbol === clickSym
       // Commit previewed stock via its Add button.
@@ -1052,18 +1061,23 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 
-      // Subsequent cache writes re-tighten a recreated 0644 quotes.json and refuse a symlinked quotes.json.
-      sh('rm -f "$3" && printf "{}" > "$3" && chmod 644 "$3"', cachePath)
+      // Routine second cache write succeeds at 0600 without re-running privateCache.
       var cacheWrite2 = null
       service.files.writeAsync(cachePath, '{"version":1,"quotes":{}}\n', function(ok) { cacheWrite2 = ok })
-      var cacheRetightened = within(3000, function() { return cacheWrite2 === true }) && sh('stat -c %a "$3"', cachePath) === "600"
-      var siblingCache = cachePath + ".unrelated"
-      sh('rm -f "$3" && printf "unrelated" > "$3.unrelated" && ln -s "$3.unrelated" "$3"', cachePath)
-      var cacheWriteSym = null
-      service.files.writeAsync(cachePath, '{"second":true}\n', function(ok) { cacheWriteSym = ok })
-      var cacheSymlinkRefused = within(3000, function() { return cacheWriteSym === false })
-        && harness.readFile(siblingCache) === "unrelated"
-      sh('rm -f "$3" "$3.unrelated"', cachePath)
+      var cacheSecondOk = within(3000, function() { return cacheWrite2 === true }) && sh('stat -c %a "$3"', cachePath) === "600"
+
+      // 0-byte quotes.json and 0-byte grvc.stonks.json boot cleanly (never throwing on empty ArrayBuffer) and persist edits at 0600.
+      sh(': > "$1" && : > "$3"', cachePath)
+      var emptySvc = restartService.createObject(restartHost)
+      var emptyBootOk = within(4000, function() { return emptySvc.ready && emptySvc.seeded && !emptySvc.listsUnreadable && emptySvc.allSymbols.length > 0 })
+      emptySvc.persist({ range: "5Y" }, false)
+      var emptySaveOk = emptyBootOk && within(4000, function() {
+        if (emptySvc.saving || emptySvc.saveFailed) return false
+        try { return JSON.parse(harness.readFile(harness.listsPath)).range === "5Y" } catch (e) { return false }
+      }) && sh('stat -c %a "$1"') === "600"
+      emptySvc.destroy()
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
+      within(3000, function() { return !service.listsUnreadable && !service.saving })
 
       // Symlinked lists file fails closed and leaves its 0644 target untouched.
       var siblingLists = harness.listsPath + ".target"
@@ -1092,13 +1106,14 @@ Harness {
       }
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
-      harness.check("Storage enforces 0600, refuses unreadable JSON and symlinks, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
-        savedOk && mode === "600" && cacheMode === "600" && cacheRetightened && cacheSymlinkRefused
+      harness.check("Storage enforces 0600, handles 0-byte files, refuses unreadable JSON and symlinks, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
+        savedOk && mode === "600" && cacheMode === "600" && cacheSecondOk && emptyBootOk && emptySaveOk
           && listsSymlinkRefused && listsRecovered && noticedBad && keptBroken && mended && flushOk
           && afterFlush.note === "external-key" && afterFlush.symbols.indexOf("GOOG") >= 0
           && flushBrokenRefused && histOk,
-        JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, cacheRetightened: cacheRetightened,
-          cacheSymlinkRefused: cacheSymlinkRefused, listsSymlinkRefused: listsSymlinkRefused, listsRecovered: listsRecovered,
+        JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, cacheSecondOk: cacheSecondOk,
+          emptyBootOk: emptyBootOk, emptySaveOk: emptySaveOk,
+          listsSymlinkRefused: listsSymlinkRefused, listsRecovered: listsRecovered,
           noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 

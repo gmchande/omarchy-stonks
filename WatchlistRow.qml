@@ -144,34 +144,28 @@ Rectangle {
 
   property bool inSight: false
   property bool inView: false
-  property bool hadLine: false
+  property string drawnSymbol: ""
+  function markLineSeen() {
+    if (symbol !== "") drawnSymbol = symbol
+  }
   function drawLineIn() {
     reveal = 0
     drawIn.restart()
+  }
+  function maybeDrawIn() {
+    if (!geometry || !inView || symbol === "") return
+    if (!lineSeen && drawnSymbol !== symbol) drawLineIn()
+    drawnSymbol = symbol
+    lineDrawn(symbol)
   }
   NumberAnimation { id: drawIn; target: row; property: "reveal"; from: 0; to: 1; duration: Layout.duration(Style, 320); easing.type: Easing.OutCubic }
 
   Component.onCompleted: {
     removeShown = removable ? 1 : 0
-    hadLine = lineSeen || !!geometry
-    if (!!geometry && inView && !lineSeen && symbol !== "") {
-      drawLineIn()
-      lineSeen = true
-      lineDrawn(symbol)
-    } else if (!!geometry && inView && symbol !== "") {
-      lineSeen = true
-      lineDrawn(symbol)
-    }
+    maybeDrawIn()
   }
-  onGeometryChanged: {
-    var arrived = !!geometry && !hadLine
-    hadLine = !!geometry
-    if (arrived && !lineSeen && inView) drawLineIn()
-    if (!!geometry && inView && symbol !== "") {
-      lineSeen = true
-      lineDrawn(symbol)
-    }
-  }
+  onInViewChanged: maybeDrawIn()
+  onGeometryChanged: maybeDrawIn()
 
   signal unpinRequested(real x, real y, bool second)
   signal featureRequested(real x, real y, bool second)

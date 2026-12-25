@@ -264,7 +264,7 @@ describe("headless 7-day DataEngine simulator", () => {
       const withPill = list => pillInBar && barSymbol && list.indexOf(barSymbol) < 0 ? list.concat([barSymbol]) : list
       return {
         open: surfaceOpen, pill: pillInBar, featured: surfaceOpen ? featured : barSymbol,
-        quoteEntries: snap.entries, quotes: snap.quotes, yahooHole: snap.rawYahooHole,
+        quoteEntries: snap.entries, quotes: snap.quotes, yahooHole: snap.yahooHole,
         overnightSymbols: snap.overnightSymbols, listSymbols: withPill(symbols.slice(0, 20)),
         allSymbols: symbols, inSight: withPill(surfaceOpen ? symbols.slice(0, 12) : []),
         preview: "", previewShown: false, previewQuote: null,
@@ -392,22 +392,23 @@ describe("headless 7-day DataEngine simulator", () => {
       // Settle in-flight mock HTTP replies (5 ms) before computing the next idle deadline.
       clock.advanceTo(now + 1)
 
-      // Compute next discrete clock deadline matching Service.qml.
+      // Compute next discrete clock deadline through the same shared pure helper Service.armClock uses.
       const settledNow = clock.now()
       const snap = engine.snapshot()
       const watched = watchedList()
-      const deadlines = []
-      if (screensClear() && watched.length > 0) {
+      let deadlines = []
+      if (screensClear() && (surfaceOpen || pillInBar || soundsOn)) {
         const featuredForAsk = pillInBar ? barSymbol : featured
         const due = Asks.quotesDue(watched, snap.entries, snap.asked, snap.quotes, chartedList(), featuredForAsk, settledNow, 60, Asks.calendarsAt(calendars, settledNow))
         const rh = robinhoodCtx(snap, settledNow)
-        deadlines.push(due.next)
-        deadlines.push(Asks.overnightNext(rh))
-        deadlines.push(Asks.lastTradeNext(rh))
-        deadlines.push(Market.overdueAt(snap.owed, settledNow))
-        if (soundsOn && snap.quotes[barSymbol]) {
-          deadlines.push(Market.nextBellAt(snap.quotes[barSymbol], settledNow, calendars))
-        }
+        const visible = surfaceOpen ? chartedList() : (pillInBar ? [barSymbol] : [])
+        deadlines = Asks.clockDeadlines({
+          open: surfaceOpen, now: settledNow, dueAt: due.next,
+          lastTradeDueAt: Asks.lastTradeNext(rh), overnightDueAt: Asks.overnightNext(rh),
+          gates: [snap.gates.yahoo, snap.gates.robinhood, snap.gates.github],
+          owed: snap.owed, quotes: snap.quotes, visible,
+          soundsOn, featured: barSymbol, calendars
+        })
       }
       const waitMs = Asks.clockWait(surfaceOpen, clock.nowMs(), settledNow, deadlines)
       if (!surfaceOpen && waitMs > 0) {

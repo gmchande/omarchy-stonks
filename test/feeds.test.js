@@ -686,6 +686,8 @@ describe("DataEngine.js unified store and runners", () => {
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
     const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     const syms = Array.from({ length: 80 }, (_, i) => "SYM" + i)
+    engine.setOpen(true)
+    engine.setWatched(syms)
     engine.fetchLastTrade(syms, clock.now())
     clock.flush()
     expect(batchSizes.every(n => n <= 75)).toBe(true)
@@ -1005,6 +1007,36 @@ describe("DataEngine.js unified store and runners", () => {
     pending.shift().xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [{ symbol: "AAPL", list_date: "1980-12-12" }] }) })
     clock.flush()
     expect(changes.some(c => c.listedSettled === true)).toBe(false)
+
+    // 5. Repeat setOpen(true) does zero redundant recomputation of unchanged listings (newestTrades identity preserved).
+    engine.setOpen(true)
+    const firstNewestRef = engine.snapshot().newestTrades
+    engine.setOpen(false)
+    engine.setOpen(true)
+    expect(engine.snapshot().newestTrades).toBe(firstNewestRef)
+
+    // 6. Hiding the last surface halts in-flight Robinhood multi-batch waves and suppresses delayed 502 retries.
+    pending.length = 0
+    const syms226 = Array.from({ length: 226 }, (_, i) => "RH" + i)
+    engine.setOpen(true)
+    engine.setWatched(syms226)
+    engine.fetchLastTrade(syms226, clock.now())
+    expect(pending.length).toBe(3) // 4 batches, concurrency 3
+    engine.setOpen(false)
+    engine.setWatched([])
+    pending.shift().xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [] }) })
+    clock.advance(5000)
+    expect(pending.length).toBe(2) // zero 4th URL dispatched while hidden
+    pending.length = 0
+    engine.setOpen(true)
+    engine.setWatched(["AAPL"])
+    engine.fetchLastTrade(["AAPL"], clock.now())
+    expect(pending.length).toBe(1)
+    engine.setOpen(false)
+    engine.setWatched([])
+    pending.shift().xhr.emit(4, { status: 502, responseText: "" })
+    clock.advance(5000)
+    expect(pending.length).toBe(0) // zero hidden retry after 502
 
     engine.destroy()
   })

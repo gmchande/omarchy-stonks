@@ -276,9 +276,13 @@ function createEngine(cfg) {
       nightJoined: null,
       _joinNight: null,
       _joinTrade: null,
+      _derivedQuote: undefined,
+      _derivedNight: undefined,
+      _derivedTrade: undefined,
+      _derivedCalendars: undefined,
+      hasOvernight: false,
       tradesAtNight: false,
       newest: null,
-      newestStale: false,
       yahooHole: null,
       dayCache: null,
       chartCache: null
@@ -328,7 +332,7 @@ function createEngine(cfg) {
     histories: {},
     overnightSymbols: [],
     nightSymbols: [],
-    rawYahooHole: null,
+    yahooHole: null,
     // Sub-runner state
     historyInUse: [],
     historyWanted: null,
@@ -464,9 +468,17 @@ function createEngine(cfg) {
   }
 
   function updateListingDerived(listing) {
-    var cal = Overnight.overnightMarket(state.calendars)
+    var q = listing.quote
     var night = listing.overnight
     var lt = listing.lastTrade
+    var cals = state.calendars
+    if (listing._derivedQuote === q && listing._derivedNight === night
+        && listing._derivedTrade === lt && listing._derivedCalendars === cals) return
+    listing._derivedQuote = q
+    listing._derivedNight = night
+    listing._derivedTrade = lt
+    listing._derivedCalendars = cals
+    var cal = Overnight.overnightMarket(cals)
     var joinedTrade = night ? Overnight.joinedTrade(night, lt, cal) : null
     if (joinedTrade) {
       if (listing._joinNight !== night || listing._joinTrade !== joinedTrade || !listing.nightJoined) {
@@ -480,38 +492,57 @@ function createEngine(cfg) {
       listing.nightJoined = night
     }
     listing.tradesAtNight = !!night && Overnight.tradesAtNight(night, cal)
-    var q = listing.quote
-    listing.yahooHole = q && Overnight.hasOvernight(q, state.calendars) ? Overnight.yahooHole(q) : null
-    if (q && Overnight.hasOvernight(q, state.calendars)) {
+    var hasOver = !!q && Overnight.hasOvernight(q, cals)
+    listing.hasOvernight = hasOver
+    listing.yahooHole = hasOver ? Overnight.yahooHole(q) : null
+    if (hasOver) {
       var ns = listing.nightJoined ? singleMap(listing.symbol, listing.nightJoined) : EMPTY_MAP
       var lts = !listing.nightJoined && lt ? singleMap(listing.symbol, lt) : null
-      listing.newest = Chart.newestTradeOf(listing.symbol, q, ns, state.calendars, lts)
+      listing.newest = Chart.newestTradeOf(listing.symbol, q, ns, cals, lts)
     } else {
       listing.newest = null
     }
-    listing.newestStale = false
+  }
+
+  // Projects one per-Listing field (`overnight`, `lastTrade`, `listDate`,
+  // `fundamentals`) into its immutable snapshot map from the single owner
+  // (`listings`), replacing the reference only when an entry changed.
+  function syncListingMap(field, stateKey) {
+    var cur = state[stateKey]
+    var next = {}, count = 0, same = true
+    for (var sym in listings) {
+      var val = listings[sym][field]
+      if (!val) continue
+      next[sym] = val
+      count++
+      if (cur[sym] !== val) same = false
+    }
+    if (count !== Object.keys(cur).length) same = false
+    if (!same) state[stateKey] = next
+    return !same
   }
 
   // Syncs derived overnight sets and `newestTrades`. When closed (`!state.open`),
-  // stays on the O(1) bar-only fast path rather than scanning all 154 symbols.
-  function syncDerived(forceAll) {
-    var cals = state.calendars
-    var list = state.open || forceAll ? state.symbols : (state.barSymbol ? [state.barSymbol] : [])
+  // stays on the O(1) bar-only fast path; when open, scans `state.symbols`
+  // while `updateListingDerived` skips unchanged listings in O(1).
+  function syncDerived(scanAll) {
+    var full = state.open || scanAll
+    var list = full ? state.symbols : (state.barSymbol ? [state.barSymbol] : [])
     var nextOver = [], nextNight = [], newestHole = null
     var nextNights = {}, nightsCount = 0, nightsSame = true
-    var nextNewest = state.open || forceAll ? {} : Object.assign({}, state.newestTrades)
+    var nextNewest = full ? {} : Object.assign({}, state.newestTrades)
     var newestChanged = false
 
     for (var i = 0; i < list.length; i++) {
       var sym = list[i], l = listings[sym]
       if (!l) continue
-      if (forceAll || l.newestStale) updateListingDerived(l)
-      if (l.quote && Overnight.hasOvernight(l.quote, cals)) {
+      updateListingDerived(l)
+      if (l.hasOvernight) {
         nextOver.push(sym)
         if (l.yahooHole !== null && (newestHole === null || l.yahooHole > newestHole)) newestHole = l.yahooHole
         if (l.tradesAtNight) nextNight.push(sym)
       }
-      if (state.open || forceAll) {
+      if (full) {
         if (l.newest) {
           nextNewest[sym] = l.newest
           if (state.newestTrades[sym] !== l.newest) newestChanged = true
@@ -526,7 +557,7 @@ function createEngine(cfg) {
         }
       }
     }
-    if (state.open || forceAll) {
+    if (full) {
       if (Object.keys(nextNewest).length !== Object.keys(state.newestTrades).length) newestChanged = true
     }
 
@@ -541,7 +572,7 @@ function createEngine(cfg) {
     if (nightsCount !== Object.keys(state.nights).length) nightsSame = false
 
     var ch = {}
-    state.rawYahooHole = newestHole
+    state.yahooHole = newestHole
     if (!sameList(nextOver, state.overnightSymbols)) { state.overnightSymbols = nextOver; ch.overnightSymbols = true }
     if (!sameList(nextNight, state.nightSymbols)) { state.nightSymbols = nextNight; ch.nightSymbols = true }
     if (!nightsSame) { state.nights = nextNights; ch.nights = true }
@@ -773,9 +804,7 @@ function createEngine(cfg) {
         if (next.quotes[sym] && next.quotes[sym] !== listing.quote) {
           listing.quote = next.quotes[sym]
           applyListDateToQuote(listing, now)
-          listing.yahooHole = Overnight.hasOvernight(listing.quote, state.calendars) ? Overnight.yahooHole(listing.quote) : null
           if (state.open || sym === state.barSymbol || sym === state.featured || listing.ephemeral) updateListingDerived(listing)
-          else listing.newestStale = true
           anyQuoteChanged = true
         }
       }
@@ -1122,10 +1151,7 @@ function createEngine(cfg) {
   function keepFund(sym, entry) {
     var l = ensureListing(sym, !state.symbolSet[sym])
     l.fundamentals = entry
-    var next = Object.assign({}, state.fundamentals)
-    next[sym] = entry
-    state.fundamentals = next
-    emit({ fundamentals: true })
+    if (syncListingMap("fundamentals", "fundamentals")) emit({ fundamentals: true })
   }
   function clearFundAuth(block) {
     state.fundCrumb = ""
@@ -1216,31 +1242,28 @@ function createEngine(cfg) {
     return state.listDateBatches.length > 0 || state.listDateRetrying.length > 0
   }
 
+  function robinhoodMayAsk() {
+    return (state.open || state.watched.length > 0 || state.previewActive) && (!cfg.mayAsk || cfg.mayAsk())
+  }
+
   function retryFailedRobinhood(mode) {
-    var map = mode === "overnight" ? state.overnightEntries : state.lastTradeEntries
-    var next = null
-    for (var s in map) {
-      if (map[s].status === "failed" && !map[s].retry) {
-        if (!next) next = Object.assign({}, map)
-        var flagged = Object.assign({}, map[s], { retry: true })
-        next[s] = flagged
-        if (listings[s]) {
-          if (mode === "overnight") listings[s].overnight = flagged
-          else listings[s].lastTrade = flagged
-        }
+    var field = mode === "overnight" ? "overnight" : "lastTrade"
+    var stateKey = mode === "overnight" ? "overnightEntries" : "lastTradeEntries"
+    var any = false
+    for (var s in listings) {
+      var cur = listings[s][field]
+      if (cur && cur.status === "failed" && !cur.retry) {
+        listings[s][field] = Object.assign({}, cur, { retry: true })
+        any = true
       }
     }
-    if (next) {
-      if (mode === "overnight") state.overnightEntries = next
-      else state.lastTradeEntries = next
-      emit({ overnight: true })
-    }
+    if (any && syncListingMap(field, stateKey)) emit({ overnight: true })
   }
 
   function finishRobinhood(mode, changed, retrySymbols, listedSettled) {
     if (mode === "overnight") {
       overnightLanding = null; state.overnightBatches = []
-      if (retrySymbols.length > 0) {
+      if (retrySymbols.length > 0 && robinhoodMayAsk()) {
         state.overnightRetrying = retrySymbols
         timers.set("overnightRetry", retryAfter, function() {
           var syms = state.overnightRetrying; state.overnightRetrying = []
@@ -1249,7 +1272,7 @@ function createEngine(cfg) {
       }
     } else if (mode === "lastTrade") {
       lastTradeLanding = null; state.lastTradeBatches = []
-      if (retrySymbols.length > 0) {
+      if (retrySymbols.length > 0 && robinhoodMayAsk()) {
         state.lastTradeRetrying = retrySymbols
         timers.set("lastTradeRetry", retryAfter, function() {
           var syms = state.lastTradeRetrying; state.lastTradeRetrying = []
@@ -1280,7 +1303,7 @@ function createEngine(cfg) {
       } else {
         var sym = batch[job.read], parsed = null, unreadable = false
         try { parsed = Overnight.overnightAnswer(job.results, batch, job.read) } catch (e) { unreadable = true }
-        var had = state.overnightEntries[sym]
+        var had = listings[sym] ? listings[sym].overnight : null
         var kept = Overnight.keptTrades(had, parsed, bObj.span, cal)
         if (kept) job.listings[sym] = { bars: had && Overnight.sameBars(had.bars, kept.bars) ? had.bars : kept.bars, through: kept.through }
         else if (unreadable) for (var k = 0; k < batch.length; k++) delete job.listings[batch[k]]
@@ -1291,12 +1314,12 @@ function createEngine(cfg) {
       if (!timers.has("overnightLand")) timers.set("overnightLand", 0, landOvernightStep)
       return
     }
-    var next = Object.assign({}, state.overnightEntries), g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
+    var g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
     for (var b = 0; b < state.overnightBatches.length; b++) {
       var cur = state.overnightBatches[b]
       var skipped = job.halted && !job.hadAnswer[b]
       for (var i = 0; i < cur.symbols.length; i++) {
-        var s = cur.symbols[i], prev = state.overnightEntries[s], got = job.listings[s]
+        var s = cur.symbols[i], prev = listings[s] ? listings[s].overnight : null, got = job.listings[s]
         if (skipped && !got) continue
         if (!got && !prev && cur.span === "hour") continue
         var entry = null
@@ -1304,18 +1327,18 @@ function createEngine(cfg) {
         else if (blip) continue
         else if (!state.overnightRetried && !g.paused) { retrySymbols.push(s); continue }
         else entry = { status: "failed", bars: prev ? prev.bars : [], through: prev ? prev.through : null, at: state.overnightAskedAt }
-        next[s] = entry; changed = true
+        changed = true
         var l = ensureListing(s, !state.symbolSet[s])
         l.overnight = entry
         updateListingDerived(l)
       }
     }
-    if (changed) state.overnightEntries = next
+    if (changed) syncListingMap("overnight", "overnightEntries")
     finishRobinhood("overnight", changed, retrySymbols)
   }
 
   function landLastTrade(got, halted) {
-    var next = Object.assign({}, state.lastTradeEntries), g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
+    var g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
     for (var b = 0; b < state.lastTradeBatches.length; b++) {
       var syms = state.lastTradeBatches[b]
       var ans = answerAt(got, b)
@@ -1323,10 +1346,10 @@ function createEngine(cfg) {
       var trades = parseJson(ans, function(j) { return Overnight.lastTrades(j, syms) })
       if (trades) {
         for (var i = 0; i < syms.length; i++) {
-          var s = syms[i], had = state.lastTradeEntries[s], tr = trades[s]
+          var s = syms[i], had = listings[s] ? listings[s].lastTrade : null, tr = trades[s]
           if (had && had.trade && tr && had.trade.t === tr.t && had.trade.p === tr.p) tr = had.trade
           var entry = { status: "ok", trade: tr, at: state.lastTradeAskedAt }
-          next[s] = entry; changed = true
+          changed = true
           var l = ensureListing(s, !state.symbolSet[s])
           l.lastTrade = entry
           updateListingDerived(l)
@@ -1334,20 +1357,20 @@ function createEngine(cfg) {
       } else if (blip) continue
       else if (!state.lastTradeRetried && !g.paused) retrySymbols = retrySymbols.concat(syms)
       else for (var f = 0; f < syms.length; f++) {
-        var fs = syms[f], prev = state.lastTradeEntries[fs]
+        var fs = syms[f], prev = listings[fs] ? listings[fs].lastTrade : null
         var fEntry = { status: "failed", trade: prev ? prev.trade : null, at: state.lastTradeAskedAt }
-        next[fs] = fEntry; changed = true
+        changed = true
         var fl = ensureListing(fs, !state.symbolSet[fs])
         fl.lastTrade = fEntry
         updateListingDerived(fl)
       }
     }
-    if (changed) state.lastTradeEntries = next
+    if (changed) syncListingMap("lastTrade", "lastTradeEntries")
     finishRobinhood("lastTrade", changed, retrySymbols)
   }
 
   function landListDates(got, halted) {
-    var next = Object.assign({}, state.listDateEntries), now = host.now(), changed = false, newlySettled = false
+    var now = host.now(), changed = false, newlySettled = false
     for (var b = 0; b < state.listDateBatches.length; b++) {
       var batch = state.listDateBatches[b]
       var ans = answerAt(got, b)
@@ -1355,25 +1378,24 @@ function createEngine(cfg) {
       var dates = parseJson(ans, function(j) { return Overnight.listDates(j, batch) })
       for (var i = 0; i < batch.length; i++) {
         var sym = batch[i]
-        var prev = state.listDateEntries[sym]
+        var prev = listings[sym] ? listings[sym].listDate : null
         var entry = Overnight.listDateEntry(dates, sym, prev, state.listDateAskedAt)
         if (Overnight.listDateSettled(entry, now)) {
           entry = Object.assign({}, entry, { settled: true })
           if (!prev || !prev.settled) newlySettled = true
         }
-        next[sym] = entry
         changed = true
         var l = ensureListing(sym, !state.symbolSet[sym])
         l.listDate = entry
-        if (applyListDateToQuote(l, now)) l.newestStale = true
+        applyListDateToQuote(l, now)
       }
     }
-    if (changed) state.listDateEntries = next
+    if (changed) syncListingMap("listDate", "listDateEntries")
     finishRobinhood("listDates", changed, [], newlySettled)
   }
 
   function receiveRobinhood(mode, got, halted) {
-    var screenHalted = !!halted && !!cfg.mayAsk && !cfg.mayAsk()
+    var screenHalted = !!halted && !robinhoodMayAsk()
     if (mode === "overnight") {
       overnightBatch = null
       if (screenHalted && (!got || got.length === 0)) { finishRobinhood("overnight", false, []); return }
@@ -1392,7 +1414,7 @@ function createEngine(cfg) {
 
   function sendRobinhood(mode, symbols, at, isRetry) {
     if (!symbols || !symbols.length) return
-    if (cfg.mayAsk && !cfg.mayAsk()) return
+    if (!robinhoodMayAsk()) return
     var batches
     if (mode === "overnight") {
       batches = Overnight.overnightBatches(symbols, state.overnightEntries, at)
@@ -1424,7 +1446,7 @@ function createEngine(cfg) {
       : cut.map(mode === "lastTrade" ? Overnight.lastTradeUrl : Overnight.listDateUrl)
     var caps = mode === "overnight" ? cut.map(function(b) { return Http.overnightCap(b.symbols.length, b.span) })
       : cut.map(function(b) { return mode === "lastTrade" ? Overnight.lastTradeCap(b.length) : Http.instrumentsCap(b.length) })
-    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps, mayAsk: cfg.mayAsk }, { onEnded: function(got, halted) { receiveRobinhood(mode, got, halted) } })
+    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps, mayAsk: robinhoodMayAsk }, { onEnded: function(got, halted) { receiveRobinhood(mode, got, halted) } })
     if (mode === "overnight") overnightBatch = handle
     else if (mode === "lastTrade") lastTradeBatch = handle
     else listDateBatch = handle
@@ -1514,7 +1536,7 @@ function createEngine(cfg) {
       histories: state.histories,
       overnightSymbols: state.overnightSymbols,
       nightSymbols: state.nightSymbols,
-      rawYahooHole: state.rawYahooHole,
+      yahooHole: state.yahooHole,
       holding: state.holding,
       landing: state.landing,
       quotesInFlight: state.firstRun.length + state.refreshRun.length > 0,
@@ -1585,6 +1607,13 @@ function createEngine(cfg) {
       if (state.watched.length === 0) {
         if (firstBatch) firstBatch.stop()
         if (refreshBatch) refreshBatch.stop()
+        if (!state.open && !state.previewActive) {
+          if (overnightBatch) overnightBatch.stop()
+          if (lastTradeBatch) lastTradeBatch.stop()
+          if (listDateBatch) listDateBatch.stop()
+          timers.clear("overnightRetry"); state.overnightRetrying = []
+          timers.clear("lastTradeRetry"); state.lastTradeRetrying = []
+        }
       }
       dropUnwatched()
       enqueueFirstAnswers()
@@ -1615,6 +1644,12 @@ function createEngine(cfg) {
       if (next) {
         var derivCh = syncDerived(true)
         if (Object.keys(derivCh).length) emit(derivCh)
+      } else if (state.watched.length === 0 && !state.previewActive) {
+        if (overnightBatch) overnightBatch.stop()
+        if (lastTradeBatch) lastTradeBatch.stop()
+        if (listDateBatch) listDateBatch.stop()
+        timers.clear("overnightRetry"); state.overnightRetrying = []
+        timers.clear("lastTradeRetry"); state.lastTradeRetrying = []
       }
     },
 
@@ -1666,25 +1701,8 @@ function createEngine(cfg) {
       emit(Object.assign({ entries: true }, projCh, derivCh))
     },
 
-    // Used only by tests to replace quotes cleanly through the engine's canonical path.
-    replaceQuotes: function(qMap) {
-      var now = host.now()
-      for (var sym in qMap) {
-        var l = ensureListing(sym, !state.symbolSet[sym])
-        if (l.quote !== qMap[sym]) {
-          l.quote = qMap[sym]
-          applyListDateToQuote(l, now)
-          updateListingDerived(l)
-        }
-      }
-      var projCh = rebuildWatchlistProjections()
-      var derivCh = syncDerived(false)
-      emit(Object.assign({}, projCh, derivCh))
-    },
-
     seed: function(saved) {
       var changed = false, ldChanged = false
-      var nextLD = null
       for (var sym in saved) {
         if (state.symbolSet[sym] !== true) continue
         var l = ensureListing(sym, false)
@@ -1693,15 +1711,11 @@ function createEngine(cfg) {
         l.quoteEntry = { status: "saved", receivedAt: saved[sym].receivedAt, answeredAt: 0 }
         if (saved[sym].listed === true && !l.listDate) {
           l.listDate = { status: "ok", listDate: null, settled: true, at: 0 }
-          if (!nextLD) nextLD = Object.assign({}, state.listDateEntries)
-          nextLD[sym] = l.listDate
           ldChanged = true
         }
-        l.yahooHole = Overnight.hasOvernight(l.quote, state.calendars) ? Overnight.yahooHole(l.quote) : null
-        l.newestStale = true
         changed = true
       }
-      if (ldChanged) state.listDateEntries = nextLD
+      if (ldChanged) syncListingMap("listDate", "listDateEntries")
       if (changed) {
         var projCh = rebuildWatchlistProjections()
         var derivCh = syncDerived(false)
@@ -1725,7 +1739,6 @@ function createEngine(cfg) {
       for (var sym in listings) {
         listings[sym].dayCache = null
         listings[sym].chartCache = null
-        listings[sym].newestStale = true
       }
       var derivCh = syncDerived(state.open)
       if (Object.keys(derivCh).length) emit(derivCh)
@@ -1778,30 +1791,16 @@ function createEngine(cfg) {
     forgetLeft: function(removedSymbol, now, refreshIntervalSec) {
       var removed = removedSymbol || ""
       var keep = function(s) { return state.symbolSet[s] === true || s === state.previewSymbol || s === removed }
-      var changedLD = false, changedOver = false, changedLT = false, changedFund = false
-      var nextLD = null, nextOver = null, nextLT = null, nextFund = null
       for (var sym in listings) {
         if (keep(sym)) continue
         var l = listings[sym]
         var keepLD = !!l.listDate && !!l.listDate.at && now - l.listDate.at < Overnight.LIST_DATE_INTERVAL
         var keepOver = !!l.overnight && !!l.overnight.at && now - l.overnight.at < Overnight.OVERNIGHT_INTERVAL
         var keepLT = !!l.lastTrade && !!l.lastTrade.at && now - l.lastTrade.at < refreshIntervalSec
-        if (l.fundamentals) {
-          if (!nextFund) nextFund = Object.assign({}, state.fundamentals)
-          delete nextFund[sym]; l.fundamentals = null; changedFund = true
-        }
-        if (l.listDate && !keepLD) {
-          if (!nextLD) nextLD = Object.assign({}, state.listDateEntries)
-          delete nextLD[sym]; l.listDate = null; changedLD = true
-        }
-        if (l.overnight && !keepOver) {
-          if (!nextOver) nextOver = Object.assign({}, state.overnightEntries)
-          delete nextOver[sym]; l.overnight = null; l.nightJoined = null; changedOver = true
-        }
-        if (l.lastTrade && !keepLT) {
-          if (!nextLT) nextLT = Object.assign({}, state.lastTradeEntries)
-          delete nextLT[sym]; l.lastTrade = null; changedLT = true
-        }
+        if (l.fundamentals) l.fundamentals = null
+        if (l.listDate && !keepLD) l.listDate = null
+        if (l.overnight && !keepOver) { l.overnight = null; l.nightJoined = null }
+        if (l.lastTrade && !keepLT) l.lastTrade = null
         if (!keepLD && !keepOver && !keepLT) {
           delete listings[sym]
         } else {
@@ -1813,10 +1812,10 @@ function createEngine(cfg) {
         var part = said.split(" "), f = fills[part[0]]
         if (!f || !f.stretches.some(function(st) { return String(st.from) === part[1] && String(st.to) === part[2] })) delete saidFills[said]
       }
-      if (changedLD) state.listDateEntries = nextLD
-      if (changedOver) state.overnightEntries = nextOver
-      if (changedLT) state.lastTradeEntries = nextLT
-      if (changedFund) state.fundamentals = nextFund
+      var changedFund = syncListingMap("fundamentals", "fundamentals")
+      var changedLD = syncListingMap("listDate", "listDateEntries")
+      var changedOver = syncListingMap("overnight", "overnightEntries")
+      var changedLT = syncListingMap("lastTrade", "lastTradeEntries")
       if (changedLD || changedOver || changedLT || changedFund) {
         var derivCh = syncDerived(false)
         emit(Object.assign({ fundamentals: changedFund, overnight: changedOver || changedLT || changedLD }, derivCh))

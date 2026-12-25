@@ -318,6 +318,12 @@ Item {
       var wasPrecheck = root.busy === "precheck"
       var raw = fileView.data()
       var bytes = raw ? raw.byteLength : 0
+      if (bytes === 0) {
+        root.busy = "idle"
+        root.onReadMissing(wasPrecheck)
+        if (root.watchDirty && root.busy === "idle") root.scheduleStep()
+        return
+      }
       var valid = bytes <= root.cap && Format.validUtf8(raw)
       var text = valid ? String(fileView.text() || "") : ""
       root.busy = "idle"
@@ -378,7 +384,8 @@ Item {
     printErrors: false
     onLoaded: {
       var raw = shellView.data()
-      var text = raw && raw.byteLength <= 1048576 && Format.validUtf8(raw) ? String(shellView.text() || "") : ""
+      var bytes = raw ? raw.byteLength : 0
+      var text = bytes > 0 && bytes <= 1048576 && Format.validUtf8(raw) ? String(shellView.text() || "") : ""
       shellView.path = ""
       root.takeShell(text)
     }
@@ -480,6 +487,7 @@ Item {
     // Shared async-write surface (also used by `Sounds` as `service.files`).
     property bool failed: false
     property bool dirOk: false
+    property var preparedPaths: Object.create(null)
     property bool asyncWriting: false
     property var asyncQueued: Object.create(null)
     property var activeWrite: null
@@ -487,11 +495,13 @@ Item {
     property int asyncGen: 0
     property bool destroying: false
 
+    onFolderChanged: preparedPaths = Object.create(null)
+
     property var savedAnswer: null
     property bool seeded: false
     property var persisted: Object.create(null)
 
-    Component.onDestruction: { quotesCache.destroying = true; textStep.stop() }
+    Component.onDestruction: { quotesCache.destroying = true; textStep.stop(); dirProbe.path = "" }
 
     // ---- Boot seed read (strict byte-cap + raw UTF-8 check before .text())
 
@@ -504,7 +514,8 @@ Item {
       onLoaded: {
         if (quotesCache.destroying) return
         var raw = reader.data()
-        var valid = raw && raw.byteLength <= quotesCache.cap && Format.validUtf8(raw)
+        var bytes = raw ? raw.byteLength : 0
+        var valid = bytes > 0 && bytes <= quotesCache.cap && Format.validUtf8(raw)
         var text = valid ? String(reader.text() || "") : ""
         quotesCache.savedAnswer = { text: text }
         reader.path = ""
@@ -548,7 +559,7 @@ Item {
       }
     }
 
-    // ---- Serialized async FileView writer (zero boot/idle spawns; verifies destination before every write)
+    // ---- Serialized async FileView writer (zero boot spawns and zero routine 10-min forks)
 
     function writeAsync(filePath, data, done) {
       if (quotesCache.destroying || quotesCache.folder === "" || !filePath
@@ -571,7 +582,15 @@ Item {
       quotesCache.failed = false
       quotesCache.activeWritePath = filePath
       quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice(), retried: false }
-      quotesCache.prepareActive()
+      if (quotesCache.preparedPaths[filePath] === true) {
+        // Zero-spawn in-process existence probe: detects external cache folder
+        // removal (where FileView would otherwise recreate it 0755) without
+        // spawning a shell process on routine 10-minute quote flushes.
+        dirProbe.path = ""
+        dirProbe.path = quotesCache.folder
+      } else {
+        quotesCache.prepareActive()
+      }
     }
 
     function prepareActive() {
@@ -614,6 +633,31 @@ Item {
     }
 
     FileView {
+      id: dirProbe
+      path: ""
+      preload: true
+      blockLoading: false
+      printErrors: false
+      onLoaded: {
+        // Folder path resolved to a regular file: re-verify via privateCache.
+        if (quotesCache.destroying || !quotesCache.activeWrite) return
+        dirProbe.path = ""
+        quotesCache.preparedPaths = Object.create(null)
+        quotesCache.prepareActive()
+      }
+      onLoadFailed: function(error) {
+        if (quotesCache.destroying || !quotesCache.activeWrite) return
+        dirProbe.path = ""
+        if (error === FileViewError.FileNotFound) {
+          quotesCache.preparedPaths = Object.create(null)
+          quotesCache.prepareActive()
+        } else {
+          quotesCache.writeActive()
+        }
+      }
+    }
+
+    FileView {
       id: asyncFile
       preload: false
       blockWrites: false
@@ -621,6 +665,7 @@ Item {
       onSaved: quotesCache.completeWrite(true)
       onSaveFailed: {
         if (quotesCache.destroying) return
+        quotesCache.preparedPaths = Object.create(null)
         if (quotesCache.activeWrite && !quotesCache.activeWrite.retried) {
           quotesCache.activeWrite.retried = true
           quotesCache.prepareActive()
@@ -630,9 +675,9 @@ Item {
       }
     }
 
-    // Runs only on actual writes (never at cold boot or idle), verifying the
-    // cache directory (0700, non-symlink, user-owned) and target file (0600,
-    // non-symlink, user-owned) before FileView replaces it.
+    // Runs lazily on the first write to each cache path in a session (never at
+    // cold boot and never on routine 10-minute flushes) and on missing-folder
+    // recovery (`onSaveFailed`).
     Process {
       id: dirProc
       command: Commands.privateCache(quotesCache.folder, quotesCache.activeWritePath)
@@ -640,8 +685,12 @@ Item {
       onExited: function(code) { quotesCache.dirOk = code === 0 }
       onRunningChanged: {
         if (running || quotesCache.destroying || !quotesCache.activeWrite) return
-        if (quotesCache.dirOk) quotesCache.writeActive()
-        else quotesCache.completeWrite(false)
+        if (quotesCache.dirOk) {
+          quotesCache.preparedPaths[quotesCache.activeWrite.path] = true
+          quotesCache.writeActive()
+        } else {
+          quotesCache.completeWrite(false)
+        }
       }
     }
 

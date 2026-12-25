@@ -525,7 +525,7 @@ ListView {
       var r = liveDelegates[s]
       if (!r) continue
       r.settle()
-      if (r.inSight && !!r.geometry) { r.lineSeen = true; seenLines[r.symbol] = true }
+      if (r.inSight && !!r.geometry) { r.markLineSeen(); seenLines[r.symbol] = true }
     }
     highlightSlide.stop()
     highlightShift = 0
@@ -815,7 +815,6 @@ ListView {
       if (registeredSym !== "") {
         heldSnapshot = null
         settle()
-        hadLine = true
         reveal = 1
       }
       syncRegistration()
