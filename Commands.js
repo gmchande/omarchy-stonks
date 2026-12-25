@@ -129,7 +129,7 @@ function validEditor(editor) {
 function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures, cacheDir) {
   if (!validShotSymbol(symbol) || !validShotStamp(stamp)) return []
   var cache = String(cacheDir || "")
-  if (cache !== "" && (cache.charAt(0) !== "/" || cache.indexOf("\n") >= 0)) return []
+  if (!cache || cache.charAt(0) !== "/" || cache.indexOf("\n") >= 0) return []
   return bounded(5, ["sh", "-c",
     "if command -v omasnap > /dev/null; then\n"
     + "  editor=omasnap\n"
@@ -150,10 +150,6 @@ function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPicture
     + "if [ ! -d \"$dir\" ]; then [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" || exit 1; fi\n"
     + "[ -d \"$dir\" ] && [ -w \"$dir\" ] || exit 1\n"
     + "cache=$6\n"
-    + "if [ -z \"$cache\" ]; then\n"
-    + "  case ${XDG_CACHE_HOME:-} in /*) base=$XDG_CACHE_HOME ;; *) base=$HOME/.cache ;; esac\n"
-    + "  cache=$base/grvc.stonks\n"
-    + "fi\n"
     + "case $cache in /*) ;; *) exit 1 ;; esac\n"
     + "case $cache in *\"$nl\"*) exit 1 ;; esac\n"
     + "umask 077\n"

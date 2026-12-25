@@ -36,7 +36,7 @@ Item {
 
   readonly property string homeDir: absEnv("HOME")
   readonly property string cacheBase: absEnv("XDG_CACHE_HOME") || (homeDir ? homeDir + "/.cache" : "")
-  readonly property string cacheFolder: cacheBase ? cacheBase + "/" + (pluginId || "grvc.stonks") : ""
+  readonly property string cacheFolder: cacheBase && pluginId ? cacheBase + "/" + pluginId : ""
 
   function localPath(location) {
     return decodeURIComponent(String(StandardPaths.writableLocation(location)).replace(/^file:\/\//, ""))

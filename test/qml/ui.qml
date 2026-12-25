@@ -82,7 +82,7 @@ Harness {
 
   Component { id: restartService; Stonks.Service { pluginId: "grvc.stonks" } }
   Item { id: restartHost }
-  Stonks.Camera { id: failedShot }
+  Stonks.Camera { id: failedShot; pluginId: "grvc.stonks" }
   Component { id: linkedStorage; Stonks.Storage {} }
   Component { id: cacheProbe; Stonks.Storage.QuotesCache {} }
   FileView { id: otherWriter; preload: false; atomicWrites: true; blockWrites: true; printErrors: false }

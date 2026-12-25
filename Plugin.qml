@@ -57,7 +57,7 @@ Item {
   Loader {
     id: cameraLoader
     active: false
-    sourceComponent: Camera {}
+    source: "Camera.qml"
   }
   Binding { target: cameraLoader.item; when: !!cameraLoader.item; property: "pluginId"; value: root.pluginId }
 
@@ -68,7 +68,9 @@ Item {
     function shoot(item, symbol, taken, done) {
       cameraLoader.active = true
       var c = cameraLoader.item as Camera
-      return c ? c.shoot(item, symbol, taken, done) : false
+      if (!c) return false
+      c.pluginId = root.pluginId
+      return c.shoot(item, symbol, taken, done)
     }
   }
 
