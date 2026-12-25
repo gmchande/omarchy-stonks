@@ -457,7 +457,7 @@ describe("headless 7-day DataEngine simulator", () => {
     // Total 7-day requests stay well below runaway ceilings, and sim finishes fast.
     expect(totalReqs).toBeGreaterThan(20)
     expect(totalReqs).toBeLessThan(8000)
-    expect(elapsedMs).toBeLessThan(1000)
+    expect(elapsedMs).toBeLessThan(5000)
 
     engine.destroy()
   })

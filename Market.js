@@ -305,17 +305,24 @@ function tradingNow(quote, now, calendars) {
   return inRegularSession(quote, now, calendars)
 }
 
-// A step over 90 s is Stonks starting or the machine waking: a bell is
-// never late.
+// A bell rings when a regular open or close falls in `(before, now]` and
+// `now` is within 30 s of that bell (or within 90 s when ticks are at most
+// 90 s apart, as on an open surface). A jump that wakes well past the bell
+// (Stonks starting or the machine resuming from sleep) stays silent.
 function bellBetween(quote, before, now, calendars) {
-  if (!quote || quote.instrumentType === "FUTURE" || weekly(quote) || now <= before || now - before > 90) return ""
+  if (!quote || quote.instrumentType === "FUTURE" || weekly(quote) || now <= before) return ""
   var cal = Calendar.calendarFor(calendars, quote)
   var then = Calendar.calendarNow(cal, before)
   var at = Calendar.calendarNow(cal, now)
   if (then.breakEnd || at.breakEnd) return ""
   var was = regularNow(quote, before, then)
   var is = regularNow(quote, now, at)
-  return was === is ? "" : is ? "open" : "close"
+  if (was === is) return ""
+  if (now - before > 90) {
+    var bellAt = nextBellAt(quote, before, calendars)
+    if (!bellAt || bellAt > now || now - bellAt > 30) return ""
+  }
+  return is ? "open" : "close"
 }
 
 // Earliest future second at which `quote` rings a regular open or close bell,
@@ -328,6 +335,7 @@ function nextBellAt(quote, now, calendars) {
   if (!calNow.quiet) {
     var bell = secondsToBell(quote, now, cal)
     if (bell && bell.seconds > 0) return now + bell.seconds
+    if (calNow.regular && calNow.regular.start > now) return calNow.regular.start
     if (calNow.regular && calNow.regular.end > now) return calNow.regular.end
   }
   var nxt = cal ? Calendar.nextOpen(cal, now) : null

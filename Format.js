@@ -14,7 +14,7 @@ function fetchedList(value, most) {
 
 // Strips controls, line and paragraph separators, and bidirectional overrides.
 var CONTROL_OR_BIDI = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-var SAFE_SYMBOL = /^[A-Za-z0-9.^=_$:\-]+$/
+var SAFE_SYMBOL = /^[A-Za-z0-9.^=_$:&+\-]+$/
 
 // Every name and code a parser keeps comes through here.
 function fetchedText(value, most) {

@@ -18,27 +18,40 @@ function bounded(seconds, argv) {
     + "wait $!", argv[3] || argv[0]].concat(argv.slice(4))
 }
 
-// FileView preserves permissions on atomic replacement. Tightens an existing
-// non-symlink lists file to 0600, or reserves an empty 0600 file before the
-// first write so the file is 0600 from the first byte written.
-function privateLists(path) {
+// FileView preserves permissions on atomic replacement.
+// - When `createOnly` is false (existing file): verifies a user-owned parent
+//   directory (allowing a dotfiles symlink to a real directory), refuses a
+//   symlinked lists file, and tightens the existing file to 0600 (exits 3 if
+//   the file vanished meanwhile).
+// - When `createOnly` is true (missing file): creates the parent directory if
+//   needed, refuses a symlinked lists file, and reserves an empty 0600 file
+//   exclusively (exits 3 if a file appeared meanwhile so Storage reloads and
+//   validates it without overwriting).
+function privateLists(path, createOnly) {
+  if (!path) return []
   return bounded(5, ["sh", "-c",
     "umask 077\n"
-    + "[ ! -L \"$1\" ] || exit 1\n"
     + "dir=${1%/*}\n"
-    + "[ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" || exit 1\n"
-    + "if [ -f \"$1\" ]; then chmod -h 600 -- \"$1\"\n"
-    + "else [ ! -e \"$1\" ] && set -C && : > \"$1\"; fi",
+    + "if [ -d \"$dir\" ]; then [ -O \"$dir\" ] || exit 1\n"
+    + "else [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" && [ -d \"$dir\" ] && [ -O \"$dir\" ] || exit 1; fi\n"
+    + "[ ! -L \"$1\" ] || exit 1\n"
+    + (createOnly
+      ? "if [ -e \"$1\" ]; then exit 3; fi\n"
+        + "(set -C && : > \"$1\") 2>/dev/null || { [ ! -L \"$1\" ] && [ -e \"$1\" ] && exit 3 || exit 1; }"
+      : "if [ -f \"$1\" ]; then [ -O \"$1\" ] && chmod -h 600 -- \"$1\" || exit 1\n"
+        + "elif [ ! -e \"$1\" ]; then exit 3\n"
+        + "else exit 1; fi"),
     "sh", path])
 }
 
 function privateCache(folder, path) {
+  if (!folder || !path) return []
   return bounded(5, ["sh", "-c",
     "umask 077\n"
-    + "[ ! -L \"$1\" ] && mkdir -p -m 700 -- \"$1\" && chmod -h 700 -- \"$1\" || exit 1\n"
+    + "[ ! -L \"$1\" ] && mkdir -p -m 700 -- \"$1\" && chmod -h 700 -- \"$1\" && [ -d \"$1\" ] && [ -O \"$1\" ] || exit 1\n"
     + "[ ! -L \"$2\" ] || exit 1\n"
-    + "if [ -f \"$2\" ]; then chmod -h 600 -- \"$2\"\n"
-    + "else [ ! -e \"$2\" ] && set -C && : > \"$2\"; fi",
+    + "if [ -f \"$2\" ]; then [ -O \"$2\" ] && chmod -h 600 -- \"$2\" || exit 1\n"
+    + "else [ ! -e \"$2\" ] && set -C && : > \"$2\" || exit 1; fi",
     "sh", folder, path])
 }
 
@@ -176,26 +189,28 @@ function screenshotCommit(stage, dir, symbol, stamp) {
   return bounded(5, ["sh", "-c",
     "[ ! -L \"$1\" ] && [ -f \"$1\" ] && [ -O \"$1\" ] || exit 1\n"
     + "copied=0\n"
-    + "wl-copy --type image/png < \"$1\" || copied=1\n"
+    + "wl-copy --type image/png < \"$1\" >/dev/null 2>&1 || copied=1\n"
     + "[ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] && [ -w \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
     + "dest=$2/stonks-$3-$4.png\n"
     + "n=1\n"
     + "while :; do\n"
-    + "  if ln -- \"$1\" \"$dest\" 2>/dev/null; then\n"
-    + "    rm -- \"$1\" 2>/dev/null || true\n"
-    + "    break\n"
-    + "  fi\n"
     + "  if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then\n"
-    + "    [ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
-    + "    (\n"
-    + "      umask 077\n"
-    + "      set -C\n"
-    + "      exec > \"$dest\" 2>/dev/null || exit 11\n"
-    + "      cat -- \"$1\" || { rm -f -- \"$dest\" 2>/dev/null || true; exit 12; }\n"
-    + "    )\n"
-    + "    rc=$?\n"
-    + "    if [ \"$rc\" -eq 0 ]; then rm -- \"$1\" 2>/dev/null || true; break; fi\n"
-    + "    if [ \"$rc\" -eq 12 ]; then rm -f -- \"$1\" 2>/dev/null || true; exit 1; fi\n"
+    + "    if ln -T -- \"$1\" \"$dest\" 2>/dev/null; then\n"
+    + "      rm -- \"$1\" 2>/dev/null || true\n"
+    + "      break\n"
+    + "    fi\n"
+    + "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then\n"
+    + "      [ ! -L \"$2\" ] && [ -d \"$2\" ] && [ -O \"$2\" ] || { rm -f -- \"$1\"; exit 1; }\n"
+    + "      (\n"
+    + "        umask 077\n"
+    + "        set -C\n"
+    + "        exec > \"$dest\" 2>/dev/null || exit 11\n"
+    + "        cat -- \"$1\" || { rm -f -- \"$dest\" 2>/dev/null || true; exit 12; }\n"
+    + "      )\n"
+    + "      rc=$?\n"
+    + "      if [ \"$rc\" -eq 0 ]; then rm -- \"$1\" 2>/dev/null || true; break; fi\n"
+    + "      if [ \"$rc\" -eq 12 ]; then rm -f -- \"$1\" 2>/dev/null || true; exit 1; fi\n"
+    + "    fi\n"
     + "  fi\n"
     + "  [ -e \"$dest\" ] || [ -L \"$dest\" ] || { rm -f -- \"$1\" 2>/dev/null || true; exit 1; }\n"
     + "  n=$((n + 1))\n"

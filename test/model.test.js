@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { load, rules } from "./load.js"
@@ -3047,7 +3047,39 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
 
   // Tightened symbol, listName, updatesFromMain, period, and fundamentals bounds.
   for (const bad of ["<img/src=x>", "a/b", "a\\b", "a..b", "日本語", "A".repeat(33)]) expect(M.validSymbol(bad), bad).toBe(false)
-  for (const ok of ["AAPL", "BRK-B", "BRK.B", "^GSPC", "GC=F", "BTC-USD", "$SPX", "NSE:RELIANCE"]) expect(M.validSymbol(ok), ok).toBe(true)
+  for (const ok of ["AAPL", "BRK-B", "BRK.B", "^GSPC", "GC=F", "BTC-USD", "$SPX", "NSE:RELIANCE", "M&M.NS", "BAC+A"]) expect(M.validSymbol(ok), ok).toBe(true)
+  const mmSaved = M.readListsFile(JSON.stringify({
+    symbols: ["AAPL", "M&M.NS"], lists: [{ name: "India", symbols: ["M&M.NS"] }],
+    featured: "M&M.NS", pinned: "M&M.NS", extra: { ok: true }
+  }))
+  const mmRetro = M.withValues(mmSaved, { style: "retro" })
+  expect([mmRetro.symbols, mmRetro.lists[0].symbols, mmRetro.featured, mmRetro.pinned, mmRetro.extra])
+    .toEqual([["AAPL", "M&M.NS"], ["M&M.NS"], "M&M.NS", "M&M.NS", { ok: true }])
+  expect(load("Http.js").allowedUrl(M.chartUrl("M&M.NS", false))).toBe(true)
+  expect(M.parseSearch({ quotes: [{ symbol: "M&M.NS", shortname: "Mahindra & Mahindra", quoteType: "EQUITY", exchDisp: "NSE" }] }).results[0].symbol)
+    .toBe("M&M.NS")
+  // keptAsks drops abandoned non-watchlist previews while retaining saved cold-boot warmup symbols.
+  expect(M.keptAsks({ AAPL: 1, PREV: 1, RUNNING: 1 }, ["AAPL"], {}, ["RUNNING"], ["AAPL", "MSFT"]))
+    .toEqual({ AAPL: 1, RUNNING: 1 })
+  expect(M.keptAsks({ AAPL: 1, MSFT: 1, PREV: 1 }, ["AAPL"], {}, [], ["AAPL", "MSFT"]))
+    .toEqual({ AAPL: 1, MSFT: 1 })
+  // Closed-shell clockWait waking directly on open/close bells rings both on current-day and yesterday-cached quotes,
+  // while still suppressing late wakes (>30 s past the bell).
+  const aapl = usStock("AAPL", "2026-10-21")
+  const prevAapl = usStock("AAPL", "2026-10-20")
+  for (const [q, before, expected] of [
+    [aapl, at("2026-10-21", "09:25"), "open"],
+    [aapl, at("2026-10-21", "15:55"), "close"],
+    [prevAapl, at("2026-10-21", "09:25"), "open"],
+    [prevAapl, at("2026-10-21", "15:55"), "close"]
+  ]) {
+    const bellAt = M.nextBellAt(q, before, calendars)
+    const waitMs = M.clockWait(false, before * 1000, before, [bellAt])
+    expect(waitMs).toBe(300005)
+    const wokeAt = Math.floor((before * 1000 + waitMs) / 1000)
+    expect(M.bellBetween(q, before, wokeAt, calendars)).toBe(expected)
+    expect(M.bellBetween(q, before, wokeAt + 60, calendars)).toBe("")
+  }
   expect(M.listName("Watch\u202elist\x07  one")).toBe("Watchlist one")
   expect(M.updatesFromMain('[remote "origin"]\n\turl = https://evil-github.com/gmchande/omarchy-stonks.git\n')).toBe(false)
   expect(M.parseChart(chartAnswer(null, [[period(T0 + 300, T0)]]))).toBeNull()
@@ -3089,4 +3121,53 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   const winterQ = { symbol: "AAPL", exchange: "NASDAQ", gmtoffset: -18000, zoneName: "EST", clocks: [] }
   const afterSpring = Date.UTC(2026, 2, 9, 4, 30) / 1000 // 00:30 EDT on Mon Mar 9, 2026 (23:30 EST on Sun Mar 8)
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
+})
+
+test("Commands.screenshotCommit never diverts into a directory symlink, and privateLists handles symlinked config dirs, symlinked files, and createOnly collisions", async () => {
+  const C = load("Commands.js")
+  const dir = mkdtempSync(join(tmpdir(), "stonks-sec-"))
+  try {
+    // 1. screenshotCommit with proposed PNG name symlinked to a directory skips to -2.png and leaves the directory empty.
+    const outDir = join(dir, "out"), otherDir = join(dir, "other"), stage = join(dir, "shot.png")
+    mkdirSync(outDir, { recursive: true }); mkdirSync(otherDir, { recursive: true })
+    writeFileSync(stage, "PNGDATA")
+    const stamp = "2026-12-24_10-00-00"
+    symlinkSync(otherDir, join(outDir, "stonks-aapl-" + stamp + ".png"))
+    const commit = Bun.spawn(C.screenshotCommit(stage, outDir, "aapl", stamp))
+    const committed = C.readScreenshotCommit(await new Response(commit.stdout).text())
+    const commitRc = await commit.exited
+    expect(commitRc === 0 || commitRc === 2).toBe(true)
+    expect(committed).toBe(join(outDir, "stonks-aapl-" + stamp + "-2.png"))
+    expect(readFileSync(committed, "utf8")).toBe("PNGDATA")
+    expect(readdirSync(otherDir)).toEqual([])
+
+    // 2. privateLists tightens an existing 0644 file inside a dotfiles-symlinked config dir to 0600.
+    const realCfg = join(dir, "dotfiles-omarchy"), linkCfg = join(dir, "config-omarchy")
+    mkdirSync(realCfg, { recursive: true })
+    symlinkSync(realCfg, linkCfg)
+    const listsPath = join(linkCfg, "grvc.stonks.json")
+    writeFileSync(listsPath, '{"symbols":["AAPL"]}\n', { mode: 0o644 })
+    chmodSync(listsPath, 0o644)
+    expect(Bun.spawnSync(C.privateLists(listsPath, false)).exitCode).toBe(0)
+    expect(statSync(listsPath).mode & 0o777).toBe(0o600)
+
+    // 3. privateLists(createOnly=true) returns exit 3 on collision without touching existing bytes.
+    const rawBad = Buffer.from([0x7b, 0xff, 0x7d])
+    const colPath = join(realCfg, "collide.json")
+    writeFileSync(colPath, rawBad)
+    expect(Bun.spawnSync(C.privateLists(colPath, true)).exitCode).toBe(3)
+    expect(readFileSync(colPath).equals(rawBad)).toBe(true)
+
+    // 4. privateLists refuses a symlinked lists file (exit 1) and leaves target untouched at 0644.
+    const sibling = join(dir, "sibling.json"), linkedLists = join(realCfg, "linked.json")
+    writeFileSync(sibling, "keep", { mode: 0o644 })
+    chmodSync(sibling, 0o644)
+    symlinkSync(sibling, linkedLists)
+    expect(Bun.spawnSync(C.privateLists(linkedLists, false)).exitCode).toBe(1)
+    expect(Bun.spawnSync(C.privateLists(linkedLists, true)).exitCode).toBe(1)
+    expect(statSync(sibling).mode & 0o777).toBe(0o644)
+    expect(readFileSync(sibling, "utf8")).toBe("keep")
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
 })

@@ -334,7 +334,7 @@ function sendBatch(urls, options, callbacks) {
     var answers = got
     got = []
     answers.sort(function(a, b) { return a.index - b.index })
-    if (cbs.onEnded) cbs.onEnded(answers)
+    if (cbs.onEnded) cbs.onEnded(answers, stopped)
   }
 
   function startOne(index) {
@@ -383,10 +383,12 @@ function sendBatch(urls, options, callbacks) {
     launching = true
     try {
       while (out && !stopped && inFlight.length < concurrency && nextIndex < list.length) {
-        // If a concurrent batch paused the shared gate (e.g., 429/503), stop
-        // opening further URLs in this batch and leave them unsent for retry.
-        if (nextIndex > 0 && gate && gate.state().paused) {
+        // Stop opening further URLs and abort in-flight peers when a concurrent
+        // batch paused the shared gate (e.g. 429/503) or eligibility flipped off
+        // (e.g. screen lock or last surface hidden), completing once cleanly.
+        if ((nextIndex > 0 && gate && gate.state().paused) || (opts.mayAsk && !opts.mayAsk())) {
           stopped = true
+          abortInFlight()
           break
         }
         startOne(nextIndex++)
@@ -394,7 +396,10 @@ function sendBatch(urls, options, callbacks) {
     } finally {
       launching = false
     }
-    if (out && inFlight.length === 0 && (stopped || nextIndex >= list.length)) finish()
+    if (out && inFlight.length === 0 && (stopped || nextIndex >= list.length)) {
+      if (nextIndex === 0) cancelEnd = after(0, finish)
+      else finish()
+    }
   }
 
   if (list.length === 0) {

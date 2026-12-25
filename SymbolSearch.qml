@@ -66,7 +66,7 @@ PickerSheet {
 
   QtObject {
     id: searchFeed
-    property var gate: root.service ? root.service.yahooGate : null
+    property var service: root.service
     property bool active: root.active
     property string wanted: root.searchText.trim()
     property bool out: false
@@ -76,9 +76,9 @@ PickerSheet {
     signal answered(string query, var found, string why)
     function ensureCore() {
       if (core) return core
-      if (!root.service || typeof root.service.createSearchFeed !== "function") return null
-      core = root.service.createSearchFeed({
-        mayAsk: function() { return root.onScreen && root.service && root.service.screensClear() },
+      if (!service || typeof service.createSearchFeed !== "function") return null
+      core = service.createSearchFeed({
+        mayAsk: function() { return root.onScreen && service && service.screensClear() },
         onAsked: function() { searchFeed.out = true; searchFeed.asked() },
         onEnded: function() { searchFeed.out = false; searchFeed.ended() },
         onAnswered: function(query, found, why) { searchFeed.answered(query, found, why) }
@@ -86,7 +86,7 @@ PickerSheet {
       core.setActive(active); core.setWanted(wanted)
       return core
     }
-    onGateChanged: { if (core) { core.destroy(); core = null }; if (active) ensureCore() }
+    onServiceChanged: { if (core) { core.destroy(); core = null }; if (active) ensureCore() }
     onActiveChanged: { var c = core || (active ? ensureCore() : null); if (c) c.setActive(active) }
     onWantedChanged: { var c = core || (wanted !== "" ? ensureCore() : null); if (c) c.setWanted(wanted) }
     function askSoon() { var c = ensureCore(); if (c) c.askSoon() }

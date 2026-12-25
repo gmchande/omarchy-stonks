@@ -40,15 +40,17 @@ Item {
   property var inFlight: []
   property var writeJob: null
 
-  // "idle" | "reading" | "precheck" | "reserving" | "writing"
+  // "idle" | "reading" | "securing" | "precheck" | "reserving" | "writing"
   property string busy: "idle"
   property bool prechecked: false
   property bool watchDirty: false
   property bool needRead: false
   property bool savePaused: false
   property bool userRetry: false
-  property bool chmodDone: false
-  property bool chmodTried: false
+  property bool secured: false
+  property bool chmodCreate: false
+  property int chmodCode: -1
+  property int reserveRetries: 0
   property bool destroying: false
   property bool stepScheduled: false
 
@@ -114,6 +116,7 @@ Item {
       root.fileSettings = next
     }
     root.savePaused = false
+    root.reserveRetries = 0
     if (settles) { settleWrite.restart(); return }
     settleWrite.stop()
     root.step()
@@ -131,6 +134,8 @@ Item {
     settleWrite.stop()
     root.savePaused = false
     root.userRetry = true
+    root.reserveRetries = 0
+    root.secured = false
     root.needRead = true
     root.step()
   }
@@ -138,8 +143,10 @@ Item {
   Component.onDestruction: { root.destroying = true; settleWrite.stop() }
 
   onPathChanged: {
-    root.chmodDone = false
-    root.chmodTried = false
+    root.secured = false
+    root.chmodCreate = false
+    root.chmodCode = -1
+    root.reserveRetries = 0
     root.prechecked = false
     root.watchDirty = false
     root.needRead = false
@@ -163,6 +170,7 @@ Item {
     if (root.destroying || root.path === "" || root.busy !== "idle") return
     if (!root.ready || root.watchDirty || root.needRead) {
       root.prechecked = false
+      root.secured = false
       root.watchDirty = false
       root.needRead = false
       root.busy = "reading"
@@ -171,12 +179,24 @@ Item {
     }
     if (root.unreadable || root.pending.length === 0 || settleWrite.running || chmodProc.running) return
     if (root.savePaused && !root.userRetry) return
+    // For an existing file, verify ownership/non-symlink and tighten to 0600
+    // BEFORE the final precheck read so invalid bytes placed before securing
+    // are caught by precheck and never overwritten.
+    if (root.disk.status === "ok" && !root.secured) {
+      root.prechecked = false
+      root.chmodCreate = false
+      root.chmodCode = -1
+      root.busy = "securing"
+      chmodProc.running = true
+      return
+    }
     if (!root.prechecked) {
       root.busy = "precheck"
       fileView.reload()
       return
     }
     root.prechecked = false
+    root.secured = false
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
@@ -184,6 +204,7 @@ Item {
       root.pending = []
       root.saveFailed = false
       root.savePaused = false
+      root.reserveRetries = 0
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
@@ -191,10 +212,12 @@ Item {
     root.pending = []
     var created = root.disk.status === "missing"
     root.writeJob = { body: body, settings: merged, created: created }
-    // Lazily tighten an existing file on first edit, or reserve an empty 0600
-    // file before the first write when missing so FileView preserves 0600 from
-    // the first byte written.
-    if (created || (!root.chmodDone && !root.chmodTried)) {
+    // When missing on disk, reserve an empty 0600 file exclusively before
+    // writing so FileView preserves 0600 from the first byte written and a
+    // colliding file is reloaded and validated instead of overwritten.
+    if (created) {
+      root.chmodCreate = true
+      root.chmodCode = -1
       root.busy = "reserving"
       chmodProc.running = true
       return
@@ -314,7 +337,7 @@ Item {
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
     onFileChanged: {
-      if (root.destroying || root.busy === "reserving" || root.busy === "writing") return
+      if (root.destroying || root.busy === "securing" || root.busy === "reserving" || root.busy === "writing") return
       root.watchDirty = true
       if (root.busy === "idle") root.scheduleStep()
     }
@@ -324,6 +347,8 @@ Item {
       var job = root.writeJob
       root.inFlight = []
       root.writeJob = null
+      root.reserveRetries = 0
+      root.secured = false
       if (job) root.disk = { status: "ok", text: job.body, settings: job.settings }
       root.saveFailed = false
       root.savePaused = false
@@ -337,6 +362,7 @@ Item {
       var sent = root.inFlight
       root.inFlight = []
       root.writeJob = null
+      root.secured = false
       root.pending = root.concatOps(sent, root.pending).ops
       console.warn("stonks: failed to write " + root.path)
       root.failSave()
@@ -374,31 +400,58 @@ Item {
     root.scheduleStep()
   }
 
-  // Tightens an existing non-symlink file before the first edit, or reserves
-  // an empty 0600 file before the first write when missing on disk.
+  // Tightens an existing non-symlink file before the final precheck read, or
+  // exclusively reserves an empty 0600 file when missing on disk.
   Process {
     id: chmodProc
-    command: Commands.privateLists(root.path)
-    onExited: function(code) {
-      root.chmodTried = true
-      root.chmodDone = code === 0
-    }
+    command: Commands.privateLists(root.path, root.chmodCreate)
+    onExited: function(code) { root.chmodCode = code }
     onRunningChanged: {
       if (running || root.destroying) return
-      if (root.busy !== "reserving") { root.scheduleStep(); return }
-      var job = root.writeJob
-      if (job && job.created && !root.chmodDone) {
-        // Could not reserve a private file (e.g., symlink or unwritable parent).
+      if (root.busy === "securing") {
+        if (root.chmodCode === 0) {
+          root.secured = true
+          root.watchDirty = false
+          root.busy = "idle"
+          root.scheduleStep()
+        } else if (root.chmodCode === 3 && root.reserveRetries < 2) {
+          root.reserveRetries++
+          root.secured = false
+          root.prechecked = false
+          root.needRead = true
+          root.busy = "idle"
+          root.scheduleStep()
+        } else {
+          root.secured = false
+          root.prechecked = false
+          root.busy = "idle"
+          root.failSave()
+        }
+        return
+      }
+      if (root.busy === "reserving") {
+        if (root.chmodCode === 0) {
+          root.watchDirty = false
+          root.commitWrite()
+          return
+        }
         root.busy = "idle"
         var sent = root.inFlight
         root.inFlight = []
         root.writeJob = null
         root.pending = root.concatOps(sent, root.pending).ops
-        root.failSave()
+        if (root.chmodCode === 3 && root.reserveRetries < 2) {
+          root.reserveRetries++
+          root.prechecked = false
+          root.secured = false
+          root.needRead = true
+          root.scheduleStep()
+        } else {
+          root.failSave()
+        }
         return
       }
-      root.watchDirty = false
-      root.commitWrite()
+      root.scheduleStep()
     }
   }
 
@@ -426,10 +479,11 @@ Item {
 
     // Shared async-write surface (also used by `Sounds` as `service.files`).
     property bool failed: false
-    property bool dirPrivate: false
+    property bool dirOk: false
     property bool asyncWriting: false
     property var asyncQueued: Object.create(null)
     property var activeWrite: null
+    property string activeWritePath: ""
     property int asyncGen: 0
     property bool destroying: false
 
@@ -494,10 +548,11 @@ Item {
       }
     }
 
-    // ---- Serialized async FileView writer (zero boot spawns, zero 10-min forks)
+    // ---- Serialized async FileView writer (zero boot/idle spawns; verifies destination before every write)
 
     function writeAsync(filePath, data, done) {
-      if (quotesCache.destroying || quotesCache.folder === "" || !filePath) {
+      if (quotesCache.destroying || quotesCache.folder === "" || !filePath
+          || filePath.indexOf(quotesCache.folder + "/") !== 0) {
         if (done) done(false)
         return
       }
@@ -514,16 +569,14 @@ Item {
       quotesCache.asyncWriting = true
       quotesCache.asyncGen++
       quotesCache.failed = false
-      quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice() }
-      if (!quotesCache.dirPrivate) {
-        dirProc.running = true
-      } else {
-        // Zero-spawn in-process existence probe: detects external cache folder
-        // removal (where FileView would otherwise recreate it 0755) without
-        // spawning a shell process on every 10-minute quote flush.
-        dirProbe.path = ""
-        dirProbe.path = quotesCache.folder
-      }
+      quotesCache.activeWritePath = filePath
+      quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice(), retried: false }
+      quotesCache.prepareActive()
+    }
+
+    function prepareActive() {
+      quotesCache.dirOk = false
+      dirProc.running = true
     }
 
     function writeActive() {
@@ -540,6 +593,7 @@ Item {
       var gen = quotesCache.asyncGen
       var callbacks = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
       quotesCache.activeWrite = null
+      quotesCache.activeWritePath = ""
       quotesCache.failed = !ok
       try {
         for (var i = 0; i < callbacks.length; i++) callbacks[i](ok)
@@ -560,31 +614,6 @@ Item {
     }
 
     FileView {
-      id: dirProbe
-      path: ""
-      preload: true
-      blockLoading: false
-      printErrors: false
-      onLoaded: {
-        // Folder path resolved to a regular file: re-verify via privateCache.
-        if (quotesCache.destroying || !quotesCache.activeWrite) return
-        dirProbe.path = ""
-        quotesCache.dirPrivate = false
-        dirProc.running = true
-      }
-      onLoadFailed: function(error) {
-        if (quotesCache.destroying || !quotesCache.activeWrite) return
-        dirProbe.path = ""
-        if (error === FileViewError.FileNotFound) {
-          quotesCache.dirPrivate = false
-          dirProc.running = true
-        } else {
-          quotesCache.writeActive()
-        }
-      }
-    }
-
-    FileView {
       id: asyncFile
       preload: false
       blockWrites: false
@@ -592,23 +621,26 @@ Item {
       onSaved: quotesCache.completeWrite(true)
       onSaveFailed: {
         if (quotesCache.destroying) return
-        quotesCache.dirPrivate = false
-        if (quotesCache.activeWrite && quotesCache.activeWrite.retried) return quotesCache.completeWrite(false)
-        if (quotesCache.activeWrite) quotesCache.activeWrite.retried = true
-        dirProc.running = true
+        if (quotesCache.activeWrite && !quotesCache.activeWrite.retried) {
+          quotesCache.activeWrite.retried = true
+          quotesCache.prepareActive()
+          return
+        }
+        quotesCache.completeWrite(false)
       }
     }
 
-    // Runs lazily on the first write of a session (never at cold boot) and on
-    // missing-folder recovery.
+    // Runs only on actual writes (never at cold boot or idle), verifying the
+    // cache directory (0700, non-symlink, user-owned) and target file (0600,
+    // non-symlink, user-owned) before FileView replaces it.
     Process {
       id: dirProc
-      command: Commands.privateCache(quotesCache.folder, quotesCache.path)
+      command: Commands.privateCache(quotesCache.folder, quotesCache.activeWritePath)
       running: false
-      onExited: function(code) { quotesCache.dirPrivate = code === 0 }
+      onExited: function(code) { quotesCache.dirOk = code === 0 }
       onRunningChanged: {
         if (running || quotesCache.destroying || !quotesCache.activeWrite) return
-        if (quotesCache.dirPrivate) quotesCache.writeActive()
+        if (quotesCache.dirOk) quotesCache.writeActive()
         else quotesCache.completeWrite(false)
       }
     }
@@ -623,6 +655,10 @@ Item {
     function noteQuotesChanged() {
       quotesCache.unsaved = true
       noteEntriesChanged()
+    }
+
+    function noteListedChanged() {
+      quotesCache.unsaved = true
     }
 
     function noteEntriesChanged() {

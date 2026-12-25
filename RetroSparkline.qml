@@ -32,9 +32,10 @@ Item {
   readonly property color aboveColor: directionKnown ? upColor : baselineColor
   readonly property color belowColor: directionKnown ? downColor : baselineColor
   readonly property bool drawable: Chart.drawable(geometry)
-  readonly property int inkColumns: drawable
+  readonly property int inkColumns: drawable && geometry && geometry.points && geometry.points.length > 0
     ? Math.min(grid.columns, Math.floor(geometry.points[geometry.points.length - 1].x * grid.columns) + 1) : 0
-  readonly property int firstColumn: drawable ? Chart.retroColumn(grid, geometry.points[0].x) : 0
+  readonly property int firstColumn: drawable && geometry && geometry.points && geometry.points.length > 0
+    ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
   readonly property real lighterInk: 0.45
   readonly property real asideShare: greyAside ? 0.45 : 0.4

@@ -252,9 +252,12 @@ Harness {
         var linkedLists = linkedStorage.createObject(restartHost, { pluginId: "test.link" })
         tryVerify(function() { return linkedLists.ready })
         linkedLists.persist({ range: "5Y" })
-        tryVerify(function() { return !linkedLists.saving })
+        tryVerify(function() { return linkedLists.saveFailed }, 3000)
         var linkModes = sh('stat -c %a "$2/target.json" "$3/target.json" "$3"', linked.folder)
-        harness.check("permissions never follow a symlink", !linkedCacheOk && linkModes === "644\n644\n700", linkedCacheOk + " " + linkModes)
+        var targetUntouched = sh('cat "$2/target.json"').indexOf("5Y") < 0
+        harness.check("permissions and writes never follow a symlink",
+          !linkedCacheOk && linkedLists.saveFailed && targetUntouched && linkModes === "644\n644\n700",
+          linkedCacheOk + " " + linkedLists.saveFailed + " " + targetUntouched + " " + linkModes)
         linkedLists.destroy()
         linked.destroy()
 
@@ -640,13 +643,46 @@ Harness {
       var actions = harness.findAll(body.search, "searchAction")
       if (actions.length > 1) click(body.search, actions[1])
       var committed = within(2000, function() { return !body.adding && footer.visible && service.symbols.indexOf(clickSym) >= 0 })
-      // Search live query via MockHttp and cancel with Esc.
+      // Search live remote-only query ("SHOP", not in All) via MockHttp, preview SHOP.TO (verifying reactive
+      // preview fundamentals + 1Y preview history surviving forgetLeft), and cancel with Esc.
       click(body, "footerAdd")
       within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
       var sf = harness.find(body, "searchField")
       sf.forceActiveFocus()
-      sf.text = "NVDA"
-      var queryLanded = within(3000, function() { return body.search.shown.some(function(r) { return r.symbol === "NVDA" }) })
+      sf.text = "SHOP"
+      var queryLanded = within(3000, function() {
+        return body.search.resultsQuery === "SHOP" && body.search.shown.some(function(r) { return r.symbol === "SHOP.TO" })
+      })
+      var shopIdx = body.search.shown.map(function(r) { return r.symbol }).indexOf("SHOP.TO")
+      if (shopIdx >= 0) body.search.showResult(shopIdx)
+      var previewFundOk = within(3000, function() {
+        return body.previewSymbol === "SHOP.TO" && !!service.previewQuote
+          && !!service.fundamentals["SHOP.TO"] && service.fundamentals["SHOP.TO"].status === "ok"
+      })
+      service.setRange("1Y")
+      var shopHistBefore = harness.mockHttp.counts["SHOP.TO.history"] || 0
+      var preview1yFirst = within(3000, function() {
+        return !!service.previewView.chart && !!service.previewView.chart.history && body.historyShown
+      })
+      var shopHistLoaded = harness.mockHttp.counts["SHOP.TO.history"] || 0
+      body.cancelAdding()
+      within(1500, function() { return !body.adding && footer.visible && body.previewSymbol === "" })
+      service.forgetLeft()
+      click(body, "footerAdd")
+      within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
+      sf = harness.find(body, "searchField")
+      sf.forceActiveFocus()
+      sf.text = "SHOP"
+      within(3000, function() {
+        return body.search.resultsQuery === "SHOP" && body.search.shown.some(function(r) { return r.symbol === "SHOP.TO" })
+      })
+      var shopIdx2 = body.search.shown.map(function(r) { return r.symbol }).indexOf("SHOP.TO")
+      if (shopIdx2 >= 0) body.search.showResult(shopIdx2)
+      var preview1yAgain = within(3000, function() {
+        return body.previewSymbol === "SHOP.TO" && !!service.previewView.chart && !!service.previewView.chart.history && body.historyShown
+      }) && (harness.mockHttp.counts["SHOP.TO.history"] || 0) === shopHistLoaded && shopHistLoaded >= Math.max(1, shopHistBefore)
+      service.setRange("1D")
+      within(1500, function() { return service.range === "1D" })
       sf.forceActiveFocus()
       keyClick(Qt.Key_Escape)
       var searchClosed = within(1500, function() { return !body.adding && footer.visible && harness.find(body, "listControl").visible })
@@ -657,9 +693,9 @@ Harness {
       var alreadyActs = harness.findAll(body.search, "searchAction")
       if (alreadyIdx >= 0 && alreadyIdx < alreadyActs.length) click(body.search, alreadyActs[alreadyIdx])
       var showedExisting = within(1500, function() { return !body.adding && service.featuredSymbol === allList[0] })
-      harness.check("SymbolSearch prefills named lists with All, previews on click across quote ticks, commits Add and Show, and closes on Esc",
-        searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded && searchClosed && showedExisting,
-        [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded, searchClosed, showedExisting].join(" "))
+      harness.check("SymbolSearch prefills named lists with All, loads remote search + preview fundamentals + 1Y preview return, commits Add and Show, and closes on Esc",
+        searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded && previewFundOk && preview1yFirst && preview1yAgain && searchClosed && showedExisting,
+        [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded, previewFundOk, preview1yFirst, preview1yAgain, searchClosed, showedExisting].join(" "))
 
       // Security regression: HTML-like list name in SymbolSearch placeholder stays strictly PlainText and strips control/BIDI chars.
       var htmlListName = '<img src="http://127.0.0.1:1/x">'
@@ -1016,6 +1052,33 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 
+      // Subsequent cache writes re-tighten a recreated 0644 quotes.json and refuse a symlinked quotes.json.
+      sh('rm -f "$3" && printf "{}" > "$3" && chmod 644 "$3"', cachePath)
+      var cacheWrite2 = null
+      service.files.writeAsync(cachePath, '{"version":1,"quotes":{}}\n', function(ok) { cacheWrite2 = ok })
+      var cacheRetightened = within(3000, function() { return cacheWrite2 === true }) && sh('stat -c %a "$3"', cachePath) === "600"
+      var siblingCache = cachePath + ".unrelated"
+      sh('rm -f "$3" && printf "unrelated" > "$3.unrelated" && ln -s "$3.unrelated" "$3"', cachePath)
+      var cacheWriteSym = null
+      service.files.writeAsync(cachePath, '{"second":true}\n', function(ok) { cacheWriteSym = ok })
+      var cacheSymlinkRefused = within(3000, function() { return cacheWriteSym === false })
+        && harness.readFile(siblingCache) === "unrelated"
+      sh('rm -f "$3" "$3.unrelated"', cachePath)
+
+      // Symlinked lists file fails closed and leaves its 0644 target untouched.
+      var siblingLists = harness.listsPath + ".target"
+      sh('cp "$1" "$1.target" && chmod 644 "$1.target" && rm -f "$1" && ln -s "$1.target" "$1"', "")
+      service.persist({ range: "1W" }, false)
+      var listsSymlinkRefused = within(3000, function() { return service.saveFailed })
+        && sh('stat -c %a "$3"', siblingLists) === "644"
+        && JSON.parse(harness.readFile(siblingLists)).range !== "1W"
+      sh('rm -f "$1" && mv "$1.target" "$1"', "")
+      service.saveAgain()
+      var listsRecovered = within(3000, function() { return !service.saveFailed && !service.saving })
+        && sh('stat -c %a "$1"') === "600"
+      sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
+      within(3000, function() { return !service.listsUnreadable && !service.saving })
+
       // Historical data files (1.0.0.json & 1.4.6.json) read whole through a fresh Service.
       var histFiles = harness.env("STONKS_DATA_FILES").trim().split(/\s+/).filter(Boolean)
       var histOk = histFiles.length >= 2
@@ -1029,11 +1092,14 @@ Harness {
       }
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
-      harness.check("Storage enforces 0600, refuses unreadable JSON, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
-        savedOk && mode === "600" && cacheMode === "600" && noticedBad && keptBroken && mended && flushOk
+      harness.check("Storage enforces 0600, refuses unreadable JSON and symlinks, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
+        savedOk && mode === "600" && cacheMode === "600" && cacheRetightened && cacheSymlinkRefused
+          && listsSymlinkRefused && listsRecovered && noticedBad && keptBroken && mended && flushOk
           && afterFlush.note === "external-key" && afterFlush.symbols.indexOf("GOOG") >= 0
           && flushBrokenRefused && histOk,
-        JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
+        JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, cacheRetightened: cacheRetightened,
+          cacheSymlinkRefused: cacheSymlinkRefused, listsSymlinkRefused: listsSymlinkRefused, listsRecovered: listsRecovered,
+          noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 
       // 11. Live unload teardown safety: detaching service & destroying BarWidget + StonksBody emits zero delayed QML TypeErrors.

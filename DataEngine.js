@@ -112,14 +112,26 @@ function createGate(cfg) {
   var state = Http.openGate(limits.capacity)
   var budgetDueAt = 0
 
-  function snapshot() {
+  function buildSnap() {
     return {
-      gate: state, pause: state.pause, paused: state.pause !== "",
+      pause: state.pause, paused: state.pause !== "",
       pausedUntil: state.pausedUntil, loneOut: state.loneOut, warned: state.warned,
       silences: state.silences, pauses: state.pauses, budgetDueAt: budgetDueAt
     }
   }
-  function emit(reopened) { if (cfg.onChange) cfg.onChange(snapshot(), !!reopened) }
+  function sameSnap(a, b) {
+    return a.pause === b.pause && a.paused === b.paused && a.pausedUntil === b.pausedUntil
+      && a.loneOut === b.loneOut && a.warned === b.warned && a.silences === b.silences
+      && a.pauses === b.pauses && a.budgetDueAt === b.budgetDueAt
+  }
+  var lastSnap = buildSnap()
+  function snapshot() { return lastSnap }
+  function emit(reopened) {
+    var next = buildSnap()
+    if (!reopened && sameSnap(lastSnap, next)) return
+    lastSnap = next
+    if (cfg.onChange) cfg.onChange(lastSnap, !!reopened)
+  }
 
   return {
     now: function() { return host.now() },
@@ -201,7 +213,7 @@ function createSearchFeed(cfg) {
       return
     }
     if (cfg.onAsked) cfg.onAsked()
-    activeBatch = sendHttp([Search.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP }, {
+    activeBatch = sendHttp([Search.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP, mayAsk: cfg.mayAsk }, {
       onEnded: function(got) {
         activeBatch = null
         var answer = got.length ? got[0] : null
@@ -261,7 +273,6 @@ function createEngine(cfg) {
       overnight: null,
       lastTrade: null,
       fundamentals: null,
-      histories: Object.create(null),
       nightJoined: null,
       _joinNight: null,
       _joinTrade: null,
@@ -597,15 +608,14 @@ function createEngine(cfg) {
 
   function chartFor(symbol, range, dayClock) {
     if (!symbol) return null
-    var l = listings[symbol]
-    if (!l) return null
-    var q = l.quote
-    var qe = q ? null : l.quoteEntry
-    var night = l.nightJoined
-    var lt = range !== "1D" && !night ? l.lastTrade : null
-    var histEntry = range === "1D" ? null : (l.histories[range] || null)
+    var l = listings[symbol] || null
+    var q = l ? l.quote : null
+    var qe = q ? null : (l ? l.quoteEntry : null)
+    var night = l ? l.nightJoined : null
+    var lt = range !== "1D" && !night && l ? l.lastTrade : null
+    var histEntry = range === "1D" ? null : (state.histories[History.historyKey(symbol, range)] || null)
     var cals = state.calendars
-    var c = l.chartCache
+    var c = l ? l.chartCache : null
     if (c && c.range === range && c.quote === q && c.quoteEntry === qe && c.night === night
         && c.lastTrade === lt && c.histEntry === histEntry && c.dayClock === dayClock && c.calendars === cals)
       return c.chart
@@ -615,17 +625,19 @@ function createEngine(cfg) {
     var ns = night ? singleMap(symbol, night) : EMPTY_MAP
     var lts = lt ? singleMap(symbol, lt) : null
     var built = Chart.viewChart(symbol, range, qs, es, hs, ns, cals, dayClock, lts)
-    if (built && built.quote && built.day && c && c.quote === q && c.night === night && c.lastTrade === lt
-        && c.calendars === cals && c.chart && c.chart.day && sameDayLayout(c.chart.day, built.day)) {
-      built = Object.assign({}, built, { day: c.chart.day, latest: c.chart.latest })
-      if (c.range === range && c.histEntry === histEntry && c.chart.history === built.history
-          && c.chart.failed === built.failed && c.chart.tradesAtNight === built.tradesAtNight) {
-        c.dayClock = dayClock
-        return c.chart
+    if (l) {
+      if (built && built.quote && built.day && c && c.quote === q && c.night === night && c.lastTrade === lt
+          && c.calendars === cals && c.chart && c.chart.day && sameDayLayout(c.chart.day, built.day)) {
+        built = Object.assign({}, built, { day: c.chart.day, latest: c.chart.latest })
+        if (c.range === range && c.histEntry === histEntry && c.chart.history === built.history
+            && c.chart.failed === built.failed && c.chart.tradesAtNight === built.tradesAtNight) {
+          c.dayClock = dayClock
+          return c.chart
+        }
       }
+      l.chartCache = { range: range, quote: q, quoteEntry: qe, night: night, lastTrade: lt,
+        histEntry: histEntry, dayClock: dayClock, calendars: cals, chart: built }
     }
-    l.chartCache = { range: range, quote: q, quoteEntry: qe, night: night, lastTrade: lt,
-      histEntry: histEntry, dayClock: dayClock, calendars: cals, chart: built }
     return built
   }
 
@@ -681,9 +693,12 @@ function createEngine(cfg) {
   }
 
   function dropUnwatched() {
+    var empty = true
+    for (var k in state.asked) { empty = false; break }
+    if (empty) return
     var allowed = state.previewActive && state.previewSymbol ? state.watched.concat([state.previewSymbol]) : state.watched
     var running = state.firstRun.concat(state.refreshRun, state.previewRun)
-    var next = Asks.keptAsks(state.asked, allowed, state.entries, running)
+    var next = Asks.keptAsks(state.asked, allowed, state.entries, running, state.symbols)
     if (next !== state.asked) setAsked(next)
   }
 
@@ -833,21 +848,24 @@ function createEngine(cfg) {
         : Quote.chartUrl(req.symbols[0], twoDays(req.symbols[0]))
     })
     var caps = run.map(function(req) { return req.spark ? Http.SPARK_CAP : Http.DAY_CAP })
+    var batchMayAsk = kind === "preview"
+      ? function() { return state.previewActive && (!cfg.mayAskPreview ? (!cfg.mayAsk || cfg.mayAsk()) : cfg.mayAskPreview()) }
+      : function() { return state.watched.length > 0 && (!cfg.mayAsk || cfg.mayAsk()) }
     emit({ busy: true, landing: true })
-    var handle = sendHttp(urls, host, gates.yahoo, { caps: caps, streaming: true }, {
+    var handle = sendHttp(urls, host, gates.yahoo, { caps: caps, streaming: true, mayAsk: batchMayAsk }, {
       onAnswer: function(answer) {
         var job = runOf(kind)
         if (!job) return
         job.answers = job.answers.concat([answer])
         scheduleQuoteLand()
       },
-      onEnded: function() {
+      onEnded: function(got, halted) {
         if (kind === "first") firstBatch = null
         else if (kind === "preview") previewBatch = null
         else refreshBatch = null
         var job = runOf(kind)
         if (!job) return
-        if (!isYahooPaused()) {
+        if (!halted && !isYahooPaused()) {
           var seen = Object.create(null)
           for (var a = 0; a < job.answers.length; a++) seen[job.answers[a].index] = true
           for (var b = 0; b < job.requests.length; b++)
@@ -948,7 +966,7 @@ function createEngine(cfg) {
     if (next) setAsked(next)
   }
 
-  // ---- History runner (global 40-entry LRU mirrored onto Listing.histories)
+  // ---- History runner (single canonical 40-entry LRU in state.histories)
 
   function coversHistory(req, next) {
     return !!req && !!next && next.ahead === req.ahead && next.range === req.range
@@ -960,18 +978,7 @@ function createEngine(cfg) {
     var prev = state.histories
     var next = History.historiesKept(prev, values, state.historyInUse, historyKeep, historyLru.at)
     for (var old in prev) {
-      if (!(old in next)) {
-        delete historyLru.at[old]
-        var op = old.split("|")
-        if (listings[op[0]]) delete listings[op[0]].histories[op[1]]
-      }
-    }
-    for (var nk in values) {
-      if (nk in next) {
-        var np = nk.split("|")
-        var l = listings[np[0]]
-        if (l) l.histories[np[1]] = next[nk]
-      }
+      if (!(old in next)) delete historyLru.at[old]
     }
     state.histories = next
     emit({ histories: true })
@@ -1051,9 +1058,13 @@ function createEngine(cfg) {
     settleHistory(done.histories)
   }
 
+  function historyMayAsk() {
+    return cfg.mayAskHistory ? cfg.mayAskHistory() : (!cfg.mayAsk || cfg.mayAsk())
+  }
+
   function runHistory() {
     if (!state.historyJob) return
-    if (cfg.mayAskHistory ? !cfg.mayAskHistory() : (cfg.mayAsk && !cfg.mayAsk())) { state.historyWaitingScreen = true; return }
+    if (!historyMayAsk()) { state.historyWaitingScreen = true; return }
     state.historyWaitingScreen = false; state.historyWaitingBudget = false
     if (state.historyJob.ahead) {
       var limit = Math.min(state.historyJob.charts.length, Http.MOST_URLS), granted = 0
@@ -1072,10 +1083,15 @@ function createEngine(cfg) {
     emit({ busy: true })
     var range = state.historyJob.range
     var urls = state.historyJob.charts.map(function(c) { return History.historyUrl(c.symbol, range) })
-    historyBatch = sendHttp(urls, host, gates.yahoo, { cap: Http.HISTORY_CAP }, {
-      onEnded: function(got) {
+    historyBatch = sendHttp(urls, host, gates.yahoo, { cap: Http.HISTORY_CAP, mayAsk: historyMayAsk }, {
+      onEnded: function(got, halted) {
         historyBatch = null
         if (!state.historyJob) return
+        if (halted && !historyMayAsk()) {
+          if (state.historyJob.ahead) { state.historyWanted = null; endHistoryJob() }
+          else { state.historyWaitingScreen = true; emit({ busy: true }) }
+          return
+        }
         historyLanding = { request: state.historyJob, answers: state.historyJob.charts.map(function(c, i) { return answerAt(got, i) }), histories: [] }
         if (!timers.has("historyLand")) timers.set("historyLand", 0, landHistoryStep)
       }
@@ -1124,9 +1140,17 @@ function createEngine(cfg) {
     keepFund(sym, prev && prev.fundamentals ? Object.assign({}, prev, { status: "failed" }) : { status: "failed", fundamentals: null, checkedAt: 0 })
     doneFund()
   }
-  function receiveFundamentals(got) {
+  function fundMayAsk() {
+    return cfg.mayAskFundamentals ? cfg.mayAskFundamentals() : (!cfg.mayAsk || cfg.mayAsk())
+  }
+  function receiveFundamentals(got, halted) {
     fundBatch = null
     if (!state.fundJob) return
+    if (halted && !fundMayAsk()) {
+      state.fundWaitingScreen = true
+      emit({ busy: true })
+      return
+    }
     var answer = got.length ? got[0] : null, step = state.fundJob.step, sym = state.fundJob.symbol
     if (step === "cookie" || step === "crumb") {
       var ok = step === "cookie" ? (!!answer && (answer.kind === "ok" || answer.kind === "missing"))
@@ -1152,7 +1176,7 @@ function createEngine(cfg) {
   function runFundamentals() {
     if (!state.fundJob) return
     if (!wantsFund(state.fundJob.symbol)) { doneFund(); return }
-    if (cfg.mayAskFundamentals ? !cfg.mayAskFundamentals() : (cfg.mayAsk && !cfg.mayAsk())) { state.fundWaitingScreen = true; state.fundWaitingBudget = false; return }
+    if (!fundMayAsk()) { state.fundWaitingScreen = true; state.fundWaitingBudget = false; return }
     state.fundWaitingScreen = false; state.fundWaitingBudget = false
     if (gates.yahoo.take(1) === 0) {
       if (isYahooPaused()) failFund(state.fundJob.symbol)
@@ -1163,7 +1187,7 @@ function createEngine(cfg) {
     var url = state.fundJob.step === "cookie" ? Quote.COOKIE_URL
       : state.fundJob.step === "crumb" ? Quote.CRUMB_URL
       : Quote.quoteUrl(state.fundJob.symbol, state.fundCrumb)
-    fundBatch = sendHttp([url], host, gates.yahoo, { cap: Http.FUNDAMENTALS_CAP }, { onEnded: receiveFundamentals })
+    fundBatch = sendHttp([url], host, gates.yahoo, { cap: Http.FUNDAMENTALS_CAP, mayAsk: fundMayAsk }, { onEnded: receiveFundamentals })
   }
   function lookFundamentals() {
     var still = state.fundFailed.filter(wantsFund)
@@ -1213,7 +1237,7 @@ function createEngine(cfg) {
     }
   }
 
-  function finishRobinhood(mode, changed, retrySymbols) {
+  function finishRobinhood(mode, changed, retrySymbols, listedSettled) {
     if (mode === "overnight") {
       overnightLanding = null; state.overnightBatches = []
       if (retrySymbols.length > 0) {
@@ -1237,7 +1261,7 @@ function createEngine(cfg) {
     }
     var derivCh = changed ? syncDerived(false) : {}
     var projCh = mode === "listDates" && changed ? rebuildWatchlistProjections() : {}
-    emit(Object.assign({ overnight: changed, busy: true }, derivCh, projCh))
+    emit(Object.assign({ overnight: changed, busy: true, listedSettled: !!listedSettled }, derivCh, projCh))
     if (cfg.onOvernightLanded) cfg.onOvernightLanded()
   }
 
@@ -1270,8 +1294,10 @@ function createEngine(cfg) {
     var next = Object.assign({}, state.overnightEntries), g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
     for (var b = 0; b < state.overnightBatches.length; b++) {
       var cur = state.overnightBatches[b]
+      var skipped = job.halted && !job.hadAnswer[b]
       for (var i = 0; i < cur.symbols.length; i++) {
         var s = cur.symbols[i], prev = state.overnightEntries[s], got = job.listings[s]
+        if (skipped && !got) continue
         if (!got && !prev && cur.span === "hour") continue
         var entry = null
         if (got) entry = { status: "ok", bars: got.bars, through: got.through, at: state.overnightAskedAt }
@@ -1288,11 +1314,13 @@ function createEngine(cfg) {
     finishRobinhood("overnight", changed, retrySymbols)
   }
 
-  function landLastTrade(got) {
+  function landLastTrade(got, halted) {
     var next = Object.assign({}, state.lastTradeEntries), g = gates.robinhood.state(), blip = isRobinhoodBlip(), retrySymbols = [], changed = false
     for (var b = 0; b < state.lastTradeBatches.length; b++) {
       var syms = state.lastTradeBatches[b]
-      var trades = parseJson(answerAt(got, b), function(j) { return Overnight.lastTrades(j, syms) })
+      var ans = answerAt(got, b)
+      if (halted && !ans) continue
+      var trades = parseJson(ans, function(j) { return Overnight.lastTrades(j, syms) })
       if (trades) {
         for (var i = 0; i < syms.length; i++) {
           var s = syms[i], had = state.lastTradeEntries[s], tr = trades[s]
@@ -1318,37 +1346,47 @@ function createEngine(cfg) {
     finishRobinhood("lastTrade", changed, retrySymbols)
   }
 
-  function landListDates(got) {
-    var next = Object.assign({}, state.listDateEntries), now = host.now()
+  function landListDates(got, halted) {
+    var next = Object.assign({}, state.listDateEntries), now = host.now(), changed = false, newlySettled = false
     for (var b = 0; b < state.listDateBatches.length; b++) {
       var batch = state.listDateBatches[b]
-      var dates = parseJson(answerAt(got, b), function(j) { return Overnight.listDates(j, batch) })
+      var ans = answerAt(got, b)
+      if (halted && !ans) continue
+      var dates = parseJson(ans, function(j) { return Overnight.listDates(j, batch) })
       for (var i = 0; i < batch.length; i++) {
         var sym = batch[i]
-        var entry = Overnight.listDateEntry(dates, sym, state.listDateEntries[sym], state.listDateAskedAt)
-        if (Overnight.listDateSettled(entry, now)) entry = Object.assign({}, entry, { settled: true })
+        var prev = state.listDateEntries[sym]
+        var entry = Overnight.listDateEntry(dates, sym, prev, state.listDateAskedAt)
+        if (Overnight.listDateSettled(entry, now)) {
+          entry = Object.assign({}, entry, { settled: true })
+          if (!prev || !prev.settled) newlySettled = true
+        }
         next[sym] = entry
+        changed = true
         var l = ensureListing(sym, !state.symbolSet[sym])
         l.listDate = entry
         if (applyListDateToQuote(l, now)) l.newestStale = true
       }
     }
-    state.listDateEntries = next
-    finishRobinhood("listDates", true, [])
+    if (changed) state.listDateEntries = next
+    finishRobinhood("listDates", changed, [], newlySettled)
   }
 
-  function receiveRobinhood(mode, got) {
+  function receiveRobinhood(mode, got, halted) {
+    var screenHalted = !!halted && !!cfg.mayAsk && !cfg.mayAsk()
     if (mode === "overnight") {
       overnightBatch = null
-      overnightLanding = { answers: state.overnightBatches.map(function(b, i) { return answerAt(got, i) }), batch: 0, results: null, read: 0, listings: {} }
+      if (screenHalted && (!got || got.length === 0)) { finishRobinhood("overnight", false, []); return }
+      var answers = state.overnightBatches.map(function(b, i) { return answerAt(got, i) })
+      overnightLanding = { answers: answers, hadAnswer: answers.map(function(a) { return !!a }), halted: screenHalted, batch: 0, results: null, read: 0, listings: {} }
       if (!timers.has("overnightLand")) timers.set("overnightLand", 0, landOvernightStep)
     } else if (mode === "lastTrade") {
       lastTradeBatch = null
-      lastTradeLanding = got
-      if (!state.holding) landLastTrade(got)
+      lastTradeLanding = { got: got, halted: screenHalted }
+      if (!state.holding) landLastTrade(got, screenHalted)
     } else {
       listDateBatch = null
-      landListDates(got)
+      landListDates(got, screenHalted)
     }
   }
 
@@ -1373,7 +1411,7 @@ function createEngine(cfg) {
         else if (mode === "lastTrade") { state.lastTradeBatches = batches; state.lastTradeAskedAt = at; state.lastTradeRetried = true }
         else { state.listDateBatches = batches; state.listDateAskedAt = at; state.listDateRetried = true }
         emit({ busy: true })
-        timers.set(mode + "Held", 0, function() { receiveRobinhood(mode, []) })
+        timers.set(mode + "Held", 0, function() { receiveRobinhood(mode, [], false) })
       }
       return
     }
@@ -1386,7 +1424,7 @@ function createEngine(cfg) {
       : cut.map(mode === "lastTrade" ? Overnight.lastTradeUrl : Overnight.listDateUrl)
     var caps = mode === "overnight" ? cut.map(function(b) { return Http.overnightCap(b.symbols.length, b.span) })
       : cut.map(function(b) { return mode === "lastTrade" ? Overnight.lastTradeCap(b.length) : Http.instrumentsCap(b.length) })
-    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps }, { onEnded: function(got) { receiveRobinhood(mode, got) } })
+    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps, mayAsk: cfg.mayAsk }, { onEnded: function(got, halted) { receiveRobinhood(mode, got, halted) } })
     if (mode === "overnight") overnightBatch = handle
     else if (mode === "lastTrade") lastTradeBatch = handle
     else listDateBatch = handle
@@ -1394,14 +1432,18 @@ function createEngine(cfg) {
 
   // ---- GitHub release check runner
 
+  function releaseMayAsk() {
+    return cfg.mayAskRelease ? cfg.mayAskRelease() : (!cfg.mayAsk || cfg.mayAsk())
+  }
   function runRelease() {
     if (!state.releaseReady || releaseBatch || state.releaseVersion !== "") return
-    if (cfg.mayAskRelease ? !cfg.mayAskRelease() : (cfg.mayAsk && !cfg.mayAsk())) { state.releaseWaiting = true; return }
+    if (!releaseMayAsk()) { state.releaseWaiting = true; return }
     state.releaseWaiting = false
     if (gates.github.take(1) === 0) return
-    releaseBatch = sendHttp([Settings.MANIFEST_URL], host, gates.github, { cap: Http.MANIFEST_CAP }, {
-      onEnded: function(got) {
+    releaseBatch = sendHttp([Settings.MANIFEST_URL], host, gates.github, { cap: Http.MANIFEST_CAP, mayAsk: releaseMayAsk }, {
+      onEnded: function(got, halted) {
         releaseBatch = null
+        if (halted && !releaseMayAsk()) { state.releaseWaiting = true; return }
         var answer = got.length ? got[0] : null
         var ver = answer && answer.kind === "ok" ? Settings.manifestVersion(answer.body) : ""
         if (ver !== "") {
@@ -1540,6 +1582,10 @@ function createEngine(cfg) {
     setWatched: function(list) {
       state.watched = list ? list.slice() : []
       state.watchedSet = toSet(state.watched)
+      if (state.watched.length === 0) {
+        if (firstBatch) firstBatch.stop()
+        if (refreshBatch) refreshBatch.stop()
+      }
       dropUnwatched()
       enqueueFirstAnswers()
       sendWaiting()
@@ -1579,7 +1625,8 @@ function createEngine(cfg) {
       var prev = state.previewSymbol
       state.previewSymbol = s
       state.previewActive = act
-      if (prev && prev !== s && !state.symbolSet[prev]) {
+      if (prev && (!act || prev !== s) && !state.symbolSet[prev]) {
+        if (previewBatch && state.previewRun.indexOf(prev) >= 0) previewBatch.stop()
         dropUnwatched()
       }
       if (act) {
@@ -1668,7 +1715,7 @@ function createEngine(cfg) {
         if (state.landing.length > 0) scheduleQuoteLand()
         if (historyLanding && !timers.has("historyLand")) timers.set("historyLand", 0, landHistoryStep)
         if (overnightLanding && !timers.has("overnightLand")) timers.set("overnightLand", 0, landOvernightStep)
-        if (lastTradeLanding) landLastTrade(lastTradeLanding)
+        if (lastTradeLanding) landLastTrade(lastTradeLanding.got, lastTradeLanding.halted)
       }
     },
 
@@ -1774,6 +1821,19 @@ function createEngine(cfg) {
         var derivCh = syncDerived(false)
         emit(Object.assign({ fundamentals: changedFund, overnight: changedOver || changedLT || changedLD }, derivCh))
       }
+      dropUnwatched()
+    },
+
+    pauseForScreens: function() {
+      if (firstBatch) firstBatch.stop()
+      if (refreshBatch) refreshBatch.stop()
+      if (previewBatch) previewBatch.stop()
+      if (historyBatch) historyBatch.stop()
+      if (fundBatch) fundBatch.stop()
+      if (overnightBatch) overnightBatch.stop()
+      if (lastTradeBatch) lastTradeBatch.stop()
+      if (listDateBatch) listDateBatch.stop()
+      if (releaseBatch) releaseBatch.stop()
     },
 
     clearExpiredBudgets: function(now) {

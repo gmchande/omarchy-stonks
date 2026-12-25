@@ -1,4 +1,6 @@
 import { test, expect, describe } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { load } from "./load.js"
 import { requestUrl } from "./request-url.js"
 
@@ -387,7 +389,36 @@ describe("Http.js transport security and bounds", () => {
     expect([sent4.length, xhrs4[0].aborted, xhrs4[2].aborted, gate4.state().pause]).toEqual([3, true, true, "refused"])
     expect(ended4.map(a => [a.index, a.kind])).toEqual([[1, "refused"]])
 
-    // 5. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
+    // 5. Overlapping 429 on a second batch sharing a gate terminates the first 4-URL batch cleanly
+    //    (aborting peers, calling onEnded once, and leaving isOut() === false).
+    const gate5 = DataEngine.createGate({ hostName: "Yahoo", host })
+    const xhrs5 = []
+    let ended5 = 0
+    const batch5 = Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
+      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA",
+      "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL"
+    ], {
+      gate: gate5, after: clock.after,
+      transport: makeTransport(xhr => { xhrs5.push(xhr) })
+    }, { onEnded: () => { ended5++ } })
+    let xhr5Other = null
+    Http.sendBatch(["https://query1.finance.yahoo.com/v8/finance/chart/SPY"], {
+      gate: gate5, after: clock.after,
+      transport: makeTransport(xhr => { xhr5Other = xhr })
+    }, {})
+    expect(xhrs5.length).toBe(3)
+    xhr5Other.emit(4, { status: 429, responseText: "Too Many Requests" })
+    xhrs5[0].emit(4, { status: 200, responseText: "{}" })
+    xhrs5[1].emit(4, { status: 200, responseText: "{}" })
+    xhrs5[2].emit(4, { status: 200, responseText: "{}" })
+    clock.advance(120000)
+    batch5.stop()
+    clock.flush()
+    expect([gate5.state().pause, ended5, batch5.isOut(), xhrs5.length]).toEqual(["refused", 1, false, 3])
+
+    // 6. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
     let mixedRes = null
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
@@ -868,6 +899,112 @@ describe("DataEngine.js unified store and runners", () => {
     const line2 = engine.lineFor("NEWCO", 0)
     expect(line1).not.toBeNull()
     expect(line2).toBe(line1)
+
+    engine.destroy()
+  })
+
+  test("mid-batch lock/hide halts queued dispatches and resumes on wake; abandoned previews clear asked/owed/quotesBusy; 1Y preview survives forgetLeft; listDate settle dirties cache", () => {
+    const clock = makeClock(1791399600)
+    const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
+    let allowed = true
+    const pending = []
+    const transport = makeTransport((xhr, url) => { pending.push({ xhr, url }) })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const changes = []
+    const engine = DataEngine.createEngine({
+      host, mayAsk: () => allowed, onChange: ch => { changes.push(ch) }
+    })
+    engine.setCalendars(calendars, [])
+
+    // 1. 80-symbol warmup: locking mid-batch (mayAsk -> false) after 3 dispatches starts 0 further URLs,
+    //    leaves remaining symbols cleanly in asked (not failed), and completes them when unlocked.
+    const syms80 = ["AAPL"].concat(Array.from({ length: 79 }, (_, i) => "US" + (i + 1)))
+    engine.setSymbols(syms80)
+    engine.setFeatured("AAPL")
+    engine.setCharted(["AAPL"])
+    engine.setWatched(["AAPL"])
+    engine.setReady(true)
+    expect(pending.length).toBe(3)
+    allowed = false
+    pending.shift().xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 200, 198) })
+    clock.flush()
+    expect(pending.length).toBe(2) // aborted peers, zero 4th/5th dispatch while locked!
+    expect(engine.snapshot().quotes.AAPL.price).toBe(200)
+    expect(Object.values(engine.snapshot().entries).some(e => e.status === "failed")).toBe(false)
+    pending.length = 0
+    allowed = true
+    engine.sendWaiting()
+    expect(pending.length).toBeGreaterThan(0)
+    while (pending.length > 0) {
+      const req = pending.shift()
+      if (req.url.includes("/spark")) {
+        const list = decodeURIComponent(req.url.match(/symbols=([^&]+)/)[1]).split(",")
+        req.xhr.emit(4, { status: 200, responseText: sparkPayload(list) })
+      } else {
+        const sym = decodeURIComponent(req.url.match(/\/chart\/([^?]+)/)[1])
+        req.xhr.emit(4, { status: 200, responseText: chartPayload(sym, 100, 99) })
+      }
+      clock.advance(0)
+    }
+    clock.flush()
+    expect(Object.keys(engine.snapshot().quotes).length).toBe(80)
+
+    // 2. Abandoned previews cleared + forgetLeft before replies land never leave asked/owed/quotesBusy stuck.
+    for (const p of ["PREV1", "PREV2", "PREV3"]) {
+      engine.setPreview(p, true)
+      engine.setPreview("", false)
+      engine.forgetLeft("", clock.now(), 60)
+    }
+    clock.advance(60000)
+    expect(engine.snapshot().asked).toEqual({})
+    expect(engine.snapshot().owed).toEqual({})
+    expect(engine.snapshot().quotesBusy).toBe(false)
+
+    // 3. Returning to a 1Y preview after clearing and forgetLeft still serves cached history from state.histories.
+    pending.length = 0
+    engine.setPreview("SHOP.TO", true)
+    engine.requestHistory("SHOP.TO", "1Y", false)
+    while (pending.length > 0) {
+      const req = pending.shift()
+      if (req.url.includes("range=1y")) {
+        req.xhr.emit(4, { status: 200, responseText: chartPayload("SHOP.TO", 120, 110) })
+      } else {
+        req.xhr.emit(4, { status: 200, responseText: chartPayload("SHOP.TO", 120, 119) })
+      }
+      clock.advance(0)
+    }
+    clock.flush()
+    expect(engine.chartFor("SHOP.TO", "1Y", 0).history).not.toBeNull()
+    engine.setPreview("", false)
+    engine.forgetLeft("", clock.now(), 60)
+    expect(engine.listings["SHOP.TO"]).toBeUndefined()
+    engine.setPreview("SHOP.TO", true)
+    engine.requestHistory("SHOP.TO", "1Y", false)
+    expect(pending.filter(r => r.url.includes("range=1y")).length).toBe(0)
+    while (pending.length > 0) {
+      const req = pending.shift()
+      req.xhr.emit(4, { status: 200, responseText: chartPayload("SHOP.TO", 120, 119) })
+      clock.advance(0)
+    }
+    clock.flush()
+    expect(engine.chartFor("SHOP.TO", "1Y", 0).history).not.toBeNull()
+    engine.setPreview("", false)
+    clock.flush()
+
+    // 4. Settling an old IPO date emits listedSettled: true once and false on repeat.
+    pending.length = 0
+    changes.length = 0
+    engine.fetchListDates(["AAPL"], clock.now())
+    expect(pending.length).toBe(1)
+    pending.shift().xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [{ symbol: "AAPL", list_date: "1980-12-12" }] }) })
+    clock.flush()
+    expect(engine.snapshot().listDateEntries.AAPL.settled).toBe(true)
+    expect(changes.some(c => c.listedSettled === true)).toBe(true)
+    changes.length = 0
+    engine.fetchListDates(["AAPL"], clock.now() + 10)
+    pending.shift().xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [{ symbol: "AAPL", list_date: "1980-12-12" }] }) })
+    clock.flush()
+    expect(changes.some(c => c.listedSettled === true)).toBe(false)
 
     engine.destroy()
   })

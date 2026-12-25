@@ -84,6 +84,11 @@ Item {
   property var quotes: ({})
   property var entries: ({})
   property var previewEntries: ({})
+  property var previewQuote: null
+  function syncPreviewQuote() {
+    var pq = previewSymbol && engine ? engine.quoteOf(previewSymbol) : null
+    if (root.previewQuote !== pq) root.previewQuote = pq
+  }
   property var owed: ({})
   property var asking: ({})
   property var nights: ({})
@@ -149,9 +154,9 @@ Item {
         if (ch.nightSymbols && root.nightSymbols !== s.nightSymbols) root.nightSymbols = s.nightSymbols
         root.rawYahooHole = s.rawYahooHole
         if (ch.gates) {
-          root.yahooGate = s.gates.yahoo
-          root.robinhoodGate = s.gates.robinhood
-          root.githubGate = s.gates.github
+          if (root.yahooGate !== s.gates.yahoo) root.yahooGate = s.gates.yahoo
+          if (root.robinhoodGate !== s.gates.robinhood) root.robinhoodGate = s.gates.robinhood
+          if (root.githubGate !== s.gates.github) root.githubGate = s.gates.github
         }
         if (ch.release && root.mainVersion !== s.releaseVersion) root.mainVersion = s.releaseVersion
         root.quotesInFlight = s.quotesInFlight
@@ -168,13 +173,15 @@ Item {
         root.lastTradeBusy = s.lastTradeBusy
         root.listDateBusy = s.listDateBusy
         root.overnightAskedAt = s.overnightAskedAt
+        if (ch.quotes || ch.entries || ch.previewEntries || ch.overnight) root.syncPreviewQuote()
         if (ch.quotes || ch.entries || ch.previewEntries || ch.nights || ch.histories || ch.overnight) root.engineChartRev++
         if (ch.quotes) { quotesCache.noteQuotesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
         if (ch.entries) { quotesCache.noteEntriesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
+        if (ch.listedSettled) { quotesCache.noteListedChanged(); Qt.callLater(quotesCache.flush) }
         if (ch.landing) Qt.callLater(quotesCache.flush)
         if (ch.quotes || ch.overnight || ch.nights) Qt.callLater(root.logVisibleFills)
         if (ch.busy || ch.landing || ch.gates) Qt.callLater(root.releaseOrder)
-        if (ch.gates || ch.owed || ch.newestTrades) root.armClockSoon()
+        if (ch.gates || ch.owed || ch.newestTrades || (ch.quotes && root.soundsOn)) root.armClockSoon()
       },
       onGateReopened: function(hostName) {
         if (root.tearingDown) return
@@ -348,6 +355,7 @@ Item {
     previewResult = s && result && String(result.symbol || "").toUpperCase() === s ? result : null
     if (s) previewRest.restart(); else previewRest.stop()
     if (engine) engine.setPreview(previewSymbol, false)
+    syncPreviewQuote()
     showHistory(false)
     if (before && before !== previewSurface && s) previewTaken(before)
   }
@@ -355,6 +363,7 @@ Item {
   function syncPreviewEngine() {
     if (!engine) return
     engine.setPreview(previewSymbol, previewRests && previewSymbol !== "" && allSymbols.indexOf(previewSymbol) < 0)
+    syncPreviewQuote()
   }
   onPreviewShownChanged: if (previewShown) { syncPreviewEngine(); if (engine) engine.sendWaiting(); askOvernight() }
 
@@ -512,9 +521,9 @@ Item {
   function chartedOnShow() { return openSurfaces.length > 0 ? [view.featured].concat(previewShown ? [previewSymbol] : []) : [] }
   readonly property var fundamentalsWanted: {
     var c = chartedOnShow()
-    if (c.length === 0 || !engine) return []
-    var qs = quotes, pqs = previewSymbol && engine.quoteOf(previewSymbol) ? ({ [previewSymbol]: engine.quoteOf(previewSymbol) }) : ({})
-    return Asks.fundamentalsWanted(c, qs, pqs)
+    if (c.length === 0) return []
+    var pqs = previewSymbol && previewQuote ? ({ [previewSymbol]: previewQuote }) : ({})
+    return Asks.fundamentalsWanted(c, quotes, pqs)
   }
   onFundamentalsWantedChanged: if (engine) engine.setFundamentalsWanted(fundamentalsWanted)
 
@@ -591,7 +600,7 @@ Item {
   onOvernightDueAtChanged: armClockSoon()
   function robinhoodAsking() {
     var p = previewSymbol
-    var pq = (engine && p ? engine.quoteOf(p) : null) || previewResult
+    var pq = previewQuote || previewResult
     return {
       open: openSurfaces.length > 0, pill: pillInBar, featured: openSurfaces.length ? view.featured : barSymbol,
       quoteEntries: entries, quotes: quotes, yahooHole: rawYahooHole,
@@ -633,6 +642,7 @@ Item {
     if (featuredTaken && view.featured !== featuredTaken.symbol) featuredTaken = null
     showHistory(false)
     if (featuredChanged && openSurfaces.length) { askDue(); askOvernight() }
+    if (featuredChanged && soundsOn) armClockSoon()
   }
 
   function answersLanded() {
@@ -653,7 +663,7 @@ Item {
     settleArrivals()
     Qt.callLater(forgetLeft)
   }
-  onPreviewSymbolChanged: Qt.callLater(forgetLeft)
+  onPreviewSymbolChanged: { syncPreviewQuote(); Qt.callLater(forgetLeft) }
   onLastRemovalChanged: Qt.callLater(forgetLeft)
 
   function forgetLeft() {
@@ -711,7 +721,7 @@ Item {
   }
   function refreshRange() {
     if (!engineReady || !engine || historyBusy) return
-    var pqs = previewSymbol && engine.quoteOf(previewSymbol) ? ({ [previewSymbol]: engine.quoteOf(previewSymbol) }) : ({})
+    var pqs = previewSymbol && previewQuote ? ({ [previewSymbol]: previewQuote }) : ({})
     var stale = Asks.staleHistory(historyCharts(), view.range, historyEntries, quotes, pqs, wallSecond(), calendars)
     if (stale !== "" && screensClear()) engine.requestHistory(stale, view.range, false)
   }
@@ -812,8 +822,8 @@ Item {
     var at = 0
     for (var i = 0; i < syms.length; i++) {
       var sym = syms[i], nt = newestTrades[sym]
-      if (!nt && sym === previewSymbol && engine && engine.quoteOf(sym))
-        nt = Chart.newestTradeOf(sym, engine.quoteOf(sym), nights, calendars)
+      if (!nt && sym === previewSymbol && previewQuote)
+        nt = Chart.newestTradeOf(sym, previewQuote, nights, calendars)
       if (!nt || nt.phase !== "overnight" || nt.t === null || nt.t === undefined) continue
       var stamp = nt.t + Overnight.OVERNIGHT_AS_OF + 1
       var due = stamp > t ? stamp : nt.t + Overnight.OVERNIGHT_STALE + 1
@@ -897,7 +907,16 @@ Item {
     if (at !== dayClock) dayClock = at
     if (openSurfaces.length > 0 && viewDayClock !== dayClock) viewDayClock = dayClock
   }
-  onScreensOffChanged: { stepDayClock(); if (screensOff) clock.stop(); else { tick(); Qt.callLater(screensAnswered) } }
+  onScreensOffChanged: {
+    stepDayClock()
+    if (screensOff) {
+      clock.stop()
+      if (engine) engine.pauseForScreens()
+    } else {
+      tick()
+      Qt.callLater(screensAnswered)
+    }
+  }
   onOpenSurfacesChanged: { stepDayClock(); armClockSoon() }
   Component.onCompleted: { ensureEngine(); stepDayClock(); attachNetworking() }
   Component.onDestruction: {
