@@ -78,15 +78,16 @@ feed_tree() {
   fi
 }
 
-# plugin_tree HARNESS: copies of the whole plugin beside the shell's Ui and
-# Commons, its manifest too, which the version watch reads. Copies, so a
-# script can patch one, or move the manifest's version. A harness that
+# plugin_tree HARNESS: a config folder with copies of the whole plugin
+# beside the shell's Ui and Commons, its manifest too, which the version
+# watch reads. Copies, so a script can patch one, or move the manifest's
+# version. A harness that
 # builds the whole plugin hands it a stand-in for Hyprland
 # (test/boundaries.sh), so none asks the owner's desktop whether its screens
 # are off.
 plugin_tree() {
   need_shell
-  root="$work"
+  root="$work/config"
   mkdir -p "$root/plugin"
   cp "$plugin"/*.qml "$plugin"/*.js "$plugin/calendars.json" "$plugin/manifest.json" "$root/plugin/"
   cp -r "$plugin/sounds" "$root/plugin/"
@@ -108,6 +109,22 @@ card_window() {
     patch_copy plugin/CardWindow.qml 's/^      height: root.drawnHeight$/      height: root.contentHeight/'
     patch_copy plugin/CardWindow.qml '/^      clip: root.drawnHeight/d'
   fi
+}
+
+# install_plugin: moves the tree's plugin to where Omarchy installs one,
+# outside the shell's config folder, and starts the harness on the shell's
+# own first line. Only there does Qt give a file a Loader names a type of its
+# own, so a cast to that type, which works inside the tree, fails here as it
+# does for users. The plugin loads its own files from qs://, so the stand-in
+# for the hosts goes on that copy of Http.js: on the file:// one, a second
+# copy, the plugin would ask the real hosts.
+install_plugin() {
+  local installed="$HOME/.config/omarchy/plugins/grvc.stonks"
+  mkdir -p "${installed%/*}"
+  mv "$root/plugin" "$installed"
+  sed -i "s|\"plugin\([/\"]\)|\"file://$installed\1|g" "$root/shell.qml" "$root/Harness.qml"
+  sed -i "s|\"plugin/|\"qs://$installed/|" "$root/MockBridge.js"
+  sed -i '1i //@ pragma OmarchyLoadPatch' "$root/shell.qml"
 }
 
 # patch_copy FILE SED: run one sed command on the tree's copy of FILE (a
@@ -149,7 +166,7 @@ run_qs() {
 stonks_warnings() {
   local names
   names=$(cd "$plugin" && ls -- *.qml | sed 's/\.qml$//' | paste -sd '|')
-  awk -v files="(@|/qs/)(plugin/)?($names)\\\\.qml" '
+  awk -v files="(@|/qs/|/plugins/grvc.stonks/)(plugin/)?($names)\\\\.qml" '
     /^ *(DEBUG|INFO|WARN|ERROR|FATAL)[: ]/ {
       warned = $1 ~ /^(WARN|ERROR|FATAL)/
       entry = $0

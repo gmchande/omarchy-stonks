@@ -9,6 +9,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 plugin_tree ui.qml
 card_window
+install_plugin
 scratch_home v1-data.json grvc.stonks.json
 # Simulate an upgrade from files created under umask 022.
 mkdir -p "$XDG_CACHE_HOME/grvc.stonks"

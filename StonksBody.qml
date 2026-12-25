@@ -826,7 +826,7 @@ Item {
         root.say(code === 0 ? "Copied a screenshot of " + shown : "Saved a screenshot of " + shown + " · copying it failed")
       }
     })
-    if (!taken) { shotRequested = false; shareLoader.source = "" }
+    if (!taken) { shotRequested = false; shareLoader.source = ""; say("Screenshot not taken · try again") }
   }
   Item {
     width: 0; height: 0; clip: true

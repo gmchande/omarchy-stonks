@@ -63,14 +63,15 @@ Item {
 
   QtObject {
     id: shutter
-    readonly property Camera cam: cameraLoader.item as Camera
+    // Untyped: the shell gives the Loader's Camera a type of its own, so a cast
+    // to the `Camera` named here is null.
+    readonly property var cam: cameraLoader.item
     readonly property bool busy: cam ? cam.busy : false
     function shoot(item, symbol, taken, done) {
       cameraLoader.active = true
-      var c = cameraLoader.item as Camera
-      if (!c) return false
-      c.pluginId = root.pluginId
-      return c.shoot(item, symbol, taken, done)
+      if (!cam) return false
+      cam.pluginId = root.pluginId
+      return cam.shoot(item, symbol, taken, done)
     }
   }
 

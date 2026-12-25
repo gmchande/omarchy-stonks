@@ -46,10 +46,13 @@ Harness {
   }
   QtObject { id: offMonitor; property var lastIpcObject: ({ dpmsStatus: false }) }
 
-  Stonks.Plugin { id: plugin; hyprland: hyprlandStandIn
-    shell: shellApi
-    manifest: harness.pluginManifest()
-    wallClock: function() { return harness.time }
+  // Made by its address, as the shell makes an installed plugin's
+  // (`install_plugin`).
+  readonly property var plugin: {
+    var entry = Qt.createComponent("plugin/Plugin.qml")
+    if (entry.status !== Component.Ready) console.log("FAIL the plugin loads — " + entry.errorString())
+    return entry.createObject(null, { hyprland: hyprlandStandIn, shell: shellApi, manifest: harness.pluginManifest(),
+      wallClock: function() { return harness.time } })
   }
   readonly property var service: plugin.service
   readonly property var app: plugin.windowHost.app
@@ -170,6 +173,7 @@ Harness {
 
     function test_ui() {
       quiet()
+      harness.check("the walk's prices come from the saved answers, never a real host", harness.mockHttp.requests.length > 0)
 
       // 1. Cold boot laziness: App, Sounds & Camera stay unallocated when unused, Updates defers .git/config, and zero audio spawns occur.
       var bootAppLazy = plugin.windowHost.app === null
@@ -332,6 +336,12 @@ Harness {
         harness.check("a failed " + (failGrab ? "grab" : "save") + " frees its reservation",
           code === 1 && reserved !== "" && sh('[ ! -e "$3" ] && echo gone', reserved) === "gone", reserved)
       }
+
+      pBody.camera = { busy: false, shoot: function() { return false } }
+      click(pBody, "cameraButton")
+      var refusedSaid = within(3000, function() { return pBody.note === "Screenshot not taken · try again" })
+      harness.check("A screenshot that can't start says so and frees the camera", refusedSaid && !pBody.shotBusy, pBody.note)
+      pBody.camera = Qt.binding(function() { return panel.camera })
 
       // 3. Everyday keys, ? sheet, scrub + Esc order, pin to bar, delete + Ctrl+Z, range & look.
       var syms = service.shown.slice()
