@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Boundaries in the production source that no flow can see: who may run a
-# command, read or write a file, or make a request, as the README's "What it
-# runs" says; that the rule files stay pure; that every Text uses PlainText;
+# command, read or write a file, or make a request (matching the README's
+# "Data and updates" hosts and the allowed external programs list below);
+# that every Text uses PlainText;
 # that colours come from the theme; that every animation keeps the shell's
 # timing; that the bar entry holds only the pill's forms; and that no file
 # takes QtQuick's Sprite name.
@@ -46,6 +47,8 @@ only '\bduration:[ \t]*+(?!Layout\.duration\(|Style\.duration\()' ChartMotion.qm
 # Only the camera grabs and saves a picture, puts it on the clipboard, and
 # sends a notification.
 only 'grabToImage|saveToFile|wl-copy|omarchy-notification-send|notify-send' Camera.qml
+none '\bQuickshell\b|\.startDetached\s*\(|grabToImage|saveToFile' *.js
+none '\.loadImage\s*\(' *.qml *.js
 only '\.exec\s*\(|pw-play|Commands\.(dndCheck|silence|play)\b' Sounds.qml
 none '\.exec\s*\((?!Commands\.play\(file\)\)\s*$)' Sounds.qml
 none 'pw-play' Sounds.qml
@@ -94,7 +97,7 @@ const strings = /"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\
 const regex = /(?<=(?:^|[(:,=!?;{\[&|]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/;
 const quoted = new RegExp([comments, strings, regex].map(re => re.source).join("|"), "gm");
 const command = /^Commands\.(?:privateLists|privateCache|screenshotPrepare|screenshotCommit|screenshotNotify|screenshotDiscard|play|silence|dndCheck|restartShell|update)\([\w., \t]*\)$/;
-const bannedTypes = /\b(?:(Text)|(Label|TextEdit|TextArea|Image|AnimatedImage|BorderImage|ToolTip|WebView))\s*\{/g;
+const bannedTypes = /\b(?:(Text)|(Label|TextEdit|TextArea|Image|AnimatedImage|BorderImage|SizedImage|BackgroundMedia|ToolTip|WebView))\s*\{/g;
 for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
   const code = fs.readFileSync(path, "utf8").replace(quoted, (s, comment) => s.replace(/[^\n]/g, comment ? " " : "#"));
   const report = (at, reason) => console.log(path + ":" + code.slice(0, at).split("\n").length + ": " + reason);

@@ -22,7 +22,7 @@ var HISTORY_FRESH = 15 * 60
 
 function historyUrl(symbol, range) {
   var spec = HISTORY_RANGES[range]
-  if (!spec) return null
+  if (!spec || !Format.validSymbol(symbol)) return null
   return Quote.CHART_URL + encodeURIComponent(symbol) + "?range=" + spec.range + "&interval=" + spec.interval
 }
 

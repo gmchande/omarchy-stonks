@@ -244,6 +244,7 @@ Item {
     root.saveFailed = false
     root.savePaused = false
     root.userRetry = false
+    root.secured = false
     root.unreadable = true
     if (!root.ready) root.adopt(root.fileSettings)
   }
@@ -264,6 +265,7 @@ Item {
       root.takeUnreadable()
       return
     }
+    if (root.ready && (root.disk.status !== "ok" || text !== root.disk.text)) root.secured = false
     root.disk = { status: "ok", text: text, settings: parsed }
     root.unreadable = false
     if (root.pending.some(function(op) { return !!op.init }))
@@ -271,7 +273,7 @@ Item {
     if (root.pending.length > 0) {
       var merged = root.replayOps(parsed, root.pending)
       if (!root.ready || !Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
-      if (isPrecheck) root.prechecked = true
+      if (isPrecheck && root.secured) root.prechecked = true
       root.scheduleStep()
       return
     }
@@ -343,6 +345,7 @@ Item {
     }
     onFileChanged: {
       if (root.destroying || root.busy === "securing" || root.busy === "reserving" || root.busy === "writing") return
+      root.secured = false
       root.watchDirty = true
       if (root.busy === "idle") root.scheduleStep()
     }

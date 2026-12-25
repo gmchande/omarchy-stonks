@@ -220,8 +220,8 @@ function overnightAnswer(results, asked, at) {
   for (var j = 0; j < historicals.length; j++) {
     var bar = historicals[j]
     if (!bar || typeof bar !== "object") continue
-    var t = Date.parse(bar.begins_at) / 1000
-    var p = Number(bar.close_price)
+    var t = typeof bar.begins_at === "string" ? Date.parse(bar.begins_at) / 1000 : NaN
+    var p = typeof bar.close_price === "number" || typeof bar.close_price === "string" ? Number(bar.close_price) : NaN
     if (Format.isMoment(t) && (out.from === null || t < out.from)) out.from = t
     if (Format.isMoment(t) && (out.through === null || t > out.through)) out.through = t
     if (!bar.interpolated && Format.isMoment(t) && Quote.knownPrice(p) !== null && SESSIONS.indexOf(bar.session) >= 0)
@@ -308,7 +308,7 @@ function lastTrades(json, symbols) {
     // Its venue's clock to the nanosecond, which Date.parse can't read.
     var stamp = r && typeof r.venue_last_non_reg_trade_time === "string" ? r.venue_last_non_reg_trade_time.replace(/(\.\d{3})\d+/, "$1") : ""
     var t = Math.floor(Date.parse(stamp) / 1000)
-    var p = r ? Number(r.last_non_reg_trade_price) : NaN
+    var p = r && (typeof r.last_non_reg_trade_price === "number" || typeof r.last_non_reg_trade_price === "string") ? Number(r.last_non_reg_trade_price) : NaN
     out[symbols[i]] = Format.isMoment(t) && Quote.knownPrice(p) !== null ? { t: t, p: p, s: "overnight" } : null
   }
   return out

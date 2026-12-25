@@ -71,14 +71,15 @@ Stonks starts external commands only on demand:
   `timeout` and `setpriv`) to keep your watchlists file (`0600`), cache
   folder (`0700`), and staged screenshots private.
 - **Screenshots (camera button):** `wl-copy` to put the PNG on the
-  clipboard, `omarchy-notification-send` to confirm the save, and
-  `omasnap` or `tensaku-edit` if you click the notification to edit it.
-  Files land in your configured Omasnap or Pictures screenshots folder.
+  clipboard, `omarchy-notification-send` to confirm the save, and your
+  configured editor (`omasnap`, `$OMARCHY_SCREENSHOT_EDITOR`, or
+  `tensaku-edit`) if you click the notification to edit it. Files land
+  in your configured Omasnap or Pictures screenshots folder.
 - **Optional sounds (`⋯` menu):** `pw-play` for chimes and market bells,
   and `omarchy-shell notifications isDnd` to stay silent during Do Not
   Disturb.
-- **Updates (footer button):** `git` (for a git clone) and
-  `omarchy plugin update` / `omarchy restart shell` in a floating
-  terminal when you ask to update.
+- **Updates (footer button):** `git` (for a git clone), `flock`,
+  `omarchy plugin update`, and `omarchy-shell` / `omarchy restart shell`
+  in a floating terminal when you ask to update.
 
 MIT License.
