@@ -29,9 +29,6 @@ Rectangle {
   property int now: 0
   property var calendars: null
   property bool retro: false
-  // "bull", "bear", "plain" while no move is known, or "" on a flat day.
-  property string animalKind: ""
-  property bool asleep: false
   property color foreground: Commons.Color.foreground
   property color ground: Commons.Color.background
   property color upColor: Commons.Color.foreground
@@ -294,19 +291,30 @@ Rectangle {
     }
     Word { id: dashText; text: root.dashed; font.pixelSize: root.tiny }
   }
+  TextMetrics { id: signedCap; font: signed.font; text: "S" }
   Row {
     x: root.width - root.margin - width
     y: 628 * root.u - signed.baselineOffset
     spacing: 11 * root.u
     Animals.Sprite {
-      readonly property real cell: 2 * root.u
-      visible: root.animalKind !== ""
-      y: signed.baselineOffset - height
+      objectName: "brandMark"
+      readonly property real cell: 3 * root.px
+      readonly property real litCenter: {
+        if (!pixels.length) return rows / 2 * cell
+        var minY = rows, maxY = 0
+        for (var i = 0; i < pixels.length; i++) {
+          if (pixels[i].y < minY) minY = pixels[i].y
+          if (pixels[i].y + 1 > maxY) maxY = pixels[i].y + 1
+        }
+        return (minY + maxY) / 2 * cell
+      }
+      readonly property real capCenter: signed.baselineOffset + signedCap.tightBoundingRect.y + signedCap.tightBoundingRect.height / 2
+      y: Math.round((capCenter - litCenter) / root.px) * root.px
       width: columns * cell
       height: rows * cell
-      pixels: Cells.spriteFor(root.animalKind !== "bear", root.asleep ? 2 : 0)
+      pixels: Cells.spriteFor(true, 0)
       pixelRatio: root.dpr
-      color: root.animalKind === "plain" ? root.look.dim : root.animalKind === "bull" ? root.upColor : root.downColor
+      color: root.look.dim
     }
     Word { id: signed; text: "Stonks"; font.pixelSize: root.tiny; font.bold: true; color: root.foreground }
     Word { text: "for Omarchy"; font.pixelSize: root.tiny }

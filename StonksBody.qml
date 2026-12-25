@@ -814,8 +814,7 @@ Item {
       history: historyShown ? history : null, latest: motion.latest,
       view: featured, scrubT: scrubShown, legend: scrubShown ? baselineText : "",
       changeMode: changeMode, range: historyShown ? chartRange : "1D", now: now,
-      calendars: calendars, retro: retro, animalKind: Figures.headerAnimal(featured),
-      asleep: !scrubT && animal.asleep, foreground: foreground, ground: ground,
+      calendars: calendars, retro: retro, foreground: foreground, ground: ground,
       upColor: upColor, downColor: downColor, fontFamily: fontFamily
     })
   }

@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "plugin" as Stonks
+import "plugin/Cells.js" as Cells
 import "plugin/Settings.js" as Settings
 
 // Unified real-UI integration walk driving Plugin, Panel (CardWindow), App,
@@ -291,10 +292,13 @@ Harness {
       var loader = harness.find(pBody, "shareLoader")
       var watchCard = function() {
         if (!loader || loader.status !== Loader.Ready || !loader.item) return
+        var mark = harness.find(loader.item, "brandMark")
         cardSeen = {
           symbol: loader.item.symbol,
           range: loader.item.range,
-          texts: harness.texts(loader.item)
+          texts: harness.texts(loader.item),
+          bullMark: !!mark && mark.visible && String(mark.color) === String(loader.item.look.dim)
+            && JSON.stringify(mark.pixels) === JSON.stringify(Cells.spriteFor(true, 0))
         }
       }
       if (loader) loader.statusChanged.connect(watchCard)
@@ -313,8 +317,9 @@ Harness {
       var repeated = cardSeen ? cardSeen.texts.filter(function(t, i, all) { return all.indexOf(t) !== i }) : ["no-card"]
       harness.check("camera saves a 2400x1350 widescreen screenshot, copies PNG, notifies, says each thing once and leaks no list rows",
         shotDone && shotSize === "2400x1350" && sh('stat -c %a "$3"', shotFile) === "600" && copiedOk && leaked.length === 0
-          && repeated.length === 0,
-        JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, repeated: repeated, shotFile: shotFile }))
+          && repeated.length === 0 && !!cardSeen && cardSeen.bullMark,
+        JSON.stringify({ shotDone: shotDone, shotSize: shotSize, copiedOk: copiedOk, leaked: leaked, repeated: repeated,
+          bullMark: cardSeen ? cardSeen.bullMark : false, shotFile: shotFile }))
 
       if (harness.scaleOnly) {
         panel.close()
