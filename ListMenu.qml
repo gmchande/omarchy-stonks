@@ -219,6 +219,7 @@ PickerSheet {
       editing: root.naming
       problem: root.problem
       lineHeight: root.itemHeight
+      textX: newRow.labelX
       fieldName: "listNameField"
       cancelName: "namingCancel"
       onTextChanged: root.problem = ""

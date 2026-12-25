@@ -19,7 +19,7 @@ Item {
   property string detail: ""
   property color detailColor: look.dim
   readonly property int pad: Style.space(10)
-  readonly property int labelX: marks ? Style.space(26) : pad
+  readonly property int labelX: marks ? Style.space(22) : pad
   // What the row draws in place of a label.
   default property alias content: body.data
 

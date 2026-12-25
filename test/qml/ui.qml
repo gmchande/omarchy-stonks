@@ -412,20 +412,17 @@ Harness {
           scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, noBlinkOnToggle: noBlinkOnToggle, noBlinkBack: noBlinkBack,
           unitToggled: unitToggled, pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
 
-      // 4. Bar pill right-click style cycle (5 clicks in place without shrinking icon out from under pointer) & wheel walk, plus the bar's looks at the top of the panel's ⋯ menu.
+      // 4. Bar pill right-click style cycle (immediately fitting each chosen look without ghost padding) & wheel walk, plus the bar's looks at the top of the panel's ⋯ menu.
       var beforeWheel = service.barSymbol
+      mouseMove(pill, pill.width / 2, pill.height / 2)
       mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
       var pillWheeled = within(1500, function() { return service.barSymbol !== beforeWheel })
-      var startPillW = pill.width
-      var clickX = Math.max(Style.bar.iconSlot + 10, startPillW - 8)
-      mouseMove(pill, clickX, pill.height / 2)
       var savesBefore = harness.entrySaves
-      for (var rc = 0; rc < 5; rc++) mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
+      for (var rc = 0; rc < 5; rc++) mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       var pillStyleSaved = within(1500, function() { return harness.entrySaves >= savesBefore + 5 && pill.barStyle === "sparkline" })
-      for (rc = 0; rc < 3; rc++) mouseClick(pill, clickX, pill.height / 2, Qt.RightButton)
-      var iconHeldWhileHovered = pill.barStyle === "icon" && pill.width >= startPillW
+      for (rc = 0; rc < 3; rc++) mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
+      var iconTightWhileHovered = within(1000, function() { return pill.barStyle === "icon" && pill.width === Style.bar.iconSlot && pill.wheelHeldWidth === 0 })
       mouseMove(pBody, 2, 2)
-      var iconSettledOnExit = within(1000, function() { return pill.barStyle === "icon" && pill.width === Style.bar.iconSlot })
       mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       within(1000, function() { return pill.barStyle === "sparkline" })
@@ -453,10 +450,10 @@ Harness {
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
       harness.check("The pill's wheel and right-click work, and the ⋯ menu offers its looks and lights a row only for the pointer or a key",
-        pillWheeled && pillStyleSaved && iconHeldWhileHovered && iconSettledOnExit && pMoreOpened && leastToMost
+        pillWheeled && pillStyleSaved && iconTightWhileHovered && pMoreOpened && leastToMost
           && unlitByMouse && litByKey && litByPointer && barMoreSaved && closedByKey && litWhenOpenedByKey,
-        JSON.stringify({ pillWheeled: pillWheeled, pillStyleSaved: pillStyleSaved, iconHeldWhileHovered: iconHeldWhileHovered,
-          iconSettledOnExit: iconSettledOnExit, pMoreOpened: pMoreOpened, leastToMost: leastToMost, unlitByMouse: unlitByMouse,
+        JSON.stringify({ pillWheeled: pillWheeled, pillStyleSaved: pillStyleSaved, iconTightWhileHovered: iconTightWhileHovered,
+          pMoreOpened: pMoreOpened, leastToMost: leastToMost, unlitByMouse: unlitByMouse,
           litByKey: litByKey, litByPointer: litByPointer, barMoreSaved: barMoreSaved, closedByKey: closedByKey, litWhenOpenedByKey: litWhenOpenedByKey }))
 
       // Vertical (stacked) and right-section (icon) BarWidget modes render cleanly with zero warnings.

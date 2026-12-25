@@ -152,7 +152,7 @@ BarWidget {
 
   readonly property bool pinned: !!service && service.pinned !== ""
   onPinnedChanged: { wheelRemainder = 0; wheelHeldWidth = 0 }
-  onBarStyleChanged: if (!button.tooltipHovered) wheelHeldWidth = 0
+  onBarStyleChanged: wheelHeldWidth = 0
   function walk(angleDelta) {
     if (!service || pinned) return
     var notches = Util.wheelSteps(wheelRemainder, angleDelta)
@@ -191,7 +191,6 @@ BarWidget {
   // From the least shown to the most.
   readonly property var barStyles: vertical ? ["icon", "stacked"] : ["icon", "arrow", "sparkline", "text", "full"]
   function cycleBarStyle() {
-    if (!vertical && button.tooltipHovered) wheelHeldWidth = Math.max(wheelHeldWidth, button.width)
     root.persistBarStyle(barStyles[(barStyles.indexOf(barStyle) + 1) % barStyles.length])
     Qt.callLater(root.reshowTooltip)
   }
@@ -256,8 +255,9 @@ BarWidget {
     labelVisible: false
     hasVisualContent: true
     onTooltipHoveredChanged: if (!tooltipHovered) root.wheelHeldWidth = 0
+    readonly property int pillPad: Math.max(Style.space(10), Style.bar.iconSlot - Style.bar.iconCanvas)
     fixedWidth: root.vertical ? -1
-      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : face.implicitWidth + Style.space(17))
+      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : face.implicitWidth + pillPad)
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
     fixedHeight: !root.vertical ? -1 : root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(face.implicitHeight) + 2)

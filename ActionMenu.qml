@@ -54,6 +54,9 @@ FocusScope {
   signal dismissed()
 
   readonly property int inset: Style.space(4)
+  readonly property int pad: Style.space(10)
+  readonly property int labelX: ticks ? Style.space(22) : pad
+  readonly property int toggleWidth: Math.round(Style.font.body * 1.2 * 1.9)
 
   property int cursor: 0
   property bool cursorActive: false
@@ -104,14 +107,19 @@ FocusScope {
   FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
 
   implicitWidth: {
-    if (mode === "more") {
-      var face = fullestFace.implicitWidth + Style.space(26) + Style.space(10) + inset * 2
-      return Math.max(Style.space(232), Math.min(maxWidth, Math.ceil(face)))
-    }
-    if (mode === "sort") return Style.space(236)
     var font = rowMetrics.font
-    var widest = lines.concat(question).reduce(function(most, line) { return Math.max(most, rowMetrics.advanceWidth(line)) }, Style.space(120))
-    return Math.min(maxWidth > 0 ? maxWidth : 10000, Math.ceil(widest) + Style.space(20) + inset * 2)
+    var gap = Style.space(18)
+    var widest = mode === "more" ? fullestFace.implicitWidth : mode === "row" ? Math.max(Style.space(100), rowMetrics.advanceWidth(question)) : 0
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item.form === "icon") widest = Math.max(widest, Style.bar.iconCanvas + Style.space(8) + rowMetrics.advanceWidth("Bull or bear"))
+      else if (!item.form) {
+        var right = item.detail ? gap + rowMetrics.advanceWidth(item.detail) : item.toggle ? gap + toggleWidth : 0
+        widest = Math.max(widest, rowMetrics.advanceWidth(item.label || "") + right)
+      }
+    }
+    var total = Math.ceil(widest) + labelX + pad + inset * 2
+    return maxWidth > 0 ? Math.min(maxWidth, total) : total
   }
   height: contents.implicitHeight + 2 * inset
 
@@ -119,7 +127,7 @@ FocusScope {
   // show it whole.
   Loader {
     id: fullestFace
-    active: root.visible && root.mode === "more" && !!root.barPill
+    active: (root.open || root.visible) && root.mode === "more" && !!root.barPill
     opacity: 0
     sourceComponent: PillFace {
       hidden: true
@@ -216,7 +224,7 @@ FocusScope {
         readonly property var entry: root.entries[index] || ({ kind: "sep" })
         objectName: entry.objectName || ""
         width: contents.width
-        height: entry.kind === "section" ? Style.space(24) : entry.kind === "sep" ? Style.space(9)
+        height: entry.kind === "section" ? Style.space(index === 0 ? 20 : 24) : entry.kind === "sep" ? Style.space(9)
           : entry.form === "stacked" ? content.implicitHeight + root.inset * 2 : row.implicitHeight
 
         PanelSeparator {
@@ -227,9 +235,9 @@ FocusScope {
 
         StonksText {
           visible: slot.entry.kind === "section"
-          x: Style.space(10)
-          height: parent.height
-          verticalAlignment: Text.AlignVCenter
+          x: root.labelX
+          anchors.bottom: parent.bottom
+          anchors.bottomMargin: Style.space(2)
           text: slot.entry.kind === "section" ? slot.entry.label : ""
           font.family: root.look.fontFamily
           font.pixelSize: Style.font.caption
