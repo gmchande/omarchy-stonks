@@ -402,6 +402,11 @@ test("benchmarks lead on their own words, keeping a matching stock and appearing
   expect(M.localMatches("gold mining", ["GOLD"], { GOLD: { name: "Gold Mining" } })).toEqual(["GOLD"])
 })
 
+test("a listed stock's chart opens as its symbol is typed, never on its company's name", () => {
+  expect(["a", "AAP", " aapl ", "apple", "ple"].map(typed => M.symbolMatches(typed, "AAPL"))).toEqual([true, true, true, false, false])
+  expect([M.symbolMatches("gold", "GC=F"), M.symbolMatches("gold", "NEM")]).toEqual([true, false])
+})
+
 test("search keeps currency pairs and continuous futures and explains dated contracts", () => {
   const found = M.parseSearch({ quotes: [
     { symbol: "GCZ27.CMX", quoteType: "FUTURE" }, { symbol: "GC=F", quoteType: "FUTURE", exchange: "CMX" },
@@ -410,8 +415,7 @@ test("search keeps currency pairs and continuous futures and explains dated cont
     { symbol: "GC270115C00001000", quoteType: "OPTION" }, { symbol: "VFIAX", quoteType: "MUTUALFUND" }
   ] })
   expect(found.results.map(r => [r.symbol, r.exchange])).toEqual([["GC=F", "COMEX"], ["USDJPY=X", "FX"], ["ZB=F", "CBOT"], ["DX-Y.NYB", "ICE"]])
-  expect(found.topLeftOut).toBe(true)
-  expect(found.note).toBe("Stonks doesn't show dated futures, options, or mutual funds")
+  expect(found.note).toBe("Stonks doesn't show dated futures")
 })
 
 test("indexes have no currency and keep the hours of the market they track", () => {
@@ -595,7 +599,7 @@ test("formatting", () => {
   expect(M.compactNumber(2.5e9)).toBe("2.5B")
   expect([999499, 999500, 999.9e6, 999.96e6, 999.9e9, 999.96e9, 4.9e12, 33.82e12, 99.996e12, 400.11e12, 999.96e12, 12345.6e12]
     .map(M.compactNumber))
-    .toEqual(["999K", "1.0M", "999.9M", "1.0B", "999.9B", "1T", "4.9T", "33.82T", "100T", "400.1T", "1000T", "12346T"])
+    .toEqual(["999K", "1.0M", "999.9M", "1.0B", "999.9B", "1T", "4.9T", "33.82T", "100T", "400.1T", "1,000T", "12,346T"])
 })
 
 test("the change arrow tilts plainly on any move, fully at 3%, and lies level beside 0.00%", () => {
@@ -614,13 +618,13 @@ test("each look has one sign language", () => {
   expect(M.lookSigns("—", true)).toBe("—")
 })
 
-test("an unknown chart direction stays unset, and a flat day draws no animal", () => {
+test("an unknown chart direction stays unset, and a flat day draws the plain bull", () => {
   const unknown = M.rowModel(openDay(100, null), 0, "pct")
   expect(unknown.dayUp).toBeNull()
   expect(M.animalKind(unknown)).toBe("")
   const flat = M.rowModel(openDay(100.001, 100), 0, "pct")
   expect(flat.tone).toBe("flat")
-  expect(M.animalKind(flat)).toBe("")
+  expect([M.animalKind(flat), M.headerAnimal(flat), M.headerAnimal(unknown)]).toEqual(["plain", "plain", "plain"])
   expect(M.animalKind(M.rowModel(openDay(110, 100), 0, "pct"))).toBe("bull")
 })
 
@@ -924,7 +928,7 @@ test("a response with no bars draws nothing and claims nothing", () => {
   const empty = M.parseHistory({ chart: { result: [{ meta: { symbol: "NEW", chartPreviousClose: 10 }, indicators: { quote: [{}] } }] } }, "1Y")
   expect(M.periodStats(empty)).toMatchObject({ last: null, high: null, low: null, coverage: { short: false } })
   const closeless = { ...empty, unclosed: [{ t: 1, o: null, h: 12, l: 9, c: null, v: 100 }] }
-  expect([M.periodStats(closeless).high, M.periodStats(closeless).low, M.rangeVolume(closeless)]).toEqual([null, null, ""])
+  expect([M.periodStats(closeless).high, M.periodStats(closeless).low]).toEqual([null, null])
   expect(M.historyGeometry(empty).points).toEqual([])
   expect([M.drawable(M.historyGeometry(empty)), M.hasBaseline(M.historyGeometry(empty))]).toEqual([false, false])
   expect([M.drawable(null), M.hasBaseline(null)]).toEqual([false, false])
@@ -1174,8 +1178,8 @@ test("membership across several lists", () => {
 
 test("the order label names the sort and its direction, including change and symbol in either direction", () => {
   expect(["manual", "symbol", "pct"].map(order => M.orderLabel(order, false)))
-    .toEqual(["↑↓ Manual", "↓ A to Z", "↓ Change"])
-  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["↑ Z to A", "↑ Change"])
+    .toEqual(["↑↓ Manual", "↓ A to Z", "↓ % change"])
+  expect([M.orderLabel("symbol", true), M.orderLabel("pct", true)]).toEqual(["↑ Z to A", "↑ % change"])
 })
 
 test("a list's name is refused empty, as All, or taken in any case or padding; a new list is made current and empty, its name trimmed, or made from a stock's lists, holds it and leaves the list on show", () => {
@@ -1268,8 +1272,6 @@ test("sorting ranks the rows as a view over the manual list", () => {
   expect(M.sortedSymbols(["FL2", "FL"], tie, "pct", true)).toEqual(["FL2", "FL"])
   const pair = { LUMA: q("LUMA", "Lumen", 10, 11), NVDA: q("NVDA", "NVIDIA", 180, 183.6) }
   expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct")).toEqual(["LUMA", "NVDA"])
-  expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct", false, null, "abs")).toEqual(["NVDA", "LUMA"])
-  expect(M.sortedSymbols(["LUMA", "NVDA"], pair, "pct", true, null, "abs")).toEqual(["LUMA", "NVDA"])
   const sorted = M.sortedSymbols(manual, quotes, "pct")
   expect(M.shownOrder(["DN", "FL", "UP", "NEW"], sorted)).toEqual(["DN", "FL", "UP", "NEW"])
   expect(M.shownOrder(null, sorted)).toEqual(sorted)
@@ -2547,7 +2549,7 @@ test("a fetched name or code past its length reads as not sent", () => {
     { symbol: "VFIAX", quoteType: "MUTUALFUND", typeDisp: long(1e5) },
     { symbol: "OTHER", quoteType: "WARRANT", typeDisp: long(1e5) }
   ] })
-  expect(found).toEqual({ results: [{ symbol: "SHOP", name: "Shopify", exchange: "", instrumentType: "EQUITY" }], note: "Stonks doesn't show mutual funds or warrants", topLeftOut: false })
+  expect(found).toEqual({ results: [{ symbol: "SHOP", name: "Shopify", exchange: "", instrumentType: "EQUITY" }], note: "" })
   expect(M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "AAPL", quoteType: "EQUITY", currency: long(1e5), regularMarketPrice: 250, marketCap: 4e12
   }] } }, "AAPL").cap.currency).toBe("")
@@ -2788,8 +2790,8 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
 
   const search = M.parseSearch({
     quotes: [
-      { symbol: "AAPL", quoteType: "EQUITY", exchange: "toString", shortname: "Apple" },
-      { symbol: "BAD", quoteType: "constructor", exchange: "NMS", shortname: "Bad" }
+      { symbol: "BAD", quoteType: "constructor", exchange: "NMS", shortname: "Bad" },
+      { symbol: "AAPL", quoteType: "EQUITY", exchange: "toString", shortname: "Apple" }
     ]
   })
   expect(search.results[0].exchange).toBe("TOSTRING")

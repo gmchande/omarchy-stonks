@@ -263,7 +263,7 @@ Item {
       range: featuredSnap.range, list: fileSettings.list, listKey: listKey(fileSettings.list),
       order: ord, reversed: rev, changeMode: fileSettings.changeMode, rows: rows,
       shown: Layout.shownOrder(heldOrder, Layout.sortedSymbols(rows, quotes, ord, rev,
-        ord === "pct" ? newestTrades : null, fileSettings.changeMode)),
+        ord === "pct" ? newestTrades : null)),
       allSymbols: all, chart: featuredSnap.chart
     }
   }
@@ -381,13 +381,15 @@ Item {
     if (Object.keys(values).length) persist(values)
   }
   function setRange(value) { if (History.historyRanges().indexOf(value) >= 0) persist({ range: value }, true) }
-  function addSymbol(symbol) {
+  // `aside`: a stock added while filling a new watchlist, which leaves the
+  // one on show, and so the bar's, as it is.
+  function addSymbol(symbol, aside) {
     var s = String(symbol || "").trim().toUpperCase()
     // Promote an ephemeral preview Listing in place before adding to allSymbols.
     if (s && s === previewSymbol && engine) engine.promoteSymbol(s)
     var hasKnown = s && (!!quoteOf(s) || !!(engine && engine.entryOf(s) && engine.entryOf(s).status === "failed"))
     if (s && allSymbols.indexOf(s) < 0 && arriving.indexOf(s) < 0 && !hasKnown) arriving = arriving.concat([s])
-    var previewed = s !== "" && s === previewSymbol, coming = previewed && arriving.indexOf(s) >= 0
+    var previewed = !aside && s !== "" && s === previewSymbol, coming = previewed && arriving.indexOf(s) >= 0
     var taken = featuredTaken
     var before = taken && taken.symbol === view.featured && !quotes[taken.symbol] ? taken.before : view.featured
     if (coming) featuredTaken = { symbol: s, before: before }

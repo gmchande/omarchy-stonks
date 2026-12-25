@@ -393,7 +393,7 @@ function compactNumber(n) {
   if (!isFiniteNumber(n)) return "—"
   if (n >= 999.95e9) {
     var t = n / 1e12
-    return String(Number(t.toFixed(t >= 999.95 ? 0 : t >= 99.995 ? 1 : 2))) + "T"
+    return grouped(Number(t.toFixed(t >= 999.95 ? 0 : t >= 99.995 ? 1 : 2))) + "T"
   }
   if (n >= 999.95e6) return (n / 1e9).toFixed(1) + "B"
   if (n >= 999.5e3) return (n / 1e6).toFixed(1) + "M"

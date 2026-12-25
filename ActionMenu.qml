@@ -104,13 +104,32 @@ FocusScope {
   FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
 
   implicitWidth: {
-    if (mode === "more") return Style.space(232)
+    if (mode === "more") {
+      var face = fullestFace.implicitWidth + Style.space(26) + Style.space(10) + inset * 2
+      return Math.max(Style.space(232), Math.min(maxWidth, Math.ceil(face)))
+    }
     if (mode === "sort") return Style.space(236)
     var font = rowMetrics.font
     var widest = lines.concat(question).reduce(function(most, line) { return Math.max(most, rowMetrics.advanceWidth(line)) }, Style.space(120))
     return Math.min(maxWidth > 0 ? maxWidth : 10000, Math.ceil(widest) + Style.space(20) + inset * 2)
   }
   height: contents.implicitHeight + 2 * inset
+
+  // The bar form that shows the most, never seen: the menu is wide enough to
+  // show it whole.
+  Loader {
+    id: fullestFace
+    active: root.visible && root.mode === "more" && !!root.barPill
+    opacity: 0
+    sourceComponent: PillFace {
+      hidden: true
+      form: root.barPill.barStyles[root.barPill.barStyles.length - 1]
+      look: root.look
+      symbol: root.symbol
+      quote: root.quote
+      stock: root.stock
+    }
+  }
 
   visible: reveal.drawn
   enabled: active

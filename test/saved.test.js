@@ -24,7 +24,9 @@ const newestTrades = (symbols, quotes, nights) => Object.fromEntries(symbols
   .map(s => [s, M.newestTradeOf(s, quotes[s], nights, calendars)]).filter(([, newest]) => newest))
 const noNight = symbols => Object.fromEntries(symbols.map(s => [s, { status: "ok", bars: [], from: null, through: null, at: 0 }]))
 const pillHover = (quote, newest, now, mode = "pct", retro = false, status = "ok") =>
-  M.pillNote(quote, newest, M.freshness({ status }, quote, now, 0, false, newest, false), mode, calendars, retro)
+  Object.values(pillParts(quote, newest, now, mode, retro, status)).filter(Boolean).join(" · ")
+const pillParts = (quote, newest, now, mode = "pct", retro = false, status = "ok") =>
+  M.pillNote(quote, M.rowModel(quote, 0, mode, newest), newest, M.freshness({ status }, quote, now, 0, false, newest, false), mode, calendars, retro)
 const marketStatus = (...args) => M.statusForms(...args)[0]
 const US = calendars.calendars.US
 const JPX = calendars.calendars.JPX
@@ -314,7 +316,7 @@ test("a bucket stamped at the bell is post-market, unless it holds the closing t
   expect(quotes.PSIX.points.at(-1).t - quotes.PSIX.session.regular.end).toBe(13)
   expect(M.pointSession(quotes.PSIX, quotes.PSIX.points.at(-1))).toBe("reg")
   const tops = newestTrades(["PSIX", "BLDP"], quotes, noNight(["PSIX", "BLDP"]))
-  expect([tops.PSIX || null, pillHover(quotes.BLDP, tops.BLDP, answeredAt(night))]).toEqual([null, "after hours"])
+  expect([tops.PSIX || null, pillHover(quotes.BLDP, tops.BLDP, answeredAt(night))]).toEqual([null, "after hours · \u22122.41% today"])
 })
 
 test("after the close, the session's last trade reads the close at the bell, and the bucket after it reads itself", () => {
@@ -1191,16 +1193,15 @@ test("parseSearch keeps tradable results with names and readable exchanges", () 
   expect(note).toBe("")
 })
 
-test("search names the kinds it leaves out, beside what it shows or alone", () => {
+test("search names the kinds it leaves out only when they came before all it shows", () => {
   const vfiax = fixture("search-vfiax.json")
   const eurusd = fixture("search-eurusd.json")
-  expect(M.parseSearch(vfiax)).toEqual({ results: [], note: "Stonks doesn't show mutual funds", topLeftOut: true })
+  expect(M.parseSearch(vfiax)).toEqual({ results: [], note: "Stonks doesn't show mutual funds" })
   const pair = M.parseSearch(eurusd)
   expect(pair.results.map(r => r.symbol)).toEqual(["EURUSD=X", "M6E=F", "18QQ.Z", "Q0SF.Z"])
-  expect(pair.note).toBe("Stonks doesn't show dated futures")
-  expect([pair.topLeftOut, M.parseSearch(search).topLeftOut]).toEqual([false, false])
+  expect(pair.note).toBe("")
   expect(M.parseSearch({ quotes: vfiax.quotes.concat(eurusd.quotes) }).note)
-    .toBe("Stonks doesn't show mutual funds or dated futures")
+    .toBe("Stonks doesn't show mutual funds")
   expect(M.parseSearch({ quotes: [{ symbol: "W", quoteType: "WARRANT", typeDisp: "Warrant" }] }).note)
     .toBe("Stonks doesn't show warrants")
 })
@@ -1458,24 +1459,18 @@ test("a bar without a close counts its high, low, and volume in the range, and i
   for (const key of Object.keys(result.indicators.quote[0])) result.indicators.quote[0][key] = result.indicators.quote[0][key].slice(-3)
   const days = M.parseHistory(three, "1Y")
   expect(days.bars.length).toBe(2)
-  expect(M.rangeVolume(days)).toBe("76.4M")
   expect(M.periodStats(days).high).toEqual({ p: 3096, t: Date.UTC(2026, 9, 16) / 1000 })
   const high = marksOf(days, null).high
   expect([high.x, high.price, high.date]).toEqual([1, "3,096.00", "16 OCT"])
   const noVolume = { ...days, unclosed: days.unclosed.map(bar => ({ ...bar, v: null })) }
-  expect([M.rangeVolume(noVolume), M.periodStats(noVolume).high.p]).toEqual(["", 3096])
+  expect(M.periodStats(noVolume).high.p).toBe(3096)
 })
 
-test("the chart labels the extremes and volume counts the range's trades once", () => {
+test("the chart labels the extremes and names its start", () => {
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
   expect(marksOf(week, nest)).toMatchObject({ low: { price: "209.40" }, high: { price: "254.74" } })
   expect(M.baselineLegend(week, nest)).toBe("┄ 1W START 210.63")
-  expect(M.rangeVolume(week)).toBe("69.5M")
-  expect(M.rangeVolume(M.parseHistory(fixture("history/aapl-5y.json"), "5Y"))).toBe("80.4B")
-  expect(M.rangeVolume(M.parseHistory(fixture("history/gspc-1y.json"), "1Y"))).toBe("1.34T")
-  expect(M.rangeVolume({ ...week, bars: week.bars.map((b, i) => i === 3 ? { ...b, v: null } : b) })).toBe("")
-  expect(M.rangeVolume({ ...week, bars: week.bars.map(b => ({ ...b, v: 0 })) })).toBe("")
 })
 
 test("a listing younger than its range says SINCE its first day under the change", () => {
@@ -1811,7 +1806,7 @@ const againstDashedLine = (day, where) => {
     const row = M.rowModel(day, p.t, "pct")
     const base = under(p.t)
     const flat = row.dayTone === "flat"
-    const side = flat ? "" : row.price > base ? "bull" : "bear"
+    const side = flat ? "plain" : row.price > base ? "bull" : "bear"
     if (M.animalKind(row) !== side || (!flat && row.dayUp !== row.price > base)) return `${where} ${p.t} ${row.priceText} ${row.changeText} ${M.animalKind(row)} vs ${M.money(base)}`
   }
   return `${where} all against ${M.money(M.dayBase(day))}` + (bell !== null ? ` then ${M.money(M.regularClose(day))}` : "")
@@ -2091,9 +2086,9 @@ test("in every phase, a stock that has traded since its close shows that newest 
   expect(pillHover(sunday.quotes.NBIS, nbis, sunday.now)).toBe("overnight as of 23:30 · Fri \u22120.27%")
   expect([pillHover(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.now), pillHover(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.now, "pct", false, "saved"),
     pillHover(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.now + 7 * DAY, "pct", false, "saved"), pillHover(sunday.quotes.PSIX, sunday.newest.PSIX, sunday.now, "pct", false, "failed")])
-    .toEqual(["after hours", "after hours as of Fri 19:00", "after hours as of 23 Oct 19:00", ""])
+    .toEqual(["after hours · \u22123.14% Fri", "after hours as of Fri 19:00 · \u22123.14% Fri", "after hours as of 23 Oct 19:00 · \u22123.14% 23 Oct", ""])
   expect(["watch-2026-10-26-1955", "watch-2026-10-26-2005", "watch-2026-10-27-0350", "watch-2026-10-27-0405"]
-    .map(set => topsAt(set).pill("NBIS"))).toEqual(["155.90 \u22121.79% bear | after hours",
+    .map(set => topsAt(set).pill("NBIS"))).toEqual(["155.90 \u22121.79% bear | after hours · \u22121.79% today",
     "156.80 +2.30% bull | overnight as of 20:00 · today \u22123.45%",
     "153.03 \u22120.16% bear | overnight as of 03:45 · Mon \u22123.45%",
     "154.04 +0.50% bull | pre-market"])
@@ -2206,7 +2201,6 @@ test("in every phase, a stock that has traded since its close shows that newest 
       expect([where, model.changeText]).toEqual([where, M.pct((at.newest.NBIS.p - raw.baseline) / raw.baseline * 100)])
       expect([where, M.historyRowModel(history, at.quotes.NBIS, at.newest.NBIS.t).priceText]).toEqual([where, top.priceText])
       expect([where, M.historyScrubForms(history, history.bars.at(-1))[1]]).toEqual([where, `${day}${range === "1Y" ? " 2026" : ""} ${when}`])
-      expect([where, M.rangeVolume(history)]).toEqual([where, M.rangeVolume(raw)])
     }
   }
   {

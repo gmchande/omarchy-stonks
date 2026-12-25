@@ -169,6 +169,7 @@ Item {
         kind: Figures.animalKind(face.stock)
         upColor: face.look.upColor
         downColor: face.look.downColor
+        plainColor: face.look.dim
         cell: Math.max(1, Math.floor(Style.bar.iconCanvas / rows))
       }
 

@@ -27,11 +27,12 @@ BarWidget {
   readonly property var newest: featuredQuote ? (service.newestTrades[featuredSymbol] || null) : null
   readonly property bool newestOld: service ? Figures.newestStale(newest, service.now) : false
   readonly property var featured: featuredQuote ? Figures.rowModel(featuredQuote, 0, service.changeMode, newest) : null
-  // What the pill has no room for: at night "overnight" and how the closed
-  // day ended, else a price's session outside the regular one, and the time
-  // of a late price.
-  readonly property string pillNote: featuredQuote && freshness
-    ? Figures.pillNote(featuredQuote, newest, freshness, service.changeMode, service.calendars, retro) : ""
+  // What the pill has no room for: a price's session outside the regular one,
+  // what its move covers, how the closed day ended, and the time of a late
+  // price.
+  readonly property var pillNote: featured && freshness
+    ? Figures.pillNote(featuredQuote, featured, newest, freshness, service.changeMode, service.calendars, retro)
+    : ({ session: "", move: "", rest: "" })
   // Before the first trade the hover price already names the IPO offer.
   readonly property string hoverPrice: hasPrice ? "" : Figures.pillPrice(featuredQuote, featured)
   readonly property string listingNote: !featured ? "" : featuredQuote.untraded && !hasPrice
@@ -262,16 +263,18 @@ BarWidget {
     fixedHeight: !root.vertical ? -1 : root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(face.implicitHeight) + 2)
       : face.implicitHeight
     // Only what the pill can't say, on one line: the icon form's symbol and
-    // change, or on a
-    // listing's first day from its IPO price, the pill's note ("overnight ·
-    // Fri −1.42%", "after hours", "as of 23:12"), and what a "!" means. Its
-    // first word takes a capital: "Overnight · Fri −1.42%", "After hours" alone.
+    // change, the price with its session beside it, a listing's first day from
+    // its IPO price, and what a "!" means. After hours the move is the whole
+    // day's, so it stands apart and says so: "JNJ 257.80 USD after hours ·
+    // +0.64% today". The night's own stays by its session: "JNJ 257.80 USD
+    // overnight +0.12% · today +0.64%". The first word takes a capital:
+    // "After hours · +0.64% today".
     // None while the panel is open: the bubble would land on its header.
-    readonly property string hoverQuote: root.iconOnly
-      ? [root.featuredSymbol || "STONKS", root.hoverPrice, !root.featured && root.warns ? "!" : root.changeText]
-        .filter(function(part) { return part !== "" }).join(" ")
-      : root.hoverPrice
-    readonly property string hoverLine: [hoverQuote, root.listingNote, root.pillNote, root.warningText, root.pinned ? "pinned" : ""]
+    readonly property string hoverQuote: [
+      root.iconOnly ? root.featuredSymbol || "STONKS" : "", root.hoverPrice, root.pillNote.session,
+      !root.iconOnly || root.pillNote.move ? "" : !root.featured && root.warns ? "!" : root.changeText
+    ].filter(function(part) { return part !== "" }).join(" ")
+    readonly property string hoverLine: [hoverQuote, root.pillNote.move, root.listingNote, root.pillNote.rest, root.warningText, root.pinned ? "pinned" : ""]
       .filter(function(part) { return part !== "" }).join(" · ")
     tooltipText: root.opened ? "" : hoverLine.charAt(0).toUpperCase() + hoverLine.slice(1) + root.retryText
 

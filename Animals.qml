@@ -53,6 +53,7 @@ QtObject {
     property string kind: ""
     property color upColor
     property color downColor
+    property color plainColor
     property int cell: 1
     readonly property int columns: Cells.BULL_SPRITE[0].length
     readonly property int rows: Cells.BULL_SPRITE.length
@@ -67,7 +68,7 @@ QtObject {
 
     NumberAnimation { id: step; target: barAnimal; property: "turn"; duration: Layout.duration(Style, 200); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
 
-    // Only the bull and the bear turn into each other: to or from no animal, or
+    // The animals turn into each other: to or from no animal, or
     // out of sight, it changes at once. A turn reversed mid-step heads back from
     // where it is, never queued.
     function turnTo(now, was) {
@@ -96,7 +97,7 @@ QtObject {
     }
     onVisibleChanged: if (!visible) settle()
 
-    function inkOf(k) { return k === "bull" ? upColor : downColor }
+    function inkOf(k) { return k === "bull" ? upColor : k === "bear" ? downColor : plainColor }
 
     implicitWidth: columns * cell
     implicitHeight: rows * cell
@@ -114,7 +115,7 @@ QtObject {
         height: barAnimal.height
         columns: barAnimal.columns
         rows: barAnimal.rows
-        pixels: Cells.spriteFor(barShow.shows === "bull", 0)
+        pixels: Cells.spriteFor(barShow.shows !== "bear", 0)
         color: barAnimal.inkOf(barShow.shows)
       }
     }
@@ -133,7 +134,7 @@ QtObject {
         height: barAnimal.height
         columns: barAnimal.columns
         rows: barAnimal.rows
-        pixels: Cells.spriteFor(barAnimal.fromKind === "bull", 0)
+        pixels: Cells.spriteFor(barAnimal.fromKind !== "bear", 0)
         color: barAnimal.inkOf(barAnimal.fromKind)
       }
     }

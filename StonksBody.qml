@@ -226,7 +226,7 @@ Item {
   readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now, calendars) : 0
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
-  readonly property string volume: historyShown ? History.rangeVolume(history) : Figures.dayVolume(featuredQuote, featuredDay)
+  readonly property string volume: Figures.dayVolume(featuredQuote, featuredDay)
   readonly property var yearLine: chart ? Figures.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
     historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
@@ -481,23 +481,29 @@ Item {
   function acceptSymbol(symbol, pointed) {
     if (!service) return
     var s = String(symbol || "").trim().toUpperCase()
-    if (view.rows.indexOf(s) >= 0) {
-      if (filling) service.feature(s)
-      else showSymbol(s, pointed)
-      return
-    }
+    if (filling) { fillWith(s); return }
+    if (view.rows.indexOf(s) >= 0) { showSymbol(s, pointed); return }
     if (putBack && s === putBack.symbol) { cancelAdding(); undoRemoval(pointed); return }
     var member = members.indexOf(s) >= 0
-    if (!filling) overlayMode = ""
+    overlayMode = ""
     if (!member) service.addSymbol(s)
     else service.feature(s)
     previewTo("")
     landing = s; landingShows = member; landingPointed = !!pointed
-    if (!member) unheardAdds = unheardAdds.filter(function(a) { return a !== s }).concat([s])
+    if (!member) hearAdd(s)
     landingJoined = false
     land()
-    if (filling && search && !member) search.addedOne(s, pointed)
   }
+
+  // A new watchlist takes one stock after another, and the bar's stays.
+  function fillWith(s) {
+    if (members.indexOf(s) >= 0) return
+    service.addSymbol(s, true)
+    hearAdd(s)
+    land()
+    search.addedOne(s)
+  }
+  function hearAdd(s) { unheardAdds = unheardAdds.filter(function(a) { return a !== s }).concat([s]) }
 
   function showSymbol(symbol, pointed) {
     landing = ""
@@ -1240,7 +1246,7 @@ Item {
     z: 10
     sourceComponent: ActionMenu {
       objectName: "moreMenu"
-      mode: "more"; seen: root.seen; still: !root.surfaceOpen
+      mode: "more"; seen: root.seen; still: !root.surfaceOpen; maxWidth: root.width - root.margins * 2
       x: root.width - root.margins - width
       y: header.y + header.height + Style.space(6)
       look: root.look; byKey: root.menuByKey; open: root.moreOpen; active: root.moreOpen && root.surfaceOpen

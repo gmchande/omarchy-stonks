@@ -155,8 +155,8 @@ function fittedHeight(m, open, maxHeight) {
 
 var SORTS = [
   { label: "Manual", button: "↑↓ Manual", order: "manual", reversed: false },
-  { label: "Change: high to low", button: "↓ Change", order: "pct", reversed: false },
-  { label: "Change: low to high", button: "↑ Change", order: "pct", reversed: true },
+  { label: "% change: high to low", button: "↓ % change", order: "pct", reversed: false },
+  { label: "% change: low to high", button: "↑ % change", order: "pct", reversed: true },
   { label: "Symbol: A to Z", button: "↓ A to Z", order: "symbol", reversed: false },
   { label: "Symbol: Z to A", button: "↑ Z to A", order: "symbol", reversed: true }
 ]
@@ -170,14 +170,16 @@ function orderLabel(order, reversed) {
 }
 
 // `newest`: each symbol's newest trade since the close
-// (`Overnight.newestTrade`), read as the rows read it at rest.
-function sortedSymbols(symbols, quotes, order, reversed, newest, changeMode) {
+// (`Overnight.newestTrade`), read as the rows read it at rest. A change ranks
+// by its percentage even where the rows show amounts, which don't compare
+// between prices or currencies.
+function sortedSymbols(symbols, quotes, order, reversed, newest) {
   order = Settings.normalizeOrder(order)
   if (order === "manual") return symbols.slice()
   var keyed = []
   for (var i = 0; i < symbols.length; i++) {
     var q = quotes[symbols[i]]
-    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null, changeMode) : null })
+    keyed.push({ symbol: symbols[i], index: i, key: q ? sortKey(q, order, newest ? newest[symbols[i]] : null) : null })
   }
   var first = (order === "pct") !== !!reversed ? 1 : -1
   keyed.sort(function(a, b) {
@@ -201,11 +203,10 @@ function shownOrder(held, sorted) {
   return held
 }
 
-function sortKey(quote, order, newest, changeMode) {
+function sortKey(quote, order, newest) {
   if (order === "symbol") return quote.symbol.toUpperCase()
   var read = Quote.restingRead(quote, newest)
-  var chg = Quote.change(read.base, read.price, quote.priceDigits)
-  return changeMode === "abs" ? chg.abs : chg.pct
+  return Quote.change(read.base, read.price, quote.priceDigits).pct
 }
 
 // The slot a dragged row takes when its top is `rows` rows down the list,

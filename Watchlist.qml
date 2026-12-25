@@ -107,18 +107,21 @@ ListView {
   readonly property string cursorRow: Layout.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
     rowSize(), headedY, sightHeight)
   onHeadedYChanged: letGoUnseen()
-  onDisplayedSymbolsChanged: letGoUnseen()
+  onDisplayedSymbolsChanged: { if (lastSight === 0) Qt.callLater(keepCursorInSight); letGoUnseen() }
   function letGoUnseen() {
     if (keepingCursor) return
     if (cursorSymbol !== "" && !Layout.chosenSeen(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, rowSize(), headedY, sightHeight))
       cursorSymbol = ""
   }
+  // The room the rows last had, 0 until the opened list has both rows and
+  // room: the stock on show is brought into sight as soon as it has.
   property real lastSight: 0
   function keepCursorInSight() {
+    if (displayedSymbols.length === 0 || sightHeight < rowHeight) return
     var keep = cursorSymbol !== "" ? (cursorSymbol !== dragCtl.lifted ? cursorSymbol : "") : featuredSymbol
     var at = displayedSymbols.indexOf(keep)
-    if (keep !== "" && cursorSymbol === "" && !(at >= 0 && Layout.rowWhole(at, rowSize(), headedY, lastSight))) at = -1
-    if (at >= 0 && sightHeight >= rowHeight && !wholeInSight(at, headedY)) {
+    if (at >= 0 && cursorSymbol === "" && lastSight > 0 && !Layout.rowWhole(at, rowSize(), headedY, lastSight)) at = -1
+    if (at >= 0 && !wholeInSight(at, headedY)) {
       var prevKeeping = keepingCursor
       keepingCursor = true
       var own = cursorSymbol
@@ -225,6 +228,13 @@ ListView {
   function scrollToRow(index) {
     var at = Layout.topShowing(index, rowSize(), headedY, height)
     if (at !== headedY) glideTo(snappedScroll(at))
+  }
+
+  // A drag past the list's edge can leave the rows part-way: back to whole
+  // ones, with the row at `index` among them.
+  function restAt(index) {
+    var top = snappedScroll(headedY)
+    glideTo(wholeInSight(index, top) ? top : restingTopFor(index, top))
   }
 
   PointerMoveGate { id: pointerGate; referenceItem: root; threshold: 2 }
@@ -579,7 +589,7 @@ ListView {
     }
     onSettled: function(symbol) {
       var at = root.displayedSymbols.indexOf(symbol)
-      if (at >= 0) root.scrollToRow(at)
+      if (at >= 0) root.restAt(at)
     }
   }
 
@@ -614,7 +624,6 @@ ListView {
     if (!before) return
     var switched = view.listKey !== before.listKey
     var reordered = view.order !== before.order || view.reversed !== before.reversed
-      || (view.order === "pct" && view.changeMode !== before.changeMode)
     if (!sameList(before.allSymbols, view.allSymbols)) {
       var allSet = Object.create(null)
       for (var a = 0; a < view.allSymbols.length; a++) allSet[view.allSymbols[a]] = true
@@ -646,11 +655,8 @@ ListView {
     cursorSymbol = ""; forgetClicks(); pointerGate.reset(); settleRows()
     switching = true
     layOut()
-    var featuredAt = displayedSymbols.indexOf(featuredSymbol)
-    if (featuredAt >= 0 && !wholeInSight(featuredAt, scrollY)) {
-      takeOver()
-      setScrollY(restingTopFor(featuredAt, scrollY))
-    }
+    lastSight = 0
+    keepCursorInSight()
     settleRows()
     switching = false
   }

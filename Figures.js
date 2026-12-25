@@ -441,30 +441,37 @@ function listingNote(quote, row) {
 }
 
 // The pill's hover past its symbol and move: only what the pill can't
-// show. At night, "overnight" (with "as of 23:12" once late) and how the
-// closed day ended, "today −3.45%" or "Fri −1.42%". Else the session of a
-// price from outside the regular one, "after hours", with "as of 23:12"
-// once late, by the rules the rows and the panel go by: a row's "As of"
-// (`Market.freshnessText`) and the panel's night trade time
-// (`nightTimeShown`). Nothing while a warning names both itself. `fresh` is
-// the pill's own (`Market.freshness`).
-function pillNote(quote, newest, fresh, mode, calendars, retro) {
-  if (Market.freshnessWarns(fresh)) return ""
+// show. `session`, said beside the price, is that of a price from outside
+// the regular one, "after hours", with "as of 23:12" once late, by the rules
+// the rows and the panel go by: a row's "As of" (`Market.freshnessText`) and
+// the panel's night trade time (`nightTimeShown`). `move` is the pill's, with
+// its day, where that covers more than the session: "+0.64% today" after
+// hours. `rest` is a regular price's "as of 14:32", or at night how the
+// closed day ended, "today −3.45%" or "Fri −1.42%". Nothing while a warning
+// names both itself. `fresh` is the pill's own (`Market.freshness`), `row`
+// what the pill shows.
+function pillNote(quote, row, newest, fresh, mode, calendars, retro) {
+  var none = { session: "", move: "", rest: "" }
+  if (Market.freshnessWarns(fresh)) return none
   var now = fresh.now
   var late = fresh.state === "aged" || fresh.state === "saved" || nightTimeShown(newest, now)
-  var session = [newest ? Market.phaseLabel(newest.phase).toLowerCase() : "", late ? asOfNote(quote, fresh.asOf, now, calendars) : ""]
-    .filter(function(part) { return part !== "" }).join(" ")
-  if (!newest || !newest.joined) return session
-  var closed = rowModel(quote, 0, mode === "abs" ? "abs" : "pct")
-  if (closed.pct === null) return session
+  var asOf = late ? asOfNote(quote, fresh.asOf, now, calendars) : ""
+  if (!newest) return { session: "", move: "", rest: asOf }
+  var session = Market.phaseLabel(newest.phase).toLowerCase() + (asOf ? " " + asOf : "")
   var today = exchangeDay(quote, now, calendars)
+  if (!newest.joined) {
+    var covers = newest.closed && row.pct !== null ? dayWord(moveDay(quote, quote.session.regular.start, today, calendars)) : ""
+    return { session: session, move: covers ? Format.lookSigns(row.changeText, retro) + " " + covers : "", rest: "" }
+  }
+  var closed = rowModel(quote, 0, mode === "abs" ? "abs" : "pct")
+  if (closed.pct === null) return { session: session, move: "", rest: "" }
   var head = Quote.headlineQuote(quote)
   var dayT = head && head.t !== null ? head.t : quote.session && quote.session.regular ? quote.session.regular.start : null
-  var named = dayT !== null ? moveDay(quote, dayT, today, calendars) : ""
-  var day = named === "TODAY" ? "today" : Format.sentenceCase(named)
-  var ended = (day ? day + " " : "") + Format.lookSigns(closed.changeText, retro)
-  return [session, ended].filter(function(part) { return part !== "" }).join(" · ")
+  var day = dayT !== null ? dayWord(moveDay(quote, dayT, today, calendars)) : ""
+  return { session: session, move: "", rest: (day ? day + " " : "") + Format.lookSigns(closed.changeText, retro) }
 }
+
+function dayWord(named) { return named === "TODAY" ? "today" : Format.sentenceCase(named) }
 
 function asOfNote(quote, t, now, calendars) {
   return "as of " + Market.tradeDay(quote, t, now, calendars) + Market.tradeTime(quote, t, calendars)
@@ -483,17 +490,15 @@ function staleNightNote(quote, newest, now, calendars) {
 }
 
 // The bull or bear for a stock's day move, shared by the header and the pill.
+// A flat day's is the plain bull, Stonks' own mark, in neither the up nor the
+// down colour. None while no move is known, as at an open abroad: the pill
+// draws a rule then, as the row draws its dash.
 function animalKind(row) {
-  return !row || row.dayTone === "flat" ? "" : row.dayTone === "up" ? "bull" : "bear"
+  return !row || row.dayUp === null ? "" : row.dayTone === "flat" ? "plain" : row.dayTone === "up" ? "bull" : "bear"
 }
 
-// The header's animal: the day's bull or bear, and while no move is known,
-// as at an open abroad or before any price comes, the plain bull, Stonks'
-// own mark, in neither the up nor the down colour. The pill draws its flat
-// rule then, as the row draws its dash.
-function headerAnimal(row) {
-  return !row || row.dayUp === null ? "plain" : animalKind(row)
-}
+// The header always has an animal: the plain bull while no move is known.
+function headerAnimal(row) { return animalKind(row) || "plain" }
 
 
 // ---- Share card formatting

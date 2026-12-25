@@ -44,13 +44,26 @@ PickerSheet {
   property bool slow: false
   property int resultIndex: 0
   property string chosenSymbol: ""
+  // The query the row lit was last picked for: a new one picks again, while a
+  // price coming in keeps yours.
+  property string litFor: ""
   onShownChanged: {
-    var owned = own.length
-    if (chosenSymbol === "") { if (owned > 0) showResult(0); return }
-    var at = shown.map(function(r) { return r.symbol }).indexOf(chosenSymbol)
-    if (at >= 0 && !(owned > 0 && dimmed(at))) resultIndex = at
-    else if (owned > 0) showResult(0)
-    else resultIndex = -1
+    var typed = searchText.trim() !== litFor
+    litFor = searchText.trim()
+    var at = chosenSymbol === "" ? -1 : shown.map(function(r) { return r.symbol }).indexOf(chosenSymbol)
+    if (own.length > 0 && (typed || at < 0 || dimmed(at))) lightOwn()
+    else if (at >= 0) resultIndex = at
+    else if (chosenSymbol !== "") choose(-1)
+  }
+  // Your own first match is lit for Enter. Its chart opens only when you're
+  // typing its symbol: a letter that starts some company's name isn't asking
+  // for that company.
+  function lightOwn() {
+    if (Search.symbolMatches(searchText, own[0].symbol)) { showResult(0); return }
+    resultIndex = 0
+    chosenSymbol = own[0].symbol
+    showIndex(0, 0)
+    chose("", null)
   }
   property string searchText: ""
   property string placeholder: ""
@@ -107,14 +120,8 @@ PickerSheet {
     var seen = Object.create(null)
     var push = function(item) { if (!item || seen[item.symbol]) return; seen[item.symbol] = true; out.push(item) }
     if (putBack) push(putBack)
-    var addedBySym = Object.create(null)
-    for (var a = 0; a < added.length; a++) addedBySym[added[a].symbol] = added[a]
-    for (var i = 0; i < available.length; i++) {
-      var item = available[i]
-      var fb = addedBySym[item.symbol]
-      push({ symbol: item.symbol, name: item.name || (fb ? fb.name : ""), exchange: item.exchange || (fb ? fb.exchange : "") })
-    }
-    for (var j = 0; j < added.length; j++) push(added[j])
+    added.forEach(push)
+    available.forEach(push)
     return out
   }
   function showEmpty(keepChosen) {
@@ -131,18 +138,21 @@ PickerSheet {
       choose(0)
     }
   }
-  function addedOne(symbol, pointed) {
+  // What you've added so far tops the list, the newest first, and stays lit
+  // with its chart up.
+  function addedOne(symbol) {
     var result = shown.filter(function(r) { return r.symbol === symbol })[0] || { symbol: symbol, name: "", exchange: "" }
-    added = added.filter(function(r) { return r.symbol !== symbol }).concat([{ symbol: result.symbol, name: result.name, exchange: result.exchange }])
+    added = [{ symbol: result.symbol, name: result.name, exchange: result.exchange }].concat(added)
     if (searchText.trim() !== "") searchField.text = ""
-    else if (!pointed) showResult(resultIndex + 1)
+    else showEmpty()
+    showResult(shown.map(function(r) { return r.symbol }).indexOf(symbol))
   }
   onPutBackChanged: if (searchText.trim() === "" && active) showEmpty(false)
   onAvailableChanged: if (searchText.trim() === "" && active) showEmpty(true)
 
   readonly property font buttonFont: Qt.font({ family: look.fontFamily, pixelSize: Style.font.caption })
   readonly property int buttonWidth: Math.ceil(Math.max(addMetrics.advanceWidth, showMetrics.advanceWidth,
-    putBack ? putBackMetrics.advanceWidth : 0, filling ? addedMetrics.advanceWidth : 0)) + Style.space(12)
+    putBack ? putBackMetrics.advanceWidth : 0, filling ? addedMetrics.advanceWidth : 0)) + Style.space(20)
   TextMetrics { id: addMetrics; font: root.buttonFont; text: "Add" }
   TextMetrics { id: showMetrics; font: root.buttonFont; text: "Show" }
   TextMetrics { id: putBackMetrics; font: root.buttonFont; text: "Undo" }
@@ -253,7 +263,7 @@ PickerSheet {
     if (root.ownCount === 0 || taken) {
       stopScroll()
       listView.contentY = 0
-      root.choose(found && found.topLeftOut ? -1 : root.ownCount)
+      root.choose(root.note !== "" ? -1 : root.ownCount)
     } else if (fromRetry) {
       root.showResult(Math.min(root.ownCount, root.shown.length - (root.retryChoosable ? 0 : 1)))
     }
@@ -361,6 +371,9 @@ PickerSheet {
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: root.take(resultRow.index)
+          // Adding moves the stock to the top, so a double-click's second press
+          // is on the row above. It isn't another Add.
+          onDoubleClicked: {}
         }
       }
     }

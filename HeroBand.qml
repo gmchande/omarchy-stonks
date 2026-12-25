@@ -344,6 +344,7 @@ Item {
         anchors.fill: parent
         marks: root.rangeMarks
         chart: (root.lookWiping && !root.wipeReady ? root.settledRetro : root.look.retro) ? root.retroChart : root.smoothChart
+        scrubX: root.scrubX
         look: root.look
       }
 
@@ -594,7 +595,10 @@ Item {
 
     property var marks: null
     property var chart: null
+    // Where the scrub's line stands, along the chart, below 0 when there's none.
+    property real scrubX: -1
     property Look look
+    readonly property real lineAt: scrubX >= 0 && chart ? chart.xAt(scrubX) : -1
     readonly property real clearance: look.retro ? Style.space(2) : 0
     readonly property real lift: Style.space(4) + clearance
 
@@ -628,6 +632,12 @@ Item {
             mark.modelData.x < 0.5 ? mark.at - Style.space(2) : mark.at - mark.width + Style.space(2)))
           y: marksItem.lift + (mark.index === 0 ? -Math.min(mark.overlap, marksItem.lift)
             : marksItem.height - mark.height + Math.min(mark.overlap, marksItem.lift))
+
+          // The scrub's line would cut through its words.
+          readonly property bool crossed: marksItem.lineAt >= 0
+            && marksItem.lineAt > mark.x - mark.gap / 2 && marksItem.lineAt < mark.x + mark.width + mark.gap / 2
+          opacity: crossed ? 0 : 1
+          Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
 
           function overlapOf(left, word, ink) {
             var under = marksItem.chart.inkExtentIn(mark.x + left, mark.x + left + word.implicitWidth)

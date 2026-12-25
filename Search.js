@@ -73,7 +73,6 @@ function parseSearch(json) {
   if (!quotes) return null
   var results = []
   var left = []
-  var topLeftOut = false
   for (var i = 0; i < quotes.length; i++) {
     var rawSymbol = quotes[i] ? quotes[i].symbol : null
     if (!Format.validSymbol(rawSymbol)) continue
@@ -87,14 +86,15 @@ function parseSearch(json) {
       shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
     }
     if (!followed(q)) {
-      if (results.length === 0 && left.length === 0) topLeftOut = true
-      left.push(q)
+      // Named only when it came before all Stonks shows: below a result, it
+      // isn't what was looked for.
+      if (results.length === 0) left.push(q)
       continue
     }
     results.push({ symbol: q.symbol, name: searchName(q), exchange: Quote.EXCHANGE_NAMES[q.exchange] || q.exchange.toUpperCase(),
       instrumentType: q.quoteType })
   }
-  return { results: results, note: leftOutNote(left), topLeftOut: topLeftOut }
+  return { results: results, note: leftOutNote(left) }
 }
 
 // Kinds seen in Yahoo's search answers.
@@ -155,6 +155,13 @@ var BENCHMARKS = [
 function benchmark(query) {
   var words = query.trim().toLowerCase().replace(/\s+/g, " ")
   return BENCHMARKS.find(function(b) { return b.words.indexOf(words) >= 0 })
+}
+
+// A listed stock found by its symbol, whose chart opens as you type. One found
+// by its company's name only is listed.
+function symbolMatches(query, symbol) {
+  var first = benchmark(query)
+  return (!!first && symbol === first.symbol) || symbol.toLowerCase().indexOf(query.trim().toLowerCase()) === 0
 }
 
 // The benchmark, then the list's own matches: the exact symbol, symbols

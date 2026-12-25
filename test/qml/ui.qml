@@ -526,7 +526,7 @@ Harness {
         appJ && appSpace && appK && appH && appL && appX && appUndo && letterboxSaved,
         JSON.stringify({ appJ: appJ, appSpace: appSpace, appK: appK, appH: appH, appL: appL, appX: appX, appUndo: appUndo, letterboxSaved: letterboxSaved }))
 
-      // Seed distinct quotes where % leader != $ amount leader so Sort by Change proves unit-awareness.
+      // The % leader isn't the amount leader, so the order shows which one ranks.
       var qMap = Object.assign({}, service.quotes)
       var sA = service.allSymbols[0], sB = service.allSymbols[1]
       if (qMap[sA] && qMap[sB]) {
@@ -545,16 +545,16 @@ Harness {
       click(body, "orderControl")
       within(1500, function() { sortMenu = harness.find(body, "orderMenu"); return !!sortMenu && sortMenu.visible && sortMenu.full })
       click(sortMenu, "unit-abs")
-      var absRanksBFirst = within(1500, function() {
-        return service.changeMode === "abs" && service.shown.indexOf(sB) < service.shown.indexOf(sA)
-      })
+      var absRanksAFirst = within(1500, function() { return service.changeMode === "abs" })
+        && service.shown.indexOf(sA) < service.shown.indexOf(sB)
+        && harness.texts(harness.find(body, "orderControl")).indexOf("↓ % change") >= 0
       service.quotes = service.engine.snapshot().quotes
       service.persist({ changeMode: "pct" })
       service.setOrder("manual", false)
       rest(body)
-      harness.check("combined Sort/Unit menu ranks Change by % when % is shown and by Amount when Amount is shown",
-        sortOpened && pctRanksAFirst && absRanksBFirst,
-        JSON.stringify({ sortOpened: sortOpened, pctRanksAFirst: pctRanksAFirst, absRanksBFirst: absRanksBFirst,
+      harness.check("combined Sort/Unit menu ranks % change by %, whichever unit the rows show",
+        sortOpened && pctRanksAFirst && absRanksAFirst,
+        JSON.stringify({ sortOpened: sortOpened, pctRanksAFirst: pctRanksAFirst, absRanksAFirst: absRanksAFirst,
           order: service.order, mode: service.changeMode }))
 
       // More menu Sounds toggle activating lazy Sounds + PipeWire mic probe + bell clock initialization before closing bell.
@@ -775,21 +775,45 @@ Harness {
       var createdGrowth = within(2000, function() { return service.lists.some(function(l) { return l.name === "Growth" }) })
       var fill = body.search
       tryVerify(function() { return fill.filling && fill.full })
-      var first = fill.shown[0].symbol, second = fill.shown[1].symbol
-      click(fill, harness.findAll(fill, "searchAction")[0])
-      var stayed = fill.shown[0].symbol === first && fill.actionFor(first) === "Added" && fill.resultIndex === 0
+      var barBefore = service.barSymbol
+      var first = fill.shown[1].symbol
+      click(fill, harness.findAll(fill, "searchAction")[1])
+      function topped(symbol) {
+        return fill.shown[0].symbol === symbol && fill.resultIndex === 0 && fill.actionFor(symbol) === "Added" && body.previewSymbol === symbol
+      }
+      var addedTops = topped(first)
       sf.forceActiveFocus()
-      keyClick(Qt.Key_Down)
       keyClick(Qt.Key_Return)
+      var againLeaves = topped(first) && service.symbols.length === 1
+      keyClick(Qt.Key_Down)
+      var second = fill.shown[1].symbol
+      keyClick(Qt.Key_Return)
+      var secondTops = topped(second) && fill.shown[1].symbol === first
       var third = fill.shown[2].symbol
-      var advanced = fill.resultIndex === 2
       sf.text = third
       tryVerify(function() { return fill.searchText === third && fill.shown[0].symbol === third })
       keyClick(Qt.Key_Return)
-      harness.check("Adding to a new list keeps the stock in place, Enter advances, and a typed query clears",
-        stayed && fill.shown[1].symbol === second && fill.actionFor(second) === "Added" && advanced
-          && sf.text === "" && fill.shown[2].symbol === third && fill.actionFor(third) === "Added",
-        [stayed, first, second, third, sf.text, fill.resultIndex].join(" "))
+      harness.check("Adding to a new list tops it with the newest, lit with its chart up, clears a typed query and leaves the bar's stock",
+        addedTops && againLeaves && secondTops && sf.text === "" && topped(third) && fill.shown[2].symbol === first
+          && service.barSymbol === barBefore,
+        [addedTops, againLeaves, secondTops, first, second, third, sf.text, fill.resultIndex, barBefore, service.barSymbol].join(" "))
+      // A company's name lists its stock without opening it, and nothing found
+      // brings back the one that was open.
+      var named = harness.service.allSymbols.filter(function(s) {
+        var q = service.quotes[s]
+        return q && String(q.name).slice(0, 3).toLowerCase() !== s.slice(0, 3).toLowerCase() && fill.available.some(function(r) { return r.symbol === s })
+      })[0]
+      sf.text = named
+      var symbolOpens = within(1000, function() { return body.previewSymbol === named })
+      sf.text = service.quotes[named].name
+      var nameLists = within(1000, function() { return fill.own.length > 0 && fill.own[0].symbol === named }) && body.previewSymbol === "" && fill.resultIndex === 0
+      sf.text = named
+      within(1000, function() { return body.previewSymbol === named })
+      sf.text = named + "ZZQ"
+      var nothingRestores = within(1000, function() { return body.previewSymbol === "" })
+      sf.text = ""
+      harness.check("Typing opens a listed stock by its symbol only, and finding nothing brings back the one that was open",
+        symbolOpens && nameLists && nothingRestores, [named, symbolOpens, nameLists, nothingRestores].join(" "))
       body.openManageLists()
       within(1500, function() { return body.managingLists && ml.active && ml.full })
       var gIdx = ml.names.indexOf("Growth")
@@ -1161,6 +1185,19 @@ Harness {
       var reqsFor154 = harness.mockHttp.requests.slice(reqBefore154)
       var sparkReqs = reqsFor154.filter(function(r) { return r.indexOf("spark ") === 0 }).length
       var chartReqs = reqsFor154.filter(function(r) { return r.indexOf("chart ") === 0 }).length
+      // Reopened, the window shows the row of the stock on its chart, and a drag
+      // that ends part-way along the list settles on whole rows.
+      service.feature("TALL120")
+      app.close()
+      within(1000, function() { return !body.surfaceOpen })
+      list.setScrollY(0)
+      plugin.windowHost.open("{}")
+      var reopenedAt = within(3000, function() { return body.surfaceOpen && list.wholeInSight(119, list.headedY) && list.cursorRow === "TALL120" })
+      list.setScrollY(100 * list.rowPitch + 15)
+      list.reorder.settled("TALL103", 102)
+      var aligned = within(1500, function() { return !list.settling && Math.abs(list.scrollY % list.rowPitch) < 0.5 }) && list.wholeInSight(102, list.scrollY)
+      harness.check("The window reopens on its stock's row, and rows settle whole after a drag", reopenedAt && aligned,
+        [reopenedAt, list.cursorRow, list.scrollY / list.rowPitch, aligned].join(" "))
       // Scroll halfway through the 154-stock list and verify delegate count stays bounded.
       list.setScrollY(60 * list.rowPitch)
       waitForRendering(body)

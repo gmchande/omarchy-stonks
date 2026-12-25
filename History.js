@@ -460,18 +460,6 @@ function rangeEnds(history, stats, quote, trades) {
   return { high: high, low: low }
 }
 
-function rangeVolume(history) {
-  var bars = history && history.bars ? history.bars : []
-  var end = bars.length ? ownLast(history) + 1 : 0
-  var counted = bars.slice(0, end).concat(end > 0 && history.unclosed ? history.unclosed : [])
-  var sum = 0
-  for (var i = 0; i < counted.length; i++) {
-    if (!Format.isFiniteNumber(counted[i].v)) return ""
-    sum += counted[i].v
-  }
-  return sum > 0 ? Format.compactNumber(sum) : ""
-}
-
 // What a scrubbed range's move counts from, said under the price by the
 // panel and the screenshot: the range's start, or on a listing's first day
 // its IPO price (`offered`).

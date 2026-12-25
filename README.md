@@ -22,7 +22,7 @@ omarchy plugin add https://github.com/gmchande/omarchy-stonks.git --enable
 - **Watchlists, search, and sorting:** Organize stocks, ETFs, indexes,
   currencies, futures, and crypto into named watchlists, press `a` or
   `/` to find and preview symbols, and sort by `Manual` (drag rows),
-  `Change` (ranked by `%` or amount shown), or `Symbol`.
+  `% change`, or `Symbol`.
 - **Two looks and optional sound:** Press `s` to toggle Smooth and Retro
   using your Omarchy theme colors, with optional market-bell and chart
   sounds in the `⋯` menu.
