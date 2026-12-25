@@ -15,7 +15,11 @@ if [[ $2 == 1.0.0 ]]; then
 fi
 saved_answers=none
 source "$here/lib.sh"
-feed_tree data-files.qml Service.qml Storage.qml Commands.js Http.js Feeds.js Asks.js Quote.js Format.js Calendar.js Market.js Overnight.js History.js Chart.js Settings.js Layout.js calendars.json
+js_files=()
+for f in "$plugin"/*.js "$plugin"/*.mjs; do
+  [[ -e $f ]] && js_files+=("${f##*/}")
+done
+feed_tree data-files.qml Service.qml Storage.qml "${js_files[@]}" calendars.json
 data=$HOME/.config/omarchy/grvc.stonks.json
 file=$plugin/test/data-files/$2.json
 # Adding five symbols in a moment, each asked for as it is added, asks

@@ -413,21 +413,21 @@ var ASKED_GRACE = 2
 function freshness(entry, quote, now, owedSince, inGrace, newest, nightFailed, calendars) {
   var head = quote ? Quote.headlineQuote(quote) : null
   var trading = quote ? tradingNow(quote, now, calendars) : false
-  var phase = quote ? sessionPhase(quote, now, null, calendars) : "closed"
   var asOf = head ? head.t : null
   var shownAt = head && newest ? newest.t : asOf
   var overdue = owedSince > 0 && now - owedSince >= OVERDUE_AFTER
-  var asking = (!!inGrace && !!entry && now - entry.answeredAt > LIVE_QUOTE_MAX_AGE) || awaitingOpen(quote, now, calendars)
+  var aged = asOf !== null && trading && now - asOf > LIVE_QUOTE_MAX_AGE
+  var asking = aged && ((!!inGrace && !!entry && now - entry.answeredAt > LIVE_QUOTE_MAX_AGE) || awaitingOpen(quote, now, calendars))
   var state = entry && entry.status === "failed" ? "failed"
     : overdue ? "overdue"
     : !quote || (!head && !quote.untraded) ? "unavailable"
     : nightFailed ? "failed"
     : entry && entry.status === "saved" ? "saved"
-    : asOf !== null && trading && now - asOf > LIVE_QUOTE_MAX_AGE ? (asking ? "asking" : "aged")
+    : aged ? (asking ? "asking" : "aged")
     : "fresh"
   // `now`: the words name the day when it isn't the clock's, as a trade does (`tradeDay`).
   return { state: state, asOf: shownAt, session: newest ? newest.phase : "", now: now,
-    live: asOf !== null && state === "fresh" && trading, phase: phase }
+    live: asOf !== null && state === "fresh" && trading }
 }
 
 function freshnessText(fresh, quote, calendars) {
@@ -469,26 +469,11 @@ function overdueClock(owed, now) {
   return at
 }
 
-// How many of `symbols` warn because Yahoo failed or went overdue, as
-// `freshnessWarns` reads each. A symbol Yahoo answered as missing (404 /
-// omitted) is its own trouble, not Yahoo's.
-function warningCount(symbols, entries, previewEntries, owed, clock) {
-  var count = 0
-  for (var i = 0; i < symbols.length; i++) {
-    var symbol = symbols[i]
-    var entry = entries && entries[symbol] || previewEntries && previewEntries[symbol] || null
-    var owedSince = owed[symbol] || 0
-    if (entry && entry.status === "failed" && !entry.missing || owedSince > 0 && clock - owedSince >= OVERDUE_AFTER) count++
-  }
-  return count
-}
-
-// Whether every non-missing symbol in `symbols` is warning (Yahoo failed or
-// overdue), with at least one such warning: true when Yahoo is down for the
-// whole list even if the list also holds a delisted 404 symbol, and false
-// when every symbol was explicitly answered as missing.
-function sourceDown(symbols, entries, previewEntries, owed, clock) {
+// Single-pass summary of how many symbols warn and whether Yahoo is down for
+// every non-missing symbol in `symbols`.
+function sourceSummary(symbols, entries, previewEntries, owed, clock) {
   var warnings = 0
+  var healthy = false
   for (var i = 0; i < symbols.length; i++) {
     var symbol = symbols[i]
     var entry = entries && entries[symbol] || previewEntries && previewEntries[symbol] || null
@@ -496,10 +481,25 @@ function sourceDown(symbols, entries, previewEntries, owed, clock) {
     if (entry && entry.status === "failed" && !entry.missing || owedSince > 0 && clock - owedSince >= OVERDUE_AFTER) {
       warnings++
     } else if (!(entry && entry.status === "failed" && entry.missing)) {
-      return false
+      healthy = true
     }
   }
-  return warnings > 0
+  return { warnings: warnings, down: !healthy && warnings > 0 }
+}
+
+// How many of `symbols` warn because Yahoo failed or went overdue, as
+// `freshnessWarns` reads each. A symbol Yahoo answered as missing (404 /
+// omitted) is its own trouble, not Yahoo's.
+function warningCount(symbols, entries, previewEntries, owed, clock) {
+  return sourceSummary(symbols, entries, previewEntries, owed, clock).warnings
+}
+
+// Whether every non-missing symbol in `symbols` is warning (Yahoo failed or
+// overdue), with at least one such warning: true when Yahoo is down for the
+// whole list even if the list also holds a delisted 404 symbol, and false
+// when every symbol was explicitly answered as missing.
+function sourceDown(symbols, entries, previewEntries, owed, clock) {
+  return sourceSummary(symbols, entries, previewEntries, owed, clock).down
 }
 
 // From the quote host's gate (`Http.js`); null while the host answers. A

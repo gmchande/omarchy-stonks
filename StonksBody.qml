@@ -7,11 +7,11 @@ import qs.Ui
 import "ChartSound.js" as ChartSound
 import "Figures.js" as Figures
 import "Format.js" as Format
-import "Quote.js" as Quote
 import "History.js" as History
 import "Layout.js" as Layout
 import "Market.js" as Market
 import "Overnight.js" as Overnight
+import "Search.js" as Search
 import "Settings.js" as Settings
 import QtQuick.Controls as Controls
 
@@ -226,11 +226,11 @@ Item {
   readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown) : dailyFeatured
   readonly property bool heroLive: (!historyActive || historyFailed) && !scrubT && featuredFreshness.live
 
-  readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now) : 0
+  readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now, calendars) : 0
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
   readonly property string volume: historyShown ? History.rangeVolume(history) : Figures.dayVolume(featuredQuote, featuredDay)
-  readonly property var yearLine: chart ? Quote.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
+  readonly property var yearLine: chart ? Figures.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
     historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
     function(t) { return Market.tradeClock(featuredQuote, t, calendars) })
@@ -257,8 +257,9 @@ Item {
   // ---- Header words
 
   readonly property int overdueClock: Market.overdueClock(owed, now)
-  readonly property int warnings: lists.length > 0 ? Market.warningCount(lists[0].symbols, entries, previewEntries, owed, overdueClock) : 0
-  readonly property bool yahooDown: lists.length > 0 && Market.sourceDown(lists[0].symbols, entries, previewEntries, owed, overdueClock)
+  readonly property var sourceStatus: lists.length > 0 ? Market.sourceSummary(lists[0].symbols, entries, previewEntries, owed, overdueClock) : ({ warnings: 0, down: false })
+  readonly property int warnings: sourceStatus.warnings
+  readonly property bool yahooDown: sourceStatus.down
   readonly property bool previewWarns: previewing && previewSymbol !== ""
     && (lists.length === 0 || lists[0].symbols.indexOf(previewSymbol) < 0)
     && Market.warningCount([previewSymbol], entries, previewEntries, owed, overdueClock) > 0
@@ -443,9 +444,9 @@ Item {
   onFeaturedSymbolChanged: if (featuredSymbol !== landing) landing = ""
 
   readonly property var searchSymbols: fillOrder || (listName !== "" && lists.length > 0 ? lists[0].symbols : members)
-  readonly property var ownFound: search?.drawn ? Quote.localMatches(search.searchText, searchSymbols, quotes).map(function(symbol) {
+  readonly property var ownFound: search?.drawn ? Search.localMatches(search.searchText, searchSymbols, quotes).map(function(symbol) {
     var quote = quotes[symbol]
-    var benchmark = !quote && Quote.benchmark(search.searchText)
+    var benchmark = !quote && Search.benchmark(search.searchText)
     if (benchmark && symbol === benchmark.symbol) return benchmark
     return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
   }) : []

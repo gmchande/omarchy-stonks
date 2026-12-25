@@ -147,10 +147,10 @@ function fileSettings(src) {
 
 // Scalar view/preference keys that never alter `symbols` or `lists`, so
 // persisting them skips re-normalizing every list and symbol.
-var SCALAR_KEYS = {
+var SCALAR_KEYS = Object.assign(Object.create(null), {
   pinned: true, featured: true, list: true, range: true, style: true,
   changeMode: true, refreshIntervalSec: true, hinted: true, sounds: true, updateCheck: true
-}
+})
 
 // Fast path over already-normalized settings: when `values` touches only scalar
 // keys, normalize only those keys and return `settings` unchanged when no value
@@ -237,7 +237,7 @@ function normalizeLists(value) {
 }
 
 function listName(value) {
-  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : ""
+  return typeof value === "string" ? value.replace(Format.CONTROL_OR_BIDI, "").replace(/\s+/g, " ").trim() : ""
 }
 
 function listIndex(lists, name) {
@@ -367,8 +367,10 @@ function withManualOrder(settings, symbols, name) {
   if (target !== "" && listIndex(settings.lists, target) < 0) return settings
   return withList(settings, target, function(list) {
     var moved = normalizeSymbols(symbols)
-    var same = moved.length === list.symbols.length
-      && moved.every(function(s) { return list.symbols.indexOf(s) >= 0 })
+    if (moved.length !== list.symbols.length) return list
+    var held = Object.create(null)
+    for (var i = 0; i < list.symbols.length; i++) held[list.symbols[i]] = true
+    var same = moved.every(function(s) { return held[s] === true })
     return same ? copyWith(list, { symbols: moved, order: "manual", reversed: false }) : list
   })
 }
@@ -462,7 +464,7 @@ function updatesFromMain(config) {
       return false
     }
     var url = origin ? line.match(/^\s*url\s*=\s*"?([^"\s;#]+)"?\s*(?:[;#].*)?$/i) : null
-    return !!url && /github\.com[:\/]gmchande\/omarchy-stonks(\.git)?\/?$/i.test(url[1])
+    return !!url && /^(?:https:\/\/|ssh:\/\/git@|git:\/\/|git@)github\.com[:\/]gmchande\/omarchy-stonks(\.git)?\/?$/i.test(url[1])
   })
 }
 

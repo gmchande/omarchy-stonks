@@ -143,19 +143,19 @@ function sparkPayload(symbols) {
 }
 
 describe("Http.js transport security and bounds", () => {
-  test("strict HTTPS host allowlist accepts only the 6 public endpoints and rejects everything else", () => {
+  test("strict HTTPS host allowlist accepts only the 5 public endpoints and rejects everything else", () => {
     for (const ok of [
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=5m&includePrePost=true",
       "https://QUERY2.FINANCE.YAHOO.COM/v1/finance/search?q=AAPL&quotesCount=10&newsCount=0",
       "https://fc.yahoo.com",
       "https://api.robinhood.com/instruments/?symbols=AAPL",
-      "https://bonfire.robinhood.com/test",
       "https://raw.githubusercontent.com/gmchande/omarchy-stonks/main/manifest.json"
     ]) expect(Http.allowedUrl(ok), ok).toBe(true)
 
     for (const bad of [
       "",
       "http://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://bonfire.robinhood.com/test",
       "https://evil.test/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com.evil.test/",
       "https://user:pass@query1.finance.yahoo.com/",
@@ -322,7 +322,7 @@ describe("Http.js transport security and bounds", () => {
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
     ], {
-      gate: gate1, cap: 4, timeoutMs: 1000, after: clock.after,
+      gate: gate1, cap: 4, timeoutMs: 1000, concurrency: 1, after: clock.after,
       transport: makeTransport((xhr, url) => {
         sent1.push(url)
         xhr.emit(2, { status: 503, headers: { "Retry-After": "120" } })
@@ -340,7 +340,7 @@ describe("Http.js transport security and bounds", () => {
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
     ], {
-      gate: gate2, cap: 4, after: clock.after,
+      gate: gate2, cap: 4, concurrency: 1, after: clock.after,
       transport: makeTransport((xhr, url) => {
         sent2.push(url)
         xhr.emit(3, { status: 429, responseText: "12345" })
@@ -356,17 +356,37 @@ describe("Http.js transport security and bounds", () => {
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
-    ], { gate: gate3, after: clock.after, transport: t3 }, {})
+    ], { gate: gate3, concurrency: 1, after: clock.after, transport: t3 }, {})
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
-    ], { gate: gate3, after: clock.after, transport: t3 }, {})
+    ], { gate: gate3, concurrency: 1, after: clock.after, transport: t3 }, {})
     expect(xhrs3.length).toBe(2)
     xhrs3[1].emit(4, { status: 429, responseText: "Too Many Requests" })
     xhrs3[0].emit(4, { status: 200, responseText: "{}" })
     expect(xhrs3.length).toBe(2)
     expect(gate3.state().pause).toBe("refused")
 
-    // 4. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
+    // 4. Bounded 3-way concurrency launches index 0 first, holds URL 4 until a slot frees,
+    //    and aborts in-flight peers immediately on 429 without opening URL 4.
+    const gate4 = Feeds.createGate({ hostName: "Yahoo", host })
+    const xhrs4 = []
+    const sent4 = []
+    let ended4 = null
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
+      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA",
+      "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL"
+    ], {
+      gate: gate4, after: clock.after,
+      transport: makeTransport((xhr, url) => { sent4.push(url); xhrs4.push(xhr) })
+    }, { onEnded: got => { ended4 = got } })
+    expect(sent4.map(u => u.split("/").pop())).toEqual(["AAPL", "MSFT", "NVDA"])
+    xhrs4[1].emit(4, { status: 429, responseText: "Too Many Requests", headers: { "Retry-After": "30" } })
+    expect([sent4.length, xhrs4[0].aborted, xhrs4[2].aborted, gate4.state().pause]).toEqual([3, true, true, "refused"])
+    expect(ended4.map(a => [a.index, a.kind])).toEqual([[1, "refused"]])
+
+    // 5. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
     let mixedRes = null
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",

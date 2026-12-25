@@ -14,7 +14,7 @@ function fetchedList(value, most) {
 
 // Strips controls, line and paragraph separators, and bidirectional overrides.
 var CONTROL_OR_BIDI = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-var BAD_SYMBOL = /[\s|\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/
+var SAFE_SYMBOL = /^[A-Za-z0-9.^=_$:\-]+$/
 
 // Every name and code a parser keeps comes through here.
 function fetchedText(value, most) {
@@ -25,18 +25,107 @@ function fetchedText(value, most) {
 var MOST_NAME = 200
 var MOST_CODE = 64
 
-// Rejects URL path traversal segments (`.`/`..`), key delimiters (`|`),
-// whitespace, control/BIDI characters, lone surrogates, and oversized symbols.
+// Rejects URL path traversal segments (`.`/`..`), markup/path delimiters
+// (`<`, `>`, `/`, `\`, `|`), whitespace, control/BIDI, non-ASCII, and
+// oversized or over-encoded symbols.
 function validSymbol(value, most) {
   var cap = most !== undefined ? most : 32
   if (typeof value !== "string" || value.length === 0 || value.length > cap) return false
-  if (value === "." || value === ".." || BAD_SYMBOL.test(value)) return false
+  if (value === "." || value.indexOf("..") >= 0 || !SAFE_SYMBOL.test(value)) return false
   try {
-    encodeURIComponent(value)
-    return true
+    return encodeURIComponent(value).length <= 64
   } catch (e) {
     return false
   }
+}
+
+// Exact UTF-8 byte count of a JS string.
+function utf8Bytes(text) {
+  var s = String(text || "")
+  var bytes = 0
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      var low = s.charCodeAt(i + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) { bytes += 4; i++ }
+      else bytes += 3
+    } else bytes += 3
+  }
+  return bytes
+}
+
+// Fast UTF-8 cap check with an upper-bound skip when even 3 bytes per UTF-16
+// code unit cannot exceed `cap`.
+function exceedsBytes(text, cap) {
+  if (cap <= 0 || !text) return false
+  if (text.length > cap) return true
+  if (text.length * 3 <= cap) return false
+  var bytes = 0
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      var low = text.charCodeAt(i + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) { bytes += 4; i++ }
+      else bytes += 3
+    } else bytes += 3
+    if (bytes > cap) return true
+  }
+  return false
+}
+
+// RFC 3629 strict UTF-8 byte validator over a Uint8Array or ArrayBuffer.
+// Catches overlong encodings, UTF-16 surrogates, out-of-range code points,
+// and truncated multi-byte sequences (including 3-byte truncated 4-byte
+// sequences that Qt's maximal-subpart decoder turns into a 3-byte U+FFFD).
+function validUtf8(bytes) {
+  if (!bytes) return false
+  var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  var len = b.length
+  for (var i = 0; i < len; ) {
+    var c0 = b[i]
+    if (c0 < 0x80) { i += 1; continue }
+    if (c0 >= 0xc2 && c0 <= 0xdf) {
+      if (i + 1 >= len || (b[i + 1] & 0xc0) !== 0x80) return false
+      i += 2
+      continue
+    }
+    if (c0 === 0xe0) {
+      if (i + 2 >= len || b[i + 1] < 0xa0 || b[i + 1] > 0xbf || (b[i + 2] & 0xc0) !== 0x80) return false
+      i += 3
+      continue
+    }
+    if ((c0 >= 0xe1 && c0 <= 0xec) || c0 === 0xee || c0 === 0xef) {
+      if (i + 2 >= len || (b[i + 1] & 0xc0) !== 0x80 || (b[i + 2] & 0xc0) !== 0x80) return false
+      i += 3
+      continue
+    }
+    if (c0 === 0xed) {
+      if (i + 2 >= len || b[i + 1] < 0x80 || b[i + 1] > 0x9f || (b[i + 2] & 0xc0) !== 0x80) return false
+      i += 3
+      continue
+    }
+    if (c0 === 0xf0) {
+      if (i + 3 >= len || b[i + 1] < 0x90 || b[i + 1] > 0xbf || (b[i + 2] & 0xc0) !== 0x80 || (b[i + 3] & 0xc0) !== 0x80) return false
+      i += 4
+      continue
+    }
+    if (c0 >= 0xf1 && c0 <= 0xf3) {
+      if (i + 3 >= len || (b[i + 1] & 0xc0) !== 0x80 || (b[i + 2] & 0xc0) !== 0x80 || (b[i + 3] & 0xc0) !== 0x80) return false
+      i += 4
+      continue
+    }
+    if (c0 === 0xf4) {
+      if (i + 3 >= len || b[i + 1] < 0x80 || b[i + 1] > 0x8f || (b[i + 2] & 0xc0) !== 0x80 || (b[i + 3] & 0xc0) !== 0x80) return false
+      i += 4
+      continue
+    }
+    return false
+  }
+  return true
 }
 
 // A Date holds ±8.64e12 s; a day less leaves room for any clock offset.
@@ -145,8 +234,8 @@ function moneyDigits(abs) {
   return digitsBelow(abs, 10000, 2)
 }
 
-// toFixed's own limit; no price comes near it.
-var MAX_PRICE_DIGITS = 100
+// Matches Quote.isCachedListing's priceDigits cap.
+var MAX_PRICE_DIGITS = 20
 
 // US markets trade in whole cents from $1, by Reg NMS
 // (`Calendar.centExchanges`).

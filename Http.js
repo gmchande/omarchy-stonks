@@ -1,4 +1,5 @@
 .pragma library
+.import "Format.js" as Format
 // In-process HTTPS transport over Qt's XMLHttpRequest (and QNetworkCookieJar),
 // with a strict host allowlist, responseURL validation, UTF-8 response size
 // caps, timeouts, refusal preservation, and an injectable XHR factory for fast
@@ -20,15 +21,15 @@ var MANIFEST_CAP = 16000
 var MOST_URLS = 10
 var MOST_OVERNIGHT_URLS = 4
 var DEFAULT_TIMEOUT_MS = 10000
+var DEFAULT_CONCURRENCY = 3
 
-var ALLOWED_HOSTS = {
+var ALLOWED_HOSTS = Object.assign(Object.create(null), {
   "query1.finance.yahoo.com": true,
   "query2.finance.yahoo.com": true,
   "fc.yahoo.com": true,
   "api.robinhood.com": true,
-  "bonfire.robinhood.com": true,
   "raw.githubusercontent.com": true
-}
+})
 
 function overnightCap(count, span) {
   return 16000 + (span === "hour" ? 8000 : 80000) * count
@@ -47,24 +48,6 @@ function allowedUrl(url) {
   var match = SAFE_URL.exec(url)
   if (!match) return false
   return ALLOWED_HOSTS[match[1].toLowerCase()] === true
-}
-
-// UTF-8 byte count of a JS string, with a fast upper-bound skip when even
-// 3 bytes per UTF-16 code unit cannot exceed `cap`.
-function exceedsBytes(text, cap) {
-  if (cap <= 0 || !text) return false
-  if (text.length > cap) return true
-  if (text.length * 3 <= cap) return false
-  var bytes = 0
-  for (var i = 0; i < text.length; i++) {
-    var c = text.charCodeAt(i)
-    if (c < 0x80) bytes += 1
-    else if (c < 0x800) bytes += 2
-    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) { bytes += 4; i++ }
-    else bytes += 3
-    if (bytes > cap) return true
-  }
-  return false
 }
 
 // none: no HTTP answer, as with no network or a timeout before a status.
@@ -240,7 +223,7 @@ function send(url, options, onDone) {
       noteHeaders()
       if (!checkResponseUrl(false)) return
       var partial = typeof xhr.responseText === "string" ? xhr.responseText : ""
-      if (exceedsBytes(partial, cap)) {
+      if (Format.exceedsBytes(partial, cap)) {
         abortRejected(false, true)
         return
       }
@@ -252,7 +235,7 @@ function send(url, options, onDone) {
       var status = Number(xhr.status) || seenStatus
       var body = typeof xhr.responseText === "string" ? xhr.responseText : ""
       var retryHdr = headerOf("Retry-After") || seenRetry
-      if (exceedsBytes(body, cap)) {
+      if (Format.exceedsBytes(body, cap)) {
         finish(status, "", retryHdr, answerKind(status, true))
         return
       }
@@ -294,27 +277,39 @@ function send(url, options, onDone) {
   }
 }
 
-// Sends a batch of URLs sequentially over the shared QNetworkAccessManager
-// keep-alive pool. Reports to `gate` once before `onEnded` so anything
-// triggered by `onEnded` sees the updated pause state, stops the rest of the
-// batch immediately on a 429/503 refusal, and re-checks the shared gate
-// before opening any subsequent URL in the batch.
+// Sends a batch of URLs with bounded concurrency (default 3) over the shared
+// QNetworkAccessManager keep-alive pool, launching index 0 first so featured
+// charts keep priority. Reports to `gate` once before `onEnded` so anything
+// triggered by `onEnded` sees the updated pause state, aborts in-flight peers
+// and stops the rest of the batch immediately on a 429/503 refusal, and
+// re-checks the shared gate before opening any subsequent URL.
 function sendBatch(urls, options, callbacks) {
   var opts = options || {}
   var cbs = callbacks || {}
   var gate = opts.gate || null
   var after = opts.after || defaultAfter
   var streaming = !!opts.streaming
+  var concurrency = opts.concurrency > 0 ? Math.min(DEFAULT_CONCURRENCY, Math.floor(opts.concurrency)) : DEFAULT_CONCURRENCY
   var list = Array.isArray(urls) ? urls.slice(0, MOST_URLS) : []
   var caps = Array.isArray(opts.caps) ? opts.caps : null
   var sentUnder = gate ? gate.pauses() : 0
   var got = []
   var nextIndex = 0
-  var active = null
+  var inFlight = []
   var out = true
   var stopped = false
   var told = false
+  var launching = false
   var cancelEnd = null
+
+  function abortInFlight() {
+    var running = inFlight
+    inFlight = []
+    for (var i = 0; i < running.length; i++) {
+      running[i].done = true
+      if (running[i].handle) running[i].handle.abort()
+    }
+  }
 
   function tell() {
     if (told) return
@@ -330,7 +325,7 @@ function sendBatch(urls, options, callbacks) {
   function finish() {
     if (!out) return
     out = false
-    active = null
+    abortInFlight()
     if (cancelEnd) {
       cancelEnd()
       cancelEnd = null
@@ -338,23 +333,11 @@ function sendBatch(urls, options, callbacks) {
     tell()
     var answers = got
     got = []
+    answers.sort(function(a, b) { return a.index - b.index })
     if (cbs.onEnded) cbs.onEnded(answers)
   }
 
-  function step() {
-    if (!out || stopped) return
-    if (nextIndex >= list.length) {
-      finish()
-      return
-    }
-    // If a concurrent batch paused the shared gate (e.g., 429/503), stop
-    // opening further URLs in this batch and leave them unsent for retry.
-    if (nextIndex > 0 && gate && gate.state().paused) {
-      stopped = true
-      finish()
-      return
-    }
-    var index = nextIndex++
+  function startOne(index) {
     var url = list[index]
     var reqOpts = {
       cap: caps && caps[index] > 0 ? caps[index] : opts.cap,
@@ -364,9 +347,13 @@ function sendBatch(urls, options, callbacks) {
       transport: opts.transport,
       userAgent: opts.userAgent
     }
-    active = send(url, reqOpts, function(res) {
-      if (!out || stopped) return
-      active = null
+    var slot = { handle: null, done: false }
+    inFlight.push(slot)
+    var handle = send(url, reqOpts, function(res) {
+      if (slot.done || !out || stopped) return
+      slot.done = true
+      var pos = inFlight.indexOf(slot)
+      if (pos >= 0) inFlight.splice(pos, 1)
       var answer = {
         index: index,
         status: res.status,
@@ -377,22 +364,43 @@ function sendBatch(urls, options, callbacks) {
       got.push(answer)
       if (answer.kind === "refused") {
         stopped = true
+        abortInFlight()
         tell()
         if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
         finish()
         return
       }
-      if (got.length >= list.length) tell()
+      var allLanded = nextIndex >= list.length && inFlight.length === 0
+      if (allLanded) tell()
       if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
-      if (nextIndex >= list.length) finish()
-      else step()
+      if (!launching) launch()
     })
+    if (!slot.done) slot.handle = handle
+  }
+
+  function launch() {
+    if (launching || !out) return
+    launching = true
+    try {
+      while (out && !stopped && inFlight.length < concurrency && nextIndex < list.length) {
+        // If a concurrent batch paused the shared gate (e.g., 429/503), stop
+        // opening further URLs in this batch and leave them unsent for retry.
+        if (nextIndex > 0 && gate && gate.state().paused) {
+          stopped = true
+          break
+        }
+        startOne(nextIndex++)
+      }
+    } finally {
+      launching = false
+    }
+    if (out && inFlight.length === 0 && (stopped || nextIndex >= list.length)) finish()
   }
 
   if (list.length === 0) {
     cancelEnd = after(0, finish)
   } else {
-    step()
+    launch()
   }
 
   return {
@@ -400,10 +408,7 @@ function sendBatch(urls, options, callbacks) {
     stop: function() {
       if (!out || stopped) return
       stopped = true
-      if (active) {
-        active.abort()
-        active = null
-      }
+      abortInFlight()
       cancelEnd = after(0, finish)
     }
   }
@@ -473,7 +478,7 @@ function gateHasSpare(gate, limits) {
   return gate.pause === "" && gate.left >= limits.capacity / 2
 }
 
-// The gate once a run's answers are in. `kinds` are as `Fetch.answerKind`
+// The gate once a run's answers are in. `kinds` are as `Http.answerKind`
 // names them, and `sentUnder` is the gate's `pauses` when the run was sent:
 // answers to a run sent before the latest pause can only refuse, and whatever
 // was let through before a pause, the lone request included, no longer speaks

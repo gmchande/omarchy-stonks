@@ -1,4 +1,5 @@
 .pragma library
+.import "Chart.js" as Chart
 
 // The chart heard, in each look's voice: the chimes and the replay. The chimes
 // are the chart as a row of bars under a hand: the pentatonic's eleven notes
@@ -192,11 +193,7 @@ function retro(grid, from, to, seconds) {
   for (var i = 0; i < x.length; i += STEP) {
     var t = i / RATE
     var place = placeAt(t, from, to, seconds)
-    // A range's start keeps the first column to itself until the scrub,
-    // which reads the nearest point, leaves it; the columns then run from
-    // the second (`Chart.retroColumn`).
-    var col = Math.max(0, Math.min(grid.columns - 1, Math.floor(place * grid.columns)))
-    if (grid.ownStart) col = place < grid.startReach ? 0 : Math.max(1, col)
+    var col = Chart.retroColumn(grid, place)
     if (col !== lastCol) {
       lastCol = col
       var row = grid.levels[col]
@@ -268,21 +265,14 @@ function barAt(chart, x) {
   return lineBars(chart.geometry)(x)
 }
 
-// As `Chart.yAt` reads the line: -1 outside its trades and across a break
+// Reads the line via `Chart.yAt`: -1 outside its trades and across a break
 // (`brk`), where it lifts, and the trade before a stretch with no trade
-// (`untraded`) across it. It walks on from where it was last asked, so a
-// replay reads the line once.
+// (`untraded`) across it.
 function lineBars(geometry) {
-  var pts = geometry ? geometry.points : [], k = 0
+  var pts = geometry ? geometry.points : []
   return function(x) {
-    if (!pts.length || x < pts[0].x || x > pts[pts.length - 1].x) return -1
-    if (pts.length === 1) return barOf(1 - pts[0].y)
-    if (x < pts[k].x) k = 0
-    while (k < pts.length - 2 && pts[k + 1].x < x) k++
-    var a = pts[k], b = pts[k + 1]
-    if (b.brk && x > a.x && x < b.x) return -1
-    if (b.untraded && x < b.x) return barOf(1 - a.y)
-    return barOf(1 - (a.y + (b.y - a.y) * (b.x === a.x ? 0 : (x - a.x) / (b.x - a.x))))
+    var y = Chart.yAt(pts, x)
+    return y === null ? -1 : barOf(1 - y)
   }
 }
 
@@ -333,17 +323,22 @@ function retroBar(bar) {
   return levelled(fadeEdges(band(x, 90, 6500), 0.5, 3), -29)
 }
 
+function writeWavHeader(bytes, sampleCount) {
+  var d = new DataView(bytes)
+  var text = function(at, s) { for (var c = 0; c < s.length; c++) d.setUint8(at + c, s.charCodeAt(c)) }
+  var dataBytes = sampleCount * 2
+  text(0, "RIFF"); d.setUint32(4, 36 + dataBytes, true); text(8, "WAVE")
+  text(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true)
+  d.setUint32(24, RATE, true); d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true)
+  text(36, "data"); d.setUint32(40, dataBytes, true)
+}
+
 // 16-bit mono with a one-bit TPDF dither, in the machine's byte order, which
 // on every machine Omarchy runs on is little-endian, as WAV's is.
 function wav(sound) {
   var samples = sound.samples, gain = sound.gain * 32767
   var bytes = new ArrayBuffer(44 + samples.length * 2)
-  var d = new DataView(bytes)
-  var text = function(at, s) { for (var c = 0; c < s.length; c++) d.setUint8(at + c, s.charCodeAt(c)) }
-  text(0, "RIFF"); d.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE")
-  text(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true)
-  d.setUint32(24, RATE, true); d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true)
-  text(36, "data"); d.setUint32(40, samples.length * 2, true)
+  writeWavHeader(bytes, samples.length)
   var out = new Int16Array(bytes, 44)
   var seed = 77
   for (var i = 0; i < samples.length; i++) {
@@ -385,11 +380,6 @@ function withLeadIn(bytes, ms) {
 function silenceWav(seconds) {
   var n = Math.max(1, Math.round(RATE * seconds))
   var bytes = new ArrayBuffer(44 + n * 2)
-  var d = new DataView(bytes)
-  var text = function(at, s) { for (var c = 0; c < s.length; c++) d.setUint8(at + c, s.charCodeAt(c)) }
-  text(0, "RIFF"); d.setUint32(4, 36 + n * 2, true); text(8, "WAVE")
-  text(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true)
-  d.setUint32(24, RATE, true); d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true)
-  text(36, "data"); d.setUint32(40, n * 2, true)
+  writeWavHeader(bytes, n)
   return bytes
 }

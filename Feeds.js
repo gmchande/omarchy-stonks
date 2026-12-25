@@ -5,6 +5,7 @@
 .import "Market.js" as Market
 .import "Overnight.js" as Overnight
 .import "Quote.js" as Quote
+.import "Search.js" as Search
 .import "Settings.js" as Settings
 
 // Pure-JS feed controllers over Http.js: host gates, Yahoo quotes/histories/
@@ -229,7 +230,7 @@ function createQuoteFeed(cfg) {
   function readAnswer(answer, request) {
     if (answer.kind !== "ok" || !request) return true
     if (!request.spark) {
-      var quote = parseJson(answer, function(j) { return Quote.parseChart(j, state.centExchanges, host.now(), nightOf) })
+      var quote = parseJson(answer, function(j) { return Quote.parseChart(j, state.centExchanges, host.now(), nightOf, request.symbols[0]) })
       answer.body = null
       answer.outcomes = {}
       answer.outcomes[request.symbols[0]] = quote ? { quote: quote, unjudged: false } : null
@@ -244,7 +245,7 @@ function createQuoteFeed(cfg) {
     var prev = state.quotes[sym], outcome = null
     try {
       outcome = !answer.days ? null : !(sym in answer.days) ? "missing"
-        : Quote.sparkQuote(answer.days[sym], prev && prev.verdict || null, state.centExchanges, host.now(), nightOf)
+        : Quote.sparkQuote(answer.days[sym], prev && prev.verdict || null, state.centExchanges, host.now(), nightOf, sym)
     } catch (e) { outcome = null }
     answer.outcomes[sym] = outcome
     if (answer.done < request.symbols.length) return false
@@ -906,7 +907,7 @@ function createSearchFeed(cfg) {
 
   function land(found, why) {
     if (cfg.onEnded) cfg.onEnded()
-    if (state.activeQuery !== "") state.kept = Quote.withAnswer(state.kept, state.activeQuery, found)
+    if (state.activeQuery !== "") state.kept = Search.withAnswer(state.kept, state.activeQuery, found)
     if (state.active && state.activeQuery !== "" && state.activeQuery === state.wanted && cfg.onAnswered)
       cfg.onAnswered(state.activeQuery, found, why)
     if (state.requestedQuery !== "") {
@@ -922,7 +923,7 @@ function createSearchFeed(cfg) {
       if (state.activeQuery === q) return
       state.requestedQuery = q; state.activeQuery = ""; activeBatch.stop(); return
     }
-    var held = Quote.keptAnswer(state.kept, q)
+    var held = Search.keptAnswer(state.kept, q)
     if (held) { state.requestedQuery = ""; state.activeQuery = q; land(held, ""); return }
     if (cfg.mayAsk && !cfg.mayAsk()) { state.requestedQuery = q; return }
     state.requestedQuery = ""; state.activeQuery = q
@@ -932,11 +933,11 @@ function createSearchFeed(cfg) {
       return
     }
     if (cfg.onAsked) cfg.onAsked()
-    activeBatch = sendHttp([Quote.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP }, {
+    activeBatch = sendHttp([Search.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP }, {
       onEnded: function(got) {
         activeBatch = null
         var answer = got.length ? got[0] : null
-        land(parseJson(answer, Quote.parseSearch), Quote.failure(answer))
+        land(parseJson(answer, Search.parseSearch), Search.failure(answer))
       }
     })
   }
@@ -949,13 +950,13 @@ function createSearchFeed(cfg) {
     setActive: function(v) { state.active = !!v; if (!state.active) state.kept = new Map() },
     setWanted: function(q) { state.wanted = String(q || "") },
     askSoon: function() {
-      if (Quote.keptAnswer(state.kept, state.wanted)) { timers.clear("debounce"); ask() }
+      if (Search.keptAnswer(state.kept, state.wanted)) { timers.clear("debounce"); ask() }
       else timers.set("debounce", debounceMs, ask)
     },
     ask: ask,
     askAgain: function() {
       timers.clear("debounce")
-      state.kept = Quote.withoutAnswer(state.kept, state.wanted)
+      state.kept = Search.withoutAnswer(state.kept, state.wanted)
       if (isOut() && state.activeQuery === state.wanted) { state.requestedQuery = ""; if (cfg.onAsked) cfg.onAsked() }
       else { if (gate) gate.retryNow(); ask() }
     },

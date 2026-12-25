@@ -195,7 +195,9 @@ function sortedSymbols(symbols, quotes, order, reversed, newest, changeMode) {
 
 function shownOrder(held, sorted) {
   if (!held || held.length !== sorted.length) return sorted
-  for (var i = 0; i < sorted.length; i++) if (held.indexOf(sorted[i]) < 0) return sorted
+  var heldSet = Object.create(null)
+  for (var j = 0; j < held.length; j++) heldSet[held[j]] = true
+  for (var i = 0; i < sorted.length; i++) if (heldSet[sorted[i]] !== true) return sorted
   return held
 }
 
@@ -213,17 +215,6 @@ function sortKey(quote, order, newest, changeMode) {
 function dragSlot(rows, held, count) {
   var next = held < 0 || Math.abs(rows - held) >= 0.6 ? Math.round(rows) : held
   return Math.max(0, Math.min(count - 1, next))
-}
-
-// Where a row sits while `dragged` is held over `slot`: the rows it has
-// passed each give up a place toward the one it left, and the rest stay.
-function slotOf(symbols, symbol, dragged, slot) {
-  var i = symbols.indexOf(symbol)
-  if (dragged === "") return i
-  var from = symbols.indexOf(dragged)
-  if (from < slot && i > from && i <= slot) return i - 1
-  if (slot < from && i >= slot && i < from) return i + 1
-  return i
 }
 
 // A ListModel of one row per key, in `role`, kept in exact `keys` order using

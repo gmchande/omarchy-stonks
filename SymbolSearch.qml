@@ -5,13 +5,13 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Layout.js" as Layout
-import "Quote.js" as Quote
+import "Search.js" as Search
 
 // Search field and results over PickerSheet's native ListView.
 PickerSheet {
   id: root
 
-  readonly property int maxResults: Quote.SHOWN_RESULTS
+  readonly property int maxResults: Search.SHOWN_RESULTS
   readonly property int resultsGap: Style.space(10)
   readonly property int desiredHeight: fieldBar.height + resultsGap + rowPitch * maxResults - rowGap
   readonly property int resultsHeight: {
@@ -180,7 +180,7 @@ PickerSheet {
       suspend(); slow = false; stopScroll(); listView.contentY = 0; showEmpty(); return
     }
     if (resultsQuery === "") { results = []; answer = "" }
-    if (Quote.benchmark(text)) showResult(0)
+    if (Search.benchmark(text)) showResult(0)
     feed.askSoon()
   }
 

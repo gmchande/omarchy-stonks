@@ -69,9 +69,9 @@ function overnightUrl(symbols, span) {
     + "&interval=5minute&span=" + span + "&bounds=24_5"
 }
 
-// Robinhood takes 75 symbols a request, but a day's answer is read in one
-// JSON.parse on the shell thread: 8 listings stay ~450 KB (~5 ms parse).
-var OVERNIGHT_BATCH = 8
+// Robinhood takes 75 symbols a request; 24 listings keep a day's JSON.parse
+// comfortably within a single frame while cutting cold overnight requests 3x.
+var OVERNIGHT_BATCH = 24
 
 // An hour of 75 listings is about 200 KB.
 var HOUR_BATCH = 75
@@ -225,14 +225,29 @@ function overnightAnswer(results, asked, at) {
   return out
 }
 
+// Earliest moment worth keeping in Robinhood's bar history: the start of the
+// second-most-recent open trading night before `through`, preserving 3-4 day
+// holiday weekends, `tradesAtNight`, and `Chart.heldDay`.
+function pruneFloor(cal, through) {
+  if (!cal || !cal.overnight || through === null || through === undefined) return null
+  var last = lastNight(cal, through)
+  if (!last) return null
+  var prev = lastNight(cal, last.start - 1)
+  return prev ? prev.start : last.start
+}
+
 // A bar still forming may be among an answer's slots, so they replace what
-// was kept from their first on.
-function joinTrades(had, answer) {
+// was kept from their first on. When `cal` is given, bars older than the
+// second-most-recent open trading night are pruned so multi-day sessions stay
+// bounded while holiday weekends stay intact.
+function joinTrades(had, answer, cal) {
   if (answer.from === null) return { bars: had.bars, through: had.through }
-  return {
-    bars: had.bars.filter(function(b) { return b.t < answer.from }).concat(answer.bars).slice(-MOST_TRADES),
-    through: had.through === null || answer.through > had.through ? answer.through : had.through
-  }
+  var through = had.through === null || answer.through > had.through ? answer.through : had.through
+  var floor = pruneFloor(cal, through)
+  var merged = had.bars.filter(function(b) { return b.t < answer.from && (floor === null || b.t >= floor) })
+    .concat(floor === null ? answer.bars : answer.bars.filter(function(b) { return b.t >= floor }))
+  if (merged.length > MOST_TRADES) merged = merged.slice(-MOST_TRADES)
+  return { bars: merged, through: through }
 }
 
 // What a listing keeps of an answer: joined on to the trades in hand, so a
@@ -240,10 +255,13 @@ function joinTrades(had, answer) {
 // listing keeps trading at night (`tradesAtNight`). An hour can't stand for
 // a day: one with none in hand, whose trades went meanwhile
 // (`Service.forgetLeft`), is left unanswered.
-function keptTrades(had, answer, span) {
+function keptTrades(had, answer, span, cal) {
   if (!answer) return null
-  if (had) return joinTrades(had, answer)
-  return span === "hour" ? null : { bars: answer.bars, through: answer.through }
+  if (had) return joinTrades(had, answer, cal)
+  if (span === "hour") return null
+  var floor = pruneFloor(cal, answer.through)
+  var bars = floor === null ? answer.bars : answer.bars.filter(function(b) { return b.t >= floor })
+  return { bars: bars, through: answer.through }
 }
 
 function sameBars(a, b) {
@@ -307,7 +325,7 @@ function joinedTrade(night, entry, cal) {
 }
 
 // A lone night trade from Robinhood's quote, shaped as an answer for
-// `Day.dayChart` while a listing out of sight has no trades of its own yet:
+// `Chart.dayChart` while a listing out of sight has no trades of its own yet:
 // only a trade in an open night, so an after-hours or pre-market trade stays
 // Yahoo's alone.
 function quotedNight(entry, cal) {
@@ -414,17 +432,36 @@ function marketAsleep(quote, atNight, t, calendars) {
   return !nightTrades(quote, atNight, t, calendars) && !Market.inRegularSession(quote, t, calendars) && !Market.inExtendedHours(quote, t, calendars)
 }
 
-function allTrades(quote, bars) {
-  var own = ownTrades(quote, bars)
+function allTrades(quote, bars, cal) {
+  var own = ownTrades(quote, bars, cal)
   var filled = fillsBetween(quote, bars, own)
   for (var k = 0; k < filled.length; k++) own = own.concat(filled[k].bars)
   if (filled.length) own.sort(function(a, b) { return a.t - b.t })
   return own
 }
 
-function ownTrades(quote, bars) {
+function yahooTailStart(quote) {
+  var from = Quote.tailStart(quote)
+  var pts = quote.points
+  return from !== null && pts.length > 0 && pts[pts.length - 1].t >= from ? from : null
+}
+
+function besideFloor(start, cal) {
+  if (start <= 0) return -Infinity
+  var calFloor = cal ? pruneFloor(cal, start) : null
+  return calFloor !== null ? calFloor : start - 6 * 86400
+}
+
+function ownTrades(quote, bars, cal) {
   var out = []
-  for (var i = 0; i < bars.length; i++) if (beside(quote, bars[i].t)) out.push(bars[i])
+  var start = Quote.dayStart(quote)
+  var end = Quote.dayEnd(quote)
+  var floor = besideFloor(start, cal)
+  var yahooAgain = yahooTailStart(quote)
+  for (var i = 0; i < bars.length; i++) {
+    var t = bars[i].t
+    if (t >= floor && (t < start || t >= end) && (yahooAgain === null || t < yahooAgain)) out.push(bars[i])
+  }
   for (var j = 0; j < quote.points.length; j++) {
     var pt = quote.points[j]
     out.push({ t: pt.t, p: pt.p, s: Quote.pointSession(quote, pt) })
@@ -454,8 +491,8 @@ function extendedSlots(quote, a, b) {
 // traded in at least half of them: a thin stock's sparse trading is no such
 // stretch. A stretch lies between two trades, so the price on top is never
 // Robinhood's from it.
-function filledStretches(quote, bars) {
-  return fillsBetween(quote, bars, ownTrades(quote, bars))
+function filledStretches(quote, bars, cal) {
+  return fillsBetween(quote, bars, ownTrades(quote, bars, cal))
 }
 
 function fillsBetween(quote, bars, drawn) {
@@ -539,15 +576,17 @@ function holeDue(hole, entry, now) {
   return entry.at < due || (entry.status === "failed" && now - entry.at >= OVERNIGHT_INTERVAL)
 }
 
-function beside(quote, t) {
-  var yahooAgain = Quote.tailDay(quote) ? Quote.tailStart(quote) : null
-  return (t < Quote.dayStart(quote) || t >= Quote.dayEnd(quote)) && (yahooAgain === null || t < yahooAgain)
+function beside(quote, t, cal) {
+  var start = Quote.dayStart(quote)
+  if (t < besideFloor(start, cal)) return false
+  var yahooAgain = yahooTailStart(quote)
+  return (t < start || t >= Quote.dayEnd(quote)) && (yahooAgain === null || t < yahooAgain)
 }
 
 // `closed`: the trade came after its day's regular close, through the
 // night until 04:00 and the weekend after a Friday; never in a pre-market.
 // `stepped`: the trade joined the day that closed, tonight's or then the
-// pre-market's (`Day.dayChart`). Such trades belong to the day ahead, so
+// pre-market's (`Chart.dayChart`). Such trades belong to the day ahead, so
 // they count from the close just gone, with no open yet, and so does a
 // scrub past that day's bell (`Figures.scrubbedBase`). `joined`: tonight's.
 // `dayStart` names the day drawn or the pre-market's day.

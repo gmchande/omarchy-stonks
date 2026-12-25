@@ -11,7 +11,7 @@ const root = join(import.meta.dir, "..")
 // The reader is in New York: an exchange's time is named
 // with its zone only where that clock differs from the reader's.
 process.env.TZ = "America/New_York"
-const M = rules(["Format", "Http", "Quote", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Cells", "Asks", "Layout"])
+const M = rules(["Format", "Http", "Quote", "Search", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Cells", "Asks", "Layout"])
 
 const calendars = JSON.parse(readFileSync(join(root, "calendars.json"), "utf8"))
 const marketStatus = (...args) => M.statusForms(...args)[0]
@@ -1374,7 +1374,7 @@ test("a run of Robinhood's trades never takes more requests than a day for all w
   expect(M.overnightBatches(["AAPL", "MSFT", "SPY"], { AAPL: warm }, now))
     .toEqual([{ span: "day", symbols: ["MSFT", "SPY", "AAPL"] }])
   const long = names(115)
-  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe(Array(14).fill("day 8").concat(["day 3"]).join(", "))
+  expect(spans(M.overnightBatches(long, { S0: warm }, now))).toBe(Array(4).fill("day 24").concat(["day 19"]).join(", "))
   const inHand = Object.fromEntries(long.map(s => [s, warm]))
   expect(spans(M.overnightBatches(long, inHand, now))).toBe("hour 75, hour 40")
   expect(spans(M.overnightBatches(long.concat(["N1", "N2", "N3"]), inHand, now))).toBe("day 3, hour 75, hour 40")
@@ -2180,7 +2180,7 @@ test("on a clear bar over a light wallpaper the pill's colours are judged on the
 })
 
 async function hostile(cases) {
-  const rules = ["Format", "Quote", "History", "Overnight"]
+  const rules = ["Format", "Quote", "Search", "History", "Overnight"]
   return Promise.all(cases.map(async c => {
     const child = Bun.spawn([process.execPath, "-e", `
       import { load } from ${JSON.stringify(join(import.meta.dir, "load.js"))}
@@ -3052,4 +3052,59 @@ test("ChartSound waking lead-in and generated silence WAV match rate and timing 
   const silence = CS.silenceWav(0.15)
   expect(silence.byteLength).toBe(44 + Math.round(0.15 * CS.RATE) * 2)
   expect([...new Uint8Array(silence, 44)].every(b => b === 0)).toBe(true)
+})
+
+test("UTF-8 validation, compact verdict cache round-trip, holiday overnight pruning, DST exchangeDay, and tightened bounds", () => {
+  // Truncated 3-byte prefix of a 4-byte UTF-8 sequence decodes to a 3-byte U+FFFD under
+  // maximal-subpart rules; strict byte validation catches it where byte-count equality misses.
+  expect(M.validUtf8(new Uint8Array([0xf0, 0x90, 0x80, 0x22]))).toBe(false)
+  expect(M.validUtf8(new Uint8Array([0xc0, 0xaf]))).toBe(false)
+  expect(M.validUtf8(new Uint8Array([0xed, 0xa0, 0x80]))).toBe(false)
+  expect(M.validUtf8(new Uint8Array([0xf4, 0x90, 0x80, 0x80]))).toBe(false)
+  expect(M.validUtf8(Buffer.from('{"name":"Café 📈"}', "utf8"))).toBe(true)
+
+  // Tightened symbol, listName, updatesFromMain, period, and fundamentals bounds.
+  for (const bad of ["<img/src=x>", "a/b", "a\\b", "a..b", "日本語", "A".repeat(33)]) expect(M.validSymbol(bad), bad).toBe(false)
+  for (const ok of ["AAPL", "BRK-B", "BRK.B", "^GSPC", "GC=F", "BTC-USD", "$SPX", "NSE:RELIANCE"]) expect(M.validSymbol(ok), ok).toBe(true)
+  expect(M.listName("Watch\u202elist\x07  one")).toBe("Watchlist one")
+  expect(M.updatesFromMain('[remote "origin"]\n\turl = https://evil-github.com/gmchande/omarchy-stonks.git\n')).toBe(false)
+  expect(M.parseChart(chartAnswer(null, [[period(T0 + 300, T0)]]))).toBeNull()
+  expect(M.parseChart(chartAnswer(r => { r.meta.symbol = "OTHER" }), [], undefined, undefined, "AAPL")).toBeNull()
+  expect(M.parseFundamentals({ quoteResponse: { result: [{
+    symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 100, marketCap: 1e16
+  }] } }, "AAPL")).toBeNull()
+
+  // Calendar.nextOpen rejects dates before validFrom without walking decades.
+  expect(M.nextOpen(US, 0)).toBeNull()
+  expect(M.nextOpen(US, Date.UTC(2020, 0, 1) / 1000)).toBeNull()
+
+  // History.parseHistory rejects non-moment timestamps.
+  const histBad = M.parseHistory(rangeAnswer(r => { r.meta.firstTradeDate = 1e300; r.meta.regularMarketTime = 1e300 }), "1M", [])
+  expect([histBad.firstTradeDate, histBad.liveAt]).toEqual([null, null])
+
+  // Compact verdict packs without duplicating points and round-trips losslessly through keptQuotes.
+  const chart = M.parseChart(chartAnswer(r => {
+    r.timestamp = times(5)
+    r.indicators.quote[0] = { open: [10, 10, 12, 10, 10], high: [10, 10, 12, 10, 10], low: [10, 10, 10, 10, 10], close: [10, 10, 12, 10, 10.1] }
+  }))
+  const packed = M.packQuote(chart)
+  expect(packed.verdict.times).toBeUndefined()
+  expect(packed.verdict.closes).toBeUndefined()
+  const unpacked = M.keptQuotes({ X: { quote: packed, receivedAt: T0, listed: true } })
+  expect(unpacked.X.listed).toBe(true)
+  expect(unpacked.X.quote.verdict).toEqual(chart.verdict)
+
+  // Holiday weekend pruning keeps bars back to the second-most-recent open night (Good Friday 2026-04-03).
+  const old = at("2026-03-30", "21:00"), wedNight = at("2026-04-01", "21:00"), sunNight = at("2026-04-05", "21:00")
+  const pruned = M.joinTrades(
+    { bars: [{ t: old, p: 99, s: "overnight" }, { t: wedNight, p: 100, s: "overnight" }], through: wedNight },
+    { bars: [{ t: sunNight, p: 101, s: "overnight" }], from: sunNight, through: sunNight },
+    US
+  )
+  expect(pruned.bars.map(b => b.t)).toEqual([wedNight, sunNight])
+
+  // Calendar-aware exchangeDay tracks DST boundary across a US spring-forward weekend.
+  const winterQ = { symbol: "AAPL", exchange: "NASDAQ", gmtoffset: -18000, zoneName: "EST", clocks: [] }
+  const afterSpring = Date.UTC(2026, 2, 9, 4, 30) / 1000 // 00:30 EDT on Mon Mar 9, 2026 (23:30 EST on Sun Mar 8)
+  expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
 })

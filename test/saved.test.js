@@ -16,7 +16,7 @@ if (found.exitCode === 1) {
 if (!found.success) throw new Error(`fixtures-dir.sh failed (${found.exitCode}): ${found.stderr.toString().trim()}`)
 const fixtures = found.stdout.toString().trim()
 process.env.TZ = "America/New_York"
-const M = rules(["Format", "Quote", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Asks", "Layout"])
+const M = rules(["Format", "Quote", "Search", "Calendar", "Market", "Overnight", "History", "Figures", "Chart", "Settings", "Asks", "Layout"])
 
 const fixture = name => JSON.parse(readFileSync(join(fixtures, name), "utf8"))
 const calendars = JSON.parse(readFileSync(join(import.meta.dir, "..", "calendars.json"), "utf8"))

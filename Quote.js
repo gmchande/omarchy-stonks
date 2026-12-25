@@ -58,7 +58,7 @@ function sparkResults(json) {
     if (!results[i] || typeof results[i] !== "object") return null
     var day = results[i].response && results[i].response[0]
     var symbol = Format.fetchedText(results[i].symbol, Format.MOST_CODE)
-    if (day && day.meta && symbol) out[symbol] = day
+    if (day && day.meta && Format.validSymbol(symbol)) out[symbol] = day
   }
   return out
 }
@@ -68,11 +68,12 @@ function sparkResults(json) {
 // spark shows what that verdict didn't see: a jump past its settled bars once
 // a new bar is whole, a bar changed or filled in, or an IPO's first-day
 // offer bars.
-function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf) {
-  var quote = parseChart({ chart: { result: [day] } }, centExchanges, receivedAt, nightOf)
+function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf, expectedSymbol) {
+  var quote = parseChart({ chart: { result: [day] } }, centExchanges, receivedAt, nightOf, expectedSymbol)
   if (!quote) return null
   var pts = quote.points
-  var tick = answerTick(day.meta, pts.map(function(p) { return { c: p.p } }), centExchanges)
+  var lastClose = pts.length ? pts[pts.length - 1].p : null
+  var tick = answerTick(day.meta, lastClose, centExchanges)
   var newBar = !verdict || (pts.length >= 2 && pts[pts.length - 2].t > verdict.newest)
   var unjudged = false
   for (var i = 1; newBar && !unjudged && i < pts.length - 1; i++)
@@ -86,8 +87,21 @@ function sparkQuote(day, verdict, centExchanges, receivedAt, nightOf) {
     if (verdict && verdict.openSession === quote.openSession) quote.dayOpen = verdict.open
   }
   var dropped = verdict ? verdict.dropped : []
-  quote.points = pts.filter(function(p) { return dropped.indexOf(p.t) < 0 })
-  quote.droppedTimes = pts.filter(function(p) { return dropped.indexOf(p.t) >= 0 }).map(function(p) { return p.t })
+  if (dropped.length) {
+    var droppedSet = Object.create(null)
+    for (var d = 0; d < dropped.length; d++) droppedSet[dropped[d]] = true
+    var keptPts = []
+    var droppedPts = []
+    for (var p = 0; p < pts.length; p++) {
+      if (droppedSet[pts[p].t] === true) droppedPts.push(pts[p].t)
+      else keptPts.push(pts[p])
+    }
+    quote.points = keptPts
+    quote.droppedTimes = droppedPts
+  } else {
+    quote.points = pts
+    quote.droppedTimes = []
+  }
   quote.verdict = verdict
   quote.closesOnly = true
   return { quote: quote, unjudged: unjudged }
@@ -290,9 +304,10 @@ function yearPrice(value, digits) {
   return Number(Format.fixed(value, digits))
 }
 
-function answerTick(meta, bars, centExchanges) {
-  var price = knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
-    : (bars.length ? bars[bars.length - 1].c : null)
+function answerTick(meta, barsOrClose, centExchanges) {
+  var fallback = typeof barsOrClose === "number" ? barsOrClose
+    : (barsOrClose && barsOrClose.length ? barsOrClose[barsOrClose.length - 1].c : null)
+  var price = knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice : fallback
   return Format.priceTick(price, priceHint(meta), inCents(meta, centExchanges))
 }
 
@@ -326,7 +341,7 @@ function globexSession(t, offset) {
 // and one would land off the chart's grid. `receivedAt` is when it came.
 // `nightOf` gives a listing's night (`Overnight.yahooNight`), whose bars
 // are set aside (`answerBars`).
-function parseChart(json, centExchanges, receivedAt, nightOf) {
+function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   var result = json && json.chart && json.chart.result && json.chart.result[0]
   if (!result || !result.meta) return null
   var meta = result.meta
@@ -346,7 +361,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // the bars' session. A two-day answer is read as the headline's day: earlier
   // days' bars go, and the coming day's pre-market stays as its tail. The
   // day before a headline day just begun stays too, for the chart to hold
-  // (`CarriedClose.heldDay`). A coin's answer is read whole (`coinDay`).
+  // (`Chart.heldDay`). A coin's answer is read whole (`coinDay`).
   var quoted = Format.isMoment(meta.regularMarketTime) && meta.regularMarketTime > 0 ? meta.regularMarketTime : null
   var coin = meta.instrumentType === "CRYPTOCURRENCY"
   var days = meta.tradingPeriods ? answerDays(meta.tradingPeriods) : [current]
@@ -378,7 +393,9 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   // counts from its session.
   if (!periods.regular || (before && !days[chosen - 1].regular)) return null
   var series = { o: opens, c: closes, v: volumes, h: highs, l: lows }
-  var symbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
+  var rawSymbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
+  var symbol = Format.validSymbol(rawSymbol) ? rawSymbol : ""
+  if (expectedSymbol && symbol.toUpperCase() !== String(expectedSymbol).trim().toUpperCase()) return null
   var instrumentType = Format.fetchedText(meta.instrumentType, Format.MOST_CODE)
   var exchange = exchangeOf(meta)
   var night = nightOf ? nightOf({ symbol: symbol, exchange: exchange, instrumentType: instrumentType }) : null
@@ -386,7 +403,13 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
   if (!bars) return null
   var tick = answerTick(meta, bars, centExchanges)
   var offered = offerTimes(meta, bars)
-  var filtered = filterStrayCloses(bars.filter(function(b) { return offered.indexOf(b.t) < 0 }), periods, tick)
+  var nonOffered = bars
+  if (offered.length) {
+    var offeredSet = Object.create(null)
+    for (var oi = 0; oi < offered.length; oi++) offeredSet[offered[oi]] = true
+    nonOffered = bars.filter(function(b) { return offeredSet[b.t] !== true })
+  }
+  var filtered = filterStrayCloses(nonOffered, periods, tick)
   var kept = filtered.bars
   var unpriced = untraded(meta)
   var regular = periodOf(periods.regular)
@@ -430,10 +453,10 @@ function parseChart(json, centExchanges, receivedAt, nightOf) {
     // The session the day's open, high, low and volume belong to.
     figuresDay: ahead ? current.regular.start : sessionDate(regular, quoted),
     // Its trades are all the day will have, so the chart ends at the last
-    // (`Day.tradedAxis`).
+    // (`Chart.tradedAxis`).
     wholeDay: !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end,
     // It came once the day's trades had settled (`SETTLED`), so its last is
-    // the day's close (`CarriedClose.sessionClose`).
+    // the day's close (`Chart.sessionClose`).
     settled: !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end + SETTLED,
     session: {
       pre: index ? null : periodOf(periods.pre),
@@ -666,12 +689,16 @@ function sameValue(a, b) {
   return true
 }
 
+var HAS_OWN = Object.prototype.hasOwnProperty
+
 // A key left unset matches a missing one, as in a saved quote read back.
 function sameRecord(a, b, skip) {
-  var keys = Object.keys(a)
-  for (var i = 0; i < keys.length; i++) if (keys[i] !== skip && !sameValue(a[keys[i]], b[keys[i]])) return false
-  keys = Object.keys(b)
-  for (var j = 0; j < keys.length; j++) if (keys[j] !== skip && b[keys[j]] !== undefined && !(keys[j] in a)) return false
+  for (var k in a) {
+    if (k !== skip && HAS_OWN.call(a, k) && !sameValue(a[k], b[k])) return false
+  }
+  for (var k2 in b) {
+    if (k2 !== skip && HAS_OWN.call(b, k2) && b[k2] !== undefined && !HAS_OWN.call(a, k2)) return false
+  }
   return true
 }
 
@@ -744,7 +771,8 @@ function answerClocks(periods) {
 // A period whose end is {"toString": null} would throw on every comparison,
 // and no row would be asked for again until Stonks restarts.
 function isPeriod(p) {
-  return !!p && typeof p === "object" && Format.isMoment(p.start) && Format.isMoment(p.end) && p.end - p.start <= LONGEST_PERIOD
+  return !!p && typeof p === "object" && Format.isMoment(p.start) && Format.isMoment(p.end)
+    && p.end >= p.start && p.end - p.start <= LONGEST_PERIOD
 }
 
 // Their offsets are never read, so only the periods are checked.
@@ -792,13 +820,130 @@ function areCachedTimes(times) {
   return Format.fetchedList(times, MOST_BARS) && times.every(Format.isMoment)
 }
 
-// Spark compares each close with the chart's at the same index. Older
-// verdicts kept those pairs and the strays without the opening price.
+function areCachedPrices(prices) {
+  return Array.isArray(prices) && prices.every(function(c) { return knownPrice(c) !== null })
+}
+
+// Plain-JSON deduplication for `quotes.json`: omits verdict `times`/`closes`
+// already stored verbatim in `quote.points`, preserving exact IEEE-754 prices
+// and storing only differences (`extraT`/`extraC`, `omitT`) when non-empty.
+function packVerdict(quote) {
+  var v = quote && quote.verdict
+  if (!v || !Array.isArray(v.times) || !Array.isArray(v.closes)) return v
+  var pts = quote.points || []
+  var extraT = []
+  var extraC = []
+  var omitT = []
+  var p = 0
+  var k = 0
+  while (p < pts.length && pts[p].t <= v.newest && k < v.times.length) {
+    var pt = pts[p]
+    var vt = v.times[k]
+    if (pt.t < vt) {
+      omitT.push(pt.t)
+      p++
+    } else if (pt.t === vt) {
+      if (pt.p !== v.closes[k]) {
+        extraT.push(vt)
+        extraC.push(v.closes[k])
+      }
+      p++
+      k++
+    } else {
+      extraT.push(vt)
+      extraC.push(v.closes[k])
+      k++
+    }
+  }
+  while (p < pts.length && pts[p].t <= v.newest) {
+    omitT.push(pts[p].t)
+    p++
+  }
+  while (k < v.times.length) {
+    extraT.push(v.times[k])
+    extraC.push(v.closes[k])
+    k++
+  }
+  var out = {
+    newest: v.newest,
+    settled: v.settled,
+    dropped: v.dropped,
+    open: v.open,
+    openSession: v.openSession
+  }
+  if (extraT.length) {
+    out.extraT = extraT
+    out.extraC = extraC
+  }
+  if (omitT.length) out.omitT = omitT
+  return out
+}
+
+function packQuote(quote) {
+  if (!quote || !quote.verdict) return quote
+  return Object.assign({}, quote, { verdict: packVerdict(quote) })
+}
+
+function unpackVerdict(quote, v) {
+  if (!v || (Array.isArray(v.times) && Array.isArray(v.closes))) return v
+  var pts = quote.points || []
+  var extraT = v.extraT || []
+  var extraC = v.extraC || []
+  var omitSet = null
+  if (v.omitT && v.omitT.length) {
+    omitSet = Object.create(null)
+    for (var oi = 0; oi < v.omitT.length; oi++) omitSet[v.omitT[oi]] = true
+  }
+  var times = []
+  var closes = []
+  var p = 0
+  var e = 0
+  while ((p < pts.length && pts[p].t <= v.newest) || e < extraT.length) {
+    while (p < pts.length && pts[p].t <= v.newest && omitSet && omitSet[pts[p].t] === true) p++
+    var hasP = p < pts.length && pts[p].t <= v.newest
+    var hasE = e < extraT.length
+    if (!hasP && !hasE) break
+    if (hasP && (!hasE || pts[p].t < extraT[e])) {
+      times.push(pts[p].t)
+      closes.push(pts[p].p)
+      p++
+    } else if (hasP && hasE && pts[p].t === extraT[e]) {
+      times.push(extraT[e])
+      closes.push(extraC[e])
+      p++
+      e++
+    } else {
+      times.push(extraT[e])
+      closes.push(extraC[e])
+      e++
+    }
+  }
+  var out = {
+    newest: v.newest,
+    settled: v.settled,
+    times: times,
+    closes: closes,
+    dropped: v.dropped
+  }
+  if (v.open !== undefined) out.open = v.open
+  if (v.openSession !== undefined) out.openSession = v.openSession
+  return out
+}
+
+// Spark compares each close with the chart's at the same index. Accepts both
+// the compact deduplicated verdict (`extraT`/`extraC`/`omitT`) and older
+// full verdicts (`times`/`closes`), with or without the recorded open.
 function isCachedVerdict(v) {
-  return Format.isMoment(v.newest) && Format.isMoment(v.settled)
-    && areCachedTimes(v.times) && areCachedTimes(v.dropped)
-    && Array.isArray(v.closes) && v.closes.length === v.times.length && v.closes.every(knownPrice)
-    && optionalPrice(v.open) && optionalMoment(v.openSession)
+  if (!v || typeof v !== "object") return false
+  if (!Format.isMoment(v.newest) || !Format.isMoment(v.settled) || !areCachedTimes(v.dropped)
+      || !optionalPrice(v.open) || !optionalMoment(v.openSession)) return false
+  if (v.times !== undefined || v.closes !== undefined) {
+    return areCachedTimes(v.times) && areCachedPrices(v.closes) && v.closes.length === v.times.length
+  }
+  var hasExtra = v.extraT !== undefined || v.extraC !== undefined
+  if (hasExtra && (!areCachedTimes(v.extraT) || !areCachedPrices(v.extraC) || v.extraC.length !== v.extraT.length)) return false
+  if (v.omitT !== undefined && !areCachedTimes(v.omitT)) return false
+  return true
 }
 
 function isCachedListing(q) {
@@ -830,10 +975,15 @@ function keptQuotes(saved) {
     if ((quote.next && !currentPeriods(quote.next)) || (quote.current && !currentPeriods(quote.current))) continue
     if (quote.droppedTimes !== undefined && !areCachedTimes(quote.droppedTimes)) continue
     if (quote.verdict !== undefined && quote.verdict !== null && !isCachedVerdict(quote.verdict)) continue
+    if (entry.listed !== undefined && typeof entry.listed !== "boolean") continue
     var seen = quote.closeSeen
     if (seen !== undefined && seen !== null && (!Format.isMoment(seen.day)
         || knownPrice(seen.close) === null || knownPrice(seen.before) === null)) continue
-    out[symbol] = entry
+    if (quote.verdict && quote.verdict.times === undefined) {
+      out[symbol] = Object.assign({}, entry, { quote: Object.assign({}, quote, { verdict: unpackVerdict(quote, quote.verdict) }) })
+    } else {
+      out[symbol] = entry
+    }
   }
   return out
 }
@@ -871,7 +1021,7 @@ function regularPoints(quote) {
 
 // Yahoo's regular-market quote, the latest regular trade or the close, can
 // be stamped after the bell or belong to the previous session. A held day's
-// close is the one carried, never its last trade (`CarriedClose.heldDay`).
+// close is the one carried, never its last trade (`Chart.heldDay`).
 function headlineQuote(quote) {
   if (Format.isFiniteNumber(quote.price)) {
     return { price: quote.price, t: Format.isFiniteNumber(quote.marketTime) ? quote.marketTime : null, source: "quote" }
@@ -1105,21 +1255,24 @@ function parseFundamentals(json, symbol) {
     }
   }
   if (!item || item.quoteType !== "EQUITY") return null
-  var anchorPrice = item.regularMarketPrice
-  if (!Format.isFiniteNumber(anchorPrice) || anchorPrice <= 0) return null
+  var anchorPrice = knownPrice(item.regularMarketPrice)
+  if (anchorPrice === null) return null
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
   var whole = wholeCurrency(rawCurrency)
-  var cap = Format.isFiniteNumber(item.marketCap) && item.marketCap > 0
-    ? { value: item.marketCap, price: anchorPrice, currency: whole, quoteCurrency: rawCurrency }
+  var capVal = knownPrice(item.marketCap)
+  var cap = capVal !== null
+    ? { value: capVal, price: anchorPrice, currency: whole, quoteCurrency: rawCurrency }
     : null
   var epsRaw = item.epsTrailingTwelveMonths
   var loss = Format.isFiniteNumber(epsRaw) && epsRaw <= 0
-  var pe = !loss && Format.isFiniteNumber(item.trailingPE) && item.trailingPE > 0
-    ? { ratio: item.trailingPE, price: anchorPrice, quoteCurrency: rawCurrency }
+  var peVal = knownPrice(item.trailingPE)
+  var pe = !loss && peVal !== null
+    ? { ratio: peVal, price: anchorPrice, quoteCurrency: rawCurrency }
     : null
   var finCurrency = Format.fetchedText(item.financialCurrency, Format.MOST_CODE)
-  var sales = whole && finCurrency === whole && Format.isFiniteNumber(item.revenue) && item.revenue > 0
-    ? { value: item.revenue, currency: finCurrency }
+  var revVal = knownPrice(item.revenue)
+  var sales = whole && finCurrency === whole && revVal !== null
+    ? { value: revVal, currency: finCurrency }
     : null
   if (!cap && !pe) return null
   return { cap: cap, pe: pe, sales: sales }
@@ -1173,239 +1326,4 @@ function peText(value) {
 // Two decimals under 1, then as peText, each boundary where rounding would cross it.
 function psText(value) {
   return value < 0.995 ? value.toFixed(2) : peText(value)
-}
-
-// On 1Y the range is the chart's own low and high (`yearEnds`), so the line
-// and the chart's marks agree: Yahoo's 52 weeks leave out the 1Y range's
-// first day. Those ends take in the trades Stonks shows (`History.rangeEnds`),
-// so an end the day or a trade reaches takes its tone. Elsewhere a trade
-// Stonks shows past Yahoo's marks widens them, as the day does: Yahoo's 52
-// weeks leave out the night and the hours around the session. A longer range
-// never stands in: its ends can be older than a year. Trades, and on 1Y the
-// day's high and low, compare at the listing's decimals, so float noise never
-// passes a mark. The cap and P/E (or P/S) slots stay while unknown, so the line keeps
-// its shape.
-function yearLine(quote, fundamentals, yearEnds, trades, newest) {
-  if (!quote) return null
-  var q = quote
-  var head = headlineQuote(q)
-  var reads = function(v) { return yearPrice(v, q.priceDigits) }
-  var both = Format.isFiniteNumber(q.fiftyTwoWeekLow) && Format.isFiniteNumber(q.fiftyTwoWeekHigh)
-  var low = null
-  var high = null
-  var atHigh = false
-  var atLow = false
-  if (yearEnds) {
-    low = reads(yearEnds.low.p)
-    high = reads(yearEnds.high.p)
-    var reached = [q.dayHigh, q.dayLow].concat((trades || []).map(function(trade) { return trade.p }))
-      .filter(function(p) { return Format.isFiniteNumber(p) })
-    atHigh = reached.some(function(p) { return reads(p) >= high })
-    atLow = reached.some(function(p) { return reads(p) <= low })
-  } else if (both) {
-    low = reads(q.fiftyTwoWeekLow)
-    high = reads(q.fiftyTwoWeekHigh)
-    if (Format.isFiniteNumber(q.dayHigh) && reads(q.dayHigh) >= high) { high = reads(q.dayHigh); atHigh = true }
-    if (Format.isFiniteNumber(q.dayLow) && reads(q.dayLow) <= low) { low = reads(q.dayLow); atLow = true }
-    ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
-      if (!trade || !Format.isFiniteNumber(trade.p)) return
-      var price = reads(trade.p)
-      if (price > high) { high = price; atHigh = true }
-      if (price < low) { low = price; atLow = true }
-    })
-  }
-  var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
-  var line = infoRange(q, low, high, current)
-  if (atHigh) line.highTone = "up"
-  if (atLow) line.lowTone = "down"
-  var facts = []
-  if (hasFundamentals(q)) {
-    var cap = fundamentals ? fundamentals.cap : null
-    var capNum = head ? capValue(fundamentals, head.price, q.currency) : null
-    var pe = head ? peRatio(fundamentals, head.price, q.currency) : null
-    var ps = pe === null && head ? psRatio(fundamentals, head.price, q.currency) : null
-    var code = cap && cap.currency ? cap.currency + " " : ""
-    facts.push({
-      label: "MKT CAP",
-      value: capNum !== null ? code + Format.compactNumber(capNum) : ""
-    })
-    var showPs = pe === null && ps !== null
-    facts.push({
-      label: showPs ? "P/S" : "P/E",
-      value: pe !== null ? peText(pe) : showPs ? psText(ps) : ""
-    })
-  }
-  return { title: "52W", range: line, facts: facts }
-}
-
-
-// ---- Search
-
-// Yahoo's symbol search: its URL and its answer.
-
-var SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
-
-// Yahoo's answers asked for, and the most of the list's own shown above them.
-var SHOWN_RESULTS = 8
-
-var MOST_QUERY = 200
-
-// Half a UTF-16 pair, as a cut between an emoji's halves leaves one, can't
-// go in a URL, so it is left out of the words asked, and a whole pair stays.
-function searchUrl(query) {
-  var carried = String(query || "").slice(0, MOST_QUERY).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function(c) { return c.length === 2 ? c : "" })
-  return SEARCH_URL + "?q=" + encodeURIComponent(carried) + "&quotesCount=" + SHOWN_RESULTS + "&newsCount=0"
-}
-
-// Why a lookup failed, from its answer (`Fetch.answers`), or none: "none"
-// when nothing answered, "refused" when Yahoo wants fewer requests, and
-// "missing" for the 400 Yahoo gives a question it can't search, such as an
-// emoji, which asking again won't change. Any other refusal, such as a 403,
-// may pass, so it is "other" and can be asked again.
-function failure(answer) {
-  if (!answer || answer.kind === "none" || answer.kind === "refused") return answer ? answer.kind : "none"
-  return answer.status === 400 ? "missing" : "other"
-}
-
-// The answers read since search opened, kept by the words they answer, so
-// words typed again answer at once and nothing is asked. A Map, since words
-// a person types may be any words, "constructor" among them. Each rule
-// returns a new one.
-function keptAnswer(kept, words) {
-  return kept.has(words) ? kept.get(words) : null
-}
-
-// Only an answer read is kept: words whose lookup failed are asked again.
-// The last 64 answers are kept: a person types a few dozen words in a search.
-function withAnswer(kept, words, found) {
-  if (!found) return kept
-  var next = new Map(kept)
-  next.delete(words)
-  next.set(words, found)
-  while (next.size > 64) next.delete(next.keys().next().value)
-  return next
-}
-
-function withoutAnswer(kept, words) {
-  if (!kept.has(words)) return kept
-  var next = new Map(kept)
-  next.delete(words)
-  return next
-}
-
-// Yahoo sends at most the 8 asked for; past this, an answer is bad.
-var MOST_QUOTES = 40
-
-var FOLLOWED = ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", "CURRENCY"]
-
-// A continuous symbol follows the front contract as it changes. A dated
-// contract (M6EH27.CME, for example) would stop updating at expiry.
-function followed(q) {
-  if (q.quoteType === "FUTURE") return /^[A-Z0-9]+=F$/.test(q.symbol)
-  return !q.quoteType || FOLLOWED.indexOf(q.quoteType) >= 0
-}
-
-function parseSearch(json) {
-  var quotes = Format.fetchedList((json && json.quotes) || [], MOST_QUOTES)
-  if (!quotes) return null
-  var results = []
-  var left = []
-  var topLeftOut = false
-  for (var i = 0; i < quotes.length; i++) {
-    var rawSymbol = quotes[i] ? quotes[i].symbol : null
-    if (!Format.validSymbol(rawSymbol)) continue
-    var q = {
-      symbol: rawSymbol,
-      quoteType: Format.fetchedText(quotes[i].quoteType, Format.MOST_CODE),
-      typeDisp: Format.fetchedText(quotes[i].typeDisp, Format.MOST_NAME),
-      exchange: Format.fetchedText(quotes[i].exchange, Format.MOST_CODE),
-      longname: Format.fetchedText(quotes[i].longname, Format.MOST_NAME),
-      shortname: Format.fetchedText(quotes[i].shortname, Format.MOST_NAME)
-    }
-    if (!followed(q)) {
-      if (results.length === 0 && left.length === 0) topLeftOut = true
-      left.push(q)
-      continue
-    }
-    results.push({ symbol: q.symbol, name: searchName(q), exchange: EXCHANGE_NAMES[q.exchange] || q.exchange.toUpperCase(),
-      instrumentType: q.quoteType })
-  }
-  return { results: results, note: leftOutNote(left), topLeftOut: topLeftOut }
-}
-
-// Kinds seen in Yahoo's search answers.
-var KIND_NAMES = Object.assign(Object.create(null), {
-  MUTUALFUND: "mutual funds",
-  MONEY_MARKET: "money market funds",
-  FUTURE: "dated futures",
-  OPTION: "options"
-})
-
-function leftOutNote(left) {
-  var names = []
-  for (var i = 0; i < left.length; i++) {
-    var word = String(left[i].typeDisp || left[i].quoteType).toLowerCase()
-    var name = KIND_NAMES[left[i].quoteType] || (/s$/.test(word) ? word : word + "s")
-    if (names.indexOf(name) < 0) names.push(name)
-  }
-  if (names.length === 0) return ""
-  var listed = names.length < 3 ? names.join(" or ")
-    : names.slice(0, -1).join(", ") + ", or " + names[names.length - 1]
-  return "Stonks doesn't show " + listed
-}
-
-// Read from the end, a character at a time: a regex for "two spaces, a
-// capital, the end" retries from every space. (Qt's JavaScript has no
-// trimEnd.)
-function searchName(q) {
-  if (q.longname) return q.longname
-  if (!q.shortname) return q.symbol
-  var name = q.shortname
-  var spaces = 0
-  while (spaces < name.length - 1 && /\s/.test(name.charAt(name.length - 2 - spaces))) spaces++
-  var lettered = spaces >= 2 && /[A-Z]/.test(name.charAt(name.length - 1))
-  return (lettered ? name.slice(0, -1) : name).trim()
-}
-
-// Exact words only. Yahoo can return a company called GOLD and no gold
-// future. Keep those results below the benchmark, with no second lookup.
-var BENCHMARKS = [
-  { words: ["gold"], symbol: "GC=F", name: "Gold futures", exchange: "COMEX" },
-  { words: ["oil", "wti", "wti crude", "crude", "crude oil"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
-  { words: ["brent", "brent crude", "brent oil"], symbol: "BZ=F", name: "Brent crude oil futures", exchange: "NYMEX" },
-  { words: ["natural gas", "natgas", "henry hub"], symbol: "NG=F", name: "Henry Hub natural gas futures", exchange: "NYMEX" },
-  { words: ["ttf", "dutch ttf"], symbol: "TTF=F", name: "Dutch TTF natural gas futures", exchange: "NYMEX" },
-  { words: ["silver"], symbol: "SI=F", name: "Silver futures", exchange: "COMEX" },
-  { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
-  { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },
-  { words: ["nasdaq 100"], symbol: "^NDX", name: "Nasdaq 100", exchange: "NASDAQ" },
-  { words: ["dxy"], symbol: "DX-Y.NYB", name: "US Dollar Index", exchange: "ICE" },
-  { words: ["eur/usd", "eurusd", "euro"], symbol: "EURUSD=X", name: "EUR/USD", exchange: "FX" },
-  { words: ["usd/jpy", "usdjpy", "yen"], symbol: "USDJPY=X", name: "USD/JPY", exchange: "FX" }
-]
-
-function benchmark(query) {
-  var words = query.trim().toLowerCase().replace(/\s+/g, " ")
-  return BENCHMARKS.find(function(b) { return b.words.indexOf(words) >= 0 })
-}
-
-// The benchmark, then the list's own matches: the exact symbol, symbols
-// starting with the query, then names with a word that does.
-function localMatches(query, symbols, quotes) {
-  var q = String(query || "").trim().toLowerCase()
-  if (q === "") return []
-  var first = benchmark(q)
-  var exact = first ? [first.symbol] : []
-  var bySymbol = []
-  var byName = []
-  for (var i = 0; i < symbols.length; i++) {
-    var symbol = symbols[i]
-    var lower = symbol.toLowerCase()
-    var quote = quotes[symbol]
-    if (first && symbol === first.symbol) continue
-    if (lower === q) exact.push(symbol)
-    else if (lower.indexOf(q) === 0) bySymbol.push(symbol)
-    else if (quote && (" " + String(quote.name || "").toLowerCase()).indexOf(" " + q) >= 0) byName.push(symbol)
-  }
-  return exact.concat(bySymbol, byName).slice(0, SHOWN_RESULTS)
 }

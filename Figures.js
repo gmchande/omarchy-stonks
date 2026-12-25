@@ -69,12 +69,12 @@ function dayNote(day, now, calendars) {
   var head = Quote.headlineQuote(day)
   var tradedToday = !!head && head.t !== null && head.t >= regular.start
   if (now < regular.start || tradedToday) return ""
-  return exchangeDay(day, regular.start) === exchangeDay(day, now) ? "No trades today"
-    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, Quote.clockAt(day, regular.start).offset).weekday]
+  return exchangeDay(day, regular.start, calendars) === exchangeDay(day, now, calendars) ? "No trades today"
+    : "No trades on " + Format.WEEKDAYS[Format.localClock(regular.start, Market.tradeClock(day, regular.start, calendars).offset).weekday]
 }
 
-function exchangeDay(quote, t) {
-  return quote && Format.isFiniteNumber(t) ? Math.floor((t + Quote.clockAt(quote, t).offset) / 86400) : null
+function exchangeDay(quote, t, calendars) {
+  return quote && Format.isFiniteNumber(t) ? Math.floor((t + Market.tradeClock(quote, t, calendars).offset) / 86400) : null
 }
 
 // Only trades on the drawn line can have a time and a position on it.
@@ -100,17 +100,17 @@ function dayVolume(quote, day) {
   return source && source.volume > 0 ? Format.compactNumber(source.volume) : ""
 }
 
-function pastDayName(quote, t, today) {
-  var day = exchangeDay(quote, t)
-  return day !== null && today - day > 0 ? dayName(quote, t, today) : ""
+function pastDayName(quote, t, today, calendars) {
+  var day = exchangeDay(quote, t, calendars)
+  return day !== null && today - day > 0 ? dayName(quote, t, today, calendars) : ""
 }
 
 // No calendar closes longer than five days (Tokyo's Golden Week), so a
 // weekday names one of the six days before today. A week old or more says
 // its date, 4 SEP: a weekday would read as this week's, a month alone as
 // the month.
-function dayName(quote, t, today) {
-  var day = exchangeDay(quote, t)
+function dayName(quote, t, today, calendars) {
+  var day = exchangeDay(quote, t, calendars)
   var d = new Date(day * 86400000)
   return today - day < 7 ? Format.WEEKDAYS[d.getUTCDay()].toUpperCase() : d.getUTCDate() + " " + Format.MONTHS[d.getUTCMonth()]
 }
@@ -196,15 +196,15 @@ function listRow(quote, mode, newest, line, scrubT) {
 // (`overnightList`), rows trading tonight say only their name and a row still
 // on its day names that day ("Today", "Mon", "8 Sep", or "24h" for a coin).
 // Nothing at other hours.
-function rowNote(quote, view, overnightList, now) {
+function rowNote(quote, view, overnightList, now, calendars) {
   if (!overnightList || !quote || !view) return ""
   if (view.newest && view.newest.joined) return ""
   if (quote.untraded) return ""
   if (quote.rolling) return "24h"
   var t = view.newest ? view.newest.dayStart : view.asOf
   if (!Format.isFiniteNumber(t) || !Format.isFiniteNumber(now) || now <= 0) return ""
-  var today = exchangeDay(quote, now)
-  return today === null ? "" : Format.sentenceCase(moveDay(quote, t, today))
+  var today = exchangeDay(quote, now, calendars)
+  return today === null ? "" : Format.sentenceCase(moveDay(quote, t, today, calendars))
 }
 
 function reading(quote, scrubT, newest) {
@@ -290,7 +290,7 @@ function scrubLegend(day, t, today, calendars) {
 // close: LAST TRADE and its time.
 function closeLabel(quote, today, calendars) {
   var head = Quote.headlineQuote(quote)
-  var day = head && head.t !== null ? pastDayName(quote, head.t, today) : ""
+  var day = head && head.t !== null ? pastDayName(quote, head.t, today, calendars) : ""
   if (head && head.source === "chart") return { label: "LAST TRADE", time: (day ? day + " " : "") + Market.tradeTime(quote, head.t, calendars) }
   return { label: (day ? day + " " : "") + "CLOSE", time: "" }
 }
@@ -320,8 +320,8 @@ function sinceClose(quote, newest, changeMode) {
 }
 
 // TODAY, or the day's name once it is past.
-function moveDay(quote, t, today) {
-  return exchangeDay(quote, t) >= today ? "TODAY" : dayName(quote, t, today)
+function moveDay(quote, t, today, calendars) {
+  return exchangeDay(quote, t, calendars) >= today ? "TODAY" : dayName(quote, t, today, calendars)
 }
 
 // What the move on top covers. A day's whole move, after hours in it, is
@@ -329,12 +329,12 @@ function moveDay(quote, t, today) {
 // gone, are their session's. Where Yahoo's quote is older than the day the
 // night joined (`joined` without `closed`), the move covers that day too,
 // and goes unnamed.
-function moveName(quote, newest, from, today) {
+function moveName(quote, newest, from, today, calendars) {
   if (newest) {
     if (newest.joined) return newest.closed ? "OVERNIGHT" : ""
-    return newest.closed ? moveDay(quote, quote.session.regular.start, today) : Market.phaseLabel(newest.phase).toUpperCase()
+    return newest.closed ? moveDay(quote, quote.session.regular.start, today, calendars) : Market.phaseLabel(newest.phase).toUpperCase()
   }
-  return !from ? "" : quote.rolling ? "24H" : moveDay(quote, from.dayT, today)
+  return !from ? "" : quote.rolling ? "24H" : moveDay(quote, from.dayT, today, calendars)
 }
 
 // A close named by its day, the trading day before the one `t` falls in:
@@ -346,7 +346,7 @@ function closeName(quote, t, today, calendars) {
   if (Quote.listingDay(quote)) return "IPO PRICE"
   var cal = Calendar.calendarFor(calendars, quote)
   var date = Calendar.closeBeforeDate(cal, t)
-  return date === null ? "PREV CLOSE" : dayName(quote, Calendar.epochAt(cal, date, "12:00"), today) + " CLOSE"
+  return date === null ? "PREV CLOSE" : dayName(quote, Calendar.epochAt(cal, date, "12:00"), today, calendars) + " CLOSE"
 }
 
 // The close the move on top counts from (`view.close`), named by its day,
@@ -380,7 +380,7 @@ function closeCountedFrom(quote, view, today, calendars) {
 function heroLines(quote, view, latest, now, day, calendars, changeMode, scrubbing) {
   var none = { label: "", changeText: "", tone: "flat" }
   if (!quote || !view) return { close: null, caption: none, move: "" }
-  var today = exchangeDay(quote, now)
+  var today = exchangeDay(quote, now, calendars)
   var newest = view.newest || null
   var period = view.periodLabel || ""
   var rangeName = period === "24H" ? "" : period
@@ -395,7 +395,7 @@ function heroLines(quote, view, latest, now, day, calendars, changeMode, scrubbi
     if (close.since) close.changeText = ""
   }
   if (view.pct === null) return { close: close, caption: { label: !scrubbing && period === "" && moveAwaited(quote, view) ? "FIRST TRADES · MOVE SOON" : rangeName, changeText: "", tone: "flat" }, move: view.changeText }
-  var label = scrubbing ? rangeName : period || moveName(quote, newest, from, today)
+  var label = scrubbing ? rangeName : period || moveName(quote, newest, from, today, calendars)
   var other = view.unit === "abs" ? "pct" : "abs"
   var caption = { label: label, changeText: inMoney(quote, moveText(quote, view, other), other), tone: Format.changeTone(view, other, quote.priceDigits) }
   return { close: close, caption: caption, move: inMoney(quote, view.changeText, view.unit) }
@@ -416,7 +416,7 @@ function closeOnly(from, shown) {
 
 // A price of the session with no close to count from: for minutes after an
 // open, until Yahoo's answers count from the close just gone
-// (`CarriedClose.carryClose`).
+// (`Chart.carryClose`).
 function moveAwaited(quote, view) {
   var reg = quote.session.regular
   return !!reg && !Format.isFiniteNumber(view.close) && Format.isFiniteNumber(view.asOf) && view.asOf >= reg.start
@@ -457,10 +457,10 @@ function pillNote(quote, newest, fresh, mode, calendars, retro) {
   if (!newest || !newest.joined) return session
   var closed = rowModel(quote, 0, mode === "abs" ? "abs" : "pct")
   if (closed.pct === null) return session
-  var today = exchangeDay(quote, now)
+  var today = exchangeDay(quote, now, calendars)
   var head = Quote.headlineQuote(quote)
   var dayT = head && head.t !== null ? head.t : quote.session && quote.session.regular ? quote.session.regular.start : null
-  var named = dayT !== null ? moveDay(quote, dayT, today) : ""
+  var named = dayT !== null ? moveDay(quote, dayT, today, calendars) : ""
   var day = named === "TODAY" ? "today" : Format.sentenceCase(named)
   var ended = (day ? day + " " : "") + Format.lookSigns(closed.changeText, retro)
   return [session, ended].filter(function(part) { return part !== "" }).join(" · ")
@@ -630,11 +630,11 @@ function baseline(quote, history, view, close, legend, now, calendars) {
   }
   if (legend) return legend.replace(/^┄ /, "")
   if (view.newest && view.newest.stepped) {
-    var named = closeLabel(quote, exchangeDay(quote, now), calendars)
+    var named = closeLabel(quote, exchangeDay(quote, now, calendars), calendars)
     var steppedPrice = Quote.priceText(quote, view.close)
     return steppedPrice ? stripLabel(named.label) + (named.time ? " " + named.time : "") + " " + steppedPrice : ""
   }
-  var from = closeCountedFrom(quote, view, exchangeDay(quote, now), calendars)
+  var from = closeCountedFrom(quote, view, exchangeDay(quote, now, calendars), calendars)
   if (!from || !from.price) return ""
   return from.label === "24H AGO" ? from.price + " 24 hours ago" : stripLabel(from.label) + " " + from.price
 }
@@ -652,4 +652,67 @@ function subject(symbol, range, said) {
 // manager reads.
 function fileSymbol(symbol) {
   return String(symbol).toLowerCase().replace(/[^a-z0-9.-]/g, "").slice(0, 32) || "chart"
+}
+
+// On 1Y the range is the chart's own low and high (`yearEnds`), so the line
+// and the chart's marks agree: Yahoo's 52 weeks leave out the 1Y range's
+// first day. Those ends take in the trades Stonks shows (`History.rangeEnds`),
+// so an end the day or a trade reaches takes its tone. Elsewhere a trade
+// Stonks shows past Yahoo's marks widens them, as the day does: Yahoo's 52
+// weeks leave out the night and the hours around the session. A longer range
+// never stands in: its ends can be older than a year. Trades, and on 1Y the
+// day's high and low, compare at the listing's decimals, so float noise never
+// passes a mark. The cap and P/E (or P/S) slots stay while unknown, so the line keeps
+// its shape.
+function yearLine(quote, fundamentals, yearEnds, trades, newest) {
+  if (!quote) return null
+  var q = quote
+  var head = Quote.headlineQuote(q)
+  var reads = function(v) { return Quote.yearPrice(v, q.priceDigits) }
+  var both = Format.isFiniteNumber(q.fiftyTwoWeekLow) && Format.isFiniteNumber(q.fiftyTwoWeekHigh)
+  var low = null
+  var high = null
+  var atHigh = false
+  var atLow = false
+  if (yearEnds) {
+    low = reads(yearEnds.low.p)
+    high = reads(yearEnds.high.p)
+    var reached = [q.dayHigh, q.dayLow].concat((trades || []).map(function(trade) { return trade.p }))
+      .filter(function(p) { return Format.isFiniteNumber(p) })
+    atHigh = reached.some(function(p) { return reads(p) >= high })
+    atLow = reached.some(function(p) { return reads(p) <= low })
+  } else if (both) {
+    low = reads(q.fiftyTwoWeekLow)
+    high = reads(q.fiftyTwoWeekHigh)
+    if (Format.isFiniteNumber(q.dayHigh) && reads(q.dayHigh) >= high) { high = reads(q.dayHigh); atHigh = true }
+    if (Format.isFiniteNumber(q.dayLow) && reads(q.dayLow) <= low) { low = reads(q.dayLow); atLow = true }
+    ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
+      if (!trade || !Format.isFiniteNumber(trade.p)) return
+      var price = reads(trade.p)
+      if (price > high) { high = price; atHigh = true }
+      if (price < low) { low = price; atLow = true }
+    })
+  }
+  var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
+  var line = Quote.infoRange(q, low, high, current)
+  if (atHigh) line.highTone = "up"
+  if (atLow) line.lowTone = "down"
+  var facts = []
+  if (Quote.hasFundamentals(q)) {
+    var cap = fundamentals ? fundamentals.cap : null
+    var capNum = head ? Quote.capValue(fundamentals, head.price, q.currency) : null
+    var pe = head ? Quote.peRatio(fundamentals, head.price, q.currency) : null
+    var ps = pe === null && head ? Quote.psRatio(fundamentals, head.price, q.currency) : null
+    var code = cap && cap.currency ? cap.currency + " " : ""
+    facts.push({
+      label: "MKT CAP",
+      value: capNum !== null ? code + Format.compactNumber(capNum) : ""
+    })
+    var showPs = pe === null && ps !== null
+    facts.push({
+      label: showPs ? "P/S" : "P/E",
+      value: pe !== null ? Quote.peText(pe) : showPs ? Quote.psText(ps) : ""
+    })
+  }
+  return { title: "52W", range: line, facts: facts }
 }

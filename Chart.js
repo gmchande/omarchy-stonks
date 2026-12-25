@@ -338,16 +338,17 @@ function yAt(points, x) {
   if (!points || !points.length) return null
   if (x < points[0].x || x > points[points.length - 1].x) return null
   if (points.length === 1) return points[0].y
-  for (var i = 1; i < points.length; i++) {
-    if (points[i].x >= x) {
-      var a = points[i - 1], b = points[i]
-      if (b.brk && x > a.x && x < b.x) return null
-      if (b.untraded && x < b.x) return a.y
-      var f = b.x === a.x ? 0 : (x - a.x) / (b.x - a.x)
-      return a.y + (b.y - a.y) * f
-    }
+  var lo = 1, hi = points.length - 1
+  while (lo < hi) {
+    var mid = (lo + hi) >> 1
+    if (points[mid].x < x) lo = mid + 1
+    else hi = mid
   }
-  return null
+  var a = points[lo - 1], b = points[lo]
+  if (b.brk && x > a.x && x < b.x) return null
+  if (b.untraded && x < b.x) return a.y
+  var f = b.x === a.x ? 0 : (x - a.x) / (b.x - a.x)
+  return a.y + (b.y - a.y) * f
 }
 
 
@@ -700,7 +701,7 @@ function dayChart(quote, answer, calendars, now) {
   // allTrades labels each trade with its session, so it needs the early bell too.
   var yahoo = Market.clampedSession(quote.session, cal)
   if (yahoo !== quote.session) quote = Object.assign({}, quote, { session: yahoo })
-  var all = Overnight.allTrades(quote, answer.bars)
+  var all = Overnight.allTrades(quote, answer.bars, cal)
   var latest = all.length ? all[all.length - 1] : null
   var reach = latest ? Math.max(latest.t, answer.through !== null ? answer.through : latest.t) : quote.session.regular.start
   var edge = dayEdge(cal, reach, now)

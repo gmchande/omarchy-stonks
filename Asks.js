@@ -86,29 +86,41 @@ function refreshQuotes(watched, entries, now) {
   })
 }
 
+function toSet(list) {
+  var set = Object.create(null)
+  if (!list) return set
+  for (var i = 0; i < list.length; i++) set[list[i]] = true
+  return set
+}
+
 function firstAnswer(entry) {
   return !entry || entry.status === "saved"
 }
 
 function keptAsks(asked, watched, entries, running) {
+  var watchedSet = toSet(watched)
+  var runningSet = toSet(running)
   var next = {}
   var dropped = false
   for (var s in asked) {
-    if (firstAnswer(entries[s]) || watched.indexOf(s) >= 0 || running.indexOf(s) >= 0) next[s] = asked[s]
+    if (firstAnswer(entries[s]) || watchedSet[s] === true || runningSet[s] === true) next[s] = asked[s]
     else dropped = true
   }
   return dropped ? next : asked
 }
 
 function runWaiting(symbols, asked, entries, first, held) {
+  var heldSet = toSet(held)
   return symbols.filter(function(s) {
-    return s in asked && firstAnswer(entries[s]) === first && held.indexOf(s) < 0
+    return s in asked && firstAnswer(entries[s]) === first && heldSet[s] !== true
   })
 }
 
 // Only a stock some screen shows: the rest wait until one does.
 function runJudging(toJudge, asked, held, watched) {
-  return toJudge.filter(function(s) { return watched.indexOf(s) >= 0 && !(s in asked) && held.indexOf(s) < 0 })
+  var watchedSet = toSet(watched)
+  var heldSet = toSet(held)
+  return toJudge.filter(function(s) { return watchedSet[s] === true && !(s in asked) && heldSet[s] !== true })
 }
 
 // A batch asks two days for all when one wants two. Keep the listings
@@ -179,6 +191,9 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
   var entries = Object.assign({}, held.entries)
   var asked = Object.assign({}, held.asked)
   var tries = Object.assign({}, held.tries)
+  var symbolSet = toSet(symbols)
+  var heldJudgeSet = toSet(held.toJudge)
+  var toJudgeSet = toSet(held.toJudge)
   var toJudge = held.toJudge.slice()
   var retry = [], back = [], warnings = []
   var show = function(symbol, answered) {
@@ -204,19 +219,25 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
   }
   var heard = function(answer, request, symbol) {
     // Removed while its run was out.
-    if (symbols.indexOf(symbol) < 0) return
+    if (symbolSet[symbol] !== true) return
     // A judging chart keeps the spark answer's second: the symbol stays due
     // with the rest of its run.
-    var judging = !request.spark && held.toJudge.indexOf(symbol) >= 0
+    var judging = !request.spark && heldJudgeSet[symbol] === true
     var outcome = answer.kind === "ok" ? answer.outcomes[symbol] : null
     var verdict = answerVerdict(answer.kind, outcome, tries[symbol] || 0, judging && !(symbol in held.asked))
     // A refusal or no answer leaves it asked, for the gate to pace.
     if (verdict === "host") return
-    if (!request.spark) toJudge = toJudge.filter(function(s) { return s !== symbol })
+    if (!request.spark && toJudgeSet[symbol] === true) {
+      delete toJudgeSet[symbol]
+      toJudge = toJudge.filter(function(s) { return s !== symbol })
+    }
     if (verdict === "unchanged") return
     if (verdict === "show") {
       var accepted = show(symbol, outcome.quote)
-      if (accepted && outcome.unjudged && toJudge.indexOf(symbol) < 0) toJudge.push(symbol)
+      if (accepted && outcome.unjudged && toJudgeSet[symbol] !== true) {
+        toJudgeSet[symbol] = true
+        toJudge.push(symbol)
+      }
       if (judging && held.entries[symbol]) entries[symbol].answeredAt = held.entries[symbol].answeredAt
     } else if (verdict === "retry") {
       tries[symbol] = (tries[symbol] || 0) + 1
@@ -237,7 +258,7 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
   })
   return {
     quotes: quotes || held.quotes, entries: entries, asked: asked, tries: tries,
-    toJudge: toJudge.filter(function(s) { return symbols.indexOf(s) >= 0 }),
+    toJudge: toJudge.filter(function(s) { return symbolSet[s] === true }),
     retry: retry, back: back, warnings: warnings
   }
 }
@@ -403,7 +424,8 @@ function overnightAsks(s) {
 function shownListings(s) {
   var previewing = s.open && s.previewShown && !!s.previewQuote && s.allSymbols.indexOf(s.preview) < 0
     && Overnight.hasOvernight(s.previewQuote, s.calendars)
-  var shown = function(x) { return x === s.featured || (s.previewShown && x === s.preview) || s.inSight.indexOf(x) >= 0 }
+  var sightSet = toSet(s.inSight)
+  var shown = function(x) { return x === s.featured || (s.previewShown && x === s.preview) || sightSet[x] === true }
   return { listings: s.overnightSymbols.filter(shown).concat(previewing ? [s.preview] : []), previewing: previewing }
 }
 
@@ -422,8 +444,8 @@ function lastTradeListings(s) {
       ? [s.featured] : []
   }
   var shown = shownListings(s)
-  var rows = s.listSymbols || s.allSymbols
-  var listed = function(x) { return x === s.featured || (s.previewShown && x === s.preview) || rows.indexOf(x) >= 0 }
+  var rowSet = toSet(s.listSymbols || s.allSymbols)
+  var listed = function(x) { return x === s.featured || (s.previewShown && x === s.preview) || rowSet[x] === true }
   var listings = s.overnightSymbols.filter(listed).concat(shown.previewing ? [s.preview] : [])
   return listings.filter(function(x) { return !s.nights[x] || Overnight.tradesAtNight(s.nights[x], cal) })
 }
@@ -437,6 +459,7 @@ function lastTradeListings(s) {
 // feed's entries, `nights` the trades'.
 function lastTradeAsks(s, alongside) {
   var traded = lastTradeListings(s)
+  var alongsideSet = toSet(alongside)
   var dueBy = function(at) {
     return function(x) {
       var e = s.lastTrades[x]
@@ -445,7 +468,7 @@ function lastTradeAsks(s, alongside) {
   }
   var behind = function(x) {
     var entry = s.lastTrades[x]
-    return !!entry && ((alongside.indexOf(x) >= 0 && entry.at < s.now) || (!!s.nights[x] && s.nights[x].at > entry.at))
+    return !!entry && ((alongsideSet[x] === true && entry.at < s.now) || (!!s.nights[x] && s.nights[x].at > entry.at))
   }
   if (!traded.some(function(x) { return !s.lastTrades[x] }) && !traded.some(dueBy(s.now)) && !traded.some(behind)) return []
   return traded.filter(function(x) { return !s.lastTrades[x] || dueBy(s.now + s.interval / 2)(x) || behind(x) })
@@ -576,8 +599,14 @@ function staleHistory(charts, range, entries, quotes, previewQuotes, now, calend
 function aheadRows(open, range, charted, sights, keep) {
   if (!open || range === "1D") return []
   var rows = []
+  var seen = toSet(charted)
   sights.forEach(function(sight) {
-    sight.symbols.forEach(function(s) { if (rows.indexOf(s) < 0 && charted.indexOf(s) < 0) rows.push(s) })
+    sight.symbols.forEach(function(s) {
+      if (seen[s] !== true) {
+        seen[s] = true
+        rows.push(s)
+      }
+    })
   })
   return rows.slice(0, keep - charted.length)
 }

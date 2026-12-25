@@ -5,7 +5,7 @@
 // Yahoo's range answers: their bars, stats, dates and words. No calendars:
 // a bar's clock is its own day's, from the answer.
 
-var HISTORY_RANGES = {
+var HISTORY_RANGES = Object.assign(Object.create(null), {
   "1W": { range: "5d", interval: "15m" },
   "1M": { range: "1mo", interval: "1h" },
   "3M": { range: "3mo", interval: "1d" },
@@ -14,7 +14,7 @@ var HISTORY_RANGES = {
   "1Y": { range: "1y", interval: "1d" },
   "5Y": { range: "5y", interval: "1wk", scale: "log" },
   "All": { range: "max", interval: "1mo", scale: "log" }
-}
+})
 
 // A range answered within this is fresh: only a reader's refresh asks for
 // it again sooner.
@@ -119,12 +119,17 @@ function parseHistory(json, range, centExchanges) {
   // That day it has no first trade on record, and repeats the price at its
   // live moment too until shares trade (`Quote.offerTimes`); from the next,
   // its first trade on record is that day's bell.
-  var firstTrade = Format.isFiniteNumber(meta.firstTradeDate) ? meta.firstTradeDate : null
+  var firstTrade = Format.isMoment(meta.firstTradeDate) ? meta.firstTradeDate : null
   var offered = Quote.offerTimes(meta, bars)
+  var offeredSet = null
+  if (offered.length) {
+    offeredSet = Object.create(null)
+    for (var oi = 0; oi < offered.length; oi++) offeredSet[offered[oi]] = true
+  }
   var firstShares = bars.findIndex(Quote.traded)
   var sharesAt = firstShares < 0 ? Infinity : bars[firstShares].t
   bars = bars.filter(function(b) {
-    return offered.indexOf(b.t) < 0 && !(firstTrade !== null && b.t >= firstTrade && b.t < Math.min(sharesAt, firstTrade + 24 * 60 * 60)
+    return !(offeredSet && offeredSet[b.t] === true) && !(firstTrade !== null && b.t >= firstTrade && b.t < Math.min(sharesAt, firstTrade + 24 * 60 * 60)
       && b.v === 0 && b.o === b.c && b.h === b.c && b.l === b.c)
   })
   var interval = Format.fetchedText(meta.dataGranularity, Format.MOST_CODE) || (spec && spec.interval)
@@ -139,8 +144,9 @@ function parseHistory(json, range, centExchanges) {
   // On All the previous close can predate the returned bars by decades.
   var truncated = range === "All" && firstTrade !== null && bars.length && bars[0].t > firstTrade + intervalSeconds
   var baseline = truncated ? bars[0].c : Quote.knownPrice(meta.chartPreviousClose) || (bars.length ? bars[0].c : null)
+  var rawSymbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
   return {
-    symbol: Format.fetchedText(meta.symbol, Format.MOST_CODE),
+    symbol: Format.validSymbol(rawSymbol) ? rawSymbol : "",
     range: range,
     interval: interval,
     gmtoffset: Quote.isOffset(meta.gmtoffset) ? meta.gmtoffset : 0,
@@ -148,7 +154,7 @@ function parseHistory(json, range, centExchanges) {
     // Each intraday day's clock, and the live moment Yahoo appends at the
     // price's own second.
     clocks: clocks,
-    liveAt: Format.isFiniteNumber(meta.regularMarketTime) ? meta.regularMarketTime : null,
+    liveAt: Format.isMoment(meta.regularMarketTime) ? meta.regularMarketTime : null,
     bars: bars,
     unclosed: unclosed,
     baseline: baseline,
@@ -169,6 +175,16 @@ function historyIntervalSeconds(interval) {
   return 0
 }
 
+function isShortCoverage(history) {
+  var bars = history && history.bars ? history.bars : []
+  var first = bars.length ? bars[0] : null
+  var interval = historyIntervalSeconds(history ? history.interval : "")
+  var firstTradeDate = history ? history.firstTradeDate : null
+  // A young listing's first trade can come hours after its first day's bell.
+  return !!(first && Format.isFiniteNumber(first.t) && Format.isFiniteNumber(firstTradeDate) && interval > 0
+    && first.t <= firstTradeDate + Math.max(interval, 24 * 60 * 60) && first.t + interval >= firstTradeDate)
+}
+
 function periodStats(history) {
   var bars = history && history.bars ? history.bars : []
   var lastBar = bars.length ? bars[bars.length - 1] : null
@@ -182,12 +198,8 @@ function periodStats(history) {
     if (Format.isFiniteNumber(bar.h) && (!high || bar.h > high.p)) high = { p: bar.h, t: bar.t }
     if (Format.isFiniteNumber(bar.l) && (!low || bar.l < low.p)) low = { p: bar.l, t: bar.t }
   }
-  var interval = historyIntervalSeconds(history ? history.interval : "")
   var first = bars.length ? bars[0] : null
-  var firstTradeDate = history ? history.firstTradeDate : null
-  // A young listing's first trade can come hours after its first day's bell.
-  var short = !!(first && Format.isFiniteNumber(first.t) && Format.isFiniteNumber(firstTradeDate) && interval > 0
-    && first.t <= firstTradeDate + Math.max(interval, 24 * 60 * 60) && first.t + interval >= firstTradeDate)
+  var short = isShortCoverage(history)
   return {
     last: last,
     change: chg,
@@ -380,7 +392,7 @@ function withNewest(history, trade, clock) {
 function withStart(history, closeAt, clock) {
   var first = history.bars[0]
   if (!first || !Format.isFiniteNumber(history.baseline) || Math.abs(history.baseline - first.c) <= first.c * 1e-6) return history
-  var listed = periodStats(history).coverage.short || !!history.offered
+  var listed = isShortCoverage(history) || !!history.offered
   var named = !listed && closeAt !== null
   return Object.assign({}, history, {
     start: { t: named ? closeAt : first.t - 1, c: history.baseline, clock: named ? clock : null, listed: listed }
@@ -408,7 +420,7 @@ function ownLast(history) {
 
 // The range's low and high: its bars', the quote's day's, and the trades
 // Stonks shows (`trades`: the 1D chart's, tonight's too, and the newest), as
-// the 52W line takes them in (`Fundamentals.yearLine`), so no range reads
+// the 52W line takes them in (`Figures.yearLine`), so no range reads
 // under the day. The range is fetched hourly and the quote each minute, so
 // the day can pass every bar: it is dated by its day, and drawn at its last
 // bar on 15-minute and hourly bars; a coin's 24 hours by the bar each end

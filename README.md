@@ -50,9 +50,8 @@ Everything works with the mouse alone. Common keys:
 
 Stonks runs on Omarchy 4.0.6 and later with no account or API key. It
 reads public market data from `query1.finance.yahoo.com`,
-`query2.finance.yahoo.com`, `fc.yahoo.com`, `api.robinhood.com`, and
-`bonfire.robinhood.com`, and checks for new releases on
-`raw.githubusercontent.com`. Quotes show each listing's currency and
+`query2.finance.yahoo.com`, `fc.yahoo.com`, and `api.robinhood.com`, and
+checks for new releases on `raw.githubusercontent.com`. Quotes show each listing's currency and
 exchange time without guessing or converting. Stonks updates the market
 cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
 exchange rate when earnings are reported in another currency.

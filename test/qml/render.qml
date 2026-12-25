@@ -9,6 +9,7 @@ import "plugin/Chart.js" as Chart
 import "plugin/Layout.js" as Layout
 import "plugin/Overnight.js" as Overnight
 import "plugin/Quote.js" as Quote
+import "plugin/Search.js" as Search
 import "plugin"
 
 // Offscreen visual renderer for pictures.sh (theme-<look>-<theme>,
@@ -195,7 +196,7 @@ Harness {
     load()
     if (stateName.indexOf("popup-search-") === 0) {
       body.overlayMode = "search"
-      var s = Quote.parseSearch(readJson(fixtureDir + "/search.json")).results
+      var s = Search.parseSearch(readJson(fixtureDir + "/search.json")).results
       body.search.results = s; body.search.searchText = "SHOP"; body.search.resultsQuery = "SHOP"; body.search.answer = "results"
       var sf = find(body.search, "searchField"); if (sf) sf.text = "SHOP"
       body.search.suspend()

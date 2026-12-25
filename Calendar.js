@@ -128,7 +128,8 @@ function covers(cal, dateString) {
 
 function dayKind(cal, dateString) {
   if (!cal || !dateString || !covers(cal, dateString)) return { kind: "unknown" }
-  var weekday = localDate(epochAt(cal, dateString, "12:00"), cal).weekday
+  var p = dateString.split("-")
+  var weekday = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay()
   if ((cal.weekend || [6, 0]).indexOf(weekday) >= 0) return { kind: "weekend" }
   if (cal.closures && cal.closures[dateString]) return { kind: "closure", name: cal.closures[dateString] }
   return { kind: "open" }
@@ -149,10 +150,15 @@ function segmentsOn(cal, dateString) {
   return out
 }
 
+// No exchange closes for 60 consecutive days; the cap prevents runaway walks
+// on skewed clocks.
+var MAX_NEXT_OPEN_DAYS = 60
+
 function nextOpen(cal, t) {
-  if (!cal) return null
+  if (!cal || !Format.isMoment(t)) return null
   var dateString = dateStringOf(localDate(t, cal))
-  while (dateString <= cal.validThrough) {
+  if (dateString < cal.validFrom || dateString > cal.validThrough) return null
+  for (var step = 0; step < MAX_NEXT_OPEN_DAYS && dateString <= cal.validThrough; step++) {
     var segs = segmentsOn(cal, dateString)
     for (var i = 0; i < segs.length; i++) {
       if (segs[i].start > t) return { t: segs[i].start, dateString: dateString }
