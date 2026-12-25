@@ -67,9 +67,14 @@ function cadenceChangeAt(quote, now, cal, dayOf) {
     if (cal.breakEnd) take(cal.breakEnd)
     if (cal.regular) { take(cal.regular.start); take(cal.regular.end) }
     var raw = cal.cal !== undefined ? cal.cal : cal
-    if (raw) {
-      var day = dayOf(raw, now, cal.dateOf || null)
-      if (day) { take(day.from); take(day.to); take(day.next) }
+    var day = raw ? dayOf(raw, now, cal.dateOf || null) : null
+    if (day) { take(day.from); take(day.to); take(day.next) }
+    var segs = cal.segments || (day && day.segments)
+    if (segs) {
+      for (var j = 0; j < segs.length; j++) {
+        take(segs[j].start)
+        take(segs[j].end)
+      }
     }
   }
   var sessions = [Market.clampedSession(quote.session, cal), Market.clampedSession(quote.current, cal)]

@@ -1038,6 +1038,48 @@ describe("DataEngine.js unified store and runners", () => {
     clock.advance(5000)
     expect(pending.length).toBe(0) // zero hidden retry after 502
 
+    // 7. Slow multi-wave batches (>1 s per answer) never re-probe Hyprland monitors or abort in-flight requests mid-batch.
+    const slowPending = []
+    let monitorProbes = 0, screensAnsweredAt = -10000
+    const slowClock = makeClock(1_760_000_000)
+    const slowTransport = makeTransport((xhr, url) => { slowPending.push({ url, xhr }) })
+    const slowEngine = DataEngine.createEngine({
+      host: { now: slowClock.now, nowMs: slowClock.nowMs, after: slowClock.after, random: () => 0.1, transport: slowTransport },
+      mayAsk: (probe) => {
+        if (!probe) return true
+        if (slowClock.nowMs() - screensAnsweredAt < 1000) return true
+        monitorProbes++
+        slowClock.after(5, () => { screensAnsweredAt = slowClock.nowMs(); slowEngine.sendWaiting() })
+        return false
+      }
+    })
+    const syms154 = Array.from({ length: 154 }, (_, i) => "SLOW" + i)
+    slowEngine.setSymbols(syms154)
+    slowEngine.setWatched(syms154)
+    slowEngine.setFeatured("SLOW0")
+    slowEngine.setCharted(["SLOW0"])
+    slowEngine.setReady(true)
+    expect(monitorProbes).toBe(1)
+    expect(slowPending.length).toBe(0)
+    slowClock.advance(5) // monitor probe completes, wave 1 (3 requests) launches
+    expect(slowPending.length).toBe(3)
+    while (slowPending.length > 0) {
+      slowClock.advance(1200) // >1000 ms latency so screensClear() would be stale if probed mid-batch
+      const req = slowPending.shift()
+      const symMatch = req.url.match(/\/chart\/([^?]+)/)
+      const body = symMatch
+        ? chartPayload(decodeURIComponent(symMatch[1]), 100, 99)
+        : sparkPayload(decodeURIComponent((req.url.match(/symbols=([^&]+)/) || ["", ""])[1]).split(","))
+      req.xhr.emit(4, { status: 200, responseText: body })
+      slowClock.advance(0)
+    }
+    slowClock.flush()
+    expect(monitorProbes).toBe(1)
+    expect(slowTransport.created.filter(x => x.aborted).length).toBe(0)
+    expect(slowTransport.created.length).toBe(9) // 1 featured chart + 8 spark batches (153 / 20)
+    expect(Object.keys(slowEngine.snapshot().quotes).length).toBe(154)
+    slowEngine.destroy()
+
     engine.destroy()
   })
 })

@@ -123,11 +123,11 @@ Item {
     engine = DataEngine.createEngine({
       host: feedHost(),
       reading: function() { return Asks.readingOrder(root.openSurfaces.length ? root.view.featured : root.barSymbol, root.sights, root.view.shown, root.allSymbols) },
-      mayAsk: function() { return (root.pillInBar || root.openSurfaces.length > 0) && !root.opening && root.screensClear() },
-      mayAskPreview: function() { return root.previewShown && root.screensClear() },
-      mayAskHistory: function() { return root.openSurfaces.length > 0 && root.screensClear() },
-      mayAskFundamentals: function() { return root.openSurfaces.length > 0 && root.screensClear() },
-      mayAskRelease: function() { return (root.pillInBar || root.openSurfaces.length > 0) && root.screensClear() },
+      mayAsk: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && !root.opening && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskPreview: function(probe) { return root.previewShown && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskHistory: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskFundamentals: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskRelease: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (probe ? root.screensClear() : !root.screensOff) },
       onChange: function(ch) {
         if (root.tearingDown || !engine) return
         var s = engine.snapshot()

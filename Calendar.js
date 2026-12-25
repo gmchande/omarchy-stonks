@@ -216,6 +216,7 @@ function calendarNow(cal, now, calendars) {
     breakEnd: breakEnd,
     earlyEnd: early && segs.length ? segs[segs.length - 1].end : 0,
     segment: segment,
+    segments: segs,
     regular: segment ? { start: segs[0].start, end: segs[segs.length - 1].end } : null,
     dateOf: dateOf,
     earlyOf: earlyOf
@@ -275,7 +276,8 @@ function tradingDay(cal, date) {
   return {
     from: segs.length ? opens(date, segs[0].start) : 0,
     to: segs.length ? (cal.post ? postClose(cal, date) : segs[segs.length - 1].end) : 0,
-    next: open ? opens(open.dateString, open.t) : 0
+    next: open ? opens(open.dateString, open.t) : 0,
+    segments: segs
   }
 }
 

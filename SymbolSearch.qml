@@ -78,7 +78,7 @@ PickerSheet {
       if (core) return core
       if (!service || typeof service.createSearchFeed !== "function") return null
       core = service.createSearchFeed({
-        mayAsk: function() { return root.onScreen && service && service.screensClear() },
+        mayAsk: function(probe) { return root.onScreen && !!service && (probe ? service.screensClear() : !service.screensOff) },
         onAsked: function() { searchFeed.out = true; searchFeed.asked() },
         onEnded: function() { searchFeed.out = false; searchFeed.ended() },
         onAnswered: function(query, found, why) { searchFeed.answered(query, found, why) }

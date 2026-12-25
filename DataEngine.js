@@ -205,7 +205,7 @@ function createSearchFeed(cfg) {
     }
     var held = Search.keptAnswer(state.kept, q)
     if (held) { state.requestedQuery = ""; state.activeQuery = q; land(held, ""); return }
-    if (cfg.mayAsk && !cfg.mayAsk()) { state.requestedQuery = q; return }
+    if (cfg.mayAsk && !cfg.mayAsk(true)) { state.requestedQuery = q; return }
     state.requestedQuery = ""; state.activeQuery = q
     if (gate && gate.take(1) === 0) {
       var pause = gate.state().pause
@@ -213,7 +213,7 @@ function createSearchFeed(cfg) {
       return
     }
     if (cfg.onAsked) cfg.onAsked()
-    activeBatch = sendHttp([Search.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP, mayAsk: cfg.mayAsk }, {
+    activeBatch = sendHttp([Search.searchUrl(q)], host, gate, { cap: Http.SEARCH_CAP, mayAsk: function() { return !cfg.mayAsk || cfg.mayAsk(false) } }, {
       onEnded: function(got) {
         activeBatch = null
         var answer = got.length ? got[0] : null
@@ -877,11 +877,11 @@ function createEngine(cfg) {
         : Quote.chartUrl(req.symbols[0], twoDays(req.symbols[0]))
     })
     var caps = run.map(function(req) { return req.spark ? Http.SPARK_CAP : Http.DAY_CAP })
-    var batchMayAsk = kind === "preview"
-      ? function() { return state.previewActive && (!cfg.mayAskPreview ? (!cfg.mayAsk || cfg.mayAsk()) : cfg.mayAskPreview()) }
-      : function() { return state.watched.length > 0 && (!cfg.mayAsk || cfg.mayAsk()) }
+    var batchMayContinue = kind === "preview"
+      ? function() { return state.previewActive && (!cfg.mayAskPreview ? (!cfg.mayAsk || cfg.mayAsk(false)) : cfg.mayAskPreview(false)) }
+      : function() { return state.watched.length > 0 && (!cfg.mayAsk || cfg.mayAsk(false)) }
     emit({ busy: true, landing: true })
-    var handle = sendHttp(urls, host, gates.yahoo, { caps: caps, streaming: true, mayAsk: batchMayAsk }, {
+    var handle = sendHttp(urls, host, gates.yahoo, { caps: caps, streaming: true, mayAsk: batchMayContinue }, {
       onAnswer: function(answer) {
         var job = runOf(kind)
         if (!job) return
@@ -919,7 +919,7 @@ function createEngine(cfg) {
     var waiting = Asks.runWaiting(state.symbols, state.asked, state.entries, first, held)
     if (!first) waiting = waiting.filter(function(s) { return state.watchedSet[s] === true })
     var judging = first ? [] : Asks.runJudging(state.toJudge, state.asked, held, state.watched)
-    if ((waiting.length === 0 && judging.length === 0) || (cfg.mayAsk && !cfg.mayAsk())) return
+    if ((waiting.length === 0 && judging.length === 0) || (cfg.mayAsk && !cfg.mayAsk(true))) return
     var order = cfg.reading ? cfg.reading() : state.symbols
     var requests = Asks.quoteRequests(waiting, state.asked, order, state.featured, state.charted, true, state.quotes)
     var want = Math.min(requests.length, Http.MOST_URLS)
@@ -938,7 +938,7 @@ function createEngine(cfg) {
     if (state.previewRun.length > 0) return
     var sym = state.previewSymbol
     if (!(sym in state.asked) || state.retrying.indexOf(sym) >= 0) return
-    if (cfg.mayAskPreview ? !cfg.mayAskPreview() : (cfg.mayAsk && !cfg.mayAsk())) return
+    if (cfg.mayAskPreview ? !cfg.mayAskPreview(true) : (cfg.mayAsk && !cfg.mayAsk(true))) return
     if (gates.yahoo.take(1, false) === 0) return
     launchQuoteBatch("preview", [{ symbols: [sym], spark: false }], false)
   }
@@ -1087,13 +1087,13 @@ function createEngine(cfg) {
     settleHistory(done.histories)
   }
 
-  function historyMayAsk() {
-    return cfg.mayAskHistory ? cfg.mayAskHistory() : (!cfg.mayAsk || cfg.mayAsk())
+  function historyMayAsk(probe) {
+    return cfg.mayAskHistory ? cfg.mayAskHistory(!!probe) : (!cfg.mayAsk || cfg.mayAsk(!!probe))
   }
 
   function runHistory() {
     if (!state.historyJob) return
-    if (!historyMayAsk()) { state.historyWaitingScreen = true; return }
+    if (!historyMayAsk(true)) { state.historyWaitingScreen = true; return }
     state.historyWaitingScreen = false; state.historyWaitingBudget = false
     if (state.historyJob.ahead) {
       var limit = Math.min(state.historyJob.charts.length, Http.MOST_URLS), granted = 0
@@ -1112,11 +1112,11 @@ function createEngine(cfg) {
     emit({ busy: true })
     var range = state.historyJob.range
     var urls = state.historyJob.charts.map(function(c) { return History.historyUrl(c.symbol, range) })
-    historyBatch = sendHttp(urls, host, gates.yahoo, { cap: Http.HISTORY_CAP, mayAsk: historyMayAsk }, {
+    historyBatch = sendHttp(urls, host, gates.yahoo, { cap: Http.HISTORY_CAP, mayAsk: function() { return historyMayAsk(false) } }, {
       onEnded: function(got, halted) {
         historyBatch = null
         if (!state.historyJob) return
-        if (halted && !historyMayAsk()) {
+        if (halted && !historyMayAsk(false)) {
           if (state.historyJob.ahead) { state.historyWanted = null; endHistoryJob() }
           else { state.historyWaitingScreen = true; emit({ busy: true }) }
           return
@@ -1166,13 +1166,13 @@ function createEngine(cfg) {
     keepFund(sym, prev && prev.fundamentals ? Object.assign({}, prev, { status: "failed" }) : { status: "failed", fundamentals: null, checkedAt: 0 })
     doneFund()
   }
-  function fundMayAsk() {
-    return cfg.mayAskFundamentals ? cfg.mayAskFundamentals() : (!cfg.mayAsk || cfg.mayAsk())
+  function fundMayAsk(probe) {
+    return cfg.mayAskFundamentals ? cfg.mayAskFundamentals(!!probe) : (!cfg.mayAsk || cfg.mayAsk(!!probe))
   }
   function receiveFundamentals(got, halted) {
     fundBatch = null
     if (!state.fundJob) return
-    if (halted && !fundMayAsk()) {
+    if (halted && !fundMayAsk(false)) {
       state.fundWaitingScreen = true
       emit({ busy: true })
       return
@@ -1202,7 +1202,7 @@ function createEngine(cfg) {
   function runFundamentals() {
     if (!state.fundJob) return
     if (!wantsFund(state.fundJob.symbol)) { doneFund(); return }
-    if (!fundMayAsk()) { state.fundWaitingScreen = true; state.fundWaitingBudget = false; return }
+    if (!fundMayAsk(true)) { state.fundWaitingScreen = true; state.fundWaitingBudget = false; return }
     state.fundWaitingScreen = false; state.fundWaitingBudget = false
     if (gates.yahoo.take(1) === 0) {
       if (isYahooPaused()) failFund(state.fundJob.symbol)
@@ -1213,7 +1213,7 @@ function createEngine(cfg) {
     var url = state.fundJob.step === "cookie" ? Quote.COOKIE_URL
       : state.fundJob.step === "crumb" ? Quote.CRUMB_URL
       : Quote.quoteUrl(state.fundJob.symbol, state.fundCrumb)
-    fundBatch = sendHttp([url], host, gates.yahoo, { cap: Http.FUNDAMENTALS_CAP, mayAsk: fundMayAsk }, { onEnded: receiveFundamentals })
+    fundBatch = sendHttp([url], host, gates.yahoo, { cap: Http.FUNDAMENTALS_CAP, mayAsk: function() { return fundMayAsk(false) } }, { onEnded: receiveFundamentals })
   }
   function lookFundamentals() {
     var still = state.fundFailed.filter(wantsFund)
@@ -1242,8 +1242,8 @@ function createEngine(cfg) {
     return state.listDateBatches.length > 0 || state.listDateRetrying.length > 0
   }
 
-  function robinhoodMayAsk() {
-    return (state.open || state.watched.length > 0 || state.previewActive) && (!cfg.mayAsk || cfg.mayAsk())
+  function robinhoodMayAsk(probe) {
+    return (state.open || state.watched.length > 0 || state.previewActive) && (!cfg.mayAsk || cfg.mayAsk(!!probe))
   }
 
   function retryFailedRobinhood(mode) {
@@ -1263,7 +1263,7 @@ function createEngine(cfg) {
   function finishRobinhood(mode, changed, retrySymbols, listedSettled) {
     if (mode === "overnight") {
       overnightLanding = null; state.overnightBatches = []
-      if (retrySymbols.length > 0 && robinhoodMayAsk()) {
+      if (retrySymbols.length > 0 && robinhoodMayAsk(false)) {
         state.overnightRetrying = retrySymbols
         timers.set("overnightRetry", retryAfter, function() {
           var syms = state.overnightRetrying; state.overnightRetrying = []
@@ -1272,7 +1272,7 @@ function createEngine(cfg) {
       }
     } else if (mode === "lastTrade") {
       lastTradeLanding = null; state.lastTradeBatches = []
-      if (retrySymbols.length > 0 && robinhoodMayAsk()) {
+      if (retrySymbols.length > 0 && robinhoodMayAsk(false)) {
         state.lastTradeRetrying = retrySymbols
         timers.set("lastTradeRetry", retryAfter, function() {
           var syms = state.lastTradeRetrying; state.lastTradeRetrying = []
@@ -1395,7 +1395,7 @@ function createEngine(cfg) {
   }
 
   function receiveRobinhood(mode, got, halted) {
-    var screenHalted = !!halted && !robinhoodMayAsk()
+    var screenHalted = !!halted && !robinhoodMayAsk(false)
     if (mode === "overnight") {
       overnightBatch = null
       if (screenHalted && (!got || got.length === 0)) { finishRobinhood("overnight", false, []); return }
@@ -1414,7 +1414,7 @@ function createEngine(cfg) {
 
   function sendRobinhood(mode, symbols, at, isRetry) {
     if (!symbols || !symbols.length) return
-    if (!robinhoodMayAsk()) return
+    if (!robinhoodMayAsk(true)) return
     var batches
     if (mode === "overnight") {
       batches = Overnight.overnightBatches(symbols, state.overnightEntries, at)
@@ -1446,7 +1446,7 @@ function createEngine(cfg) {
       : cut.map(mode === "lastTrade" ? Overnight.lastTradeUrl : Overnight.listDateUrl)
     var caps = mode === "overnight" ? cut.map(function(b) { return Http.overnightCap(b.symbols.length, b.span) })
       : cut.map(function(b) { return mode === "lastTrade" ? Overnight.lastTradeCap(b.length) : Http.instrumentsCap(b.length) })
-    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps, mayAsk: robinhoodMayAsk }, { onEnded: function(got, halted) { receiveRobinhood(mode, got, halted) } })
+    var handle = sendHttp(urls, host, gates.robinhood, { caps: caps, mayAsk: function() { return robinhoodMayAsk(false) } }, { onEnded: function(got, halted) { receiveRobinhood(mode, got, halted) } })
     if (mode === "overnight") overnightBatch = handle
     else if (mode === "lastTrade") lastTradeBatch = handle
     else listDateBatch = handle
@@ -1454,18 +1454,18 @@ function createEngine(cfg) {
 
   // ---- GitHub release check runner
 
-  function releaseMayAsk() {
-    return cfg.mayAskRelease ? cfg.mayAskRelease() : (!cfg.mayAsk || cfg.mayAsk())
+  function releaseMayAsk(probe) {
+    return cfg.mayAskRelease ? cfg.mayAskRelease(!!probe) : (!cfg.mayAsk || cfg.mayAsk(!!probe))
   }
   function runRelease() {
     if (!state.releaseReady || releaseBatch || state.releaseVersion !== "") return
-    if (!releaseMayAsk()) { state.releaseWaiting = true; return }
+    if (!releaseMayAsk(true)) { state.releaseWaiting = true; return }
     state.releaseWaiting = false
     if (gates.github.take(1) === 0) return
-    releaseBatch = sendHttp([Settings.MANIFEST_URL], host, gates.github, { cap: Http.MANIFEST_CAP, mayAsk: releaseMayAsk }, {
+    releaseBatch = sendHttp([Settings.MANIFEST_URL], host, gates.github, { cap: Http.MANIFEST_CAP, mayAsk: function() { return releaseMayAsk(false) } }, {
       onEnded: function(got, halted) {
         releaseBatch = null
-        if (halted && !releaseMayAsk()) { state.releaseWaiting = true; return }
+        if (halted && !releaseMayAsk(false)) { state.releaseWaiting = true; return }
         var answer = got.length ? got[0] : null
         var ver = answer && answer.kind === "ok" ? Settings.manifestVersion(answer.body) : ""
         if (ver !== "") {
