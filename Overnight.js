@@ -175,9 +175,12 @@ function withListDates(quotes, listDates, now) {
 }
 
 // A listing whose IPO date is over a month past can never become a first
-// trading day again, so it needs no daily re-check.
+// trading day again, so it needs no daily re-check (including persisted
+// `settled: true` entries seeded from quotes.json).
 function listDateSettled(entry, now) {
-  if (!entry || entry.status !== "ok" || !entry.listDate) return false
+  if (!entry || entry.status !== "ok") return false
+  if (entry.settled === true) return true
+  if (!entry.listDate) return false
   var cutoff = new Date((now - LIST_DATE_SETTLED) * 1000).toISOString().slice(0, 10)
   return entry.listDate < cutoff
 }

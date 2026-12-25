@@ -3,7 +3,8 @@ import { load } from "./load.js"
 import { requestUrl } from "./request-url.js"
 
 const Http = load("Http.js")
-const Feeds = load("Feeds.js")
+const DataEngine = load("DataEngine.js")
+const Overnight = load("Overnight.js")
 
 // Controllable fake clock + timer queue so feed controllers run deterministically
 // in milliseconds without wall-clock sleeps.
@@ -283,7 +284,7 @@ describe("Http.js transport security and bounds", () => {
 
   test("sendBatch streams answers in order, stops immediately on 429/503, and updates the gate before onEnded", () => {
     const clock = makeClock()
-    const gate = Feeds.createGate({ hostName: "Yahoo", host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 } })
+    const gate = DataEngine.createGate({ hostName: "Yahoo", host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 } })
     const sentUrls = []
     const streamed = []
     let pausedAtOnEnded = null
@@ -316,7 +317,7 @@ describe("Http.js transport security and bounds", () => {
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 }
 
     // 1. State 2 sends 503 + Retry-After: 120 then stalls until timeout -> preserves refusal and skips URL 2.
-    const gate1 = Feeds.createGate({ hostName: "Yahoo", host })
+    const gate1 = DataEngine.createGate({ hostName: "Yahoo", host })
     const sent1 = []
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
@@ -334,7 +335,7 @@ describe("Http.js transport security and bounds", () => {
     expect(gate1.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 120)
 
     // 2. State 3 sends 429 with body > cap -> preserves refusal and skips URL 2.
-    const gate2 = Feeds.createGate({ hostName: "Yahoo", host })
+    const gate2 = DataEngine.createGate({ hostName: "Yahoo", host })
     const sent2 = []
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
@@ -350,7 +351,7 @@ describe("Http.js transport security and bounds", () => {
     expect(gate2.state().pause).toBe("refused")
 
     // 3. Concurrent batch B hits 429 while batch A's URL 1 is out -> batch A skips URL 2.
-    const gate3 = Feeds.createGate({ hostName: "Yahoo", host })
+    const gate3 = DataEngine.createGate({ hostName: "Yahoo", host })
     const xhrs3 = []
     const t3 = makeTransport(xhr => { xhrs3.push(xhr) })
     Http.sendBatch([
@@ -368,7 +369,7 @@ describe("Http.js transport security and bounds", () => {
 
     // 4. Bounded 3-way concurrency launches index 0 first, holds URL 4 until a slot frees,
     //    and aborts in-flight peers immediately on 429 without opening URL 4.
-    const gate4 = Feeds.createGate({ hostName: "Yahoo", host })
+    const gate4 = DataEngine.createGate({ hostName: "Yahoo", host })
     const xhrs4 = []
     const sent4 = []
     let ended4 = null
@@ -402,16 +403,15 @@ describe("Http.js transport security and bounds", () => {
   })
 })
 
-describe("Feeds.js controllers", () => {
+describe("DataEngine.js unified store and runners", () => {
   test("gate.clearOffline clears offline ('none') pauses on network wake without ever overriding 429/503 refusals", () => {
     const clock = makeClock()
     const reopened = []
-    const gate = Feeds.createGate({
+    const gate = DataEngine.createGate({
       hostName: "Yahoo",
       host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 },
       onChange: (_snap, didReopen) => { if (didReopen) reopened.push(true) }
     })
-    // Trigger offline ("none") pause (requires 2 consecutive silent batches).
     gate.report(["none"], 0, gate.pauses())
     gate.report(["none"], 0, gate.pauses())
     expect(gate.state().pause).toBe("none")
@@ -419,14 +419,13 @@ describe("Feeds.js controllers", () => {
     expect(gate.state().pause).toBe("")
     expect(reopened.length).toBe(1)
 
-    // Trigger server refusal (429): clearOffline MUST NOT override it.
     gate.report(["refused"], 60, gate.pauses())
     expect(gate.state().pause).toBe("refused")
     expect(gate.clearOffline()).toBe(false)
     expect(gate.state().pause).toBe("refused")
   })
 
-  test("quoteFeed batches chart + spark with valid URLs, chunks landing, and retries transient failures", () => {
+  test("batches chart + spark with valid URLs, chunks landing, and retries transient failures", () => {
     const clock = makeClock()
     const urls = []
     let failMsftOnce = true
@@ -449,23 +448,24 @@ describe("Feeds.js controllers", () => {
       }
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Yahoo", host })
-    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
-    feed.setFeatured("AAPL")
-    feed.setCharted(["AAPL"])
-    feed.setSymbols(["AAPL", "MSFT", "NVDA"])
-    feed.ask(["AAPL", "MSFT", "NVDA"], clock.now(), false)
+    const engine = DataEngine.createEngine({ host, retryAfter: 500 })
+    engine.setFeatured("AAPL")
+    engine.setCharted(["AAPL"])
+    engine.setSymbols(["AAPL", "MSFT", "NVDA"])
+    engine.setWatched(["AAPL", "MSFT", "NVDA"])
+    engine.setReady(true)
     clock.flush()
     expect(urls.some(u => u.includes("/v8/finance/chart/AAPL"))).toBe(true)
     expect(urls.some(u => u.includes("/v7/finance/spark"))).toBe(true)
-    expect(feed.state.quotes.AAPL.price).toBe(210)
-    expect(feed.state.quotes.MSFT.price).toBe(100)
-    expect(feed.state.quotes.NVDA.price).toBe(101)
-    expect(feed.busy()).toBe(false)
-    feed.destroy()
+    const snap = engine.snapshot()
+    expect(snap.quotes.AAPL.price).toBe(210)
+    expect(snap.quotes.MSFT.price).toBe(100)
+    expect(snap.quotes.NVDA.price).toBe(101)
+    expect(snap.quotesBusy).toBe(false)
+    engine.destroy()
   })
 
-  test("quoteFeed automatically retries a malformed spark payload and still marks validly omitted symbols missing", () => {
+  test("automatically retries a malformed spark payload and still marks validly omitted symbols missing", () => {
     const clock = makeClock()
     let malformedOnce = true
     const urls = []
@@ -486,24 +486,24 @@ describe("Feeds.js controllers", () => {
       }
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Yahoo", host })
-    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
-    feed.setFeatured("AAPL")
-    feed.setCharted(["AAPL"])
-    feed.setSymbols(["AAPL", "MSFT", "NVDA", "ZZZZ"])
-    feed.ask(["AAPL", "MSFT", "NVDA", "ZZZZ"], clock.now(), false)
+    const engine = DataEngine.createEngine({ host, retryAfter: 500 })
+    engine.setFeatured("AAPL")
+    engine.setCharted(["AAPL"])
+    engine.setSymbols(["AAPL", "MSFT", "NVDA", "ZZZZ"])
+    engine.setWatched(["AAPL", "MSFT", "NVDA", "ZZZZ"])
+    engine.setReady(true)
     clock.flush()
-    // Automatic retry (before any manual refresh) recovers MSFT and NVDA while ZZZZ stays missing.
-    expect(feed.state.quotes.AAPL.price).toBe(210)
-    expect(feed.state.quotes.MSFT.price).toBe(100)
-    expect(feed.state.quotes.NVDA.price).toBe(101)
-    expect(feed.state.entries.ZZZZ.missing).toBe(true)
-    expect(feed.busy()).toBe(false)
+    const snap = engine.snapshot()
+    expect(snap.quotes.AAPL.price).toBe(210)
+    expect(snap.quotes.MSFT.price).toBe(100)
+    expect(snap.quotes.NVDA.price).toBe(101)
+    expect(snap.entries.ZZZZ.missing).toBe(true)
+    expect(snap.quotesBusy).toBe(false)
     expect(urls.length).toBe(3)
-    feed.destroy()
+    engine.destroy()
   })
 
-  test("quoteFeed busts Yahoo spark edge cache on every refresh and never overwrites a newer quote with an older one", () => {
+  test("busts Yahoo spark edge cache on every refresh and never overwrites a newer quote with an older one", () => {
     const clock = makeClock()
     const t0 = 1790000000
     const sparkUrls = []
@@ -533,64 +533,52 @@ describe("Feeds.js controllers", () => {
       } else if (url.includes("/spark")) {
         sparkUrls.push(url)
         step++
-        if (step === 1) {
-          // Fresh answer at 10:44 with bar at t0 + 600
-          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
-        } else if (step === 2) {
-          // Stale edge answer going backwards on marketTime (10:40 < 10:44)
-          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3836.5, t0 + 600, [[t0, 3810], [t0 + 600, 3836.5]]) })
-        } else if (step === 3) {
-          // Equal marketTime with newer extended bar (t0 + 900)
-          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840]]) })
-        } else if (step === 4) {
-          // Stale answer with equal marketTime but older newest bar (t0 + 600 < t0 + 900)
-          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
-        } else {
-          // Genuine newer trade (t0 + 1200)
-          xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3845, t0 + 1200, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840], [t0 + 1200, 3845]]) })
-        }
+        if (step === 1) xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
+        else if (step === 2) xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3836.5, t0 + 600, [[t0, 3810], [t0 + 600, 3836.5]]) })
+        else if (step === 3) xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840]]) })
+        else if (step === 4) xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3837, t0 + 840, [[t0, 3810], [t0 + 600, 3837]]) })
+        else xhr.emit(4, { status: 200, responseText: makeSpark("SHEL.L", 3845, t0 + 1200, [[t0, 3810], [t0 + 600, 3837], [t0 + 900, 3840], [t0 + 1200, 3845]]) })
       } else {
         xhr.emit(4, { status: 404, responseText: "" })
       }
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Yahoo", host })
-    const feed = Feeds.createQuoteFeed({ host, gate, retryAfter: 500 })
-    feed.setFeatured("AAPL")
-    feed.setCharted(["AAPL"])
-    feed.setSymbols(["AAPL", "SHEL.L", "NVDA"])
+    const engine = DataEngine.createEngine({ host, retryAfter: 500 })
+    engine.setFeatured("AAPL")
+    engine.setCharted(["AAPL"])
+    engine.setSymbols(["AAPL", "SHEL.L", "NVDA"])
+    engine.setWatched(["AAPL", "SHEL.L", "NVDA"])
+    engine.setReady(true)
+    clock.flush()
     const refresh = () => {
       clock.advance(60000)
-      feed.ask(["SHEL.L", "NVDA"], clock.now(), false)
+      engine.askQuotes(["SHEL.L", "NVDA"], clock.now(), false)
       clock.flush()
     }
-    feed.ask(["AAPL", "SHEL.L", "NVDA"], clock.now(), false)
-    clock.flush()
-    expect(feed.state.quotes["SHEL.L"].price).toBe(3837)
-    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 840)
+    expect(engine.snapshot().quotes["SHEL.L"].price).toBe(3837)
+    expect(engine.snapshot().quotes["SHEL.L"].marketTime).toBe(t0 + 840)
 
-    refresh() // step 2: older marketTime rejected
-    expect(feed.state.quotes["SHEL.L"].price).toBe(3837)
-    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 840)
+    refresh()
+    expect(engine.snapshot().quotes["SHEL.L"].price).toBe(3837)
+    expect(engine.snapshot().quotes["SHEL.L"].marketTime).toBe(t0 + 840)
 
-    refresh() // step 3: newer extended bar accepted
-    expect(feed.state.quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
+    refresh()
+    expect(engine.snapshot().quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
 
-    refresh() // step 4: older newest bar rejected
-    expect(feed.state.quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
+    refresh()
+    expect(engine.snapshot().quotes["SHEL.L"].points.at(-1)).toEqual({ t: t0 + 900, p: 3840 })
 
-    refresh() // step 5: newer marketTime accepted
-    expect(feed.state.quotes["SHEL.L"].price).toBe(3845)
-    expect(feed.state.quotes["SHEL.L"].marketTime).toBe(t0 + 1200)
+    refresh()
+    expect(engine.snapshot().quotes["SHEL.L"].price).toBe(3845)
+    expect(engine.snapshot().quotes["SHEL.L"].marketTime).toBe(t0 + 1200)
 
-    // Every spark URL had a strictly increasing numeric `_` cache-buster.
     const busts = sparkUrls.map(u => Number(new URL(u).searchParams.get("_")))
     expect(busts.length).toBe(5)
     for (let i = 1; i < busts.length; i++) expect(busts[i]).toBeGreaterThan(busts[i - 1])
-    feed.destroy()
+    engine.destroy()
   })
 
-  test("fundamentalsFeed fetches cookie -> crumb -> quote, reuses crumb, and refreshes once on 401/403", () => {
+  test("fundamentals fetches cookie -> crumb -> quote, reuses crumb, and refreshes once on 401/403", () => {
     const clock = makeClock()
     const log = []
     let staleOnce = true
@@ -622,35 +610,31 @@ describe("Feeds.js controllers", () => {
       }
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Yahoo", host })
-    const ff = Feeds.createFundamentalsFeed({ host, gate })
-    // Cold fetch for AAPL: cookie -> crumb -> quote
-    ff.setWanted(["AAPL"])
+    const engine = DataEngine.createEngine({ host })
+    engine.setFundamentalsWanted(["AAPL"])
     clock.flush()
-    expect(ff.state.entries.AAPL.status).toBe("ok")
-    expect(ff.state.entries.AAPL.fundamentals.cap.value).toBe(3e12)
+    expect(engine.snapshot().fundamentals.AAPL.status).toBe("ok")
+    expect(engine.snapshot().fundamentals.AAPL.fundamentals.cap.value).toBe(3e12)
     expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1"])
 
-    // Reuse crumb for NVDA: 1 request only
-    ff.setWanted(["NVDA"])
+    engine.setFundamentalsWanted(["NVDA"])
     clock.flush()
-    expect(ff.state.entries.NVDA.status).toBe("ok")
+    expect(engine.snapshot().fundamentals.NVDA.status).toBe("ok")
     expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1", "quote:NVDA:crumb-1"])
 
-    // Stale crumb on MSFT (401): refreshes cookie -> crumb-2 -> quote once, Yahoo gate stays open
-    ff.setWanted(["MSFT"])
+    engine.setFundamentalsWanted(["MSFT"])
     clock.flush()
-    expect(ff.state.entries.MSFT.status).toBe("ok")
-    expect(gate.state().paused).toBe(false)
+    expect(engine.snapshot().fundamentals.MSFT.status).toBe("ok")
+    expect(engine.gates.yahoo.state().paused).toBe(false)
     expect(log).toEqual([
       "cookie", "crumb:1", "quote:AAPL:crumb-1",
       "quote:NVDA:crumb-1",
       "quote:MSFT:crumb-1", "cookie", "crumb:2", "quote:MSFT:crumb-2"
     ])
-    ff.destroy()
+    engine.destroy()
   })
 
-  test("batchFeed splits >75 Robinhood symbols into valid <=75 batches and retries transient errors", () => {
+  test("Robinhood batching splits >75 symbols into valid <=75 batches and retries transient errors", () => {
     const clock = makeClock()
     const batchSizes = []
     let failFirst = true
@@ -669,16 +653,15 @@ describe("Feeds.js controllers", () => {
       })
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Robinhood", host })
-    const bf = Feeds.createBatchFeed({ mode: "lastTrade", host, gate, retryAfter: 500 })
+    const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     const syms = Array.from({ length: 80 }, (_, i) => "SYM" + i)
-    bf.fetch(syms, clock.now())
+    engine.fetchLastTrade(syms, clock.now())
     clock.flush()
     expect(batchSizes.every(n => n <= 75)).toBe(true)
     expect(batchSizes).toEqual([75, 5, 75])
-    expect(Object.keys(bf.state.entries).length).toBe(80)
-    expect(bf.state.entries.SYM0.status).toBe("ok")
-    bf.destroy()
+    expect(Object.keys(engine.snapshot().lastTradeEntries).length).toBe(80)
+    expect(engine.snapshot().lastTradeEntries.SYM0.status).toBe("ok")
+    engine.destroy()
   })
 
   test("searchFeed debounces typing, caches answered queries (including 'constructor'), and aborts stale in-flight queries", () => {
@@ -693,8 +676,8 @@ describe("Feeds.js controllers", () => {
       pending.push({ xhr, q })
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "Yahoo", host })
-    const sf = Feeds.createSearchFeed({
+    const gate = DataEngine.createGate({ hostName: "Yahoo", host })
+    const sf = DataEngine.createSearchFeed({
       host, gate, debounceMs: 250,
       onAnswered: (q, found, why) => answers.push({ q, count: found ? found.results.length : -1, why: found ? "" : why })
     })
@@ -708,7 +691,6 @@ describe("Feeds.js controllers", () => {
     clock.advance(250)
     expect(asked).toEqual(["constructor"])
 
-    // Typing a new query while "constructor" is in flight aborts the old XHR and asks the new one.
     sf.setWanted("aapl")
     sf.ask()
     expect(pending[0].xhr.aborted).toBe(true)
@@ -717,19 +699,17 @@ describe("Feeds.js controllers", () => {
     pending[1].xhr.emit(4, { status: 200, responseText: JSON.stringify({ quotes: [{ symbol: "AAPL", shortname: "Apple Inc.", quoteType: "EQUITY", exchDisp: "NASDAQ" }] }) })
     expect(answers[answers.length - 1]).toEqual({ q: "aapl", count: 1, why: "" })
 
-    // Re-asking cached "aapl" answers immediately without another network call.
     sf.setWanted("aapl")
     sf.askSoon()
     expect(asked).toEqual(["constructor", "aapl"])
     expect(answers.length).toBe(2)
 
-    // askAgain clears the cache and forces a new request.
     sf.askAgain()
     expect(asked).toEqual(["constructor", "aapl", "aapl"])
     sf.destroy()
   })
 
-  test("releaseFeed stays silent at boot until ready, then fetches manifest and retries only when unanswered", () => {
+  test("release check stays silent at boot until ready, then fetches manifest and retries only when unanswered", () => {
     const clock = makeClock()
     const asked = []
     let offlineOnce = true
@@ -744,32 +724,27 @@ describe("Feeds.js controllers", () => {
       }
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
-    const gate = Feeds.createGate({ hostName: "GitHub", host })
     const versions = []
-    const rf = Feeds.createReleaseFeed({ host, gate, onChange: v => versions.push(v) })
+    const engine = DataEngine.createEngine({ host, onReleaseChanged: v => versions.push(v) })
 
-    // Before first open (`ready === false`): zero network requests.
-    rf.sendWaiting()
+    engine.sendWaiting()
     expect(asked.length).toBe(0)
 
-    // First panel/window open sets ready=true: offline attempt leaves version empty.
-    rf.setReady(true)
+    engine.setReleaseReady(true)
     expect(asked.length).toBe(1)
-    expect(rf.state.version).toBe("")
+    expect(engine.snapshot().releaseVersion).toBe("")
 
-    // Yahoo recovery (or networkOnline clearing offline pause) calls askAgain(): retries and picks up 1.6.0.
-    gate.clearOffline()
-    rf.askAgain()
+    engine.gates.github.clearOffline()
+    engine.askReleaseAgain()
     expect(asked.length).toBe(2)
     expect(versions).toEqual(["1.6.0"])
 
-    // Once answered, another askAgain() inside 24h does nothing.
-    rf.askAgain()
+    engine.askReleaseAgain()
     expect(asked.length).toBe(2)
-    rf.destroy()
+    engine.destroy()
   })
 
-  test("historyFeed and fundamentalsFeed emit waitingForBudget and resume once the budget refills", () => {
+  test("history and fundamentals emit waitingForBudget and resume once the budget refills", () => {
     const clock = makeClock()
     const sent = []
     const transport = makeTransport((xhr, url) => {
@@ -786,41 +761,104 @@ describe("Feeds.js controllers", () => {
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
 
-    const hGate = Feeds.createGate({ hostName: "Yahoo", capacity: 1, reserve: 0, perMinute: 60, host })
-    expect(hGate.take(1)).toBe(1)
-    let hWaiting = false
-    const hf = Feeds.createHistoryFeed({
-      host, gate: hGate,
-      onChange: () => { hWaiting = hf.state.waitingForBudget }
-    })
-    hf.request("MSFT", "1Y", true)
-    expect(hWaiting).toBe(true)
+    const e1 = DataEngine.createEngine({ host, yahooCapacity: 1, yahooReserve: 0, yahooPerMinute: 60 })
+    expect(e1.gates.yahoo.take(1)).toBe(1)
+    e1.requestHistory("MSFT", "1Y", true)
+    expect(e1.snapshot().historyWaitingBudget).toBe(true)
     expect(sent.length).toBe(0)
     clock.advance(2000)
-    hGate.clearExpiredBudget(clock.now())
-    if (hWaiting) hf.sendWaiting()
-    expect(hWaiting).toBe(false)
+    e1.clearExpiredBudgets(clock.now())
+    e1.sendWaiting()
+    expect(e1.snapshot().historyWaitingBudget).toBe(false)
     expect(sent.length).toBe(1)
-    hf.destroy()
+    e1.destroy()
 
-    const fGate = Feeds.createGate({ hostName: "Yahoo", capacity: 1, reserve: 0, perMinute: 60, host })
-    expect(fGate.take(1)).toBe(1)
-    let fWaiting = false
-    const ff = Feeds.createFundamentalsFeed({
-      host, gate: fGate,
-      onChange: () => { fWaiting = ff.state.waitingForBudget }
-    })
-    ff.setWanted(["MSFT"])
-    expect(fWaiting).toBe(true)
-    // Cookie -> crumb -> quote each need 1 token from the 1-token/s gate.
+    const e2 = DataEngine.createEngine({ host, yahooCapacity: 1, yahooReserve: 0, yahooPerMinute: 60 })
+    expect(e2.gates.yahoo.take(1)).toBe(1)
+    e2.setFundamentalsWanted(["MSFT"])
+    expect(e2.snapshot().fundWaitingBudget).toBe(true)
     for (let step = 0; step < 3; step++) {
       clock.advance(2000)
-      fGate.clearExpiredBudget(clock.now())
-      if (fWaiting) ff.sendWaiting()
+      e2.clearExpiredBudgets(clock.now())
+      e2.sendWaiting()
     }
-    expect(fWaiting).toBe(false)
-    expect(ff.state.entries.MSFT.status).toBe("ok")
+    expect(e2.snapshot().fundWaitingBudget).toBe(false)
+    expect(e2.snapshot().fundamentals.MSFT.status).toBe("ok")
     expect(sent.some(u => u === "https://fc.yahoo.com")).toBe(true)
-    ff.destroy()
+    e2.destroy()
+  })
+
+  test("Listing store preserves Robinhood listDate across Yahoo refreshes, honors settled listed cache, promotes preview in place, and gates cold boot on watched", () => {
+    const clock = makeClock(1790000000) // 2026-09-21
+    const urls = []
+    let price = 100
+    const transport = makeTransport((xhr, url) => {
+      urls.push(url)
+      if (url.includes("/chart/")) {
+        const sym = /\/chart\/([^?]+)/.exec(url)[1]
+        xhr.emit(4, { status: 200, responseText: chartPayload(sym, ++price, 100) })
+      } else if (url.includes("/instruments/")) {
+        xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [{ symbol: "NEWCO", list_date: "2026-09-20" }] }) })
+      } else if (url.includes("/spark")) {
+        const syms = /symbols=([^&]+)/.exec(url)[1].split(",")
+        xhr.emit(4, { status: 200, responseText: sparkPayload(syms) })
+      }
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const engine = DataEngine.createEngine({ host })
+    engine.setSymbols(["OLDCO", "NEWCO", "OTHER"])
+
+    // Seed OLDCO with settled listed: true -> Overnight.listDateDue must stay false.
+    const Quote = load("Quote.js")
+    const seededOld = Quote.parseChart(JSON.parse(chartPayload("OLDCO", 50, 49)))
+    engine.seed({ OLDCO: { quote: seededOld, receivedAt: clock.now() - 60, listed: true } })
+    expect(Overnight.listDateDue(engine.snapshot().listDateEntries.OLDCO, clock.now())).toBe(false)
+
+    // Cold boot with watched=[] (hidden bar + closed panel): 0 requests!
+    engine.setWatched([])
+    engine.setReady(true)
+    clock.flush()
+    expect(urls.length).toBe(0)
+
+    // Visible pill watching only NEWCO: fetches ONLY NEWCO (1 request), not OLDCO/OTHER.
+    engine.setBarSymbol("NEWCO")
+    engine.setFeatured("NEWCO")
+    engine.setCharted(["NEWCO"])
+    engine.setWatched(["NEWCO"])
+    clock.flush()
+    expect(urls.length).toBe(1)
+    expect(urls[0]).toContain("/chart/NEWCO")
+
+    // Robinhood listDate arrives for NEWCO; subsequent Yahoo refresh must preserve listDate!
+    engine.fetchListDates(["NEWCO"], clock.now())
+    clock.flush()
+    expect(engine.snapshot().quotes.NEWCO.listDate).toBe("2026-09-20")
+    clock.advance(60000)
+    engine.askQuotes(["NEWCO"], clock.now(), false)
+    clock.flush()
+    expect(engine.snapshot().quotes.NEWCO.listDate).toBe("2026-09-20")
+
+    // Ephemeral preview promoted in place keeps its quote without re-fetching.
+    const beforePreview = urls.length
+    engine.setPreview("PREV", true)
+    clock.flush()
+    expect(engine.quoteOf("PREV").price).toBeGreaterThan(100)
+    expect(engine.snapshot().quotes.PREV).toBeUndefined()
+    const afterPreview = urls.length
+    expect(afterPreview).toBe(beforePreview + 1)
+    engine.promoteSymbol("PREV")
+    engine.setSymbols(["OLDCO", "NEWCO", "OTHER", "PREV"])
+    engine.setWatched(["NEWCO", "PREV"])
+    clock.flush()
+    expect(engine.snapshot().quotes.PREV.price).toBe(engine.quoteOf("PREV").price)
+    expect(urls.length).toBe(afterPreview) // zero re-fetch on promotion!
+
+    // Per-Listing lineFor caches (day, geometry) across repeated reads.
+    const line1 = engine.lineFor("NEWCO", 0)
+    const line2 = engine.lineFor("NEWCO", 0)
+    expect(line1).not.toBeNull()
+    expect(line2).toBe(line1)
+
+    engine.destroy()
   })
 })

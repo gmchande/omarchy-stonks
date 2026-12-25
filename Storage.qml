@@ -2,12 +2,15 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
-import "Settings.js" as Settings
+import "Format.js" as Format
+import "Overnight.js" as Overnight
 import "Quote.js" as Quote
+import "Settings.js" as Settings
 
 // The lists file (~/.config/omarchy/<id>.json), read, watched, and atomically
 // written asynchronously via native Quickshell FileView. Reloads before
-// writing so unheard external edits or malformed JSON are preserved.
+// writing so unheard external edits or malformed JSON are preserved, and
+// spawns no processes at cold boot or idle.
 Item {
   id: root
 
@@ -16,7 +19,13 @@ Item {
   signal started()
   signal saveChecked(bool saved)
 
-  readonly property string path: pluginId ? Quickshell.env("HOME") + "/" + Settings.listsFile(pluginId) : ""
+  function absEnv(name) {
+    var v = String(Quickshell.env(name) || "")
+    return v.charAt(0) === "/" ? v : ""
+  }
+
+  readonly property string homeDir: absEnv("HOME")
+  readonly property string path: pluginId && homeDir ? homeDir + "/" + Settings.listsFile(pluginId) : ""
   readonly property int cap: 131072
   readonly property int maxPending: 256
   property bool ready: false
@@ -31,7 +40,7 @@ Item {
   property var inFlight: []
   property var writeJob: null
 
-  // "idle" | "reading" | "precheck" | "writing"
+  // "idle" | "reading" | "precheck" | "reserving" | "writing"
   property string busy: "idle"
   property bool prechecked: false
   property bool watchDirty: false
@@ -39,6 +48,7 @@ Item {
   property bool savePaused: false
   property bool userRetry: false
   property bool chmodDone: false
+  property bool chmodTried: false
   property bool destroying: false
   property bool stepScheduled: false
 
@@ -129,6 +139,7 @@ Item {
 
   onPathChanged: {
     root.chmodDone = false
+    root.chmodTried = false
     root.prechecked = false
     root.watchDirty = false
     root.needRead = false
@@ -139,6 +150,13 @@ Item {
     if (root.stepScheduled || root.destroying) return
     root.stepScheduled = true
     Qt.callLater(function() { root.stepScheduled = false; root.step() })
+  }
+
+  function commitWrite() {
+    var job = root.writeJob
+    if (!job) { root.busy = "idle"; return }
+    root.busy = "writing"
+    fileView.setText(job.body)
   }
 
   function step() {
@@ -169,11 +187,19 @@ Item {
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
-    root.busy = "writing"
     root.inFlight = root.pending
     root.pending = []
-    root.writeJob = { body: body, settings: merged, created: root.disk.status === "missing" }
-    fileView.setText(body)
+    var created = root.disk.status === "missing"
+    root.writeJob = { body: body, settings: merged, created: created }
+    // Lazily tighten an existing file on first edit, or reserve an empty 0600
+    // file before the first write when missing so FileView preserves 0600 from
+    // the first byte written.
+    if (created || (!root.chmodDone && !root.chmodTried)) {
+      root.busy = "reserving"
+      chmodProc.running = true
+      return
+    }
+    root.commitWrite()
   }
 
   function failSave() {
@@ -201,8 +227,8 @@ Item {
     if (!root.ready) root.adopt(root.fileSettings)
   }
 
-  function onReadText(text, bytes, isPrecheck) {
-    if (bytes > root.cap || !Commands.wholeText(text, bytes)) {
+  function onReadText(text, valid, isPrecheck) {
+    if (!valid) {
       root.disk = { status: "unreadable", text: "", settings: null }
       root.takeUnreadable()
       return
@@ -238,7 +264,8 @@ Item {
     root.disk = { status: "missing", text: "", settings: null }
     root.unreadable = false
     if (!root.ready) {
-      shellView.path = Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+      shellView.path = root.homeDir ? root.homeDir + "/.config/omarchy/shell.json" : ""
+      if (shellView.path === "") root.takeShell("")
       return
     }
     if (root.pending.length > 0) {
@@ -266,11 +293,12 @@ Item {
     onLoaded: {
       if (root.destroying) return
       var wasPrecheck = root.busy === "precheck"
-      if (!root.chmodDone && !chmodProc.running) chmodProc.running = true
-      var text = String(fileView.text() || "")
-      var bytes = fileView.data().byteLength
+      var raw = fileView.data()
+      var bytes = raw ? raw.byteLength : 0
+      var valid = bytes <= root.cap && Format.validUtf8(raw)
+      var text = valid ? String(fileView.text() || "") : ""
       root.busy = "idle"
-      root.onReadText(text, bytes, wasPrecheck)
+      root.onReadText(text, valid, wasPrecheck)
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
     onLoadFailed: function(error) {
@@ -286,7 +314,7 @@ Item {
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
     onFileChanged: {
-      if (root.destroying) return
+      if (root.destroying || root.busy === "reserving" || root.busy === "writing") return
       root.watchDirty = true
       if (root.busy === "idle") root.scheduleStep()
     }
@@ -296,10 +324,7 @@ Item {
       var job = root.writeJob
       root.inFlight = []
       root.writeJob = null
-      if (job) {
-        root.disk = { status: "ok", text: job.body, settings: job.settings }
-        if (job.created || !root.chmodDone) chmodProc.running = true
-      }
+      if (job) root.disk = { status: "ok", text: job.body, settings: job.settings }
       root.saveFailed = false
       root.savePaused = false
       root.userRetry = false
@@ -326,7 +351,8 @@ Item {
     blockLoading: false
     printErrors: false
     onLoaded: {
-      var text = shellView.data().byteLength <= 1048576 ? String(shellView.text() || "") : ""
+      var raw = shellView.data()
+      var text = raw && raw.byteLength <= 1048576 && Format.validUtf8(raw) ? String(shellView.text() || "") : ""
       shellView.path = ""
       root.takeShell(text)
     }
@@ -348,12 +374,32 @@ Item {
     root.scheduleStep()
   }
 
-  // Tighten an existing file before the first edit, and a new one on creation.
+  // Tightens an existing non-symlink file before the first edit, or reserves
+  // an empty 0600 file before the first write when missing on disk.
   Process {
     id: chmodProc
     command: Commands.privateLists(root.path)
-    onExited: function(code) { root.chmodDone = code === 0 }
-    onRunningChanged: if (!running) root.scheduleStep()
+    onExited: function(code) {
+      root.chmodTried = true
+      root.chmodDone = code === 0
+    }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      if (root.busy !== "reserving") { root.scheduleStep(); return }
+      var job = root.writeJob
+      if (job && job.created && !root.chmodDone) {
+        // Could not reserve a private file (e.g., symlink or unwritable parent).
+        root.busy = "idle"
+        var sent = root.inFlight
+        root.inFlight = []
+        root.writeJob = null
+        root.pending = root.concatOps(sent, root.pending).ops
+        root.failSave()
+        return
+      }
+      root.watchDirty = false
+      root.commitWrite()
+    }
   }
 
   Component.onCompleted: if (root.path !== "") root.busy = "reading"
@@ -362,13 +408,19 @@ Item {
     id: quotesCache
 
     property string pluginId: ""
-    property var quoteFeed: null
+    property var engine: null
     property var clock: null
     property bool listsReady: false
     property bool opening: false
     property bool answering: true
 
-    readonly property string folder: pluginId ? (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/" + pluginId : ""
+    function absEnv(name) {
+      var v = String(Quickshell.env(name) || "")
+      return v.charAt(0) === "/" ? v : ""
+    }
+
+    readonly property string cacheBase: absEnv("XDG_CACHE_HOME") || (absEnv("HOME") ? absEnv("HOME") + "/.cache" : "")
+    readonly property string folder: pluginId && cacheBase ? cacheBase + "/" + pluginId : ""
     readonly property string path: folder ? folder + "/quotes.json" : ""
     readonly property int cap: 16777216
 
@@ -383,10 +435,11 @@ Item {
 
     property var savedAnswer: null
     property bool seeded: false
+    property var persisted: Object.create(null)
 
     Component.onDestruction: { quotesCache.destroying = true; textStep.stop() }
 
-    // ---- Boot seed read
+    // ---- Boot seed read (strict byte-cap + raw UTF-8 check before .text())
 
     FileView {
       id: reader
@@ -396,8 +449,9 @@ Item {
       printErrors: false
       onLoaded: {
         if (quotesCache.destroying) return
-        var bytes = reader.data().byteLength
-        var text = bytes <= quotesCache.cap ? String(reader.text() || "") : ""
+        var raw = reader.data()
+        var valid = raw && raw.byteLength <= quotesCache.cap && Format.validUtf8(raw)
+        var text = valid ? String(reader.text() || "") : ""
         quotesCache.savedAnswer = { text: text }
         reader.path = ""
         quotesCache.seed()
@@ -410,11 +464,23 @@ Item {
       }
     }
 
+    onListsReadyChanged: if (listsReady) seed()
+
     function seed() {
-      if (!quotesCache.listsReady || quotesCache.savedAnswer === null || quotesCache.seeded || !quotesCache.quoteFeed) return
+      if (!quotesCache.listsReady || quotesCache.seeded) return
+      if (quotesCache.path === "") {
+        quotesCache.unsaved = false
+        quotesCache.seeded = true
+        return
+      }
+      if (quotesCache.savedAnswer === null || !quotesCache.engine) return
       var text = quotesCache.savedAnswer.text || ""
       quotesCache.savedAnswer = null
-      quotesCache.quoteFeed.seed(quotesCache.parseSaved(text))
+      var saved = quotesCache.parseSaved(text)
+      var seen = Object.create(null)
+      for (var s in saved) seen[s] = true
+      quotesCache.persisted = seen
+      quotesCache.engine.seed(saved)
       quotesCache.unsaved = false
       quotesCache.seeded = true
     }
@@ -428,7 +494,7 @@ Item {
       }
     }
 
-    // ---- Serialized async FileView writer
+    // ---- Serialized async FileView writer (zero boot spawns, zero 10-min forks)
 
     function writeAsync(filePath, data, done) {
       if (quotesCache.destroying || quotesCache.folder === "" || !filePath) {
@@ -449,14 +515,20 @@ Item {
       quotesCache.asyncGen++
       quotesCache.failed = false
       quotesCache.activeWrite = { path: filePath, data: data, callbacks: callbacks.slice() }
-      // FileView can recreate a removed cache as 0755/0644 without a
-      // save error. Recheck at each quote flush, at most once in ten minutes.
-      if (filePath === quotesCache.path || !quotesCache.dirPrivate) dirProc.running = true
-      else quotesCache.writeActive()
+      if (!quotesCache.dirPrivate) {
+        dirProc.running = true
+      } else {
+        // Zero-spawn in-process existence probe: detects external cache folder
+        // removal (where FileView would otherwise recreate it 0755) without
+        // spawning a shell process on every 10-minute quote flush.
+        dirProbe.path = ""
+        dirProbe.path = quotesCache.folder
+      }
     }
 
     function writeActive() {
       var job = quotesCache.activeWrite
+      if (!job) return
       asyncFile.path = ""
       asyncFile.path = job.path
       if (typeof job.data === "string") asyncFile.setText(job.data)
@@ -466,11 +538,14 @@ Item {
     function completeWrite(ok) {
       if (quotesCache.destroying) return
       var gen = quotesCache.asyncGen
-      var callbacks = quotesCache.activeWrite.callbacks
+      var callbacks = quotesCache.activeWrite ? quotesCache.activeWrite.callbacks : []
       quotesCache.activeWrite = null
       quotesCache.failed = !ok
-      for (var i = 0; i < callbacks.length; i++) callbacks[i](ok)
-      Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+      try {
+        for (var i = 0; i < callbacks.length; i++) callbacks[i](ok)
+      } finally {
+        Qt.callLater(function() { if (quotesCache) quotesCache.finishAsync(gen) })
+      }
     }
 
     function finishAsync(gen) {
@@ -485,6 +560,31 @@ Item {
     }
 
     FileView {
+      id: dirProbe
+      path: ""
+      preload: true
+      blockLoading: false
+      printErrors: false
+      onLoaded: {
+        // Folder path resolved to a regular file: re-verify via privateCache.
+        if (quotesCache.destroying || !quotesCache.activeWrite) return
+        dirProbe.path = ""
+        quotesCache.dirPrivate = false
+        dirProc.running = true
+      }
+      onLoadFailed: function(error) {
+        if (quotesCache.destroying || !quotesCache.activeWrite) return
+        dirProbe.path = ""
+        if (error === FileViewError.FileNotFound) {
+          quotesCache.dirPrivate = false
+          dirProc.running = true
+        } else {
+          quotesCache.writeActive()
+        }
+      }
+    }
+
+    FileView {
       id: asyncFile
       preload: false
       blockWrites: false
@@ -493,18 +593,18 @@ Item {
       onSaveFailed: {
         if (quotesCache.destroying) return
         quotesCache.dirPrivate = false
-        if (quotesCache.activeWrite.retried) return quotesCache.completeWrite(false)
-        quotesCache.activeWrite.retried = true
+        if (quotesCache.activeWrite && quotesCache.activeWrite.retried) return quotesCache.completeWrite(false)
+        if (quotesCache.activeWrite) quotesCache.activeWrite.retried = true
         dirProc.running = true
       }
     }
 
-    // A sound may arrive before the first quote. Both wait for the same
-    // private folder and quote file, including after a missing-folder retry.
+    // Runs lazily on the first write of a session (never at cold boot) and on
+    // missing-folder recovery.
     Process {
       id: dirProc
       command: Commands.privateCache(quotesCache.folder, quotesCache.path)
-      running: quotesCache.path !== ""
+      running: false
       onExited: function(code) { quotesCache.dirPrivate = code === 0 }
       onRunningChanged: {
         if (running || quotesCache.destroying || !quotesCache.activeWrite) return
@@ -520,57 +620,83 @@ Item {
     property var waitsFor: null
     property bool answeredOnce: false
 
-    Connections {
-      target: quotesCache.quoteFeed
-      function onQuotesChanged() { quotesCache.unsaved = true }
-      function onEntriesChanged() {
-        if (!quotesCache.answeredOnce) {
-          quotesCache.answeredOnce = Object.keys(quotesCache.quoteFeed.entries).some(function(s) {
-            return quotesCache.quoteFeed.entries[s].status === "ok"
-          })
-        }
+    function noteQuotesChanged() {
+      quotesCache.unsaved = true
+      noteEntriesChanged()
+    }
+
+    function noteEntriesChanged() {
+      if (quotesCache.answeredOnce || !quotesCache.engine) return
+      var entries = quotesCache.engine.snapshot().entries
+      for (var s in entries) {
+        if (entries[s].status === "ok") { quotesCache.answeredOnce = true; return }
       }
     }
+
     onOpeningChanged: if (quotesCache.opening) quotesCache.waitsFor = null
 
     function flush() {
-      var feed = quotesCache.quoteFeed
+      var eng = quotesCache.engine
       var now = quotesCache.clock ? quotesCache.clock.now : 0
-      if (!feed || !quotesCache.unsaved || (quotesCache.savedAt && now - quotesCache.savedAt < 10 * 60)) return
-      if (!quotesCache.answeredOnce || quotesCache.opening || feed.holding) return
-      if (!quotesCache.waitsFor) quotesCache.waitsFor = { runs: feed.landing.slice(), asked: Object.assign({}, feed.asked) }
+      if (!eng || !quotesCache.unsaved) return
+      var snap = eng.snapshot()
+      var hasUnpersisted = false
+      for (var i = 0; i < snap.symbols.length; i++) {
+        var sym = snap.symbols[i]
+        var entry = snap.entries[sym]
+        if (snap.quotes[sym] && entry && entry.status === "ok" && quotesCache.persisted[sym] !== true) {
+          hasUnpersisted = true
+          break
+        }
+      }
+      // Routine refreshes of already-persisted symbols stay on the 10-minute
+      // throttle; symbols never yet written to quotes.json persist promptly
+      // once their landing batch finishes.
+      if (!hasUnpersisted && quotesCache.savedAt && now - quotesCache.savedAt < 10 * 60) return
+      if (!quotesCache.answeredOnce || quotesCache.opening || snap.holding) return
+      if (!quotesCache.waitsFor) quotesCache.waitsFor = { runs: snap.landing.slice(), asked: Object.assign({}, snap.asked) }
       var waits = quotesCache.waitsFor
-      if (waits.runs.some(function(run) { return feed.landing.indexOf(run) >= 0 })
-        || (quotesCache.answering && Object.keys(waits.asked).some(function(s) { return feed.asked[s] === waits.asked[s] }))) return
+      if (waits.runs.some(function(run) { return snap.landing.indexOf(run) >= 0 })
+        || (quotesCache.answering && Object.keys(waits.asked).some(function(s) { return snap.asked[s] === waits.asked[s] }))) return
       quotesCache.waitsFor = null
       quotesCache.unsaved = false
       quotesCache.savedAt = now
       quotesCache.write()
     }
 
-    readonly property var quoteTexts: ({ by: {} })
+    readonly property var quoteTexts: ({ by: Object.create(null) })
     Timer { id: textStep; interval: 0; onTriggered: quotesCache.write() }
 
     function write() {
-      if (quotesCache.destroying || !quotesCache.quoteFeed || quotesCache.path === "") return
+      if (quotesCache.destroying || !quotesCache.engine || quotesCache.path === "") return
       var until = Date.now() + 4
       var by = quotesCache.quoteTexts.by
-      var quotes = quotesCache.quoteFeed.quotes
-      var held = quotesCache.quoteFeed.symbols.filter(function(s) { return !!quotes[s] })
+      var snap = quotesCache.engine.snapshot()
+      var quotes = snap.quotes
+      var entries = snap.entries
+      var listDates = snap.listDateEntries
+      var now = quotesCache.clock ? quotesCache.clock.now : 0
+      var held = snap.symbols.filter(function(s) { return !!quotes[s] })
       var stale = held.filter(function(s) { return !by[s] || by[s].quote !== quotes[s] })
       if (stale.length > 0) {
-        for (var i = 0; i < stale.length && Date.now() < until; i++)
-          by[stale[i]] = { quote: quotes[stale[i]], text: JSON.stringify(quotes[stale[i]]) }
+        for (var i = 0; i < stale.length && Date.now() < until; i++) {
+          var q = quotes[stale[i]]
+          by[stale[i]] = { quote: q, text: JSON.stringify(Quote.packQuote(q)) }
+        }
         textStep.start()
         return
       }
-      var entries = quotesCache.quoteFeed.entries
-      var kept = {}
+      var kept = Object.create(null)
+      var seen = Object.create(null)
       var saved = held.map(function(s) {
         kept[s] = by[s]
-        return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0) + "}"
+        seen[s] = true
+        var listed = Overnight.listDateSettled(listDates[s], now)
+        return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0)
+          + (listed ? ',"listed":true' : "") + "}"
       })
       quotesCache.quoteTexts.by = kept
+      quotesCache.persisted = seen
       quotesCache.writeAsync(quotesCache.path, '{"version":1,"quotes":{' + saved.join(",") + "}}\n")
     }
   }

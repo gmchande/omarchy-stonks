@@ -18,10 +18,18 @@ function bounded(seconds, argv) {
     + "wait $!", argv[3] || argv[0]].concat(argv.slice(4))
 }
 
-// FileView preserves permissions on atomic replacement. Secure the old
-// files at startup, reserving the cache file before any writer can use it.
+// FileView preserves permissions on atomic replacement. Tightens an existing
+// non-symlink lists file to 0600, or reserves an empty 0600 file before the
+// first write so the file is 0600 from the first byte written.
 function privateLists(path) {
-  return bounded(5, ["sh", "-c", "[ ! -L \"$1\" ] && [ -f \"$1\" ] && chmod -h 600 -- \"$1\"", "sh", path])
+  return bounded(5, ["sh", "-c",
+    "umask 077\n"
+    + "[ ! -L \"$1\" ] || exit 1\n"
+    + "dir=${1%/*}\n"
+    + "[ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" || exit 1\n"
+    + "if [ -f \"$1\" ]; then chmod -h 600 -- \"$1\"\n"
+    + "else [ ! -e \"$1\" ] && set -C && : > \"$1\"; fi",
+    "sh", path])
 }
 
 function privateCache(folder, path) {

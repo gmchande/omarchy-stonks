@@ -318,6 +318,22 @@ function bellBetween(quote, before, now, calendars) {
   return was === is ? "" : is ? "open" : "close"
 }
 
+// Earliest future second at which `quote` rings a regular open or close bell,
+// or 0 when none is known. Used to wake a closed shell for sound bells without
+// a 60-second heartbeat.
+function nextBellAt(quote, now, calendars) {
+  if (!quote || quote.crypto || quote.instrumentType === "FUTURE" || weekly(quote)) return 0
+  var cal = Calendar.calendarFor(calendars, quote)
+  var calNow = Calendar.calendarNow(cal, now, calendars)
+  if (!calNow.quiet) {
+    var bell = secondsToBell(quote, now, cal)
+    if (bell && bell.seconds > 0) return now + bell.seconds
+    if (calNow.regular && calNow.regular.end > now) return calNow.regular.end
+  }
+  var nxt = cal ? Calendar.nextOpen(cal, now) : null
+  return nxt && nxt.t > now ? nxt.t : 0
+}
+
 // A quote whose periods don't describe today takes their extended hours'
 // lengths around today's segments.
 function inExtendedHours(quote, now, calendars) {

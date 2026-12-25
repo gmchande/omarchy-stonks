@@ -6,6 +6,7 @@ import Quickshell.Io
 import qs.Commons as Commons
 import Quickshell
 import "Commands.js" as Commands
+import "Format.js" as Format
 
 // The manifest's service entry. The pills and the panel reach its parts
 // through `serviceFor(id)`. Sounds and Camera sit behind lazy Loaders so
@@ -70,7 +71,7 @@ Item {
     }
   }
 
-  Screens { id: displays; hyprland: root.hyprland; input: root.input; watching: host.opened }
+  Screens { id: displays; shell: root.shell; hyprland: root.hyprland; input: root.input; watching: host.opened }
   IdleMonitor {
     id: idle
     enabled: displays.waking
@@ -104,6 +105,7 @@ Item {
   component Screens: Item {
     id: screens
 
+    property var shell: null
     // Hyprland, handed in (`Plugin`): its monitors, its events and its ask.
     property var hyprland: null
     // The desktop's input, handed in (`Plugin`): `isIdle` turns false as a
@@ -116,12 +118,11 @@ Item {
     // answer about monitors (`lastIpcObject`), fresh only when asked. While a
     // screen is off, or a special workspace toggles, any event asks again.
     readonly property var monitors: hyprland ? hyprland.monitors.values : []
-    readonly property bool screensOff: monitors.length > 0 && monitors.every(function(m) {
+    readonly property bool sessionLocked: !!shell && shell.sessionLocked === true
+    readonly property bool dpmsOff: monitors.length > 0 && monitors.every(function(m) {
       return !!m.lastIpcObject && m.lastIpcObject.dpmsStatus === false
     })
-    readonly property bool screenOff: monitors.some(function(m) {
-      return !!m.lastIpcObject && m.lastIpcObject.dpmsStatus === false
-    })
+    readonly property bool screensOff: sessionLocked || dpmsOff
     // Whether one screen is on: off only once Hyprland has said so, as the
     // service asks before each fetch.
     function screenOn(screen) {
@@ -150,7 +151,7 @@ Item {
       var next = dark ? others.concat([panel]) : others
       if (next.length !== darkPanels.length) screens.darkPanels = next
     }
-    readonly property bool waking: screensOff || darkPanels.length > 0
+    readonly property bool waking: dpmsOff || darkPanels.length > 0
     Timer {
       id: refreshSoon
       interval: 250
@@ -162,7 +163,7 @@ Item {
       function onRawEvent(event) {
         var name = event && event.name ? String(event.name) : ""
         if (name === "windowtitle" || name === "windowtitlev2") return
-        if (screens.screensOff || screens.screenOff || name === "activespecial" || name === "activespecialv2") {
+        if (screens.waking || name === "activespecial" || name === "activespecialv2") {
           if (!refreshSoon.running) refreshSoon.start()
         }
       }
@@ -237,8 +238,9 @@ Item {
 
     // Omarchy 4 configures Hyprland in Lua; the classic dispatch syntax fails.
     function focusWindow() {
-      if (!toplevel || !toplevel.address) return
-      hyprland.dispatch("hl.dsp.focus({ window = \"address:0x" + toplevel.address + "\" })")
+      var addr = toplevel && toplevel.address ? String(toplevel.address) : ""
+      if (!/^[0-9a-fA-F]+$/.test(addr)) return
+      hyprland.dispatch("hl.dsp.focus({ window = \"address:0x" + addr + "\" })")
     }
 
     Connections {
@@ -421,9 +423,10 @@ Item {
       blockLoading: false
       printErrors: false
       onLoaded: {
-        var bytes = gitConfig.data().byteLength
-        var text = String(gitConfig.text() || "")
-        updatesItem.updatable = bytes <= 16384 && Commands.wholeText(text, bytes) && Settings.updatesFromMain(text)
+        var raw = gitConfig.data()
+        var valid = raw && raw.byteLength <= 16384 && Format.validUtf8(raw)
+        var text = valid ? String(gitConfig.text() || "") : ""
+        updatesItem.updatable = valid && Settings.updatesFromMain(text)
       }
       onLoadFailed: updatesItem.updatable = false
     }

@@ -118,7 +118,7 @@ Harness {
     function quiet() {
       tryVerify(function() {
         return harness.demo.every(function(s) { return !!service.quotes[s] })
-          && service.arriving.length === 0 && service.feeds.quotes.firstRun.length + service.feeds.quotes.refreshRun.length === 0
+          && service.arriving.length === 0 && !service.quotesInFlight
       }, 15000, "every demo listing answered")
       verify(colors.green !== "", "the theme's green is read")
     }
@@ -185,7 +185,6 @@ Harness {
     }
 
     function test_pictures() {
-      quiet()
       verify(service.symbols.join(",") === harness.demo.join(",") && service.featuredSymbol === "AAPL"
         && service.listName === "" && service.range === "1D", "the demo watchlist, AAPL featured, on All and the day: " + service.symbols.join(","))
       if (harness.marketplace) return marketplacePictures()
@@ -195,6 +194,7 @@ Harness {
       panel.open()
       var body = panel.body
       tryVerify(function() { return body.surfaceOpen }, 3000)
+      quiet()
       grab("forms", forms, body, robinhoodIn)
 
       // Scrubbed back an hour and a half, as ← steps do, a print at a time:
@@ -241,6 +241,7 @@ Harness {
     function lightPicture() {
       panel.open()
       var body = panel.body
+      quiet()
       grab("light", panel.keyboardPanel.card, body, function() { return body.surfaceOpen && robinhoodIn() })
       panel.close()
       harness.finish()
@@ -253,6 +254,7 @@ Harness {
       tryVerify(function() { return service.featuredSymbol === harness.night }, 3000, harness.night + " featured")
       panel.open()
       var body = panel.body
+      quiet()
       grab("night", panel.keyboardPanel.card, body, function() { return body.surfaceOpen && robinhoodIn() })
       panel.close()
       harness.finish()
@@ -267,6 +269,7 @@ Harness {
       tryVerify(function() { return service.featuredSymbol === symbol }, 3000, symbol + " featured")
       panel.open()
       var body = panel.body
+      quiet()
       grab("popup", panel.keyboardPanel.card, body, function() { return !service.retro && body.surfaceOpen && service.featuredSymbol === symbol && robinhoodIn() })
       grab("strip", heroStrip, body, robinhoodIn)
       panel.close()

@@ -138,8 +138,7 @@ Harness {
     }
     function quiet() {
       tryVerify(function() {
-        return service.arriving.length === 0
-          && service.feeds.quotes.firstRun.length + service.feeds.quotes.refreshRun.length === 0
+        return service.arriving.length === 0 && !service.quotesInFlight
       }, 10000)
     }
     function landed() {
@@ -177,12 +176,16 @@ Harness {
         bootSoundsOff && bootUpdatesDeferred, [bootSoundsOff, bootUpdatesDeferred].join(" "))
 
       if (!harness.scaleOnly) {
-        var modes = ""
-        within(1500, function() {
-          modes = sh('stat -c %a "$1" "$3" "$3/quotes.json"', service.files.folder)
-          return modes === "600\n700\n600"
+        // Cold boot does not spawn chmodProc on grvc.stonks.json before any edit,
+        // and tightens the cache dir + quotes.json on first quote flush.
+        var bootListsMode = sh('stat -c %a "$1"')
+        var cacheModes = ""
+        within(3000, function() {
+          cacheModes = sh('stat -c %a "$3" "$3/quotes.json"', service.files.folder)
+          return cacheModes === "700\n600"
         })
-        harness.check("boot tightens existing lists and cache before any edit", modes === "600\n700\n600", modes)
+        harness.check("cold boot leaves lists file untouched until first edit and secures cache on first write",
+          bootListsMode === "644" && cacheModes === "700\n600", bootListsMode + " / " + cacheModes)
 
         for (var first of ["quotes", "sound", "retry"]) {
           var cache = cacheProbe.createObject(restartHost, { pluginId: "test." + first })
@@ -201,20 +204,31 @@ Harness {
           var saved = false
           cache.writeAsync(cache.path, '{"version":1,"quotes":{}}', function(ok) { saved = ok })
           within(3000, function() { return saved })
-          modes = sh('stat -c %a "$3" "$3/quotes.json"', cache.folder)
+          var modes = sh('stat -c %a "$3" "$3/quotes.json"', cache.folder)
           harness.check("private cache (" + first + ")", saved && modes === "700\n600", modes)
           cache.destroy()
         }
 
         var linked = cacheProbe.createObject(restartHost, { pluginId: "test.link" })
+        var linkedCacheDone = false, linkedCacheOk = true
+        linked.writeAsync(linked.path, '{"version":1,"quotes":{}}', function(ok) { linkedCacheOk = ok; linkedCacheDone = true })
+        tryVerify(function() { return linkedCacheDone }, 3000)
         var linkedLists = linkedStorage.createObject(restartHost, { pluginId: "test.link" })
         tryVerify(function() { return linkedLists.ready })
         linkedLists.persist({ range: "5Y" })
         tryVerify(function() { return !linkedLists.saving })
         var linkModes = sh('stat -c %a "$2/target.json" "$3/target.json" "$3"', linked.folder)
-        harness.check("permissions never follow a symlink", linkModes === "644\n644\n700", linkModes)
+        harness.check("permissions never follow a symlink", !linkedCacheOk && linkModes === "644\n644\n700", linkedCacheOk + " " + linkModes)
         linkedLists.destroy()
         linked.destroy()
+
+        // First real edit tightens existing grvc.stonks.json from 0644 to 0600.
+        service.persist({ changeMode: "abs" })
+        tryVerify(function() { return !service.saving }, 3000)
+        var afterEditMode = sh('stat -c %a "$1"')
+        service.persist({ changeMode: "pct" })
+        tryVerify(function() { return !service.saving }, 3000)
+        harness.check("first edit tightens existing lists file to 0600", afterEditMode === "600", afterEditMode)
       }
 
       // 2. Camera 2400x1350 widescreen screenshot (works at scale 1 and scale 2).
@@ -397,7 +411,7 @@ Harness {
       if (qMap[sA] && qMap[sB]) {
         qMap[sA] = Object.assign({}, qMap[sA], { price: 110, prevClose: 100 })   // +10% (+10)
         qMap[sB] = Object.assign({}, qMap[sB], { price: 1050, prevClose: 1000 }) // +5%  (+50)
-        service.feeds.quotes.quotes = qMap
+        service.replaceQuotes(qMap)
       }
       click(body, "orderControl")
       var sortMenu = null
@@ -466,7 +480,7 @@ Harness {
       var snapBeforeTick = service.featuredSnap
       var qTick = Object.assign({}, service.quotes)
       if (qTick.MSFT) qTick.MSFT = Object.assign({}, qTick.MSFT, { price: qTick.MSFT.price + 1 })
-      service.feeds.quotes.quotes = qTick
+      service.replaceQuotes(qTick)
       waitForRendering(body)
       var snapStableOn1Y = y1Ready && service.featuredSnap === snapBeforeTick
       service.setRange("1D")
@@ -518,7 +532,7 @@ Harness {
       var clickSym = body.search.shown.length > 1 ? body.search.shown[1].symbol : ""
       if (resRows.length > 1) click(body.search, resRows[1])
       var previewPinned = within(1500, function() { return body.adding && body.previewSymbol === clickSym })
-      service.feeds.quotes.quotes = Object.assign({}, service.feeds.quotes.quotes)
+      service.replaceQuotes(Object.assign({}, service.quotes))
       waitForRendering(body)
       var previewSurvivedTick = body.search.chosenSymbol === clickSym
       // Commit previewed stock via its Add button.

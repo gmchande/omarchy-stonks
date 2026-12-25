@@ -1778,9 +1778,9 @@ test("a quote run charts the featured stock's quote first and the other charted 
   expect(M.sparkCharted(["H"], sparked, { H: { status: "failed" } }, false)).toEqual(["H"])
 })
 
-test("a refresh for a quote no longer watched leaves the queue unless its run is out, and a first answer always stays", () => {
+test("a refresh for a quote no longer watched leaves the queue unless its run is out", () => {
   const entries = { GONE: answered(1), OUT: answered(1), KEPT: answered(1) }
-  expect(M.keptAsks({ NEW: 5, GONE: 5, OUT: 5, KEPT: 5 }, ["KEPT"], entries, ["OUT"])).toEqual({ NEW: 5, OUT: 5, KEPT: 5 })
+  expect(M.keptAsks({ NEW: 5, GONE: 5, OUT: 5, KEPT: 5 }, ["KEPT"], entries, ["OUT"])).toEqual({ OUT: 5, KEPT: 5 })
 })
 
 test("a bad quote answer is tried three times in all, a missing symbol fails at once, and a refusal waits for its host", () => {
@@ -2103,24 +2103,27 @@ test("the caps and P/Es wanted are the charted stocks', the featured one first, 
   expect(M.fundamentalsWanted([], quotes, preview)).toEqual([])
 })
 
-test("the clock steps just past each minute whether open or closed, sooner for a quote due, a Robinhood ask, a pause ending or a refresh turning overdue", () => {
+test("the clock steps on the minute while open, wakes only at real deadlines while closed, and stops when closed with no deadline", () => {
   const now = at(WED, "12:00")
   const ms = now * 1000 + 250
   expect(M.clockWait(true, ms, now, [])).toBe(59755)
-  expect(M.clockWait(false, ms, now, [])).toBe(59755)
+  expect(M.clockWait(false, ms, now, [])).toBe(0)
   expect(M.clockWait(true, ms, now, [now + 20, now - 5, now + 600, 0])).toBe(19755)
   expect(M.clockWait(false, ms, now, [now + 20, now - 5, now + 600, 0])).toBe(19755)
+  expect(M.clockWait(false, ms, now, [now + 600])).toBe(599755)
   expect(M.clockWait(false, ms, now - 3, [now - 1])).toBe(5)
   const overdue = owed => M.clockWait(false, ms, now, [M.overdueAt(owed, now)])
   expect(overdue({ AAPL: now - 60, MSFT: now - 30 })).toBe(29755)
-  expect(overdue({ AAPL: now - 100 })).toBe(59755)
-  expect(overdue({})).toBe(59755)
+  expect(overdue({ AAPL: now - 100 })).toBe(0)
+  expect(overdue({})).toBe(0)
+  expect(M.nextBellAt(usStock("AAPL", WED), at(WED, "12:00"), calendars)).toBe(at(WED, "16:00"))
+  expect(M.nextBellAt(usStock("AAPL", WED), at(WED, "17:00"), calendars)).toBe(at("2026-10-22", "09:30"))
   const nightNow = at(WED, "22:00") + 17
   const nextOver = M.overnightNext({
     open: true, pill: true, featured: "AAPL", overnightSymbols: ["AAPL", "MSFT"],
     allSymbols: ["AAPL", "MSFT"], inSight: ["AAPL", "MSFT"], preview: "", previewShown: false,
     previewQuote: null, listDates: {}, nights: { AAPL: { status: "ok", at: nightNow - 280, through: nightNow - 280, bars: [] } },
-    rawYahooHole: null, now: nightNow, calendars
+    yahooHole: null, now: nightNow, calendars
   })
   expect(nextOver).toBe(nightNow + 20)
 })

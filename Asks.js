@@ -103,7 +103,7 @@ function keptAsks(asked, watched, entries, running) {
   var next = {}
   var dropped = false
   for (var s in asked) {
-    if (firstAnswer(entries[s]) || watchedSet[s] === true || runningSet[s] === true) next[s] = asked[s]
+    if (watchedSet[s] === true || runningSet[s] === true) next[s] = asked[s]
     else dropped = true
   }
   return dropped ? next : asked
@@ -510,7 +510,8 @@ function overnightNext(s) {
     if (ld && !Overnight.listDateSettled(ld, s.now))
       take(ld.at + (ld.status === "ok" ? Overnight.LIST_DATE_INTERVAL : Overnight.OVERNIGHT_INTERVAL))
   }
-  if (s.rawYahooHole !== null && s.rawYahooHole !== undefined) take(s.rawYahooHole + Overnight.OVERNIGHT_LAG)
+  var hole = s.rawYahooHole !== undefined ? s.rawYahooHole : s.yahooHole
+  if (hole !== null && hole !== undefined) take(hole + Overnight.OVERNIGHT_LAG)
   if (shown.previewing && s.previewQuote && s.previewQuote.session) {
     var pHole = Overnight.yahooHole(s.previewQuote)
     if (pHole !== null) take(pHole + Overnight.OVERNIGHT_LAG)
@@ -633,13 +634,15 @@ function fundamentalsWanted(charted, quotes, previewQuotes) {
 
 // ---- The clock
 
-// `nowMs` is the wall clock, `now` the service's second. Wakes 5 ms past
-// the next minute boundary or the earliest discrete deadline, so nothing on
-// screen needs a 1 Hz open heartbeat while quotes, bells, pauses and overdue
-// marks still land on their exact second.
+// `nowMs` is the wall clock, `now` the service's second. While a surface is
+// open, wakes at least at each minute boundary so relative timestamps stay
+// current; while closed, wakes only at real deadlines (0 when none exists,
+// allowing the clock timer to stop).
 function clockWait(open, nowMs, now, deadlines) {
   var wall = Math.floor(nowMs / 1000)
-  var next = (Math.floor(wall / 60) + 1) * 60
-  deadlines.forEach(function(at) { if (at > now && at < next) next = at })
-  return Math.max(0, (next - wall - 1) * 1000 + 1000 - nowMs % 1000) + 5
+  var next = open ? (Math.floor(wall / 60) + 1) * 60 : 0
+  deadlines.forEach(function(at) { if (at > now && (next === 0 || at < next)) next = at })
+  if (next === 0) return 0
+  var wait = Math.max(0, (next - wall - 1) * 1000 + 1000 - nowMs % 1000) + 5
+  return Math.min(wait, 2147483647)
 }
