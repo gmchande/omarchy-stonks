@@ -184,8 +184,8 @@ Harness {
         // Cold-boot hidden-bar (no pill, closed panel) issues 0 HTTP requests, and sessionLocked / dpmsOff suppress fetches.
         var reqBeforeHidden = harness.mockHttp.requests.length
         var hiddenSvc = restartService.createObject(restartHost)
-        var hiddenReady = within(4000, function() { return hiddenSvc.ready })
-        wait(120)
+        var hiddenReady = within(4000, function() { return hiddenSvc.ready && hiddenSvc.seeded })
+        waitForRendering(pillWindow.contentItem)
         var hiddenReqs = harness.mockHttp.requests.length - reqBeforeHidden
         hiddenSvc.destroy()
 
@@ -195,7 +195,7 @@ Harness {
         harness.time += 120
         service.tick()
         service.askDue()
-        wait(80)
+        waitForRendering(pillWindow.contentItem)
         var lockReqs = harness.mockHttp.requests.length - reqBeforeLock
         shellApi.sessionLocked = false
         hyprlandStandIn.monitors = { values: [offMonitor] }
@@ -203,7 +203,7 @@ Harness {
         harness.time += 120
         service.tick()
         service.askDue()
-        wait(80)
+        waitForRendering(pillWindow.contentItem)
         var dpmsReqs = harness.mockHttp.requests.length - reqBeforeLock - lockReqs
         hyprlandStandIn.monitors = { values: [] }
         harness.time = 1791399600
