@@ -252,7 +252,7 @@ function install(Http, harness) {
       if (!cookieJar || u.q.crumb !== "fake-crumb-1") {
         return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "fundamentals", name: qSym }
       }
-      var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "NVDA" || qSym === "GOOGL" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
+      var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
         : (qSym === "NEST" || /^LONG/.test(qSym)) ? "nbis-ps"
         : qSym.toLowerCase().replace(/\./g, "-")
       var fRaw = fixture("fundamentals/quote-" + fKey + ".json")
