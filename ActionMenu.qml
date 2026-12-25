@@ -282,24 +282,17 @@ FocusScope {
             }
           }
 
-          Rectangle {
-            visible: !!slot.entry.toggle
+          Loader {
+            active: !!slot.entry.toggle
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: Style.space(28)
-            height: Style.space(14)
-            radius: root.look.retro ? 0 : height / 2
-            color: slot.entry.on ? Commons.Color.accent : Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-            Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-            Rectangle {
-              y: Style.space(2)
-              x: slot.entry.on ? parent.width - width - y : y
-              width: parent.height - 2 * y
-              height: width
-              radius: root.look.retro ? 0 : width / 2
-              color: slot.entry.on ? root.look.ground : root.look.dim
-              Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-              Behavior on x { enabled: root.seen; NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
+            sourceComponent: ToggleSwitch {
+              interactive: false
+              checked: !!slot.entry.on
+              rounded: !root.look.retro && Style.cornerRadius > 0
+              trackHeight: Math.round(Style.font.body * 1.2)
+              foreground: root.look.foreground
+              accent: Commons.Color.accent
             }
           }
         }
