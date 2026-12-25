@@ -521,8 +521,20 @@ Item {
   readonly property bool releaseWanted: engineReady && fileSettings.updateCheck && updatable
   onReleaseWantedChanged: if (engine) engine.setReleaseReady(releaseWanted)
 
+  function syncWatched() {
+    if (!engine) return []
+    var open = openSurfaces.length > 0, featured = pillInBar ? barSymbol : view.featured
+    var w = Asks.watchedSymbols(allSymbols, pillInBar ? featured : "", open)
+    if (w.join(",") !== watched.join(",")) {
+      watched = w
+      engine.setWatched(w)
+    }
+    return w
+  }
+
   function syncEngineContext() {
     if (!engine) return
+    syncWatched()
     engine.setFeatured(openSurfaces.length ? view.featured : barSymbol)
     engine.setBarSymbol(barSymbol)
     engine.setCharted(withPill(chartedOnShow().filter(function(s) { return allSymbols.indexOf(s) >= 0 })))
@@ -564,12 +576,8 @@ Item {
   function askDue() {
     if (!engineReady || !engine) return
     var t = wallSecond(); askedMinute = Math.floor(t / 60)
-    var open = openSurfaces.length > 0, featured = pillInBar ? barSymbol : view.featured
-    var w = Asks.watchedSymbols(allSymbols, pillInBar ? featured : "", open)
-    if (w.join(",") !== watched.join(",")) {
-      watched = w
-      engine.setWatched(w)
-    }
+    var featured = pillInBar ? barSymbol : view.featured
+    var w = syncWatched()
     var asks = Asks.quotesDue(w, entries, engine.snapshot().asked, quotes, chartedOnShow(), featured, t, refreshIntervalSec, Asks.calendarsAt(calendars, t))
     dueAt = asks.next
     if (asks.due.length > 0) engine.askQuotes(asks.due, t, false)
@@ -774,7 +782,8 @@ Item {
   property real screensAnsweredMs: 0
   function screensClear() {
     if (!screens) return true
-    if (Date.now() - screensAnsweredMs < 1000) return !screensOff
+    if (screensOff) return false
+    if (Date.now() - screensAnsweredMs < 1000) return true
     return !screens.askScreens()
   }
   Connections { target: root.screens; function onScreensAnswered() { Qt.callLater(root.screensAnswered) } }
@@ -888,7 +897,7 @@ Item {
     if (at !== dayClock) dayClock = at
     if (openSurfaces.length > 0 && viewDayClock !== dayClock) viewDayClock = dayClock
   }
-  onScreensOffChanged: { stepDayClock(); if (screensOff) clock.stop(); else tick() }
+  onScreensOffChanged: { stepDayClock(); if (screensOff) clock.stop(); else { tick(); Qt.callLater(screensAnswered) } }
   onOpenSurfacesChanged: { stepDayClock(); armClockSoon() }
   Component.onCompleted: { ensureEngine(); stepDayClock(); attachNetworking() }
   Component.onDestruction: {

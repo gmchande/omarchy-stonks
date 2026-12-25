@@ -102,10 +102,11 @@ Item {
   readonly property bool drawable: Chart.drawable(geometry)
   readonly property bool hasBaseline: Chart.hasBaseline(geometry)
   // Through the newest trade's column.
-  readonly property int inkColumns: drawable
+  readonly property int inkColumns: drawable && geometry && geometry.points && geometry.points.length > 0
     ? Math.min(grid.columns, Math.floor(geometry.points[geometry.points.length - 1].x * grid.columns) + 1) : 0
   // The first trade's column, where the draw-in starts.
-  readonly property int firstColumn: drawable ? Chart.retroColumn(grid, geometry.points[0].x) : 0
+  readonly property int firstColumn: drawable && geometry && geometry.points && geometry.points.length > 0
+    ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
   // What is laid over the ink draws in with it (`HeroBand.RangeMarks`).
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : curtain.width
@@ -331,7 +332,8 @@ Item {
 
     Rectangle {
       required property int index
-      readonly property int column: Math.min(root.grid.columns - 1, Math.floor(root.geometry.ticks[index] * root.grid.columns))
+      readonly property int column: root.geometry && root.geometry.ticks && index < root.geometry.ticks.length
+        ? Math.min(root.grid.columns - 1, Math.floor(root.geometry.ticks[index] * root.grid.columns)) : 0
       readonly property int row: root.grid.baseRow
       readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
       visible: column < root.front && (column >= root.inkColumns || column * root.grid.pitch < curtain.width)
@@ -348,8 +350,9 @@ Item {
 
     Rectangle {
       required property int index
-      readonly property int column: Math.min(root.fromGrid.columns - 1, Math.floor(root.morphFrom.ticks[index] * root.fromGrid.columns))
-      readonly property int row: root.fromGrid.baseRow
+      readonly property int column: root.fromGrid && root.morphFrom && root.morphFrom.ticks && index < root.morphFrom.ticks.length
+        ? Math.min(root.fromGrid.columns - 1, Math.floor(root.morphFrom.ticks[index] * root.fromGrid.columns)) : 0
+      readonly property int row: root.fromGrid ? root.fromGrid.baseRow : 0
       readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
       visible: column >= root.front
       x: column * root.grid.pitch

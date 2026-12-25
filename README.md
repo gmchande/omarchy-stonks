@@ -41,7 +41,7 @@ Everything works with the mouse alone. Common keys:
 | `←` `→` | Move along the chart |
 | `[` `]` | Change the range |
 | `a` or `/` | Find or add a symbol |
-| `w` `o` `u` | Open your watchlists, open Sort, switch `%` and amount |
+| `w` `o` `u` `m` | Open your watchlists, open Sort, switch `%` and amount, open `⋯` menu |
 | `p` | Pin the selected stock to the bar, or unpin it |
 | `s` | Switch Smooth and Retro |
 | `?` | Every other shortcut |
@@ -56,8 +56,29 @@ exchange time without guessing or converting. Stonks updates the market
 cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
 exchange rate when earnings are reported in another currency.
 
-Your watchlists live in `~/.config/omarchy/grvc.stonks.json` and cached
-prices live in `~/.cache/grvc.stonks/`. Update with
-`omarchy plugin update grvc.stonks`.
+Your watchlists live in `~/.config/omarchy/grvc.stonks.json`, and
+cached prices and synthesized chart sounds live under
+`$XDG_CACHE_HOME/grvc.stonks/` (default `~/.cache/grvc.stonks/`).
+Update with `omarchy plugin update grvc.stonks` followed by
+`omarchy restart shell`.
+
+### What it runs
+
+Outside the Omarchy shell's own HTTP requests to the five sites above,
+Stonks starts external commands only on demand:
+
+- **Files:** `mkdir`, `chmod`, `rm`, `ln`, and `cat` (bounded with
+  `timeout` and `setpriv`) to keep your watchlists file (`0600`), cache
+  folder (`0700`), and staged screenshots private.
+- **Screenshots (camera button):** `wl-copy` to put the PNG on the
+  clipboard, `omarchy-notification-send` to confirm the save, and
+  `omasnap` or `tensaku-edit` if you click the notification to edit it.
+  Files land in your configured Omasnap or Pictures screenshots folder.
+- **Optional sounds (`⋯` menu):** `pw-play` for chimes and market bells,
+  and `omarchy-shell notifications isDnd` to stay silent during Do Not
+  Disturb.
+- **Updates (footer button):** `git` (for a git clone) and
+  `omarchy plugin update` / `omarchy restart shell` in a floating
+  terminal when you ask to update.
 
 MIT License.

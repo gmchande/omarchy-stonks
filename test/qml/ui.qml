@@ -38,11 +38,13 @@ Harness {
 
   QtObject {
     id: shellApi
+    property bool sessionLocked: false
     function serviceFor(id) { return plugin }
     function isPluginOpen(id) { return panel.opened }
     function hide(id) { panel.close() }
     function updateEntryInline(id, settings) { harness.entrySaves++; return true }
   }
+  QtObject { id: offMonitor; property var lastIpcObject: ({ dpmsStatus: false }) }
 
   Stonks.Plugin { id: plugin; hyprland: hyprlandStandIn
     shell: shellApi
@@ -169,13 +171,47 @@ Harness {
     function test_ui() {
       quiet()
 
-      // 1. Cold boot laziness: Sounds & Camera stay unallocated when unused, Updates defers .git/config.
+      // 1. Cold boot laziness: App, Sounds & Camera stay unallocated when unused, Updates defers .git/config, and zero audio spawns occur.
+      var bootAppLazy = plugin.windowHost.app === null
       var bootSoundsOff = !service.soundsOn && plugin.sounds === null
       var bootUpdatesDeferred = !plugin.updates.updatable
-      harness.check("cold boot leaves Sounds unallocated and Updates deferred until first open",
-        bootSoundsOff && bootUpdatesDeferred, [bootSoundsOff, bootUpdatesDeferred].join(" "))
+      var bootNoAudio = harness.lines("played").length === 0
+      harness.check("cold boot leaves App and Sounds unallocated, Updates deferred, and spawns zero idle audio",
+        bootAppLazy && bootSoundsOff && bootUpdatesDeferred && bootNoAudio,
+        [bootAppLazy, bootSoundsOff, bootUpdatesDeferred, bootNoAudio].join(" "))
 
       if (!harness.scaleOnly) {
+        // Cold-boot hidden-bar (no pill, closed panel) issues 0 HTTP requests, and sessionLocked / dpmsOff suppress fetches.
+        var reqBeforeHidden = harness.mockHttp.requests.length
+        var hiddenSvc = restartService.createObject(restartHost)
+        var hiddenReady = within(4000, function() { return hiddenSvc.ready })
+        wait(120)
+        var hiddenReqs = harness.mockHttp.requests.length - reqBeforeHidden
+        hiddenSvc.destroy()
+
+        var reqBeforeLock = harness.mockHttp.requests.length
+        shellApi.sessionLocked = true
+        var lockedOff = within(1000, function() { return service.screensOff })
+        harness.time += 120
+        service.tick()
+        service.askDue()
+        wait(80)
+        var lockReqs = harness.mockHttp.requests.length - reqBeforeLock
+        shellApi.sessionLocked = false
+        hyprlandStandIn.monitors = { values: [offMonitor] }
+        var dpmsOffOk = within(1000, function() { return service.screensOff })
+        harness.time += 120
+        service.tick()
+        service.askDue()
+        wait(80)
+        var dpmsReqs = harness.mockHttp.requests.length - reqBeforeLock - lockReqs
+        hyprlandStandIn.monitors = { values: [] }
+        harness.time = 1791399600
+        within(1000, function() { return !service.screensOff })
+        harness.check("cold-boot hidden bar, sessionLocked, and dpmsOff suppress all fetches",
+          hiddenReady && hiddenReqs === 0 && lockedOff && lockReqs === 0 && dpmsOffOk && dpmsReqs === 0,
+          JSON.stringify({ hiddenReady: hiddenReady, hiddenReqs: hiddenReqs, lockedOff: lockedOff, lockReqs: lockReqs, dpmsOffOk: dpmsOffOk, dpmsReqs: dpmsReqs }))
+
         // Cold boot does not spawn chmodProc on grvc.stonks.json before any edit,
         // and tightens the cache dir + quotes.json on first quote flush.
         var bootListsMode = sh('stat -c %a "$1"')
@@ -398,12 +434,77 @@ Harness {
           iconSettledOnExit: iconSettledOnExit, pMoreOpened: pMoreOpened, leastToMost: leastToMost, unlitByMouse: unlitByMouse,
           litByKey: litByKey, litByPointer: litByPointer, barMoreSaved: barMoreSaved, closedByKey: closedByKey, litWhenOpenedByKey: litWhenOpenedByKey }))
 
-      // 5. Open App window: combined [ Sort | % ] menu (Change ranks by % vs Amount) + Sounds lazy activation.
+      // Vertical (stacked) and right-section (icon) BarWidget modes render cleanly with zero warnings.
+      var barModesHost = Qt.createQmlObject('import QtQuick; Item { width: 320; height: 220 }', pillWindow.contentItem)
+      var rightApi = Qt.createQmlObject('import qs.Ui; import qs.Commons; PluginBarApi { pluginId: "grvc.stonks"; moduleName: "grvc.stonks"; property var layoutConfig: ({ right: ["grvc.stonks"] }) }', barModesHost)
+      rightApi.shell = shellApi
+      rightApi.foreground = Commons.Color.foreground
+      rightApi.fontFamily = Style.font.family
+      var pillComp = Qt.createComponent("plugin/BarWidget.qml")
+      var vPill = pillComp.createObject(barModesHost, { bar: barApi, moduleName: "grvc.stonks", vertical: true, width: 44, height: 120, settings: ({ id: "grvc.stonks", barStyleVertical: "sparkline" }) })
+      var rPill = pillComp.createObject(barModesHost, { bar: rightApi, moduleName: "grvc.stonks", width: 44, height: 32, settings: ({ id: "grvc.stonks" }) })
+      waitForRendering(barModesHost)
+      var barModesOk = !!vPill && vPill.vertical && vPill.barStyle === "sparkline" && vPill.implicitHeight > 0
+        && !!rPill && rPill.onRight && rPill.barStyle === "icon" && rPill.implicitWidth === Style.bar.iconSlot
+      vPill.bar = null; rPill.bar = null
+      vPill.destroy(); rPill.destroy()
+      barModesHost.destroy()
+      harness.check("vertical stacked and right-section icon BarWidget modes render cleanly", barModesOk,
+        String(barModesOk))
+
+      // 5. Open App window: keyboard parity (j/k/h/l/Space/x + letterbox backdrop save), combined [ Sort | % ] menu + Sounds lazy activation.
       plugin.windowHost.open("{}")
       var body = app.body
       tryVerify(function() { return !!body && body.surfaceOpen }, 3000)
       quiet()
       rest(body)
+
+      // App.qml PanelKeyCatcher parity: j/k/h/l, Space, x (+ Ctrl+Z undo), and letterbox backdrop saves typed list name.
+      var appWin = body.Window.window
+      appWin.requestActivate()
+      app.refocusKeys()
+      tryVerify(function() { return harness.find(appWin.contentItem, "bodyKeys").activeFocus }, 2000)
+      var appStartRow = body.watchlist.cursorRow
+      keyClick(Qt.Key_J)
+      var appJ = within(1000, function() { return body.watchlist.cursorRow !== appStartRow })
+      var appRowAfterJ = body.watchlist.cursorRow
+      keyClick(Qt.Key_Space)
+      var appSpace = within(1000, function() { return service.featuredSymbol === appRowAfterJ })
+      keyClick(Qt.Key_K)
+      var appK = within(1000, function() { return body.watchlist.cursorRow === appStartRow })
+      keyClick(Qt.Key_H)
+      var appH = within(1000, function() { return body.scrubT !== 0 })
+      var scrubAfterH = body.scrubT
+      keyClick(Qt.Key_L)
+      var appL = within(1000, function() { return body.scrubT !== scrubAfterH || body.scrubT === 0 })
+      keyClick(Qt.Key_Escape)
+      within(1000, function() { return body.scrubT === 0 })
+      var appDelSym = body.watchlist.cursorRow
+      keyClick(Qt.Key_X)
+      var appX = within(1000, function() { return service.allSymbols.indexOf(appDelSym) < 0 })
+      keyClick(Qt.Key_Z, Qt.ControlModifier)
+      var appUndo = within(1500, function() { return service.allSymbols.indexOf(appDelSym) >= 0 })
+      // Widen window to expose letterbox backdrop, open ListMenu -> New watchlist, type name, click letterbox backdrop to save.
+      var savedAppW = appWin.width
+      appWin.width = Style.space(820)
+      tryVerify(function() { return appWin.width === Style.space(820) && body.mapToItem(appWin.contentItem, 0, 0).x > 16 }, 1500)
+      body.openListMenu()
+      var appLm = null
+      within(1500, function() { appLm = harness.find(body, "listMenu"); return !!appLm && appLm.full })
+      click(appLm, "newListLine")
+      var appNameField = null
+      within(1000, function() { appNameField = harness.find(appLm, "listNameField"); return !!appNameField && appNameField.activeFocus })
+      appNameField.text = "LetterboxList"
+      mouseClick(appWin.contentItem, 6, 40, Qt.LeftButton)
+      var letterboxSaved = within(1500, function() { return !body.listMenuOpen && service.lists.some(function(l) { return l.name === "LetterboxList" }) })
+      service.deleteList("LetterboxList")
+      body.cancelAdding()
+      service.switchList("")
+      appWin.width = savedAppW
+      within(1500, function() { return appWin.width === savedAppW && !body.adding && service.listName === "" })
+      harness.check("App window supports j/k/h/l/Space/x keys and letterbox backdrop saves typed list names",
+        appJ && appSpace && appK && appH && appL && appX && appUndo && letterboxSaved,
+        JSON.stringify({ appJ: appJ, appSpace: appSpace, appK: appK, appH: appH, appL: appL, appX: appX, appUndo: appUndo, letterboxSaved: letterboxSaved }))
 
       // Seed distinct quotes where % leader != $ amount leader so Sort by Change proves unit-awareness.
       var qMap = Object.assign({}, service.quotes)
@@ -559,6 +660,32 @@ Harness {
       harness.check("SymbolSearch prefills named lists with All, previews on click across quote ticks, commits Add and Show, and closes on Esc",
         searchPrefilled && previewPinned && previewSurvivedTick && committed && queryLanded && searchClosed && showedExisting,
         [searchPrefilled, previewPinned, previewSurvivedTick, committed, queryLanded, searchClosed, showedExisting].join(" "))
+
+      // Security regression: HTML-like list name in SymbolSearch placeholder stays strictly PlainText and strips control/BIDI chars.
+      var htmlListName = '<img src="http://127.0.0.1:1/x">'
+      service.createList(htmlListName)
+      service.createList("Safe\u202e\x07Name")
+      var bidiStripped = service.lists.some(function(l) { return l.name === "SafeName" })
+      service.switchList(htmlListName)
+      within(1500, function() { return service.listName === htmlListName })
+      body.startAdding()
+      var htmlField = null
+      within(1500, function() { htmlField = harness.find(body.search, "searchField"); return body.adding && !!htmlField && htmlField.visible })
+      function allPlainText(item) {
+        if (!item) return true
+        if (item.textFormat !== undefined && item.textFormat !== Text.PlainText) return false
+        for (var ci = 0; ci < item.children.length; ci++) if (!allPlainText(item.children[ci])) return false
+        return true
+      }
+      var placeholderPlain = allPlainText(htmlField) && htmlField.placeholderText.indexOf(htmlListName) >= 0
+      body.cancelAdding()
+      within(1500, function() { return !body.adding })
+      service.deleteList(htmlListName)
+      service.deleteList("SafeName")
+      service.switchList("Tech")
+      within(1500, function() { return service.listName === "Tech" })
+      harness.check("HTML-like list name renders strictly PlainText in Field placeholder and strips control/BIDI characters",
+        bidiStripped && placeholderPlain, JSON.stringify({ bidiStripped: bidiStripped, placeholderPlain: placeholderPlain }))
 
       // 7. ListMenu upward flip on short list + ManageLists create/rename/drag/delete + SymbolLists All-untick confirm.
       // Tech has 2 rows: in Panel (short fitted card), ListMenu flips upward above listHeader without crossing heroBand.y.

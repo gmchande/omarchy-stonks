@@ -19,17 +19,18 @@ the rules a change is judged by.
 
 ## Test it
 
-- `test/all.sh` runs every check a pull request needs in under half a
-  minute on a machine with Omarchy: unit tests, boundaries, QML lint,
-  font glyphs, manifest/launcher validation, and the real-UI walk.
+- `test/all.sh` runs every check a pull request needs on a machine with
+  Omarchy: unit tests, theme contrast, boundaries, QML lint, font glyphs,
+  manifest/launcher validation, and the real-UI walk.
 - Most checks replay saved answers from Yahoo and Robinhood. These stay
   private, since the sites' terms forbid republishing them. Without them,
   those checks skip and the run ends `PASSED, N SKIPPED`: say so in your
   pull request, and the maintainer runs them on your branch. With them,
   the last line must be `ALL PASS`.
-- Pure domain and transport tests live in `test/model.test.js`,
-  `test/feeds.test.js` (every clone runs both), and `test/saved.test.js`
-  (saved captures).
+- Pure domain, transport, fuzz, and 7-day simulator tests live in
+  `test/model.test.js`, `test/feeds.test.js`, `test/fuzz.test.js`, and
+  `test/sim.test.js` (every clone runs all four), and `test/saved.test.js`
+  covers saved captures.
 - One end-to-end QML walk (`test/qml/ui.qml` / `test/qml/ui.sh`) drives
   the real plugin, panel, window, bar pill, storage, camera, sounds, and
   154-stock list through real Qt keys and pointer events, failing on any
@@ -69,15 +70,16 @@ A maintainer releases from `dev`.
    file, fetches, or shows fetched text. They treat every answer and
    every other account as hostile, and check `test/boundaries.sh` and the
    README's **Data and updates** section against the code.
-3. Bump the version in `manifest.json` in a release commit on `dev`. If the
-   README's pictures should change, render them with `test/qml/readme.sh`.
+3. Bump the version in `manifest.json` in a release commit on `dev`. To
+   render release or marketplace pictures into an output folder, run
+   `STONKS_README_OUT=... test/qml/readme.sh` (or `--marketplace`).
 4. On that commit, compare every picture with the last release's, drawn
    afresh, and run the walks on 4.0.6's shell. Every check must pass, and
    the marketplace's security scan must find nothing.
 5. Run `git push origin dev:main`, tag `vX.Y.Z`, and publish the release
    notes. They say what the release changes for you, then how to update,
-   then give a line for each change you'll notice, written as the Words
-   section of `AGENTS.md` says.
+   then give a line for each change you'll notice, written plainly from
+   the reader's point of view.
 6. File the marketplace's verify form with `main`'s commit. Keep `main`
    still until the marketplace publishes it, and answer its maintainer
    within seven days.

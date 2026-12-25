@@ -20,7 +20,7 @@ body:
     attributes:
       label: Stonks' version
       description: "In a terminal: `jq -r .version ~/.config/omarchy/plugins/grvc.stonks/manifest.json`"
-      placeholder: 1.0.0
+      placeholder: 1.5.0
     validations:
       required: true
   - type: input

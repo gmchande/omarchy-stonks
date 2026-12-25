@@ -36,6 +36,7 @@ validate_clone() {
 # Every check: check NAME LABEL COMMAND...
 checks() {
   check unit "unit tests (every *.test.js)" bash test/unit.sh
+  check themes "theme contrast across installed palettes" bun test/themes.js
   check font "required font glyphs" bun test/font.js
   check boundaries "source boundaries" bash test/boundaries.sh
   check lint "qmllint (only the baseline in test/lint.sh)" bash test/lint.sh

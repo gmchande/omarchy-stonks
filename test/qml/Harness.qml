@@ -76,26 +76,6 @@ ShellRoot {
     return out
   }
 
-  // Whether a column has placed `items`, each below the one before: a
-  // Repeater's new items sit at its top until the next frame, where a click
-  // meant for the first lands on the last.
-  function inPlace(items) {
-    for (var i = 1; i < items.length; i++) {
-      var prev = items[i - 1].mapToItem(null, 0, items[i - 1].height).y
-      var cur = items[i].mapToItem(null, 0, 0).y
-      if (cur < prev - 0.5) return false
-    }
-    return true
-  }
-
-  // The words a row of texts draws, its shown ones joined by spaces; "" while
-  // the row is hidden.
-  function rowWords(row) {
-    if (!row || !row.visible) return ""
-    return row.children.filter(function(child) { return child.visible && child.text })
-      .map(function(child) { return child.text }).join(" ")
-  }
-
   // A fresh view per read: a FileView that has loaded once returns its old
   // text straight after reload().
   function readFile(path) {
@@ -118,11 +98,6 @@ ShellRoot {
   // The tree's manifest (plugin_tree), as the shell hands it to the plugin.
   function pluginManifest() {
     return JSON.parse(readFile(String(Qt.resolvedUrl("plugin/manifest.json")).replace(/^file:\/\//, "")))
-  }
-
-  // How many times the mock HTTP transport answered `name`.
-  function calls(name) {
-    return mockHttp ? mockHttp.calls(name) : 0
   }
 
   function finish() {

@@ -50,14 +50,3 @@ export function requestUrl(raw) {
   // Preserve the fake's symbol-list separators and symbol encoding.
   return u.toString().replace(/%2C/gi, ',')
 }
-
-if (import.meta.main) {
-  for (const raw of process.argv.slice(2)) {
-    try { console.log(requestUrl(raw)) }
-    catch (e) {
-      const {appendFileSync} = await import('node:fs')
-      appendFileSync(process.env.STONKS_FAKE_STATE + '/unexpected.requests', raw + ': ' + e.message + '\n')
-      process.exitCode = 2
-    }
-  }
-}

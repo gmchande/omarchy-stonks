@@ -22,7 +22,8 @@ echo '{}' > "$XDG_CACHE_HOME/test.link/target.json"
 ln -s target.json "$XDG_CACHE_HOME/test.link/quotes.json"
 chmod 644 "$HOME/.config/omarchy/target.json" "$XDG_CACHE_HOME/test.link/target.json"
 echo off > "$STONKS_FAKE_STATE/dnd"
-export STONKS_DATA_FILES="$plugin/test/data-files/1.0.0.json $plugin/test/data-files/1.4.6.json"
+data_files=("$plugin"/test/data-files/*.json)
+export STONKS_DATA_FILES="${data_files[*]}"
 export QT_QPA_PLATFORM=offscreen
 run_qs "${STONKS_QS_TIMEOUT:-120}"
 if rg -q 'got operation finished from dropped operation' "$work/log"; then

@@ -49,7 +49,7 @@ house() { # file id message member
 lint() { # file...
   local tmp out code failed=0 shown=0 houses=0
   tmp=$(mktemp -d "$work/XXXXXX")
-  ln -s /usr/share/omarchy/shell "$tmp/qs"
+  ln -s "${STONKS_SHELL:-/usr/share/omarchy/shell}" "$tmp/qs"
   out=$("$qmllint" "${lint_flags[@]}" -I "$tmp" --json "$tmp/lint.json" "$@" 2>&1)
   code=$?
   if [ "$code" -ne 0 ] || [ -n "$out" ]; then

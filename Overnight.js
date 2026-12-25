@@ -209,6 +209,7 @@ var SESSIONS = ["pre", "reg", "post", "overnight"]
 // moved into another's place. Null where the answer left the listing out,
 // so it is asked again soon, never taken as not carried.
 function overnightAnswer(results, asked, at) {
+  if (!Array.isArray(results) || !Array.isArray(asked) || at < 0 || at >= asked.length) return null
   var out = { bars: [], from: null, through: null }
   var name = robinhoodSymbol(asked[at])
   var result = results[at] && results[at].symbol === name ? results[at] : null
@@ -218,6 +219,7 @@ function overnightAnswer(results, asked, at) {
   if (!historicals) return out
   for (var j = 0; j < historicals.length; j++) {
     var bar = historicals[j]
+    if (!bar || typeof bar !== "object") continue
     var t = Date.parse(bar.begins_at) / 1000
     var p = Number(bar.close_price)
     if (Format.isMoment(t) && (out.from === null || t < out.from)) out.from = t

@@ -3,10 +3,8 @@
 # the rest of what a pull request needs; it runs on a desktop with Omarchy.
 #
 # Left out, because they can't run here:
-# - QML lint (test/lint.sh): it lints against the installed shell's QML.
 # - The walks through the real plugin (test/qml/*.sh): they draw offscreen,
-#   but need Quickshell, Omarchy's shell QML and, for most of them, the
-#   private saved answers. Qt's GTK theme, which they take, still needs a
+#   but need the private saved answers and Qt's GTK theme, which needs a
 #   display to start.
 # - The font's glyphs (test/font.js): it reads the installed JetBrainsMono
 #   Nerd Font.
@@ -37,7 +35,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Install Arch tools for checkout and checks
-        run: pacman -Syu --noconfirm --needed git unzip ripgrep jq desktop-file-utils tzdata
+        run: pacman -Syu --noconfirm --needed git unzip ripgrep jq desktop-file-utils tzdata qt6-declarative quickshell
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,24 +45,26 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      # Omarchy at one commit, from its public repo: its own plugin
-      # validator, a bash and jq script that needs no Omarchy install, and
-      # its themes, which the pure rules read where Omarchy installs them.
+      # Omarchy at one commit (v4.6.2), from its public repo: its plugin
+      # validator, its shell Ui/Commons QML for qmllint, and its themes,
+      # which the theme contrast check reads where Omarchy installs them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: basecamp/omarchy
-          ref: b7e900cedd0c98e843aba4ae3ec301172044238a
+          ref: ce72105dcd52e2708d291c824a55683700d11928
           path: omarchy
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /themes/
+            /shell/Ui/
+            /shell/Commons/
             /bin/omarchy-plugin-validate
 
-      - name: Place Omarchy themes, validator, bun, and non-root user
+      - name: Place Omarchy themes, shell QML, validator, bun, and non-root user
         run: |
           mkdir -p /usr/share/omarchy
-          mv omarchy/themes /usr/share/omarchy/
+          mv omarchy/themes omarchy/shell /usr/share/omarchy/
           install -m 0755 omarchy/bin/omarchy-plugin-validate /usr/local/bin/omarchy-plugin-validate
           rm -rf omarchy
           install -m 0755 "$(command -v bun)" /usr/local/bin/bun
@@ -76,8 +76,14 @@ jobs:
       - name: Unit tests (bun test)
         run: env HOME=/home/tester runuser -u tester -- bash -c 'bash test/unit.sh || [ $? -eq 77 ]'
 
+      - name: Theme contrast
+        run: env HOME=/home/tester runuser -u tester -- bun test/themes.js
+
       - name: Source boundaries
         run: env HOME=/home/tester runuser -u tester -- bash test/boundaries.sh
+
+      - name: QML lint
+        run: env HOME=/home/tester runuser -u tester -- bash test/lint.sh
 
       - name: Launcher entry validates
         run: desktop-file-validate share/stonks.desktop

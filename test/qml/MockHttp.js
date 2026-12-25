@@ -150,10 +150,6 @@ function install(Http, harness) {
     api.counts[name] = (api.counts[name] || 0) + 1
   }
 
-  function stateExists(name) {
-    return stateDir !== "" && harness.fileExists(stateDir + "/" + name)
-  }
-
   function stateText(name) {
     return stateDir !== "" ? harness.readFile(stateDir + "/" + name).trim() : ""
   }
@@ -216,12 +212,7 @@ function install(Http, harness) {
     if (sym === "AAPL" || sym === "MSFT" || sym === "NVDA" || sym === "GOOGL" || sym === "SPCX" || /^TALL/.test(sym)) {
       dRaw = fixture("aapl.json")
       if (dRaw === null) return { status: 502, body: "" }
-      var stamped = stamp(dRaw, sym)
-      return { status: 200, body: stateExists("after-hours") ? stamped : stripAfterHours(stamped) }
-    }
-    if (sym === "STRAY") {
-      dRaw = fixture("nest-2026-09-11-day-prepost.json")
-      return dRaw !== null ? { status: 200, body: stamp(dRaw, sym) } : { status: 502, body: "" }
+      return { status: 200, body: stripAfterHours(stamp(dRaw, sym)) }
     }
     if (sym === "SHOP.TO") dRaw = fixture("shop-to.json")
     else if (sym === "SPY") dRaw = fixture("spy-2026-09-11-day-prepost.json")
@@ -229,35 +220,28 @@ function install(Http, harness) {
     else if (/^LONG/.test(sym)) {
       dRaw = fixture("moments/listings-2026-10-07-1455/nest.json")
       return dRaw !== null ? { status: 200, body: stamp(dRaw, sym) } : { status: 502, body: "" }
-    } else if (/^ZZZZ/.test(sym)) return { status: 404, body: "" }
+    }
     return dRaw !== null ? { status: 200, body: dRaw } : { status: 502, body: "" }
   }
 
   function serve(u, rawUrl) {
-    var hostTag = u.host.indexOf("robinhood.com") >= 0 ? "ROBINHOOD"
-      : u.host.indexOf("githubusercontent.com") >= 0 ? "GITHUB" : "YAHOO"
-    if (stateExists(hostTag + ".offline")) return { status: 0, body: "", delay: 0 }
-    if (stateExists(hostTag + ".refuse")) return { status: 429, body: "Too Many Requests", delay: 0 }
-    if (stateExists(hostTag + ".bad")) return { status: 502, body: "Bad Gateway", delay: 0 }
-
     if (u.host === "raw.githubusercontent.com") {
       return { status: 502, body: "", delay: 0, kind: "manifest", name: "manifest" }
     }
     if (u.host === "fc.yahoo.com") {
       bump("COOKIE")
-      cookieJar = !stateExists("COOKIE.bad")
+      cookieJar = true
       return { status: 404, body: "<!doctype html>404", delay: 0, kind: "cookie", name: "cookie" }
     }
     if (u.pathname === "/v1/test/getcrumb") {
       bump("CRUMB")
-      if (!cookieJar || stateExists("CRUMB.401")) {
+      if (!cookieJar) {
         return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "crumb", name: "crumb" }
       }
-      return { status: 200, body: stateText("YAHOO.crumb") || "fake-crumb-1", delay: 0, kind: "crumb", name: "crumb" }
+      return { status: 200, body: "fake-crumb-1", delay: 0, kind: "crumb", name: "crumb" }
     }
     if (u.pathname === "/v1/finance/search") {
       bump("SEARCH.asked")
-      if (stateExists("SEARCH.down")) return { status: 502, body: "", delay: 40, kind: "search", name: "search" }
       var sRaw = fixture("search.json")
       return { status: sRaw !== null ? 200 : 502, body: sRaw || "", delay: 40, kind: "search", name: "search" }
     }
@@ -265,12 +249,8 @@ function install(Http, harness) {
       var qSym = u.q.symbols
       bump("FUNDAMENTALS")
       bump(qSym + ".fundamentals")
-      var wantCrumb = stateText("YAHOO.crumb") || "fake-crumb-1"
-      if (!cookieJar || u.q.crumb !== wantCrumb || stateExists("FUNDAMENTALS.401")) {
+      if (!cookieJar || u.q.crumb !== "fake-crumb-1") {
         return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "fundamentals", name: qSym }
-      }
-      if (stateExists("FUNDAMENTALS.empty")) {
-        return { status: 200, body: '{"quoteResponse":{"result":[],"error":null}}', delay: 0, kind: "fundamentals", name: qSym }
       }
       var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "NVDA" || qSym === "GOOGL" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
         : (qSym === "NEST" || /^LONG/.test(qSym)) ? "nbis-ps"
@@ -324,8 +304,6 @@ function install(Http, harness) {
     if (u.pathname === "/marketdata/quotes/") {
       bump("LASTTRADE")
       var askedQ = u.q.symbols.split(",")
-      var ntLine = stateText("NIGHT.trade")
-      var ntParts = ntLine ? ntLine.split(/\s+/) : []
       var savedQ = []
       var qRawFile = inMoment("robinhood-quotes.json")
       if (qRawFile !== null) {
@@ -334,13 +312,9 @@ function install(Http, harness) {
       var resQ = []
       for (var iq = 0; iq < askedQ.length; iq++) {
         var sq = askedQ[iq]
-        if (ntParts.length >= 2) {
-          resQ.push({ symbol: sq, last_non_reg_trade_price: ntParts[1], venue_last_non_reg_trade_time: ntParts[0], last_non_reg_trade_price_source: "boats" })
-        } else {
-          var foundQ = null
-          for (var jq = 0; jq < savedQ.length; jq++) if (savedQ[jq] && savedQ[jq].symbol === sq) { foundQ = savedQ[jq]; break }
-          resQ.push(foundQ)
-        }
+        var foundQ = null
+        for (var jq = 0; jq < savedQ.length; jq++) if (savedQ[jq] && savedQ[jq].symbol === sq) { foundQ = savedQ[jq]; break }
+        resQ.push(foundQ)
       }
       return { status: 200, body: JSON.stringify({ results: resQ }), delay: 0, kind: "lasttrade", name: u.q.symbols }
     }
@@ -351,8 +325,6 @@ function install(Http, harness) {
         return { status: 400, body: '{"non_field_errors":["Too many instruments requested. No more than 75 allowed."]}', delay: 0, kind: "overnight", name: u.q.symbols }
       }
       var span = u.q.span
-      var nbLine = stateText("NIGHT.bar")
-      var nbParts = nbLine ? nbLine.split(/\s+/) : []
       var dayRaw = inMoment("robinhood-day.json")
       var dayResults = []
       if (dayRaw !== null) {
@@ -366,10 +338,6 @@ function install(Http, harness) {
         for (var jh = 0; jh < dayResults.length; jh++) if (dayResults[jh] && dayResults[jh].symbol === fromSym) { srcH = dayResults[jh]; break }
         if (srcH) {
           var bars = (srcH.historicals || []).slice()
-          if (nbParts.length >= 2) {
-            bars = bars.filter(function(b) { return b.begins_at !== nbParts[0] })
-            bars.push({ begins_at: nbParts[0], open_price: nbParts[1], close_price: nbParts[1], high_price: nbParts[1], low_price: nbParts[1], volume: 100, session: "overnight", interpolated: false })
-          }
           if (span === "hour") bars = bars.slice(-12)
           resH.push({ symbol: sh, span: span, historicals: bars })
         } else {

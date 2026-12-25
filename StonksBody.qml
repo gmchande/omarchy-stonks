@@ -536,8 +536,12 @@ Item {
   function previewTo(symbol, result) {
     var s = adding && surfaceOpen ? String(symbol || "") : ""
     if (s === previewSymbol) return
-    if (service) service.preview(root, s, s ? result : null)
     previewSymbol = s
+    var svc = service
+    if (svc) Qt.callLater(function() {
+      if (!root.destroying && root.service === svc && root.previewSymbol === s)
+        svc.preview(root, s, s ? result : null)
+    })
   }
 
   // ---- List menu & list editors

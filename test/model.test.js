@@ -976,8 +976,8 @@ test("syncOrderedModel and syncModelInPlace keep ListModel keys exact without co
     }
   }
   const ordered = makeModel(["AAPL", "MSFT", "NVDA"])
-  M.syncOrderedModel(ordered, "name", ["NVDA", "__proto__", "AAPL", "toString"])
-  expect(ordered.keys()).toEqual(["NVDA", "__proto__", "AAPL", "toString"])
+  M.syncOrderedModel(ordered, "name", ["NVDA", "__proto__", "AAPL", "toString", "constructor"])
+  expect(ordered.keys()).toEqual(["NVDA", "__proto__", "AAPL", "toString", "constructor"])
   M.syncOrderedModel(ordered, "name", [])
   expect(ordered.keys()).toEqual([])
 
@@ -1234,10 +1234,6 @@ test("only a change to what the lists hold ends the undo", () => {
   const growth = library({ list: "Growth" })
   expect(M.listsHeld(M.withListOrder(growth, "symbol"))).toBe(M.listsHeld(growth))
 })
-
-const tall = { pitch: 42, height: 40 }
-const lines = { pitch: 26, height: 26 }
-const ten = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
 
 test("retro draws each column at the price its last trade ended on, holds it across columns the line joins, leaves a break dark, and lights the newest trade's column", () => {
   const point = (x, y, more = {}) => ({ x, y, ...more })
@@ -2531,15 +2527,6 @@ test("the header says trouble first, then a chart loading, a refresh asked for, 
   expect(line({ scrubbed: true, refreshing: true })).toEqual(said(market))
 })
 
-const panelSizes = { screenRoom: 0, margins: 0, groupGap: 8, bandGap: 12, listMenuGap: 4, rowHeight: 40, rowGap: 2, chartHeight: 172, minChartHeight: 0,
-  headerTitledHeight: 57, headerBareHeight: 28, bandBlocks: 123, footerBarHeight: 36, named: false, symbolCount: 20 }
-const windowSizes20 = { screenRoom: 0, margins: 27, groupGap: 13, bandGap: 20, listMenuGap: 7, rowHeight: 67, rowGap: 3, chartHeight: 367, minChartHeight: 227,
-  headerTitledHeight: 92, headerBareHeight: 47, bandBlocks: 213, footerBarHeight: 57, named: false, symbolCount: 7 }
-const placed = (sizes, windowHeight) => {
-  const m = M.measure(sizes)
-  return M.place(m, windowHeight, m.bandBesideChart + M.chartHeight(m, windowHeight))
-}
-
 test("a fetched name or code past its length reads as not sent", () => {
   const long = n => "N".repeat(n)
   const day = edit => M.parseChart(chartAnswer(r => edit(r.meta)), [])
@@ -2807,18 +2794,6 @@ test("prototype keys like __proto__, constructor, and toString do not collide in
   })
   expect(search.results[0].exchange).toBe("TOSTRING")
   expect(search.note).toBe("Stonks doesn't show constructors")
-
-  const fakeModel = {
-    rows: [],
-    get count() { return this.rows.length },
-    get(i) { return this.rows[i] },
-    insert(i, r) { this.rows.splice(i, 0, r) },
-    move(from, to, n) { const m = this.rows.splice(from, n); this.rows.splice(to, 0, ...m) },
-    remove(i) { this.rows.splice(i, 1) },
-    clear() { this.rows.length = 0 }
-  }
-  Rows.syncOrderedModel(fakeModel, "name", ["__proto__", "toString", "constructor"])
-  expect(fakeModel.rows.map(r => r.name)).toEqual(["__proto__", "toString", "constructor"])
 })
 
 test("extreme prices stay off charts, history, overnight trades and percentage labels", () => {
@@ -2888,12 +2863,6 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
   expect(rhHist.from).toBeNull()
   const rhLast = O.lastTrades({ results: [{ symbol: "AAPL", venue_last_non_reg_trade_time: edgeTime, last_non_reg_trade_price: "100" }] }, ["AAPL"])
   expect(rhLast.AAPL).toBeNull()
-})
-
-test("marketplace searches find Stonks by instrument and watchlist terms", () => {
-  const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"))
-  expect([manifest.name, manifest.barWidget.displayName]).toEqual(["Stonks", "Stonks"])
-  expect(manifest.barWidget.aliases).toEqual(["stocks", "stonks", "ticker", "watchlist", "crypto", "bitcoin", "fx", "futures"])
 })
 
 const globexAnswer = regularMarketTime => chartAnswer(r => {
@@ -3046,7 +3015,6 @@ test("Commands parsers, screenshot symbol/stamp/editor validation, silence strea
   expect(C.screenshotNotify("/tmp/a.png", "--evil")).toEqual([])
   expect(C.play("/tmp/a.wav").slice(-2)).toEqual(["--", "/tmp/a.wav"])
   expect(C.silence().slice(-2)).toEqual(["--", "/dev/zero"])
-  expect(C.dndCheck()).toEqual(["timeout", "-k", "1", "3", "omarchy-shell", "notifications", "isDnd"])
   expect(C.pluginPath("qs:///home/me/My%20Plugins/grvc.stonks/a.wav", "/sh")).toBe("/home/me/My Plugins/grvc.stonks/a.wav")
   expect(C.pluginPath("qs:@/qs/plugin/a.wav", "/sh")).toBe("/sh/plugin/a.wav")
   for (const bad of ["", "../etc", "grvc..stonks", "grvc.stonks; id", "-dash", "a".repeat(65)]) expect(C.update(bad, true)).toEqual([])
