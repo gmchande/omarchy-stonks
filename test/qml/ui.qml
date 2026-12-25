@@ -1079,17 +1079,20 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 
-      // Symlinked lists file fails closed and leaves its 0644 target untouched.
+      // Symlinked lists file fails closed on first save and leaves its 0644 target untouched, then recovers on saveAgain.
       var siblingLists = harness.listsPath + ".target"
       sh('cp "$1" "$1.target" && chmod 644 "$1.target" && rm -f "$1" && ln -s "$1.target" "$1"', "")
-      service.persist({ range: "1W" }, false)
-      var listsSymlinkRefused = within(3000, function() { return service.saveFailed })
+      var symSvc = restartService.createObject(restartHost)
+      var symReady = within(4000, function() { return symSvc.ready })
+      symSvc.persist({ range: "1W" }, false)
+      var listsSymlinkRefused = symReady && within(3000, function() { return symSvc.saveFailed })
         && sh('stat -c %a "$3"', siblingLists) === "644"
         && JSON.parse(harness.readFile(siblingLists)).range !== "1W"
       sh('rm -f "$1" && mv "$1.target" "$1"', "")
-      service.saveAgain()
-      var listsRecovered = within(3000, function() { return !service.saveFailed && !service.saving })
+      symSvc.saveAgain()
+      var listsRecovered = within(3000, function() { return !symSvc.saveFailed && !symSvc.saving })
         && sh('stat -c %a "$1"') === "600"
+      symSvc.destroy()
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 

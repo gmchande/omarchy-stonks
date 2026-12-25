@@ -170,7 +170,6 @@ Item {
     if (root.destroying || root.path === "" || root.busy !== "idle") return
     if (!root.ready || root.watchDirty || root.needRead) {
       root.prechecked = false
-      root.secured = false
       root.watchDirty = false
       root.needRead = false
       root.busy = "reading"
@@ -196,7 +195,6 @@ Item {
       return
     }
     root.prechecked = false
-    root.secured = false
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
@@ -285,6 +283,7 @@ Item {
 
   function onReadMissing(isPrecheck) {
     root.disk = { status: "missing", text: "", settings: null }
+    root.secured = false
     root.unreadable = false
     if (!root.ready) {
       shellView.path = root.homeDir ? root.homeDir + "/.config/omarchy/shell.json" : ""
@@ -354,7 +353,6 @@ Item {
       root.inFlight = []
       root.writeJob = null
       root.reserveRetries = 0
-      root.secured = false
       if (job) root.disk = { status: "ok", text: job.body, settings: job.settings }
       root.saveFailed = false
       root.savePaused = false
@@ -438,6 +436,7 @@ Item {
       }
       if (root.busy === "reserving") {
         if (root.chmodCode === 0) {
+          root.secured = true
           root.watchDirty = false
           root.commitWrite()
           return
