@@ -13,7 +13,6 @@ import "Market.js" as Market
 import "Overnight.js" as Overnight
 import "Search.js" as Search
 import "Settings.js" as Settings
-import QtQuick.Controls as Controls
 
 // The body shared by Panel and App. Holds a single immutable live snapshot
 // from Service while closed, manages overlays through a single `overlayMode`
@@ -76,7 +75,6 @@ Item {
 
   property var view: emptyView
   property var live: emptyLive
-  property var nights: ({})
   property int dayClock: 0
   property int now: 0
 
@@ -98,11 +96,11 @@ Item {
   }
   Binding on dayClock { when: root.showing; value: root.service?.viewDayClock ?? 0; restoreMode: Binding.RestoreNone }
   Binding on now { when: root.reading; value: root.service?.now ?? 0; restoreMode: Binding.RestoreNone }
-  onLiveChanged: if (live && nights !== live.nights) nights = live.nights
 
   readonly property var quotes: live.quotes
   readonly property var entries: live.entries
   readonly property var newestTrades: live.newestTrades
+  readonly property var nights: live.nights
   readonly property var nightFailed: live.nightFailed
   readonly property var previewEntries: live.previewEntries
   readonly property var fundamentalEntries: live.fundamentals
@@ -135,7 +133,6 @@ Item {
   readonly property var symbols: stableRows
   readonly property string listName: view.list
   readonly property string listLabel: listName !== "" ? listName : "All"
-  readonly property var shown: view.shown
   readonly property string featuredSymbol: view.featured
   readonly property string pinned: service ? service.pinned : ""
   readonly property string range: view.range
@@ -161,7 +158,7 @@ Item {
     previewTo("")
     if (!shotRequested) shareLoader.source = ""
   }
-  onOnScreenChanged: if (onScreen) searchFeed.sendWaiting()
+  onOnScreenChanged: if (onScreen && search) search.sendWaiting()
 
   readonly property bool seen: surfaceOpen && onScreen && !(service && service.screensOff)
   readonly property var rowsInSight: surfaceOpen && onScreen && rowsShown ? watchlist.sightSymbols : []
@@ -187,7 +184,7 @@ Item {
     target: root.service
     ignoreUnknownSignals: true
     function onPreviewTaken(surface) { if (surface === root) root.cancelAdding() }
-    function onScreensReady() { searchFeed.sendWaiting() }
+    function onScreensReady() { if (root.search) root.search.sendWaiting() }
     function onYahooBack() { if (root.onScreen && root.search) root.search.yahooBack() }
     function onSavingChanged() {
       if (!root.pendingRestart || !root.service || root.service.saving) return
@@ -291,7 +288,6 @@ Item {
     if (listingWarns) return "! " + (note || "NO DATA")
     return note || Figures.staleNightNote(featuredQuote, featuredNewest, now, calendars)
   }
-  readonly property string headerText: headerLine.forms[0] || ""
 
   readonly property bool retrying: historyFailed && !chartLoading && service?.historyRequest === History.historyKey(chartSymbol, chartRange)
   readonly property bool offersRetry: historyFailed && !chartLoading && !retrying
@@ -343,7 +339,7 @@ Item {
   function windowHeight() { return minChartHeight > 0 ? layoutHeight() : 0 }
   readonly property int sectionsHeight: heroBand.implicitHeight + measured.aboveList + listHeader.height
   readonly property var fit: Layout.place(measured, windowHeight(), sectionsHeight)
-  readonly property var rowsFit: Layout.rows(Layout.place(measured, windowHeight(), sectionsHeight), layoutHeight(), rowsRoom)
+  readonly property var rowsFit: Layout.rows(fit, layoutHeight(), rowsRoom)
   readonly property int rowPitch: fit.rowPitch
   readonly property int chromeHeight: fit.chromeHeight
   readonly property int smallestHeight: measured.smallestHeight
@@ -417,6 +413,14 @@ Item {
     popupMenu = ""
     listsSymbol = ""
     rowMenuData = null
+  }
+  function dismissPopup() {
+    if (moreOpen || orderMenuOpen) popupMenu = ""
+    else if (rowMenu !== null) { popupMenu = ""; rowMenuData = null }
+    else if (listMenuOpen) {
+      if (listMenu && listMenu.typedName.trim()) createList(listMenu.typedName)
+      else closeListMenu()
+    } else closeViews()
   }
   function closeHelp() { if (overlayMode === "help") overlayMode = "" }
   function openMore(byKey) { menuByKey = !!byKey; popupMenu = "more" }
@@ -990,6 +994,7 @@ Item {
 
   Watchlist {
     id: watchlist
+    service: root.service
     calendars: root.calendars; x: root.margins; width: root.width - root.margins * 2
     y: listHeader.y + listHeader.height + root.groupGap; height: root.rowsFit.listHeight
     sightHeight: root.rowsFit.sightHeight
@@ -1015,40 +1020,6 @@ Item {
     onPointerMoved: root.landingPointed = false
   }
 
-  QtObject {
-    id: searchFeed
-    property var gate: root.service ? root.service.yahooGate : null
-    property bool active: !!root.search && root.search.active
-    property string wanted: root.search ? root.search.searchText.trim() : ""
-    property bool out: false
-    property var core: null
-    signal asked()
-    signal ended()
-    signal answered(string query, var found, string why)
-    function ensureCore() {
-      if (core) return core
-      if (!root.service || typeof root.service.createSearchFeed !== "function") return null
-      core = root.service.createSearchFeed({
-        mayAsk: function() { return root.onScreen && root.service && root.service.screensClear() },
-        onAsked: function() { searchFeed.out = true; searchFeed.asked() },
-        onEnded: function() { searchFeed.out = false; searchFeed.ended() },
-        onAnswered: function(query, found, why) { searchFeed.answered(query, found, why) }
-      })
-      core.setActive(active); core.setWanted(wanted)
-      return core
-    }
-    onGateChanged: { if (core) { core.destroy(); core = null }; if (active) ensureCore() }
-    onActiveChanged: { var c = core || (active ? ensureCore() : null); if (c) c.setActive(active) }
-    onWantedChanged: { var c = core || (wanted !== "" ? ensureCore() : null); if (c) c.setWanted(wanted) }
-    function askSoon() { var c = ensureCore(); if (c) c.askSoon() }
-    function ask() { var c = ensureCore(); if (c) c.ask() }
-    function askAgain() { var c = ensureCore(); if (c) c.askAgain() }
-    function sendWaiting() { if (core) core.sendWaiting() }
-    function forget() { if (core) core.forget() }
-    function drop() { if (core) core.drop() }
-    Component.onDestruction: if (core) { core.destroy(); core = null }
-  }
-
   Loader {
     id: searchLoader
     active: !!root.loadedOverlays.search || root.adding
@@ -1070,7 +1041,7 @@ Item {
       readonly property real homeY: root.searchHome >= 0 ? root.searchHome
         : root.chromeHeight + root.rowsFit.listHeight - root.margins - footer.height
       rest: height - (homeY - searchLoader.y)
-      feed: searchFeed; active: root.adding && root.surfaceOpen; look: root.look
+      service: root.service; onScreen: root.onScreen; active: root.adding && root.surfaceOpen; look: root.look
       placeholder: root.listName !== "" ? "Symbol or company for " + root.listName + "…" : "Symbol or company…"
       members: root.members; available: root.availableFound; own: root.ownFound; putBack: root.putBack; filling: root.filling
       onDrawnChanged: if (!drawn) root.fillOrder = null
@@ -1179,11 +1150,7 @@ Item {
   MouseArea {
     anchors.fill: parent; z: 9; visible: root.moreOpen || root.listMenuOpen || root.orderMenuOpen
     hoverEnabled: true; acceptedButtons: Qt.AllButtons
-    onClicked: {
-      if (root.moreOpen || root.orderMenuOpen) root.popupMenu = ""
-      else if (root.listMenu && root.listMenu.typedName.trim()) root.createList(root.listMenu.typedName)
-      else root.closeListMenu()
-    }
+    onClicked: root.dismissPopup()
     onWheel: function(wheel) { wheel.accepted = true }
   }
 
@@ -1295,505 +1262,5 @@ Item {
     }
     onReplayCut: if (root.sounds) root.sounds.stopReplay(root)
     onScrubTChanged: if (!scrubT) root.chimed = -1
-  }
-
-  component ListHeader: Item {
-    id: listHdr
-    property Look look
-    property bool seen: true
-    property string listLabel
-    property bool listMenuOpen
-    property bool orderMenuOpen
-    property string order
-    property bool reversed
-    property string changeMode: "pct"
-    signal listClicked()
-    signal orderClicked()
-
-    implicitHeight: Style.space(28)
-    readonly property int gap: Style.space(8)
-    readonly property int pad: Style.space(10)
-    readonly property int round: look.retro ? 0 : Style.cornerRadius
-
-    FontMetrics { id: metrics; font.family: listHdr.look.fontFamily; font.pixelSize: Style.font.body }
-
-    readonly property int chevronWidth: {
-      var font = metrics.font
-      return Math.ceil(metrics.advanceWidth("󰅀"))
-    }
-    readonly property int signRoom: {
-      var font = metrics.font
-      return Math.ceil(Math.max(metrics.advanceWidth("%"), metrics.advanceWidth("±")))
-    }
-    readonly property int unitsWidth: signRoom + pad * 2 - 1
-    readonly property int orderRoom: {
-      var font = metrics.font
-      var widest = 0
-      for (var sort of Layout.SORTS) widest = Math.max(widest, metrics.advanceWidth(sort.button))
-      return Math.ceil(widest) + chevronWidth + pad * 2 + Style.space(6) + unitsWidth
-    }
-
-    Rectangle {
-      id: listButton
-      objectName: "listControl"
-      height: listHdr.height
-      readonly property int extra: listHdr.pad * 2 + listChevron.width + Style.space(4)
-      implicitWidth: listWords.implicitWidth + extra
-      width: Math.min(implicitWidth, Math.max(0, listHdr.width - listHdr.orderRoom - listHdr.gap))
-      radius: listHdr.round
-      color: listMouse.pressed ? Style.pressedFillFor(listHdr.look.foreground, Commons.Color.accent)
-        : listHdr.listMenuOpen || listMouse.containsMouse ? Style.hoverFillFor(listHdr.look.foreground, Commons.Color.accent) : "transparent"
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
-
-      StonksText {
-        id: listWords
-        objectName: "listLabel"
-        x: listHdr.pad
-        width: Math.max(0, parent.width - listButton.extra)
-        anchors.verticalCenter: parent.verticalCenter
-        text: listHdr.listLabel
-        font.family: listHdr.look.fontFamily
-        font.pixelSize: Style.font.body
-        font.bold: true
-        color: listHdr.look.foreground
-        elide: Text.ElideRight
-      }
-      StonksText {
-        id: listChevron
-        objectName: "listChevron"
-        anchors.right: parent.right
-        anchors.rightMargin: listHdr.pad
-        anchors.verticalCenter: parent.verticalCenter
-        text: "󰅀"
-        font.family: listHdr.look.fontFamily
-        font.pixelSize: Style.font.body
-        color: listHdr.look.foreground
-        rotation: listHdr.listMenuOpen ? 180 : 0
-        Behavior on rotation {
-          enabled: listHdr.seen
-          NumberAnimation { duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
-        }
-      }
-      MouseArea {
-        id: listMouse
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        hoverEnabled: true
-        onClicked: listHdr.listClicked()
-      }
-    }
-
-    BorderSurface {
-      id: orderButton
-      objectName: "orderControl"
-      anchors.right: parent.right
-      height: listHdr.height
-      width: Math.ceil(orderWords.implicitWidth) + listHdr.chevronWidth + listHdr.pad * 2 + Style.space(6) + listHdr.unitsWidth
-      radius: listHdr.round
-      readonly property bool hot: listHdr.orderMenuOpen || orderMouse.containsMouse
-      color: orderMouse.pressed ? Style.pressedFillFor(listHdr.look.foreground, Commons.Color.accent)
-        : hot ? Style.hoverFillFor(listHdr.look.foreground, Commons.Color.accent)
-        : Style.normalFillFor(listHdr.look.foreground, Commons.Color.accent)
-      borderSpec: Border.controlSpec(hot ? "hover-cursor" : "normal", listHdr.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 80) } }
-
-      StonksText {
-        id: orderWords
-        objectName: "orderLabel"
-        x: listHdr.pad
-        anchors.verticalCenter: parent.verticalCenter
-        text: Layout.orderLabel(listHdr.order, listHdr.reversed)
-        font.family: listHdr.look.fontFamily
-        font.pixelSize: Style.font.body
-        color: listHdr.look.foreground
-      }
-      Rectangle {
-        x: listHdr.pad + Math.ceil(orderWords.implicitWidth) + listHdr.pad - 1
-        anchors.verticalCenter: parent.verticalCenter
-        width: 1
-        height: Style.space(12)
-        color: listHdr.look.foreground
-        opacity: 0.22
-      }
-      StonksText {
-        id: unitWords
-        objectName: "unitLabel"
-        x: listHdr.pad + Math.ceil(orderWords.implicitWidth) + listHdr.pad * 2 - 1
-        width: listHdr.signRoom
-        horizontalAlignment: Text.AlignHCenter
-        anchors.verticalCenter: parent.verticalCenter
-        text: listHdr.changeMode === "abs" ? "±" : "%"
-        font.family: listHdr.look.fontFamily
-        font.pixelSize: Style.font.body
-        color: listHdr.look.foreground
-      }
-      StonksText {
-        id: orderChevron
-        objectName: "orderChevron"
-        anchors.right: parent.right
-        anchors.rightMargin: listHdr.pad
-        anchors.verticalCenter: parent.verticalCenter
-        text: "󰅀"
-        font.family: listHdr.look.fontFamily
-        font.pixelSize: Style.font.body
-        color: listHdr.look.dim
-        rotation: listHdr.orderMenuOpen ? 180 : 0
-        Behavior on rotation {
-          enabled: listHdr.seen
-          NumberAnimation { duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
-        }
-      }
-      MouseArea {
-        id: orderMouse
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        hoverEnabled: true
-        onClicked: listHdr.orderClicked()
-      }
-    }
-  }
-
-  component Footer: Item {
-    id: footerItem
-
-    property Look look
-    property bool seen: true
-    property bool still: false
-    property int rowHeight: Style.space(30)
-    property string note: ""
-    property string notice: ""
-    property string action: ""
-    property string detail: ""
-    property string label: "+  Find or add a symbol"
-    property string undoLabel: ""
-    property real undoOpacity: 1
-    property bool undoHovered: false
-    property string updateLabel: ""
-    readonly property bool undoing: undoLabel !== ""
-    readonly property string sideLabel: undoing ? undoLabel : updateLabel
-    readonly property bool acts: !note && !notice
-    readonly property real undoRoom: sideLabel !== "" ? Math.ceil(sideButton.implicitWidth) + Style.space(4) : 0
-    property real wordsRoom: 0
-    property real sideIn: 1
-    property real noteIn: 1
-
-    Component.onCompleted: settle()
-    onUndoRoomChanged: {
-      if (still) return
-      if (!seen || !visible || Layout.duration(Style, 160) <= 0 || Math.abs(undoRoom - wordsRoom) < 0.5) {
-        roomAnim.stop(); wordsRoom = undoRoom; return
-      }
-      roomAnim.stop(); roomAnim.to = undoRoom; roomAnim.start()
-    }
-    onWordsRoomChanged: if (roomAnim.running && Math.abs(wordsRoom - roomAnim.to) < 0.5) {
-      roomAnim.stop(); wordsRoom = roomAnim.to
-    }
-    NumberAnimation { id: roomAnim; target: footerItem; property: "wordsRoom"; duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
-
-    onSideLabelChanged: {
-      if (still) return
-      if (sideLabel !== "" && seen && visible && Layout.duration(Style, 140) > 0) {
-        sideInAnim.stop(); sideIn = 0; sideInAnim.start()
-      } else {
-        sideInAnim.stop(); sideIn = 1
-      }
-    }
-    onSideInChanged: if (sideInAnim.running && sideIn > 0.99) { sideInAnim.stop(); sideIn = 1 }
-    NumberAnimation { id: sideInAnim; target: footerItem; property: "sideIn"; to: 1; duration: Layout.duration(Style, 140); easing.type: Easing.OutCubic }
-
-    onNoteChanged: {
-      if (still) return
-      if (note !== "" && noteOpacity >= 1 && seen && visible && Layout.duration(Style, 120) > 0) {
-        noteInAnim.stop(); noteIn = 0; noteInAnim.start()
-      } else {
-        noteInAnim.stop(); noteIn = 1
-      }
-    }
-    onNoteOpacityChanged: if (noteOpacity < 1 && noteInAnim.running) { noteInAnim.stop(); noteIn = 1 }
-    onNoteInChanged: if (noteInAnim.running && noteIn > 0.99) { noteInAnim.stop(); noteIn = 1 }
-    NumberAnimation { id: noteInAnim; target: footerItem; property: "noteIn"; to: 1; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
-
-    readonly property alias hovered: noteMouse.containsMouse
-    property real noteOpacity: 1
-    property real coveredOpacity: 1
-    function fadeIn() { coveredIn.restart() }
-    function freeze() {
-      if (coveredIn.running) coveredIn.pause()
-      if (roomAnim.running) roomAnim.pause()
-      if (sideInAnim.running) sideInAnim.pause()
-      if (noteInAnim.running) noteInAnim.pause()
-    }
-    function settle() {
-      coveredIn.stop(); coveredOpacity = 1
-      roomAnim.stop(); wordsRoom = undoRoom
-      sideInAnim.stop(); sideIn = 1
-      noteInAnim.stop(); noteIn = 1
-    }
-    onSeenChanged: if (!seen) Qt.callLater(function() { if (!footerItem.seen && !footerItem.still) footerItem.settle() })
-    Connections {
-      target: Style
-      ignoreUnknownSignals: true
-      function onReduceMotionChanged() { if (Style.reduceMotion) footerItem.settle() }
-    }
-    NumberAnimation { id: coveredIn; target: footerItem; property: "coveredOpacity"; from: 0; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
-    onCoveredOpacityChanged: if (coveredIn.running && coveredOpacity > 0.99) { coveredIn.stop(); coveredOpacity = 1 }
-
-    signal clicked()
-    signal noticeClicked()
-    signal undoClicked()
-    signal updateClicked()
-
-    readonly property int barHeight: Math.max(rowHeight, footerWords.implicitHeight + Style.space(4))
-    implicitHeight: barHeight
-    height: implicitHeight
-
-    Rectangle { anchors.fill: parent; color: footerItem.look.ground }
-
-    // Its words stay centred as Undo or an update takes room beside it. A note
-    // or a notice stands in its place, on the left and without a box.
-    Button {
-      objectName: "footerAdd"
-      z: 1
-      visible: footerItem.acts
-      anchors.fill: parent
-      anchors.rightMargin: footerItem.wordsRoom
-      bordered: true
-      radius: footerItem.look.retro ? 0 : Style.cornerRadius
-      foreground: footerItem.look.foreground
-      fontFamily: footerItem.look.fontFamily
-      fontSize: Style.font.body
-      horizontalPadding: Style.space(10)
-      verticalPadding: 0
-      opacity: footerItem.coveredOpacity
-      text: footerItem.label
-      onClicked: footerItem.clicked()
-    }
-
-    Item {
-      z: 2
-      visible: !footerItem.acts
-      anchors.fill: parent
-      anchors.rightMargin: footerItem.wordsRoom
-
-      StonksText {
-        id: footerWords
-        objectName: "footerText"
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        width: Math.max(0, footerItem.width - footerItem.undoRoom
-          - (noticeButton.visible ? noticeButton.width + Style.space(10) : 0))
-        elide: Text.ElideRight
-        text: footerItem.note || footerItem.notice + (footerItem.detail ? "\n" + footerItem.detail : "")
-        color: footerItem.look.foreground
-        opacity: footerItem.note ? footerItem.noteOpacity * footerItem.noteIn : footerItem.coveredOpacity
-        font.family: footerItem.look.fontFamily
-        font.pixelSize: footerItem.detail ? Style.font.caption : Style.font.body
-      }
-
-      MouseArea {
-        id: noteMouse
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.ArrowCursor
-        acceptedButtons: Qt.NoButton
-      }
-
-      Button {
-        id: noticeButton
-        objectName: "noticeAction"
-        visible: !footerItem.note && footerItem.action !== ""
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        bordered: true
-        radius: footerItem.look.retro ? 0 : Style.cornerRadius
-        foreground: footerItem.look.foreground
-        fontFamily: footerItem.look.fontFamily
-        fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10)
-        verticalPadding: Style.space(5)
-        text: footerItem.action
-        onClicked: footerItem.noticeClicked()
-      }
-    }
-
-    Button {
-      id: sideButton
-      objectName: "footerUndo"
-      z: 3
-      visible: footerItem.sideLabel !== ""
-      anchors.top: parent.top
-      anchors.bottom: parent.bottom
-      anchors.right: parent.right
-      bordered: true
-      radius: footerItem.look.retro ? 0 : Style.cornerRadius
-      foreground: footerItem.look.foreground
-      fontFamily: footerItem.look.fontFamily
-      fontSize: Style.font.bodySmall
-      horizontalPadding: Style.space(10)
-      verticalPadding: 0
-      opacity: Math.min(1, footerItem.wordsRoom / Math.max(1, footerItem.undoRoom)) * (footerItem.undoing ? footerItem.undoOpacity : 1) * footerItem.sideIn
-      text: footerItem.sideLabel
-      onHovered: function(h) { footerItem.undoHovered = h }
-      onClicked: footerItem.undoing ? footerItem.undoClicked() : footerItem.updateClicked()
-    }
-  }
-
-  component HelpSheet: PickerSheet {
-    id: helpSheet
-    keysTo: null
-    headingTitle: "Keyboard shortcuts"
-    headingAction: "Close"
-    onHeadingDismissed: closeRequested()
-    onOpened: scroll.contentY = 0
-
-    property string pluginName: "Stonks"
-    property string version: ""
-    signal closeRequested()
-
-    readonly property var groups: [
-      { title: "Watchlist", rows: [
-        { key: "↑ ↓", does: "Move the selection" },
-        { key: "PgUp PgDn", does: "Move a screenful" },
-        { key: "Home End", does: "First or last row" },
-        { key: "Enter", does: "Show the row's chart" },
-        { key: "Ctrl+↑ ↓", does: "Move a row or watchlist" },
-        { key: "p", does: "Pin to bar or unpin" },
-        { key: "a /", does: "Find or add a symbol" },
-        { key: "Del ⌫", does: "Remove the row" },
-        { key: "Ctrl+Z", does: "Undo a removal" },
-        { key: "r", does: "Refresh the prices" }
-      ]},
-      { title: "Chart", rows: [
-        { key: "← →", does: "Move along the chart" },
-        { key: "[ ]", does: "Change the range" },
-        { key: "s", does: "Switch chart style" }
-      ]},
-      { title: "Menus", rows: [
-        { key: "w", does: "Open your watchlists" },
-        { key: "o", does: "Open Sort" },
-        { key: "u", does: "Switch % and ±" },
-        { key: "m", does: "Open More" },
-        { key: "Esc", does: "Close" }
-      ]}
-    ]
-    readonly property int split: 1
-    readonly property bool twoColumns: width >= Style.space(420)
-    readonly property int columnWidth: twoColumns ? Math.floor((width - columns.spacing) / 2) : width
-    readonly property int contentHeight: headingHeight + scroll.contentHeight
-    readonly property int keyWidth: {
-      var font = keyMetrics.font
-      var widest = 0
-      for (var g = 0; g < groups.length; g++)
-        for (var r = 0; r < groups[g].rows.length; r++) widest = Math.max(widest, Math.ceil(keyMetrics.advanceWidth(groups[g].rows[r].key)))
-      return widest
-    }
-    FontMetrics { id: keyMetrics; font.family: helpSheet.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
-
-
-    Flickable {
-      id: scroll
-      y: helpSheet.headingHeight
-      width: parent.width
-      height: Math.max(0, helpSheet.height - helpSheet.headingHeight)
-      contentWidth: width
-      contentHeight: sheetColumn.implicitHeight
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
-      interactive: contentHeight > height
-      Controls.ScrollBar.vertical: Controls.ScrollBar {
-        id: helpBar
-        z: 10
-        background: null
-        contentItem: Rectangle {
-          radius: helpSheet.look.retro ? 0 : Style.cornerRadius
-          color: helpSheet.look.foreground
-          opacity: helpBar.pressed ? 0.9 : helpBar.hovered ? 0.6 : 0.32
-        }
-        onParentChanged: { if (parent) { anchors.right = parent.right; anchors.top = parent.top; anchors.bottom = parent.bottom } }
-        width: Style.space(8)
-        padding: Style.space(2)
-        hoverEnabled: true
-        policy: scroll.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
-        visible: scroll.interactive
-        minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
-      }
-
-      Column {
-        id: sheetColumn
-        width: parent.width
-        spacing: Style.space(20)
-        Row {
-          id: columns
-          spacing: Style.space(20)
-          Repeater {
-            model: helpSheet.twoColumns ? [helpSheet.groups.slice(0, helpSheet.split), helpSheet.groups.slice(helpSheet.split)] : [helpSheet.groups]
-            Column {
-              id: side
-              required property var modelData
-              width: helpSheet.columnWidth
-              spacing: Style.space(24)
-              Repeater {
-                model: side.modelData
-                delegate: HelpGroup { look: helpSheet.look; width: helpSheet.columnWidth; keyWidth: helpSheet.keyWidth }
-              }
-            }
-          }
-        }
-        PanelSeparator { foreground: helpSheet.look.foreground }
-        StonksText {
-          objectName: "helpCredit"
-          width: parent.width
-          text: (helpSheet.version ? (helpSheet.pluginName || "Stonks") + " " + helpSheet.version + "\n" : "") + "Prices from Yahoo · Overnight from Robinhood"
-          color: helpSheet.look.dim
-          font.family: helpSheet.look.fontFamily
-          font.pixelSize: Style.font.caption
-          lineHeight: 1.5
-          wrapMode: Text.WordWrap
-        }
-      }
-    }
-  }
-
-  component HelpGroup: Column {
-    id: helpGroup
-    required property var modelData
-    property Look look
-    property int keyWidth: 0
-    spacing: Style.space(12)
-
-    PanelSectionHeader {
-      text: helpGroup.modelData.title.toUpperCase()
-      color: helpGroup.look.dim
-      foreground: helpGroup.look.foreground
-      fontFamily: helpGroup.look.fontFamily
-    }
-
-    Repeater {
-      model: helpGroup.modelData.rows
-
-      Row {
-        id: helpRow
-        required property var modelData
-        width: helpGroup.width
-        spacing: Style.space(10)
-
-        StonksText {
-          width: helpGroup.keyWidth
-          text: helpRow.modelData.key
-          color: helpGroup.look.foreground
-          font.family: helpGroup.look.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
-        StonksText {
-          width: parent.width - helpGroup.keyWidth - parent.spacing - Style.space(8)
-          text: helpRow.modelData.does
-          color: helpGroup.look.dim
-          font.family: helpGroup.look.fontFamily
-          font.pixelSize: Style.font.caption
-          wrapMode: Text.WordWrap
-        }
-      }
-    }
   }
 }

@@ -151,7 +151,7 @@ PickerSheet {
         : entry.index === root.cursor ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
       border.width: entry.index === root.cursor ? Style.hoverBorderWidth : 0
       border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
+      Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     BorderSurface {
@@ -259,74 +259,23 @@ PickerSheet {
   }
 
   // Inline confirmation over All when unticking All on a multi-list stock.
-  CursorSurface {
+  ConfirmRow {
     id: confirmBox
     objectName: "symbolRemoveConfirm"
     visible: root.confirming
-    hasCursor: true
-    foreground: root.look.foreground
-    radius: root.look.retro ? 0 : Style.cornerRadius
+    look: root.look
+    inset: root.inset
+    itemHeight: root.itemHeight
     y: root.headingHeight
     width: root.listView.width
-    implicitHeight: Math.max(root.itemHeight, confirmDetails.implicitHeight + Style.space(16))
-
-    Column {
-      id: confirmDetails
-      x: root.inset
-      anchors.verticalCenter: parent.verticalCenter
-      width: confirmActions.x - x - root.inset
-      spacing: Style.space(4)
-      StonksText {
-        width: parent.width
-        text: "Remove " + root.symbol + "?"
-        wrapMode: Text.Wrap
-        color: root.look.foreground
-        font.family: root.look.fontFamily
-        font.pixelSize: Style.font.body
-        font.bold: true
-      }
-      StonksText {
-        width: parent.width
-        text: root.heldCount === 2 ? "Removes it from both watchlists." : "Removes it from all " + root.heldCount + " watchlists."
-        wrapMode: Text.Wrap
-        color: root.look.dim
-        font.family: root.look.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-    }
-    Row {
-      id: confirmActions
-      anchors.right: parent.right
-      anchors.rightMargin: root.inset
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(6)
-      Button {
-        objectName: "symbolRemoveOk"
-        bordered: true
-        hasCursor: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground
-        fontFamily: root.look.fontFamily
-        fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10)
-        verticalPadding: Style.space(5)
-        text: "Remove"
-        enabled: !justAsked.running
-        onClicked: root.confirmRemove()
-      }
-      Button {
-        objectName: "symbolRemoveCancel"
-        bordered: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground
-        fontFamily: root.look.fontFamily
-        fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10)
-        verticalPadding: Style.space(5)
-        text: "Cancel"
-        onClicked: root.confirming = false
-      }
-    }
+    title: "Remove " + root.symbol + "?"
+    detail: root.heldCount === 2 ? "Removes it from both watchlists." : "Removes it from all " + root.heldCount + " watchlists."
+    actionText: "Remove"
+    actionName: "symbolRemoveOk"
+    cancelName: "symbolRemoveCancel"
+    actionEnabled: !justAsked.running
+    onConfirmed: root.confirmRemove()
+    onCancelled: root.confirming = false
   }
 
   PickerSheet.InlineNameRow {

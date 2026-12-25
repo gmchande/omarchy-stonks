@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
 import "Layout.js" as Layout
 
 // Manage lists: rename, drag-reorder, and delete named lists over
@@ -81,6 +80,7 @@ PickerSheet {
   }
 
   onChoicesChanged: {
+    if (!open && !visible) return
     var nextNames = choices.map(function(c) { return c.name })
     if (dragCtl.lifted !== "" && (nextNames.indexOf(dragCtl.lifted) < 1 || dragCtl.slot >= nextNames.length)) {
       dragCtl.cancel()
@@ -134,7 +134,6 @@ PickerSheet {
     cursor = Math.max(0, Math.min(choices.length - 1, cursor + delta))
     showIndex(cursor, 0)
   }
-  function showCursor() { showIndex(cursor, 0) }
   function startRenaming(index) {
     if (!choices[index] || choices[index].name === "") return
     cursor = index; pendingName = choices[index].name; confirming = false; problem = ""
@@ -171,110 +170,35 @@ PickerSheet {
   function beginDrag(name, y) {
     if (renaming || naming || confirming) return false
     stopScroll()
-    return dragCtl.begin(name, y)
+    var started = dragCtl.begin(name, y - root.listView.originY)
+    if (started) { confirming = false; cursor = dragCtl.slot }
+    return started
   }
 
   readonly property alias reorder: dragCtl
-  QtObject {
+  DragReorder {
     id: dragCtl
-    property string lifted: ""
-    property real liftedY: 0
-    property int fromIndex: -1
-    property int slot: -1
-    property real offset: 0
-    property real pointer: 0
-    property real topAnchor: 0
-    property real bottomAnchor: 0
-    readonly property real contentY: Math.max(0, root.listView.contentY - root.listView.originY)
-    readonly property real sight: root.listView.height
-    readonly property real reach: Math.max(0, root.listView.contentHeight - root.listView.height)
-    readonly property real topEdge: Math.min(root.itemHeight, topAnchor)
-    readonly property real bottomEdge: Math.max(sight - root.itemHeight, bottomAnchor)
-    readonly property real depth: pointer < topEdge ? pointer - topEdge : pointer > bottomEdge ? pointer - bottomEdge : 0
-    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? contentY > 0 : depth > 0 && contentY < reach)
-
-    function begin(name, y) {
-      var from = root.names.indexOf(name)
-      if (from < 1) return false
-      dropGlide.stop()
-      root.confirming = false
-      var ry = y - root.listView.originY
-      offset = ry - from * root.itemHeight
-      pointer = ry - contentY
-      topAnchor = pointer; bottomAnchor = pointer
-      liftedY = from * root.itemHeight
-      fromIndex = from; slot = from; lifted = name
-      root.cursor = from
-      return true
-    }
-    function slotOf(name) {
-      if (lifted === name) return slot
-      var at = root.names.indexOf(name)
-      if (lifted === "" || at < 0) return at
-      if (at > fromIndex && at <= slot) return at - 1
-      if (at < fromIndex && at >= slot) return at + 1
-      return at
-    }
-    function moveTo(y) {
-      if (lifted === "") return
-      var ry = y - root.listView.originY
-      pointer = ry - contentY
-      if (pointer > topAnchor) topAnchor = pointer
-      if (pointer < bottomAnchor) bottomAnchor = pointer
-      liftedY = Math.max(root.itemHeight, Math.min((root.names.length - 1) * root.itemHeight, ry - offset))
-      slot = Math.max(1, Layout.dragSlot(liftedY / root.itemHeight, slot, root.names.length))
-      root.cursor = slot
-    }
-    function end() {
-      var from = fromIndex, to = slot, name = lifted
-      if (from < 1 || to < 1) { cancel(); return }
-      var keepY = contentY
-      var targetY = to * root.itemHeight
-      var instant = Math.abs(liftedY - targetY) < 0.5 || Layout.duration(Style, 160) <= 0
-      if (instant) {
-        liftedY = targetY
-        lifted = ""; fromIndex = -1; slot = -1
-      } else {
-        fromIndex = to
-      }
-      if (from !== to) {
-        root.animateRows = false
-        root.moveRequested(name, to - from)
-        root.syncModel(false)
-        root.listView.contentY = root.clampY(keepY)
-      }
-      root.cursor = to
-      if (instant) {
-        root.showIndex(root.cursor, 0)
-        return
-      }
-      dropGlide.to = targetY
-      dropGlide.start()
-    }
-    function cancel() {
-      dropGlide.stop()
-      if (lifted === "") return
-      lifted = ""; fromIndex = -1; slot = -1
-    }
-  }
-  FrameAnimation {
-    running: dragCtl.edgeHeld
-    onTriggered: {
-      var by = 8 * Math.max(-2, Math.min(2, dragCtl.depth / root.itemHeight)) * root.itemHeight * Math.min(frameTime, 0.05)
+    listView: root.listView
+    items: root.names
+    pitch: root.itemHeight
+    sight: root.listView.height
+    reach: Math.max(0, root.listView.contentHeight - root.listView.height)
+    minIndex: 1
+    onScrollRequested: function(nextY) {
       root.stopScroll()
-      root.listView.contentY = root.listView.originY + Math.max(0, Math.min(dragCtl.reach, dragCtl.contentY + by))
+      root.listView.contentY = root.listView.originY + nextY
     }
-  }
-  Connections {
-    target: root.listView
-    function onContentYChanged() { if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + root.listView.contentY) }
-  }
-  NumberAnimation {
-    id: dropGlide
-    target: dragCtl; property: "liftedY"
-    duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic
-    onFinished: {
-      dragCtl.lifted = ""; dragCtl.fromIndex = -1; dragCtl.slot = -1
+    onSlotMoved: function(to) { root.cursor = to }
+    onCommitted: function(name, from, to) {
+      var keepY = dragCtl.contentY
+      root.animateRows = false
+      root.moveRequested(name, to - from)
+      root.syncModel(false)
+      root.listView.contentY = root.clampY(keepY)
+      root.cursor = to
+    }
+    onSettled: function(name, to) {
+      root.cursor = to
       root.syncModel(false)
       root.showIndex(root.cursor, 0)
     }
@@ -387,11 +311,9 @@ PickerSheet {
     readonly property bool asking: isCursor && root.confirming
     readonly property bool showsActions: named && !editing && !asking && isCursor && !lifted && !folding
     readonly property bool lifted: named && name === dragCtl.lifted
-    property real dragShift: dragCtl.lifted === "" || lifted ? 0
-      : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.itemHeight
-        : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.itemHeight : 0)
+    property real dragShift: lifted ? 0 : dragCtl.shiftFor(index)
     Behavior on dragShift {
-      enabled: dragCtl.lifted !== "" && !dropGlide.running && Layout.duration(Style, 160) > 0
+      enabled: dragCtl.lifted !== "" && !dragCtl.gliding && Layout.duration(Style, 160) > 0
       NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
     }
     property bool folding: false
@@ -435,7 +357,7 @@ PickerSheet {
       border.width: entry.lifted ? 1 : entry.isCursor ? Style.hoverBorderWidth : 0
       border.color: entry.lifted ? Style.normalBorderFor(root.look.foreground, Commons.Color.accent)
         : Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
+      Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     MouseArea {
@@ -452,9 +374,9 @@ PickerSheet {
         if (!dragged) {
           if (Math.abs(event.y - pressY) < 6) return
           dragged = true
-          dragCtl.begin(entry.name, entry.mapToItem(root.listView.contentItem, event.x, pressY).y)
+          root.beginDrag(entry.name, entry.mapToItem(root.listView.contentItem, event.x, pressY).y)
         }
-        dragCtl.moveTo(entry.mapToItem(root.listView.contentItem, event.x, event.y).y)
+        dragCtl.moveTo(entry.mapToItem(root.listView.contentItem, event.x, event.y).y - root.listView.originY)
       }
       onReleased: if (dragged) dragCtl.end()
       onCanceled: if (dragged) dragCtl.cancel()
@@ -493,21 +415,16 @@ PickerSheet {
       Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 100); easing.type: Easing.OutCubic } }
       anchors.right: count.left; anchors.rightMargin: Style.space(16)
       height: root.itemHeight; spacing: Style.space(6)
-      Button {
+      StonksButton {
         anchors.verticalCenter: parent.verticalCenter
-        bordered: true; hasCursor: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        look: root.look
+        hasCursor: true
         text: "Rename"
         onClicked: root.startRenaming(entry.index)
       }
-      Button {
+      StonksButton {
         anchors.verticalCenter: parent.verticalCenter
-        bordered: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
+        look: root.look
         text: "Delete…"
         onClicked: { root.askDelete(entry.index); justAsked.restart() }
       }
@@ -522,54 +439,24 @@ PickerSheet {
     }
   }
 
-  CursorSurface {
+  ConfirmRow {
     id: question
     parent: root.listView.contentItem
     visible: root.confirming
-    hasCursor: true
-    foreground: root.look.foreground
-    radius: root.look.retro ? 0 : Style.cornerRadius
+    look: root.look
+    inset: root.inset
+    itemHeight: root.itemHeight
     y: root.listView.originY + root.cursor * root.itemHeight
     width: root.listView.width
-    implicitHeight: Math.max(root.itemHeight, details.implicitHeight + Style.space(16))
-    Column {
-      id: details
-      x: root.inset; anchors.verticalCenter: parent.verticalCenter
-      width: confirm.x - x - root.inset; spacing: Style.space(4)
-      StonksText {
-        width: parent.width; text: "Delete " + root.pendingName + "?"
-        wrapMode: Text.Wrap; color: root.look.foreground
-        font.family: root.look.fontFamily; font.pixelSize: Style.font.body; font.bold: true
-      }
-      StonksText {
-        readonly property int n: root.choices[root.cursor]?.count || 0
-        width: parent.width
-        text: n === 0 ? "It's empty." : n === 1 ? "Its symbol stays in All." : "Its " + n + " symbols stay in All."
-        wrapMode: Text.Wrap; color: root.look.dim
-        font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall
-      }
+    title: "Delete " + root.pendingName + "?"
+    detail: {
+      var n = root.choices[root.cursor]?.count || 0
+      return n === 0 ? "It's empty." : n === 1 ? "Its symbol stays in All." : "Its " + n + " symbols stay in All."
     }
-    Row {
-      id: confirm
-      anchors.right: parent.right; anchors.rightMargin: root.inset
-      anchors.verticalCenter: parent.verticalCenter; spacing: Style.space(6)
-      Button {
-        bordered: true; hasCursor: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
-        text: "Delete"; enabled: !justAsked.running
-        onClicked: root.confirmDelete()
-      }
-      Button {
-        bordered: true
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        foreground: root.look.foreground; fontFamily: root.look.fontFamily; fontSize: Style.font.bodySmall
-        horizontalPadding: Style.space(10); verticalPadding: Style.space(5)
-        text: "Cancel"
-        onClicked: root.confirming = false
-      }
-    }
+    actionText: "Delete"
+    actionEnabled: !justAsked.running
+    onConfirmed: root.confirmDelete()
+    onCancelled: root.confirming = false
   }
 
   PickerSheet.InlineNameRow {

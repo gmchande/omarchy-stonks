@@ -153,8 +153,6 @@ FocusScope {
     settleFinished(hand)
   }
 
-  function resetPointer() { moveGate.reset() }
-
   NumberAnimation {
     id: scrollGlide
     target: sheetList
@@ -209,17 +207,11 @@ FocusScope {
       elide: Text.ElideRight
     }
 
-    Button {
+    StonksButton {
       id: doneBtn
       objectName: root.headingActionName
       anchors.right: parent.right
-      bordered: true
-      radius: root.look.retro ? 0 : Style.cornerRadius
-      foreground: root.look.foreground
-      fontFamily: root.look.fontFamily
-      fontSize: Style.font.bodySmall
-      horizontalPadding: Style.space(10)
-      verticalPadding: Style.space(5)
+      look: root.look
       text: root.headingAction
       onClicked: root.headingDismissed()
     }
@@ -294,28 +286,10 @@ FocusScope {
       }
     }
 
-    Controls.ScrollBar.vertical: Controls.ScrollBar {
+    Controls.ScrollBar.vertical: StonksScrollBar {
       id: sheetBar
-      z: 10
-      background: null
-      contentItem: Rectangle {
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        color: root.look.foreground
-        opacity: sheetBar.pressed ? 0.9 : sheetBar.hovered ? 0.6 : 0.32
-      }
-      onParentChanged: {
-        if (!parent) return
-        anchors.right = parent.right
-        anchors.top = parent.top
-        anchors.bottom = parent.bottom
-      }
-      width: Style.space(8)
-      padding: Style.space(2)
-      hoverEnabled: true
-      readonly property bool scrolls: sheetList.interactive
-      policy: scrolls ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
-      visible: scrolls
-      minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
+      look: root.look
+      scrolls: sheetList.interactive
       onPressedChanged: {
         if (pressed) { scrollGlide.stop(); root.handSettling = false }
         else root.settleOnRow()
@@ -486,7 +460,7 @@ FocusScope {
       text: "✕"
       onClicked: row.cancelled()
     }
-    Button {
+    StonksButton {
       id: submit
       objectName: row.actionName
       visible: row.editing
@@ -494,12 +468,8 @@ FocusScope {
       y: fieldLoader.y
       width: Style.space(60)
       height: row.fieldHeight
-      bordered: true
+      look: row.look
       hasCursor: true
-      radius: row.look.retro ? 0 : Style.cornerRadius
-      foreground: row.look.foreground
-      fontFamily: row.look.fontFamily
-      fontSize: Style.font.bodySmall
       horizontalPadding: Style.space(4)
       verticalPadding: 0
       text: row.action

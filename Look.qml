@@ -17,6 +17,10 @@ QtObject {
   readonly property color dimmer: Layout.dimmer(foreground, ground)
   readonly property color ghost: Util.alpha(foreground, 0.05)
 
+  function toneColor(tone) {
+    return tone === "up" ? upColor : tone === "down" ? downColor : dim
+  }
+
   component TrendColors: Item {
     id: trendColors
 

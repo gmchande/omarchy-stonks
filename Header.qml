@@ -102,7 +102,7 @@ Item {
       color: area.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
         : press.selected ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
         : area.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
+      Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120) } }
     }
 
     MouseArea {
@@ -176,8 +176,31 @@ Item {
   readonly property int textEnd: camera.x - Style.space(10)
   readonly property real lineWidth: Math.max(0, textEnd - textStart)
   readonly property real wordsRoom: Math.max(0, textEnd - statusWords.x)
-  // Try a tighter setting before shortening the status.
-  readonly property var measured: [form0, form1, form2].slice(0, statusForms.length)
+  // Try a tighter setting before shortening the status (2 FontMetrics instead
+  // of 6 hidden Text items).
+  FontMetrics {
+    id: spacedFormMetrics
+    font.family: root.look.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+    font.letterSpacing: 1
+  }
+  FontMetrics {
+    id: tightFormMetrics
+    font.family: root.look.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+  }
+  readonly property var measured: {
+    var sf = spacedFormMetrics.font
+    var tf = tightFormMetrics.font
+    var out = []
+    for (var i = 0; i < statusForms.length; i++) {
+      var w = String(statusForms[i] || "").toUpperCase()
+      out.push({ words: w, spaced: spacedFormMetrics.advanceWidth(w), tight: tightFormMetrics.advanceWidth(w) })
+    }
+    return out
+  }
   // Where none fits, the last, closed up and cut.
   readonly property var fit: {
     for (var i = 0; i < measured.length; i++) {
@@ -186,32 +209,6 @@ Item {
     }
     return { form: Math.max(0, measured.length - 1), tight: true }
   }
-  // Measured, never shown.
-  component FormWidths: Item {
-    property string words: ""
-    property string family: ""
-    readonly property real spaced: spacedWords.implicitWidth
-    readonly property real tight: tightWords.implicitWidth
-    visible: false
-    StonksText {
-      id: spacedWords
-      text: parent.words
-      font.family: parent.family
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      font.letterSpacing: 1
-    }
-    StonksText {
-      id: tightWords
-      text: parent.words
-      font.family: parent.family
-      font.pixelSize: Style.font.caption
-      font.bold: true
-    }
-  }
-  FormWidths { id: form0; words: String(root.statusForms[0] || "").toUpperCase(); family: root.look.fontFamily }
-  FormWidths { id: form1; words: String(root.statusForms[1] || "").toUpperCase(); family: root.look.fontFamily }
-  FormWidths { id: form2; words: String(root.statusForms[2] || "").toUpperCase(); family: root.look.fontFamily }
   StonksText {
     id: symbolText
     x: root.textStart
@@ -328,7 +325,7 @@ Item {
     cell: root.cell
     shape: Cells.cameraShape(root.lensBloom)
     color: lit || cameraPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
+    Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120) } }
 
     HeaderPress {
       id: cameraPress
@@ -350,7 +347,7 @@ Item {
     still: root.still
     pixel: root.cell - 1
     color: lookPress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
+    Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120) } }
 
     HeaderPress {
       id: lookPress
@@ -368,7 +365,7 @@ Item {
     cell: root.cell
     shape: Cells.MORE
     color: root.moreOpen || morePress.containsMouse ? root.look.foreground : root.look.dim
-    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120) } }
+    Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120) } }
     HeaderPress {
       id: morePress
       objectName: "moreButton"
@@ -392,13 +389,19 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    onShapeChanged: pen.requestPaint()
-    onColorChanged: pen.requestPaint()
+    function repaint() {
+      if (gridIcon.visible) { pen.dirty = false; pen.requestPaint() }
+      else pen.dirty = true
+    }
+    onVisibleChanged: if (visible && pen.dirty) { pen.dirty = false; pen.requestPaint() }
+    onShapeChanged: repaint()
+    onColorChanged: repaint()
     Canvas {
       id: pen
+      property bool dirty: false
       anchors.fill: parent
-      onWidthChanged: requestPaint()
-      onHeightChanged: requestPaint()
+      onWidthChanged: gridIcon.repaint()
+      onHeightChanged: gridIcon.repaint()
       onPaint: {
         var ctx = getContext("2d")
         ctx.reset()
@@ -473,10 +476,17 @@ Item {
     implicitWidth: mark.implicitWidth
     implicitHeight: mark.implicitHeight
 
-    onColorChanged: curve.requestPaint()
+    function repaintCurve() {
+      if (curveWrap.visible && lookIconItem.visible) { curve.dirty = false; curve.requestPaint() }
+      else curve.dirty = true
+    }
+    onVisibleChanged: if (visible && curveWrap.visible && curve.dirty) { curve.dirty = false; curve.requestPaint() }
+    onColorChanged: repaintCurve()
 
     Item {
+      id: curveWrap
       visible: lookIconItem.cellColumns < lookIconItem.points.length
+      onVisibleChanged: if (visible && curve.dirty) { curve.dirty = false; curve.requestPaint() }
       x: lookIconItem.cellColumns * (lookIconItem.pixel + lookIconItem.gap)
       width: Math.max(0, lookIconItem.width - x)
       height: lookIconItem.height
@@ -484,11 +494,12 @@ Item {
 
       Canvas {
         id: curve
+        property bool dirty: false
         x: -parent.x
         width: lookIconItem.width
         height: lookIconItem.height
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        onWidthChanged: lookIconItem.repaintCurve()
+        onHeightChanged: lookIconItem.repaintCurve()
         onPaint: {
           var ctx = getContext("2d")
           ctx.clearRect(0, 0, width, height)

@@ -7,7 +7,6 @@ import qs.Commons as Commons
 import qs.Ui
 import "Chart.js" as Chart
 import "Figures.js" as Figures
-import "Market.js" as Market
 import "Settings.js" as Settings
 import "Layout.js" as Layout
 
@@ -17,6 +16,7 @@ import "Layout.js" as Layout
 ListView {
   id: root
 
+  property var service: null
   property var view: ({ list: "", listKey: "=", order: "manual", reversed: false, changeMode: "pct", rows: [], shown: [], allSymbols: [] })
   property var quotes: ({})
   property var newestTrades: ({})
@@ -77,13 +77,6 @@ ListView {
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
     return true
   }
-  function sameMembers(a, b) {
-    if (!a || !b || a.length !== b.length) return false
-    var seen = Object.create(null)
-    for (var i = 0; i < a.length; i++) seen[a[i]] = true
-    for (var j = 0; j < b.length; j++) if (!seen[b[j]]) return false
-    return true
-  }
 
   property int lastPitch: 0
   property bool keepingCursor: false
@@ -110,7 +103,6 @@ ListView {
   property real glideTargetScroll: 0
   readonly property real headedY: glide.running ? glideTargetScroll : scrollY
   onOriginYChanged: if (glide.running) glideTo(glideTargetScroll)
-  onScrollYChanged: if (dragCtl.lifted !== "" && !dropGlide.running) dragCtl.moveTo(dragCtl.pointer + scrollY)
   onSightHeightChanged: keepCursorInSight()
   readonly property string cursorRow: Layout.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
     rowSize(), headedY, sightHeight)
@@ -172,7 +164,9 @@ ListView {
   interactive: contentHeight > height
   displayMarginBeginning: rowPitch
   displayMarginEnd: rowPitch
-  cacheBuffer: glide.running && Math.abs(glide.to - contentY) > height ? 0 : Math.max(rowPitch * 2, Math.ceil(sightHeight))
+  // Keep cached delegates alive even across fast glides so scrolling back
+  // never thrashes or blank-flashes sparklines.
+  cacheBuffer: Math.max(rowPitch * 4, Math.ceil(sightHeight))
 
   onMovementStarted: takeOver()
   onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && root.surfaceOpen) root.settleRows() })
@@ -186,23 +180,11 @@ ListView {
   }
 
   // Right-anchored vertical scrollbar (stays anchored across text size changes).
-  Controls.ScrollBar.vertical: Controls.ScrollBar {
+  Controls.ScrollBar.vertical: StonksScrollBar {
     id: scrollBar
     objectName: "watchScroll"
-    z: 10
-    background: null
-    contentItem: Rectangle {
-      radius: root.look.retro ? 0 : Style.cornerRadius
-      color: root.look.foreground
-      opacity: scrollBar.pressed ? 0.9 : scrollBar.hovered ? 0.6 : 0.32
-    }
-    onParentChanged: { if (parent) { anchors.right = parent.right; anchors.top = parent.top; anchors.bottom = parent.bottom } }
-    width: Style.space(8)
-    padding: Style.space(2)
-    hoverEnabled: true
-    policy: root.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
-    visible: root.interactive
-    minimumSize: Math.min(1, Style.space(24) / Math.max(1, availableHeight))
+    look: root.look
+    scrolls: root.interactive
   }
 
   // Compact wheel/touchpad scrolling (Omarchy 4.0.6+ safe).
@@ -284,11 +266,11 @@ ListView {
       scrolledUnder = cursorSymbol
   }
 
-  function entryOf(symbol) { return entries && entries[symbol] ? entries[symbol] : null }
-  function freshnessOf(symbol, quote, newestTrade) {
-    var q = quote !== undefined ? quote : (quotes[symbol] || null)
-    var nt = newestTrade !== undefined ? newestTrade : (newestTrades[symbol] || null)
-    return Market.freshness(entryOf(symbol), q, now, owed[symbol] || 0, !!asking[symbol], nt, !!nightFailed[symbol], calendars)
+  function lineForRow(symbol, quote, night) {
+    if (!quote) return null
+    if (service && typeof service.lineFor === "function") return service.lineFor(symbol, dayClock)
+    var day = Chart.lineDay(symbol, quote, hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null, calendars, dayClock)
+    return day ? { day: day, geometry: day.points.length ? Chart.chartGeometry(day, calendars) : null } : null
   }
 
   function moveCursor(delta) {
@@ -390,7 +372,7 @@ ListView {
       prev.destroy()
     }
     var snap = oldRow.quote && oldRow.view
-      ? { quote: oldRow.quote, day: oldRow.day, view: oldRow.view, status: oldRow.status, freshness: oldRow.freshness,
+      ? { quote: oldRow.quote, line: oldRow.line, day: oldRow.day, view: oldRow.view, status: oldRow.status, freshness: oldRow.freshness,
         newestOld: oldRow.newestOld, scrubX: oldRow.scrubX }
       : oldRow.heldSnapshot
     var ghost = foldGhostComponent.createObject(root.contentItem, {
@@ -401,11 +383,13 @@ ListView {
       scrollWidth: oldRow.scrollWidth,
       calendars: root.calendars,
       look: root.look,
+      seen: root.seen,
       quote: snap ? snap.quote : oldRow.quote,
+      line: snap ? snap.line : oldRow.line,
       day: snap ? snap.day : oldRow.day,
       view: snap ? snap.view : oldRow.view,
       status: snap ? snap.status : oldRow.status,
-      freshness: snap ? snap.freshness : oldRow.freshness,
+      fixedFreshness: snap ? snap.freshness : oldRow.freshness,
       newestOld: snap ? snap.newestOld : oldRow.newestOld,
       scrubX: snap ? snap.scrubX : oldRow.scrubX,
       minuteNow: oldRow.minuteNow,
@@ -436,65 +420,77 @@ ListView {
   }
   Component.onDestruction: dropFolds()
 
-  function display(next, animate, ms, targetScroll) {
-    if (sameList(displayedSymbols, next)) return
-    var dur = ms || 160
+  // Shared viewport-relative transition pass for both membership updates
+  // (`display`) and sort reorders (`reorderRows`), iterating only `liveDelegates`.
+  function transitionRows(next, animate, dur, targetScroll, isSort) {
     var anim = !!animate && visible && seen && !switching && Layout.duration(Style, dur) > 0
     var viewH = Math.max(sightHeight, height)
     var oldTop = contentY
     var oldBottom = oldTop + viewH
     var wasViewY = Object.create(null)
     var wasSeen = Object.create(null)
-    var wasSet = Object.create(null)
+    var wasIndex = Object.create(null)
     if (anim) {
-      var nextSet = Object.create(null)
-      for (var ns = 0; ns < next.length; ns++) nextSet[next[ns]] = true
-      for (var i = 0; i < displayedSymbols.length; i++) {
-        var sym = displayedSymbols[i]
-        wasSet[sym] = true
-        var existing = liveDelegates[sym]
-        var at = existing && existing.parent !== null ? existing.y + existing.shift : originY + i * rowPitch
-        wasViewY[sym] = at - oldTop
-        wasSeen[sym] = at + rowHeight > oldTop && at < oldBottom
-        if (!nextSet[sym] && existing && existing.parent !== null && existing.inSight && sym !== dragCtl.lifted)
-          spawnFold(sym, existing)
+      var nextSet = null
+      if (!isSort) {
+        nextSet = Object.create(null)
+        for (var ns = 0; ns < next.length; ns++) nextSet[next[ns]] = true
+      }
+      for (var i = 0; i < displayedSymbols.length; i++) wasIndex[displayedSymbols[i]] = i
+      for (var s in liveDelegates) {
+        var existing = liveDelegates[s]
+        if (!existing || existing.parent === null) continue
+        var at = existing.y + existing.shift
+        wasViewY[s] = at - oldTop
+        wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
+        if (!isSort && !nextSet[s] && existing.inSight && s !== dragCtl.lifted)
+          spawnFold(s, existing)
       }
     }
     var keepScroll = targetScroll !== undefined ? targetScroll : scrollY
+    if (isSort) { highlightSlide.stop(); highlightShift = 0 }
     displayedSymbols = next.slice()
     if (!anim) {
       dropFolds()
       if (scrollY > 0 && next.length < rowModel.count) contentY = originY
       Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      setScrollY(keepScroll)
+      if (isSort) focusFeatured()
+      else setScrollY(keepScroll)
       forceLayout()
+      if (isSort) forgetGoneCursor()
       listAnimTimer.stop()
       for (var k in liveDelegates) {
         var row = liveDelegates[k]
         if (row && row.parent !== null && !row.lifted) row.settle()
       }
     } else {
-      // Always update rowModel in place: zero originY drift, immediate slot
-      // layout for remaining rows while removed ghosts fold underneath, and
-      // active MouseArea grabs keep forwarding coordinates via holdingDrag.
       Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      setScrollY(keepScroll)
+      if (isSort) focusFeatured()
+      else setScrollY(keepScroll)
       forceLayout()
+      if (isSort) forgetGoneCursor()
       var newTop = contentY
-      var newBottom = newTop + viewH
+      var newBottom = newTop + (isSort ? sightHeight : viewH)
       var moved = false
-      for (var j = 0; j < displayedSymbols.length; j++) {
-        var s2 = displayedSymbols[j]
+      for (var s2 in liveDelegates) {
         var r2 = liveDelegates[s2]
         if (!r2 || r2.parent === null || r2.lifted) continue
         var inViewNow = r2.y + rowHeight > newTop && r2.y < newBottom
-        if (!wasSet[s2] && inViewNow) {
+        var hadBefore = wasIndex[s2] !== undefined
+        if (!isSort && !hadBefore && inViewNow) {
           r2.join()
           moved = true
+        } else if (isSort && !wasSeen[s2] && inViewNow) {
+          var newIdx = displayedSymbols.indexOf(s2)
+          var prevAt = hadBefore ? wasIndex[s2] : newIdx
+          r2.sortArrive(prevAt < newIdx ? -0.4 * rowPitch : 0.4 * rowPitch)
+          moved = true
         } else if (inViewNow || wasSeen[s2]) {
-          var d2 = wasViewY[s2] - (r2.y - newTop)
+          var prevY = wasViewY[s2] !== undefined ? wasViewY[s2] : (originY + (hadBefore ? wasIndex[s2] : 0) * rowPitch - oldTop)
+          var d2 = prevY - (r2.y - newTop)
           if (Math.abs(d2) >= 0.5) {
-            if (wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
+            if (isSort) r2.sortGlide(d2)
+            else if (wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
             else r2.sortArrive(d2 < 0 ? -0.4 * rowPitch : 0.4 * rowPitch)
             moved = true
           } else {
@@ -504,10 +500,15 @@ ListView {
           r2.settle()
         }
       }
-      if (moved || Object.keys(foldingRows).length > 0) { transitionMs = dur; listAnimTimer.restart() }
+      if (moved || (!isSort && Object.keys(foldingRows).length > 0)) { transitionMs = dur; listAnimTimer.restart() }
       else listAnimTimer.stop()
     }
-    if (glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
+    if (!isSort && glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
+  }
+
+  function display(next, animate, ms, targetScroll) {
+    if (sameList(displayedSymbols, next)) return
+    transitionRows(next, animate, ms || 160, targetScroll, false)
   }
 
   function pauseRows() {
@@ -564,70 +565,20 @@ ListView {
   function moveSelected(delta) { if (cursorRow) moveSymbol(cursorRow, delta) }
 
   readonly property alias reorder: dragCtl
-  QtObject {
+  DragReorder {
     id: dragCtl
-    property string lifted: ""
-    property real liftedY: 0
-    readonly property int fromIndex: lifted !== "" ? root.displayedSymbols.indexOf(lifted) : -1
-    property int slot: -1
-    property real offset: 0
-    property real pointer: 0
-    property real topAnchor: 0
-    property real bottomAnchor: 0
-    readonly property real reach: root.maxScroll
-    readonly property real topEdge: Math.min(root.rowPitch, topAnchor)
-    readonly property real bottomEdge: Math.max(root.sightHeight - root.rowPitch, bottomAnchor)
-    readonly property real depth: pointer < topEdge ? pointer - topEdge : pointer > bottomEdge ? pointer - bottomEdge : 0
-    readonly property bool edgeHeld: lifted !== "" && !dropGlide.running && (depth < 0 ? root.scrollY > 0 : depth > 0 && root.scrollY < reach)
-
-    function begin(symbol, y) {
-      var from = root.displayedSymbols.indexOf(symbol)
-      if (from < 0) return false
-      dropGlide.stop()
-      offset = y - from * root.rowPitch
-      pointer = y - root.scrollY
-      topAnchor = pointer; bottomAnchor = pointer
-      liftedY = from * root.rowPitch
-      slot = from; lifted = symbol
-      return true
+    listView: root
+    items: root.displayedSymbols
+    pitch: root.rowPitch
+    sight: root.sightHeight
+    reach: root.maxScroll
+    minIndex: 0
+    onScrollRequested: function(nextY) { root.takeOver(); root.setScrollY(nextY) }
+    onCommitted: function(symbol, from, to) {
+      root.commitManualOrder(Settings.movedSymbols(root.displayedSymbols, from, to))
     }
-    function moveTo(y) {
-      if (lifted === "") return
-      pointer = y - root.scrollY
-      if (pointer > topAnchor) topAnchor = pointer
-      if (pointer < bottomAnchor) bottomAnchor = pointer
-      liftedY = Math.max(0, Math.min((root.displayedSymbols.length - 1) * root.rowPitch, y - offset))
-      slot = Layout.dragSlot(liftedY / root.rowPitch, slot, root.displayedSymbols.length)
-    }
-    function end() {
-      var from = fromIndex, to = slot
-      if (from < 0 || to < 0 || to >= root.displayedSymbols.length) { cancel(); return }
-      if (from !== to)
-        root.commitManualOrder(Settings.movedSymbols(root.displayedSymbols, from, to))
-      dropGlide.to = to * root.rowPitch
-      dropGlide.start()
-    }
-    function cancel() {
-      dropGlide.stop()
-      if (lifted === "") return
-      lifted = ""; slot = -1
-    }
-  }
-  FrameAnimation {
-    running: dragCtl.edgeHeld
-    onTriggered: {
-      var by = 8 * Math.max(-2, Math.min(2, dragCtl.depth / root.rowPitch)) * root.rowPitch * Math.min(frameTime, 0.05)
-      root.takeOver()
-      root.setScrollY(root.scrollY + by)
-    }
-  }
-  NumberAnimation {
-    id: dropGlide
-    target: dragCtl; property: "liftedY"
-    duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic
-    onFinished: {
-      var at = root.displayedSymbols.indexOf(dragCtl.lifted)
-      dragCtl.lifted = ""; dragCtl.slot = -1
+    onSettled: function(symbol) {
+      var at = root.displayedSymbols.indexOf(symbol)
       if (at >= 0) root.scrollToRow(at)
     }
   }
@@ -654,56 +605,7 @@ ListView {
     if (sameList(next, displayedSymbols) || !seen || !visible || Layout.duration(Style, 220) <= 0) {
       layOut(); focusFeatured(); settleRows(); return
     }
-    var viewH = Math.max(sightHeight, height)
-    var oldTop = contentY
-    var oldBottom = oldTop + viewH
-    var wasViewY = Object.create(null)
-    var wasSeen = Object.create(null)
-    var wasIndex = Object.create(null)
-    for (var i = 0; i < displayedSymbols.length; i++) {
-      var s = displayedSymbols[i]
-      wasIndex[s] = i
-      var r = liveDelegates[s]
-      var at = r && r.parent !== null ? r.y + r.shift : originY + i * rowPitch
-      wasViewY[s] = at - oldTop
-      wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
-    }
-    highlightSlide.stop()
-    highlightShift = 0
-    displayedSymbols = next.slice()
-    // Sync in place so scrolled sorts keep originY steady and glide visible
-    // rows smoothly across viewport-relative positions, while settleRows() can
-    // cancel every animation synchronously on list switch.
-    Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-    focusFeatured()
-    forceLayout()
-    forgetGoneCursor()
-    var newTop = contentY
-    var newBottom = newTop + sightHeight
-    var moved = false
-    for (var j = 0; j < next.length; j++) {
-      var sym = next[j]
-      var row = liveDelegates[sym]
-      if (!row || row.parent === null) continue
-      var toSeen = row.y + rowHeight > newTop && row.y < newBottom
-      if (wasSeen[sym] && toSeen) {
-        var delta = wasViewY[sym] - (row.y - newTop)
-        if (Math.abs(delta) >= 0.5) { row.sortGlide(delta); moved = true }
-        else row.settle()
-      } else if (!wasSeen[sym] && toSeen) {
-        var prevAt = wasIndex[sym] !== undefined ? wasIndex[sym] : j
-        row.sortArrive(prevAt < j ? -0.4 * rowPitch : 0.4 * rowPitch)
-        moved = true
-      } else {
-        row.settle()
-      }
-    }
-    if (moved) {
-      transitionMs = 220
-      listAnimTimer.restart()
-    } else {
-      listAnimTimer.stop()
-    }
+    transitionRows(next, true, 220, undefined, true)
   }
 
   onViewChanged: {
@@ -793,19 +695,75 @@ ListView {
     color: Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
     border.width: row && row.cursor ? Style.hoverBorderWidth : 0
     border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
-    Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
+    Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
     Rectangle { z: -1; anchors.fill: parent; radius: parent.radius; visible: highlight.moving; color: root.look.ground }
   }
 
-  // Transient ghost component for 120 ms folding removals underneath gliding rows.
+  // Transient ghost component for 120 ms folding removals underneath gliding
+  // rows. Owns `foldAnim` + `Scale` so active delegates pay zero animation cost.
   Component {
     id: foldGhostComponent
     WatchlistRow {
+      id: foldRow
       overlay: true
       inSight: true
       inView: false
       z: -1
+      property real folded: 1
+      transform: Scale { yScale: foldRow.folded }
+      function startFold() {
+        if (folding) return
+        folding = true
+        foldAnim.restart()
+      }
+      function endFold() {
+        if (!folding) return
+        foldAnim.stop()
+        folding = false
+        folded = 1
+        opacity = 1
+      }
+      function pause() {
+        if (foldAnim.running) foldAnim.pause()
+      }
+      ParallelAnimation {
+        id: foldAnim
+        NumberAnimation { target: foldRow; property: "folded"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+        NumberAnimation { target: foldRow; property: "opacity"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+        onFinished: foldRow.endFold()
+      }
     }
+  }
+
+  // Shared live row data bindings used by both `liftedLoader` and `delegate`.
+  // Per-symbol `entry`/`owedSince`/`isAsking`/`isNightFailed` shield untouched
+  // rows from unrelated freshness cascades, and `live` stays true across
+  // `cacheBuffer` so scrolling back never clears or repaints cached sparklines.
+  component BoundRow: WatchlistRow {
+    id: bound
+    property bool live: true
+    readonly property var night: live && root.nights ? (root.nights[symbol] || null) : null
+    readonly property int sightScrub: inSight ? root.scrubShown : 0
+    scrollWidth: scrollBar.visible ? scrollBar.width : 0
+    calendars: root.calendars
+    look: root.look
+    seen: root.seen
+    quote: live ? (root.quotes[symbol] || null) : null
+    entry: live && root.entries ? (root.entries[symbol] || null) : null
+    newestTrade: live ? (root.newestTrades[symbol] || null) : null
+    now: root.now
+    owedSince: live ? (root.owed[symbol] || 0) : 0
+    isAsking: live && !!root.asking[symbol]
+    isNightFailed: live && !!root.nightFailed[symbol]
+    line: live ? root.lineForRow(symbol, quote, night) : null
+    view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade, sightScrub ? day : null, sightScrub) : null
+    newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
+    overnightList: root.overnightList
+    minuteNow: inSight && root.overnightList ? root.minuteNow : 0
+    sourceDown: root.sourceDown
+    pinned: symbol === root.pinned
+    featuredRow: symbol === root.featuredSymbol
+    scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
   }
 
   // Dedicated lifted-row overlay parented to root (outside ListView delegate
@@ -820,52 +778,29 @@ ListView {
     width: root.width
     height: root.rowHeight
     active: dragCtl.lifted !== ""
-    sourceComponent: WatchlistRow {
+    sourceComponent: BoundRow {
       overlay: true
       lifted: true
       symbol: dragCtl.lifted
-      scrollWidth: scrollBar.visible ? scrollBar.width : 0
-      calendars: root.calendars
-      look: root.look
       lineSeen: true
       inSight: true
       inView: root.surfaceOpen && root.seen
-      readonly property var night: root.nights ? (root.nights[symbol] || null) : null
-      readonly property var newestTrade: root.newestTrades[symbol] || null
-      quote: root.quotes[symbol] || null
-      day: quote ? Chart.lineDay(symbol, quote,
-        root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
-        root.calendars, root.dayClock) : null
-      view: quote ? Figures.listRow(quote, root.changeMode, newestTrade, root.scrubShown ? day : null, root.scrubShown) : null
-      status: root.entryOf(symbol) ? root.entryOf(symbol).status : "loading"
-      freshness: root.freshnessOf(symbol, quote, newestTrade)
-      newestOld: Figures.newestStale(view ? view.newest : null, root.now)
-      overnightList: root.overnightList
-      minuteNow: root.overnightList ? root.minuteNow : 0
-      sourceDown: root.sourceDown
-      pinned: symbol === root.pinned
-      featuredRow: symbol === root.featuredSymbol
       cursor: true
       removable: false
-      scrubX: day && root.scrubShown ? Chart.tradeFraction(day, root.scrubShown) : -1
     }
   }
 
-  delegate: WatchlistRow {
+  delegate: BoundRow {
     id: rowDelegate
     required property var model
     required property int index
     symbol: model.symbol
     width: root.width
     height: root.rowHeight
-    scrollWidth: scrollBar.visible ? scrollBar.width : 0
-    calendars: root.calendars
-    look: root.look
+    live: parent !== null
     lifted: symbol === dragCtl.lifted
-    dragShiftAnim: dragCtl.lifted !== "" && !dropGlide.running
-    dragShift: dragCtl.lifted === "" || lifted || dragCtl.fromIndex < 0 ? 0
-      : (index > dragCtl.fromIndex && index <= dragCtl.slot ? -root.rowPitch
-        : index < dragCtl.fromIndex && index >= dragCtl.slot ? root.rowPitch : 0)
+    dragShiftAnim: dragCtl.lifted !== "" && !dragCtl.gliding
+    dragShift: lifted ? 0 : dragCtl.shiftFor(index)
     listAnimating: root.listAnimating
     lineSeen: root.seenLines[symbol] === true
     ListView.delayRemove: holdingDrag && dragCtl.lifted !== ""
@@ -895,26 +830,8 @@ ListView {
 
     inSight: parent !== null && (lifted || (y + height > root.contentY - root.rowPitch && y < root.contentY + root.sightHeight + root.rowPitch))
     inView: inSight && root.surfaceOpen && root.seen
-    readonly property bool live: parent !== null && (inSight || folding)
-    readonly property var night: live ? (root.nights ? (root.nights[symbol] || null) : null) : null
-    readonly property var newestTrade: live ? (root.newestTrades[symbol] || null) : null
-    quote: live ? (root.quotes[symbol] || null) : null
-    day: live && quote ? Chart.lineDay(symbol, quote,
-      root.hasNightsMap ? (night ? ({ [symbol]: night }) : ({})) : null,
-      root.calendars, root.dayClock) : null
-    readonly property int sightScrub: inSight ? root.scrubShown : 0
-    view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade, sightScrub ? day : null, sightScrub) : null
-    status: live ? (root.entryOf(symbol) ? root.entryOf(symbol).status : "loading") : "loading"
-    freshness: live ? root.freshnessOf(symbol, quote, newestTrade) : null
-    newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
-    overnightList: root.overnightList
-    minuteNow: rowDelegate.inSight && root.overnightList ? root.minuteNow : 0
-    sourceDown: root.sourceDown
-    pinned: symbol === root.pinned
-    featuredRow: symbol === root.featuredSymbol
     cursor: symbol === root.cursorRow
     removable: symbol === root.cursorRow && symbol === root.cursorSymbol && symbol !== root.scrolledUnder && dragCtl.lifted === ""
-    scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
 
     onFeatureRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.featureRequested(symbol) }
     onUnpinRequested: function(x, y, second) {

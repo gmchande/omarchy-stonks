@@ -522,7 +522,7 @@ Item {
       height: on ? on.fillHeight : 0
       radius: selector.look.retro ? 0 : Style.cornerRadius
       color: Style.selectedFillFor(selector.look.foreground, Commons.Color.accent)
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+      Behavior on color { enabled: selector.seen; ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
     }
 
     Repeater {
@@ -561,7 +561,7 @@ Item {
           color: tokenMouse.pressed ? Style.pressedFillFor(selector.look.foreground, Commons.Color.accent)
             : parent.chosen ? "transparent"
             : (tokenMouse.containsMouse ? Style.hoverFillFor(selector.look.foreground, Commons.Color.accent) : "transparent")
-          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+          Behavior on color { enabled: selector.seen; ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
         }
 
         StonksText {
@@ -570,7 +570,7 @@ Item {
           text: String(parent.modelData).toUpperCase()
           color: parent.chosen ? selector.look.foreground : selector.look.dim
           font: selector.wordFont
-          Behavior on color { ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
+          Behavior on color { enabled: selector.seen; ColorAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) } }
         }
 
         MouseArea {

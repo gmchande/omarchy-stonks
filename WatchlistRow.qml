@@ -21,11 +21,19 @@ Rectangle {
   signal lineDrawn(string drawnSymbol)
   property var quote: null
   property var view: null
-  property string status: "loading"
+  property var entry: null
+  property var newestTrade: null
+  property int now: 0
+  property int owedSince: 0
+  property bool isAsking: false
+  property bool isNightFailed: false
+  property var fixedFreshness: null
+  property string status: entry ? entry.status : "loading"
   property bool pinned: false
   property bool featuredRow: false
   property bool cursor: false
   property bool removable: false
+  property bool seen: true
   property Look look
   property bool overlay: false
   property bool lifted: false
@@ -85,54 +93,24 @@ Rectangle {
     joinAnim.restart()
   }
 
-  // Folding removal: 120 ms bottom-up collapse on a transient ghost row.
+  // Set by transient `foldGhostComponent` ghosts; regular delegates allocate no
+  // fold animation or Scale transform.
   property bool folding: false
-  property real folded: 1
-  transform: [
-    Scale { yScale: row.folded },
-    Translate { y: row.overlay ? 0 : row.dragShift + row.shift }
-  ]
+  transform: Translate { y: row.overlay ? 0 : row.dragShift + row.shift }
 
   // Cached last rendered snapshot so a row folding out after Service drops
   // its quote keeps its price, detail, and sparkline for all 120 ms.
   property var heldSnapshot: null
   function captureSnapshot() {
     if (!overlay && !folding && quote && view)
-      heldSnapshot = { quote: quote, day: day, view: view, status: status, freshness: freshness, newestOld: newestOld, scrubX: scrubX }
+      heldSnapshot = { quote: quote, line: line, day: day, view: view, status: status, freshness: freshness, newestOld: newestOld, scrubX: scrubX }
   }
   onQuoteChanged: captureSnapshot()
   onViewChanged: captureSnapshot()
   onDayChanged: captureSnapshot()
   onFreshnessChanged: captureSnapshot()
 
-  function startFold() {
-    if (folding || lifted) return
-    var snap = quote && view
-      ? { quote: quote, day: day, view: view, status: status, freshness: freshness, newestOld: newestOld, scrubX: scrubX }
-      : heldSnapshot
-    if (snap) {
-      quote = snap.quote; day = snap.day; view = snap.view; status = snap.status; freshness = snap.freshness
-      newestOld = snap.newestOld; scrubX = snap.scrubX
-    }
-    folding = true
-    foldAnim.restart()
-  }
-  function endFold() {
-    if (!folding) return
-    foldAnim.stop()
-    folding = false
-    folded = 1
-    opacity = 1
-  }
-  ParallelAnimation {
-    id: foldAnim
-    NumberAnimation { target: row; property: "folded"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
-    NumberAnimation { target: row; property: "opacity"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
-    onFinished: row.endFold()
-  }
-
   function settle() {
-    endFold()
     shiftAnim.stop()
     sortArriveAnim.stop()
     joinAnim.stop()
@@ -144,7 +122,6 @@ Rectangle {
     removeShown = removable ? 1 : 0
   }
   function pause() {
-    if (foldAnim.running) foldAnim.pause()
     if (shiftAnim.running) shiftAnim.pause()
     if (sortArriveAnim.running) sortArriveAnim.pause()
     if (joinAnim.running) joinAnim.pause()
@@ -207,21 +184,23 @@ Rectangle {
   signal dragEnded()
   signal dragCanceled()
 
-  property var day: null
-  readonly property var geometry: day && day.points.length ? Chart.chartGeometry(day, calendars) : null
+  property var line: null
+  property var day: line ? line.day : null
+  readonly property var geometry: line ? line.geometry : (day && day.points.length ? Chart.chartGeometry(day, calendars) : null)
 
-  readonly property color trend: !view || view.tone === "flat" ? look.dim : view.tone === "up" ? look.upColor : look.downColor
+  readonly property color trend: look.toneColor(view ? view.tone : "flat")
   property bool newestOld: false
   property bool overnightList: false
   property int minuteNow: 0
-  property var freshness: null
+  readonly property var freshness: fixedFreshness !== null ? fixedFreshness
+    : Market.freshness(entry, quote, now, owedSince, isAsking, newestTrade, isNightFailed, calendars)
   property bool sourceDown: false
   readonly property var shownFreshness: sourceDown ? Market.quietFreshness(freshness) : freshness
   readonly property bool beforeFirst: !!view && !!view.beforeFirst
   readonly property bool showRestingNotes: scrubX < 0 && !beforeFirst
   readonly property bool warns: showRestingNotes && Market.freshnessWarns(shownFreshness)
   readonly property string freshnessNote: quote && showRestingNotes ? Market.freshnessText(shownFreshness, quote, calendars) : ""
-  readonly property string rowNote: showRestingNotes ? Figures.rowNote(quote, view, overnightList, minuteNow) : ""
+  readonly property string rowNote: showRestingNotes ? Figures.rowNote(quote, view, overnightList, minuteNow, calendars) : ""
   readonly property string rowName: view ? view.name : ""
   readonly property string noteTag: freshnessNote !== "" && !warns
     ? Format.sentenceCase(freshnessNote)
@@ -247,7 +226,7 @@ Rectangle {
   border.color: lifted ? Style.normalBorderFor(look.foreground, Commons.Color.accent)
     : Style.hoverBorderFor(look.foreground, Commons.Color.accent)
 
-  Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
+  Behavior on color { enabled: row.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
 
   Rectangle {
     z: -1
@@ -345,7 +324,7 @@ Rectangle {
     function hit(px, py) { return visible && px >= x && px < x + width && py >= y && py < y + height }
     readonly property bool hovered: mouse.containsMouse && hit(mouse.mouseX, mouse.mouseY)
     property color ink: hovered ? row.look.foreground : row.look.dim
-    Behavior on ink { ColorAnimation { duration: Layout.duration(Style, 60) } }
+    Behavior on ink { enabled: row.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
 
     Rectangle {
       anchors.fill: parent
@@ -353,7 +332,7 @@ Rectangle {
       radius: row.look.retro ? 0 : Style.cornerRadius
       color: action.hovered && mouse.pressed && action.pressed && !mouse.dragged ? Style.pressedFillFor(row.look.foreground, Commons.Color.accent)
         : action.hovered ? Style.hoverFillFor(row.look.foreground, Commons.Color.accent) : "transparent"
-      Behavior on color { ColorAnimation { duration: Layout.duration(Style, 60) } }
+      Behavior on color { enabled: row.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
     }
 
     StonksText {

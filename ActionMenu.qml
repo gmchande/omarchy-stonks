@@ -59,6 +59,7 @@ FocusScope {
   property bool cursorActive: false
 
   readonly property var entries: {
+    if (!open && !reveal.drawn) return []
     var out = []
     if (mode === "sort") {
       var chosen = Layout.sortIndex(order, reversed)
@@ -72,7 +73,7 @@ FocusScope {
         var move = quote ? Figures.rowModel(quote, 0, unit, newest) : null
         out.push({ kind: "item", unit: unit, objectName: "unit-" + unit, label: unit === "pct" ? "Percent" : "Amount",
           ticked: changeMode === unit, detail: move ? Format.lookSigns(move.changeText, look.retro) : "",
-          detailColor: move?.tone === "up" ? look.upColor : move?.tone === "down" ? look.downColor : look.dim })
+          detailColor: look.toneColor(move ? move.tone : "flat") })
       })
     } else if (mode === "more") {
       if (barPill) {
@@ -268,18 +269,18 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             width: Style.space(28)
             height: Style.space(14)
-            radius: height / 2
+            radius: root.look.retro ? 0 : height / 2
             color: slot.entry.on ? Commons.Color.accent : Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-            Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
+            Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
             Rectangle {
               y: Style.space(2)
               x: slot.entry.on ? parent.width - width - y : y
               width: parent.height - 2 * y
               height: width
-              radius: width / 2
+              radius: root.look.retro ? 0 : width / 2
               color: slot.entry.on ? root.look.ground : root.look.dim
-              Behavior on color { ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-              Behavior on x { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
+              Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
+              Behavior on x { enabled: root.seen; NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
             }
           }
         }

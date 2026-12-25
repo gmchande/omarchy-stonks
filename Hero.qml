@@ -1,6 +1,5 @@
 import QtQuick
 import qs.Commons
-import qs.Ui
 import "Cells.js" as Cells
 import "Figures.js" as Figures
 import "Format.js" as Format
@@ -173,18 +172,13 @@ Item {
     font: captionMetrics.font
     elide: Text.ElideLeft
   }
-  Button {
+  StonksButton {
     id: retry
     objectName: "rangeRetry"
     visible: root.offersRetry
     anchors.right: parent.right
     anchors.verticalCenter: stamp.verticalCenter
-    bordered: true
-    radius: root.look.retro ? 0 : Style.cornerRadius
-    foreground: root.look.foreground
-    fontFamily: root.look.fontFamily
-    fontSize: Style.font.bodySmall
-    horizontalPadding: Style.space(10)
+    look: root.look
     verticalPadding: Style.space(3)
     text: "Retry"
     onClicked: root.retryRequested()
@@ -195,10 +189,6 @@ Item {
 
   property bool changeCycles: true
   signal changeClicked()
-
-  function toneColor(tone) {
-    return tone === "up" ? look.upColor : tone === "down" ? look.downColor : look.dim
-  }
 
   implicitHeight: baselineY + captionDrop + Math.ceil(captionMetrics.descent)
   implicitWidth: parent ? parent.width : 0
@@ -264,7 +254,7 @@ Item {
     text: Format.lookSigns(root.lines.move, root.look.retro)
     onTextChanged: Qt.callLater(root.takePrice)
     // An old night's move dims with its price.
-    color: root.newestOld ? root.look.dim : root.toneColor(root.view ? root.view.tone : "flat")
+    color: root.newestOld ? root.look.dim : root.look.toneColor(root.view ? root.view.tone : "flat")
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.display
     font.bold: true
@@ -319,7 +309,7 @@ Item {
       id: extendedMove
       visible: text !== ""
       text: root.extended ? Format.lookSigns(root.extended.changeText, root.look.retro) : ""
-      color: extendedLine.old ? root.look.dim : root.toneColor(root.extended ? root.extended.tone : "flat")
+      color: extendedLine.old ? root.look.dim : root.look.toneColor(root.extended ? root.extended.tone : "flat")
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true
@@ -338,7 +328,7 @@ Item {
       id: sinceMove
       visible: root.sinceShown
       text: root.since ? Format.lookSigns(root.since.changeText, root.look.retro) : ""
-      color: root.toneColor(root.since ? root.since.tone : "flat")
+      color: root.look.toneColor(root.since ? root.since.tone : "flat")
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true
@@ -378,7 +368,7 @@ Item {
       visible: text !== ""
       text: Format.lookSigns(root.caption.changeText, root.look.retro)
       onTextChanged: Qt.callLater(root.takePrice)
-      color: root.newestOld ? root.look.dim : root.toneColor(root.caption.tone)
+      color: root.newestOld ? root.look.dim : root.look.toneColor(root.caption.tone)
       font.family: root.look.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true
@@ -484,11 +474,17 @@ Item {
     width: grid.columns * cell
     height: 6 * cell
 
-    onGridChanged: requestPaint()
-    onCellChanged: requestPaint()
-    onGapChanged: requestPaint()
-    onColorChanged: requestPaint()
-    onGhostColorChanged: requestPaint()
+    property bool dirty: false
+    function repaint() {
+      if (visible) { dirty = false; requestPaint() }
+      else dirty = true
+    }
+    onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
+    onGridChanged: repaint()
+    onCellChanged: repaint()
+    onGapChanged: repaint()
+    onColorChanged: repaint()
+    onGhostColorChanged: repaint()
 
     onPaint: {
       var ctx = getContext("2d")

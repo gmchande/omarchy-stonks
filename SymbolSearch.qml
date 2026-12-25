@@ -60,8 +60,43 @@ PickerSheet {
   property bool filling: false
   property var added: []
   property string resumed: ""
-  property var feed
+  property var service: null
+  property bool onScreen: true
   property string failure: ""
+
+  QtObject {
+    id: searchFeed
+    property var gate: root.service ? root.service.yahooGate : null
+    property bool active: root.active
+    property string wanted: root.searchText.trim()
+    property bool out: false
+    property var core: null
+    signal asked()
+    signal ended()
+    signal answered(string query, var found, string why)
+    function ensureCore() {
+      if (core) return core
+      if (!root.service || typeof root.service.createSearchFeed !== "function") return null
+      core = root.service.createSearchFeed({
+        mayAsk: function() { return root.onScreen && root.service && root.service.screensClear() },
+        onAsked: function() { searchFeed.out = true; searchFeed.asked() },
+        onEnded: function() { searchFeed.out = false; searchFeed.ended() },
+        onAnswered: function(query, found, why) { searchFeed.answered(query, found, why) }
+      })
+      core.setActive(active); core.setWanted(wanted)
+      return core
+    }
+    onGateChanged: { if (core) { core.destroy(); core = null }; if (active) ensureCore() }
+    onActiveChanged: { var c = core || (active ? ensureCore() : null); if (c) c.setActive(active) }
+    onWantedChanged: { var c = core || (wanted !== "" ? ensureCore() : null); if (c) c.setWanted(wanted) }
+    function askSoon() { var c = ensureCore(); if (c) c.askSoon() }
+    function askAgain() { var c = ensureCore(); if (c) c.askAgain() }
+    function sendWaiting() { if (core) core.sendWaiting() }
+    function forget() { if (core) core.forget() }
+    function drop() { if (core) core.drop() }
+    Component.onDestruction: if (core) { core.destroy(); core = null }
+  }
+  function sendWaiting() { searchFeed.sendWaiting() }
 
   function actionFor(symbol) {
     if (putBack && symbol === putBack.symbol) return "Undo"
@@ -69,10 +104,10 @@ PickerSheet {
   }
   function emptyResults() {
     var out = []
-    var seen = {}
+    var seen = Object.create(null)
     var push = function(item) { if (!item || seen[item.symbol]) return; seen[item.symbol] = true; out.push(item) }
     if (putBack) push(putBack)
-    var addedBySym = {}
+    var addedBySym = Object.create(null)
     for (var a = 0; a < added.length; a++) addedBySym[added[a].symbol] = added[a]
     for (var i = 0; i < available.length; i++) {
       var item = available[i]
@@ -136,7 +171,7 @@ PickerSheet {
     slow = false
     stopScroll()
     listView.contentY = 0
-    feed.forget()
+    searchFeed.forget()
     enterFor = ""
     added = []
     searchField.text = ""
@@ -146,7 +181,7 @@ PickerSheet {
     if (kept !== "") searchField.text = kept
   }
 
-  function cancel() { feed.forget(); enterFor = ""; cancelled() }
+  function cancel() { searchFeed.forget(); enterFor = ""; cancelled() }
 
   function handleKey(event) {
     var repeat = !!event.isAutoRepeat
@@ -166,7 +201,7 @@ PickerSheet {
   function retry() {
     if (stale || answer !== "failed" || failure === "missing") return
     answer = ""
-    feed.askAgain()
+    searchFeed.askAgain()
   }
 
   function take(index) { if (!dimmed(index)) { showResult(index); accept(index, true) } }
@@ -181,7 +216,7 @@ PickerSheet {
     }
     if (resultsQuery === "") { results = []; answer = "" }
     if (Search.benchmark(text)) showResult(0)
-    feed.askSoon()
+    searchFeed.askSoon()
   }
 
   function choose(index) {
@@ -226,15 +261,15 @@ PickerSheet {
     if (taken) root.accept(root.resultIndex)
   }
 
-  function suspend() { slowSearch.stop(); enterFor = ""; feed.drop() }
+  function suspend() { slowSearch.stop(); enterFor = ""; searchFeed.drop() }
 
   Connections {
-    target: root.feed
+    target: searchFeed
     function onAsked() { if (root.answer === "" && !root.slow) slowSearch.restart() }
     function onEnded() { slowSearch.stop() }
     function onAnswered(query, found, why) { root.land(query, found, why) }
   }
-  Timer { id: slowSearch; interval: 250; onTriggered: if (root.feed.out && root.answer === "") root.slow = true }
+  Timer { id: slowSearch; interval: 250; onTriggered: if (searchFeed.out && root.answer === "") root.slow = true }
 
   listDelegate: Rectangle {
     id: resultRow
@@ -439,17 +474,11 @@ PickerSheet {
       Keys.onPressed: function(event) { root.handleKey(event) }
     }
 
-    Button {
+    StonksButton {
       id: cancelButton
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      bordered: true
-      radius: root.look.retro ? 0 : Style.cornerRadius
-      foreground: root.look.foreground
-      fontFamily: root.look.fontFamily
-      fontSize: Style.font.bodySmall
-      horizontalPadding: Style.space(10)
-      verticalPadding: Style.space(5)
+      look: root.look
       text: root.filling ? "Done" : "Cancel"
       onClicked: root.cancel()
     }

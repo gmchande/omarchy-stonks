@@ -43,8 +43,7 @@ Item {
 
   readonly property bool hasLine: form === "sparkline" || form === "full"
   readonly property bool hasPrice: form === "text" || form === "full"
-  readonly property color moveColor: !stock ? (warns ? look.foreground : look.dim) : old ? look.dim : toneColor(stock.tone)
-  function toneColor(tone) { return tone === "up" ? look.upColor : tone === "down" ? look.downColor : look.dim }
+  readonly property color moveColor: !stock ? (warns ? look.foreground : look.dim) : old ? look.dim : look.toneColor(stock.tone)
 
   implicitWidth: form === "icon" && iconItem ? iconItem.implicitWidth
     : form === "stacked" ? Style.bar.iconSlot : words.implicitWidth
@@ -124,7 +123,7 @@ Item {
     id: smoothLine
     SmoothChart.Sparkline {
       geometry: face.geometry
-      lineColor: face.toneColor(face.stock ? face.stock.dayTone : "")
+      lineColor: face.look.toneColor(face.stock ? face.stock.dayTone : "")
       baselineColor: Util.alpha(face.look.foreground, 0.25)
       greyColor: face.look.dim
       lineWidth: 1.5
@@ -136,7 +135,7 @@ Item {
     id: retroLine
     RetroSparkline {
       geometry: face.geometry
-      upColor: face.toneColor(face.stock ? face.stock.dayTone : "")
+      upColor: face.look.toneColor(face.stock ? face.stock.dayTone : "")
       downColor: upColor
       baselineColor: Util.alpha(face.look.foreground, 0.25)
       ground: face.look.ground
@@ -250,7 +249,7 @@ Item {
           fontFamily: face.look.fontFamily
           fontSize: modelData.text.length > 3 ? face.fontSize * 0.9 : face.fontSize
           color: !modelData.move ? face.look.foreground : face.old ? face.look.dim
-            : face.toneColor(face.stackedMove.sign > 0 ? "up" : face.stackedMove.sign < 0 ? "down" : "")
+            : face.look.toneColor(face.stackedMove.sign > 0 ? "up" : face.stackedMove.sign < 0 ? "down" : "")
         }
       }
     }

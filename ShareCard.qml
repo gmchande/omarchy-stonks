@@ -63,10 +63,6 @@ Rectangle {
   readonly property real scrubX: !scrubT ? -1 : history ? History.historyFraction(history, scrubT)
     : shownDay ? Chart.fractionAtTime(shownDay, scrubT) : -1
 
-  function toneColor(tone) {
-    return tone === "up" ? upColor : tone === "down" ? downColor : look.dim
-  }
-
   readonly property real tiny: 22 * u
 
   width: 1200 * u
@@ -170,7 +166,7 @@ Rectangle {
     figure: root.move[0]
     // The price beside it already names the money.
     unit: root.move[1] && root.move[1] !== price.unit ? root.move[1] : ""
-    ink: root.toneColor(root.view ? root.view.tone : "flat")
+    ink: root.look.toneColor(root.view ? root.view.tone : "flat")
   }
 
   // Under the price, when it was, and in which session unless the move's own
@@ -193,7 +189,7 @@ Rectangle {
     Word {
       id: percent
       text: root.span !== "" && root.view.unit === "abs" ? Format.lookSigns(root.lines.caption.changeText, root.retro) : ""
-      color: root.toneColor(root.lines.caption.tone)
+      color: root.look.toneColor(root.lines.caption.tone)
       font.bold: true
     }
     Word { text: percent.visible ? root.span.charAt(0).toLowerCase() + root.span.slice(1) : root.span }

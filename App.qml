@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "Format.js" as Format
 import "History.js" as History
 // The Stonks window. StonksBody does the rest; it is built as the window
@@ -26,8 +27,6 @@ Item {
 
   readonly property bool ready: !!(service && service.ready)
   readonly property bool opened: window.visible
-  readonly property string featuredSymbol: ready ? service.featuredSymbol : ""
-  readonly property string range: ready ? service.range : "1D"
   readonly property var body: bodyLoader.item
   readonly property alias floatingWindow: window
 
@@ -76,7 +75,7 @@ Item {
     if (ready) service.refresh()
   }
 
-  function refocusKeys() { Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() }) }
+  function refocusKeys() { Qt.callLater(function() { if (bodyKeys) bodyKeys.forceActiveFocus() }) }
 
   // A window summoned while its service starts draws its chart in once ready.
   onReadyChanged: if (ready) Qt.callLater(function() {
@@ -99,29 +98,48 @@ Item {
     // The compositor's close freezes the body as ours does.
     onVisibleChanged: if (!visible && !root.closingFromHost) root.close()
 
-    FocusScope {
+    PanelKeyCatcher {
       id: keyCatcher
       objectName: "keyCatcher"
       anchors.fill: parent
-      focus: true
-      function pressKey(event) {
-        var body = root.body
-        if (body.ownsKeys) return
-        if (event.key === Qt.Key_Escape) {
-          if (!event.isAutoRepeat) {
-            if (body.showingHelp) body.closeHelp()
-            else if (!body.endScrub()) root.close()
-          }
-          event.accepted = true
-        } else if (body.pressKey(event)) event.accepted = true
+      blocked: !root.body || root.body.ownsKeys
+      // Omarchy's panel keys: j k and h l move, Space activates, x removes.
+      onMoveRequested: function(dx, dy) {
+        if (!root.body) return
+        if (dy !== 0) root.body.moveCursor(dy)
+        if (dx !== 0) root.body.nudgeScrub(dx)
       }
-      Keys.onPressed: function(event) { keyCatcher.pressKey(event) }
+      onActivateRequested: if (root.body) root.body.featureSymbol(root.body.watchlist.cursorRow)
+      onDeleteRequested: if (root.body) root.body.removeSelected()
+      onCloseRequested: {
+        if (!root.body) return
+        if (root.body.showingHelp) root.body.closeHelp()
+        else if (!root.body.endScrub()) root.close()
+      }
+
+      Item {
+        id: bodyKeys
+        objectName: "bodyKeys"
+        focus: true
+        function pressKey(event) {
+          if (keyCatcher.blocked || !root.body) return false
+          if (root.body.pressKey(event)) { event.accepted = true; return true }
+          if (event.isAutoRepeat && (event.key === Qt.Key_Escape
+              || event.key === Qt.Key_Space
+              || event.key === Qt.Key_X || event.text === "x" || event.text === "X")) {
+            event.accepted = true
+            return true
+          }
+          return false
+        }
+        Keys.onPressed: function(event) { bodyKeys.pressKey(event) }
+      }
 
       MouseArea {
         anchors.fill: parent
         visible: !!root.body && (root.body.moreOpen || root.body.rowMenu !== null || root.body.listMenuOpen || root.body.orderMenuOpen)
         acceptedButtons: Qt.AllButtons
-        onClicked: root.body.closeViews()
+        onClicked: root.body.dismissPopup()
         onWheel: function(wheel) { wheel.accepted = true }
       }
 
