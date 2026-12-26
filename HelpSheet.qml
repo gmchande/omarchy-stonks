@@ -36,7 +36,7 @@ PickerSheet {
     { title: "Chart", rows: [
       { key: "← →", does: "Move along the chart" },
       { key: "[ ]", does: "Change the range" },
-      { key: "s", does: "Switch chart style" }
+      { key: "s", does: "Switch smooth and retro" }
     ]},
     { title: "Menus", rows: [
       { key: "w", does: "Open your watchlists" },
@@ -131,7 +131,6 @@ PickerSheet {
 
     PanelSectionHeader {
       text: helpGroup.modelData.title.toUpperCase()
-      color: helpGroup.look.dim
       foreground: helpGroup.look.foreground
       fontFamily: helpGroup.look.fontFamily
     }
@@ -143,7 +142,7 @@ PickerSheet {
         id: helpRow
         required property var modelData
         width: helpGroup.width
-        spacing: Style.space(10)
+        spacing: Style.space(16)
 
         StonksText {
           width: helpGroup.keyWidth
@@ -154,7 +153,7 @@ PickerSheet {
           font.bold: true
         }
         StonksText {
-          width: parent.width - helpGroup.keyWidth - parent.spacing - Style.space(8)
+          width: parent.width - helpGroup.keyWidth - parent.spacing
           text: helpRow.modelData.does
           color: helpGroup.look.dim
           font.family: helpGroup.look.fontFamily

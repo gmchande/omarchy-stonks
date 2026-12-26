@@ -8,7 +8,7 @@ import "Format.js" as Format
 import "Layout.js" as Layout
 
 // A symbol's lists: a checkbox per list (All first, with inline confirmation
-// when unticking All on a multi-list stock) and pinned "+  New watchlist…".
+// when unticking All on a multi-list stock) and pinned "+  New watchlist".
 PickerSheet {
   id: root
 
@@ -165,7 +165,9 @@ PickerSheet {
       anchors.verticalCenter: parent.verticalCenter
       width: Style.space(16)
       height: width
-      radius: root.look.retro ? 0 : Style.cornerRadius
+      // As Omarchy's own checkbox is drawn (`MultiSelect`): half the corner,
+      // and a tick that fills the box.
+      radius: root.look.retro ? 0 : Math.max(2, Style.cornerRadius / 2)
       color: entry.ticked ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
       borderSpec: Border.controlSpec(entry.ticked ? "selected" : "normal", root.look.foreground, Commons.Color.accent)
 
@@ -178,9 +180,9 @@ PickerSheet {
         opacity: root.look.retro ? (check > 0.35 ? 1 : check / 0.35) : check
         scale: root.look.retro ? (check >= 0.7 ? 1 : 0.75) : (0.6 + 0.4 * check)
         text: "✓"
-        color: root.look.foreground
+        color: Style.selectedStateColor(root.look.foreground, Commons.Color.accent)
         font.family: root.look.fontFamily
-        font.pixelSize: Style.font.caption
+        font.pixelSize: Math.round(box.height * 0.85)
         font.bold: true
         function snap() { checkAnim.stop(); forSymbol = root.symbol; check = entry.ticked ? 1 : 0 }
         Connections {

@@ -231,6 +231,33 @@ PickerSheet {
 
   function take(index) { if (!dimmed(index)) { showResult(index); accept(index, true) } }
 
+  // Adding moves the stock to the top, so a double-click's second press is
+  // on the button of the row that came under it. It isn't another Add.
+  property real tookY: 0
+  Timer { id: justTook; interval: Application.styleHints.mouseDoubleClickInterval }
+  function takeFrom(button, index) {
+    var y = button.mapToItem(null, 0, 0).y
+    if (justTook.running && Math.abs(y - tookY) < button.height) return
+    tookY = y
+    justTook.restart()
+    take(index)
+  }
+
+  // The pointer moves the light as the keys do, so one row is lit, and Enter
+  // takes it. Only the keys and a click open a row's chart: a pointer on its
+  // way across the list isn't asking for each stock's.
+  onPointerMoved: function(x, y) { pointAt(x, y) }
+  function pointAt(x, y) {
+    var at = listView.mapFromItem(null, x, y)
+    if (at.x < 0 || scrollBar.pressed || (scrollBar.visible && at.x >= listView.width - scrollBar.width)
+        || at.y < 0 || at.y >= listView.height) return
+    var index = Math.floor((at.y + listView.contentY - listView.originY) / rowPitch)
+    if (index < 0 || index >= shown.length || index === resultIndex || dimmed(index)) return
+    ownLit = false
+    resultIndex = index
+    chosenSymbol = shown[index].symbol
+  }
+
   function setQuery(text) {
     var changed = text.trim() !== searchText.trim()
     searchText = text
@@ -312,8 +339,7 @@ PickerSheet {
     height: root.rowHeight
     radius: root.look.retro ? 0 : Style.cornerRadius
     color: rowMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
-      : chosen ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
-      : rowMouse.containsMouse ? Style.normalFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
+      : chosen ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent) : "transparent"
     Behavior on color { enabled: !root.still; ColorAnimation { duration: Layout.duration(Style, 60) } }
     border.width: chosen ? Style.hoverBorderWidth : 0
     border.color: Style.hoverBorderFor(root.look.foreground, Commons.Color.accent)
@@ -363,36 +389,18 @@ PickerSheet {
         font.pixelSize: Style.font.caption
         elide: Text.ElideRight
       }
-      BorderSurface {
+      StonksButton {
+        id: action
         objectName: "searchAction"
         anchors.verticalCenter: parent.verticalCenter
         width: root.buttonWidth
-        height: addLabel.implicitHeight + Style.space(12)
-        radius: root.look.retro ? 0 : Style.cornerRadius
-        borderSpec: Border.controlSpec("normal", root.look.foreground, Commons.Color.accent)
-        color: actionMouse.pressed ? Style.pressedFillFor(root.look.foreground, Commons.Color.accent)
-          : actionMouse.containsMouse ? Style.hoverFillFor(root.look.foreground, Commons.Color.accent)
-          : resultRow.chosen ? Style.selectedFillFor(root.look.foreground, Commons.Color.accent)
-          : Style.normalFillFor(root.look.foreground, Commons.Color.accent)
-        Behavior on color { enabled: !root.still; ColorAnimation { duration: Layout.duration(Style, 60) } }
-        StonksText {
-          id: addLabel
-          anchors.centerIn: parent
-          text: root.actionFor(resultRow.modelData.symbol)
-          color: resultRow.chosen ? Style.selectedStateColor(root.look.foreground, Commons.Color.accent) : root.look.foreground
-          font: root.buttonFont
-        }
-        MouseArea {
-          id: actionMouse
-          anchors.fill: parent
-          enabled: !resultRow.dimmed
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.take(resultRow.index)
-          // Adding moves the stock to the top, so a double-click's second press
-          // is on the row above. It isn't another Add.
-          onDoubleClicked: {}
-        }
+        look: root.look
+        // Enter takes the lit row's.
+        hasCursor: resultRow.chosen
+        enabled: !resultRow.dimmed
+        fontSize: root.buttonFont.pixelSize
+        text: root.actionFor(resultRow.modelData.symbol)
+        onClicked: root.takeFrom(action, resultRow.index)
       }
     }
   }
@@ -505,10 +513,13 @@ PickerSheet {
       Keys.onPressed: function(event) { root.handleKey(event) }
     }
 
+    // As tall as the field beside it.
     StonksButton {
       id: cancelButton
       anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
+      anchors.top: searchField.top
+      anchors.bottom: searchField.bottom
+      verticalPadding: 0
       look: root.look
       text: root.filling ? "Done" : "Cancel"
       onClicked: root.cancel()

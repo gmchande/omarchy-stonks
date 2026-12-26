@@ -281,7 +281,7 @@ Rectangle {
   // The dashed line's name, and whose picture it is.
   Row {
     x: root.margin
-    y: 628 * root.u - dashText.baselineOffset
+    y: 611 * root.u - dashText.baselineOffset
     visible: root.dashed !== ""
     spacing: 14 * root.u
     Row {
@@ -294,7 +294,7 @@ Rectangle {
   TextMetrics { id: signedCap; font: signed.font; text: "S" }
   Row {
     x: root.width - root.margin - width
-    y: 628 * root.u - signed.baselineOffset
+    y: 611 * root.u - signed.baselineOffset
     spacing: 11 * root.u
     Animals.Sprite {
       objectName: "brandMark"

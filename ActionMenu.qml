@@ -50,7 +50,8 @@ FocusScope {
   signal helpRequested()
   signal orderChosen(string order, bool reversed)
   signal unitChosen(string mode)
-  signal lineTaken(int index)
+  // `pointed`: taken by a click, not a key.
+  signal lineTaken(int index, bool pointed)
   signal dismissed()
 
   readonly property int inset: Style.space(4)
@@ -102,6 +103,15 @@ FocusScope {
   readonly property var items: entries.filter(function(entry) { return entry.kind === "item" })
   // The menu can lose rows while it's open, as when removing everywhere asks.
   onItemsChanged: cursor = Math.max(0, Math.min(cursor, items.length - 1))
+  // A question that takes a clicked line's place waits as a menu opened by
+  // mouse does, lit by the pointer's next move or a key, and takes no click
+  // for a double-click's time: the second press isn't its answer.
+  function waitForPointer() {
+    cursorActive = false
+    pointerGate.reset()
+    justAsked.restart()
+  }
+  Timer { id: justAsked; interval: Application.styleHints.mouseDoubleClickInterval }
 
   FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
 
@@ -167,9 +177,9 @@ FocusScope {
     cursorActive = true
   }
 
-  function activate(index) {
+  function activate(index, pointed) {
     var item = items[index]
-    if (!item) return
+    if (!item || (pointed && justAsked.running)) return
     light(index)
     if (item.sort) orderChosen(item.sort.order, item.sort.reversed)
     else if (item.unit) unitChosen(item.unit)
@@ -177,7 +187,7 @@ FocusScope {
     else if (item.id === "sounds") soundsRequested()
     else if (item.id === "help") helpRequested()
     else if (item.id === "window") { var host = windowHost; dismissed(); if (host) host.open("{}") }
-    else lineTaken(index)
+    else lineTaken(index, !!pointed)
   }
 
   // The first key lights the row it starts from.
@@ -255,7 +265,7 @@ FocusScope {
           detail: slot.entry.detail || ""
           detailColor: slot.entry.detailColor || root.look.dim
           onPointed: function(mouse) { if (root.active && pointerGate.moved(row, mouse)) root.light(slot.entry.at) }
-          onTaken: root.activate(slot.entry.at)
+          onTaken: root.activate(slot.entry.at, true)
 
           Loader {
             id: content

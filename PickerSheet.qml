@@ -314,7 +314,7 @@ FocusScope {
 
   // Where a watchlist is named, new or again: a field with its ✕ inside, one
   // button beside it, and a line below that opens only for a problem. On a page
-  // a rule sets it apart (`separated`), and it waits as "+  New watchlist…".
+  // a rule sets it apart (`separated`), and it waits as "+  New watchlist".
   component InlineNameRow: Item {
     id: row
 
@@ -394,7 +394,7 @@ FocusScope {
         cursorShape: Qt.PointingHandCursor
         onClicked: row.taken()
       }
-      NameWord { look: row.look; x: row.textX; height: parent.height; text: "New watchlist…" }
+      NameWord { look: row.look; x: row.textX; height: parent.height; text: "New watchlist" }
     }
 
     Loader {

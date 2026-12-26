@@ -120,7 +120,8 @@ Item {
     if (!lookWiping) return heroChart.width
     if (!wipeReady) return 0
     var grid = pixelGridNow()
-    return Math.min(heroChart.width, Math.round(lookWipe * grid.columns) * grid.pitch)
+    // On the seams between retro's columns, which stand in from the edge.
+    return Math.min(heroChart.width, (retroChart ? retroChart.gridX : 0) + Math.round(lookWipe * grid.columns) * grid.pitch)
   }
   function beginWipe() {
     wipeFallback.stop()

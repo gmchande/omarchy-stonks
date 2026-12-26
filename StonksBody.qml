@@ -646,16 +646,19 @@ Item {
     menuByKey = !point
     popupMenu = "row"
   }
-  function takeRowMenu(index) {
+  function takeRowMenu(index, pointed) {
     var menu = rowMenu
     var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
     if (line && line.lists) openSymbolLists(menu.symbol)
     else if (line && line.pin) togglePin(menu.symbol)
     else if (line && line.everywhere && !menu.asks && listsHolding(menu.symbol) > 1) {
+      // The question takes the place of the line that asked, the menu's
+      // last: the menu keeps its lower edge, whichever way it opened.
       rowMenuData = Object.assign({}, menu, {
         lines: [menu.question], asks: true,
-        x: rowMenuView.x, width: rowMenuView.width, opensUp: rowMenuView.opensUp
+        x: rowMenuView.x, width: rowMenuView.width, opensUp: true, above: rowMenuView.y + rowMenuView.height
       })
+      if (pointed) rowMenuView.waitForPointer()
       return
     } else if (line) removeFrom(menu.symbol, line.everywhere)
     popupMenu = ""; rowMenuData = null
@@ -1199,12 +1202,12 @@ Item {
       maxWidth: root.width - root.margins * 2
       width: menu?.width ?? implicitWidth
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
-      y: !menu ? 0 : opensUp ? Math.max(root.margins, menu.above - height) : menu.below
+      y: !menu ? 0 : opensUp ? Math.max(root.margins, Math.min(menu.above, root.edge - root.margins) - height) : menu.below
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
       question: menu ? menu.question.label : ""
       byKey: root.menuByKey
       look: root.look
-      onLineTaken: function(index) { root.takeRowMenu(index) }
+      onLineTaken: function(index, pointed) { root.takeRowMenu(index, pointed) }
       onDismissed: { root.popupMenu = ""; root.rowMenuData = null }
     }
   }

@@ -85,6 +85,14 @@ Item {
   property bool bells: true
 
   readonly property var grid: Chart.retroGrid(geometry, width, height, pixel, gap)
+  // Where the columns start. A width that holds no whole number of them
+  // leaves some over, and they stand in its middle: what's spare is split
+  // either side, in whole seams, the smallest step the chart draws in.
+  readonly property real gridX: {
+    var step = gap > 0 ? gap : 1
+    return Math.floor(Math.max(0, width - (grid.columns * grid.pitch - gap)) / 2 / step + 1e-6) * step
+  }
+  onGridXChanged: repaintBase()
   // The grid this one takes over from: a change that comes mid-wave goes on
   // from the columns on screen.
   property var fromGrid: null
@@ -109,7 +117,7 @@ Item {
     ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
   // What is laid over the ink draws in with it (`HeroBand.RangeMarks`).
-  readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : curtain.width
+  readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : gridX + curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
   // half (`HeroBand.RangeMarks`).
   readonly property real marksShown: Math.max(0, Math.min(1, morph * 2 - 1))
@@ -158,7 +166,7 @@ Item {
   // The unlit cells change only with the chart's size, so a new price
   // repaints none of them. Built only when `ghostColor` is visible.
   readonly property Canvas ghost: ghostLoader.item as Canvas
-  readonly property string ghostCells: visible && ghostColor.a > 0 ? [grid.columns, grid.rows, pixel, gap].join(" ") : ""
+  readonly property string ghostCells: visible && ghostColor.a > 0 ? [grid.columns, grid.rows, pixel, gap, gridX].join(" ") : ""
   onGhostCellsChanged: if (ghost) ghost.requestPaint()
   onGhostColorChanged: if (ghost) ghost.requestPaint()
   onAboveColorChanged: repaintInk()
@@ -171,11 +179,12 @@ Item {
   onBelowStemAsideChanged: repaintInk()
   onGreyColorChanged: repaintInk()
 
-  // How far along the columns `x` is: they end short of the chart's width
-  // where it holds no whole number of them. The start's own column reads
-  // the start.
+  // How far along the columns `x` is: they stand short of the chart's edges
+  // where it holds no whole number of them (`gridX`). The start's own column
+  // reads the start.
   function fractionAt(x) {
-    return grid.ownStart && x < grid.pitch ? 0 : x / (grid.columns * grid.pitch)
+    var along = x - gridX
+    return grid.ownStart && along < grid.pitch ? 0 : along / (grid.columns * grid.pitch)
   }
 
   // The column a point at `fraction` stands in (`Chart.retroColumn`).
@@ -185,7 +194,7 @@ Item {
 
   // The centre of the column `columnAt` puts it in.
   function xAt(fraction) {
-    return columnAt(fraction) * grid.pitch + pixel / 2
+    return gridX + columnAt(fraction) * grid.pitch + pixel / 2
   }
 
   // The lit rows of the columns between `x0` and `x1`, and the baselines'.
@@ -193,8 +202,8 @@ Item {
   function inkExtentIn(x0, x1, curveOnly) {
     var g = grid
     var rows = hasBaseline && !curveOnly ? [g.baseRow] : []
-    var last = Math.min(g.columns - 1, Math.floor(x1 / g.pitch))
-    for (var c = Math.max(0, Math.floor(x0 / g.pitch)); c <= last; c++) {
+    var last = Math.min(g.columns - 1, Math.floor((x1 - gridX) / g.pitch))
+    for (var c = Math.max(0, Math.floor((x0 - gridX) / g.pitch)); c <= last; c++) {
       if (g.levels[c] !== undefined) rows.push(g.levels[c])
     }
     if (!rows.length) return { top: height, bottom: 0 }
@@ -222,13 +231,14 @@ Item {
         var g = o.grid
         var pixel = o.pixel
         var gap = o.gap
+        var x0 = o.gridX
         var w = g.columns * g.pitch - gap
         var h = g.rows * pixel - gap
         ctx.fillStyle = o.ghostColor
-        ctx.fillRect(0, 0, w, h)
+        ctx.fillRect(x0, 0, w, h)
         if (gap <= 0) return
-        for (var c = 1; c < g.columns; c++) ctx.clearRect(c * g.pitch - gap, 0, gap, h)
-        for (var r = 1; r < g.rows; r++) ctx.clearRect(0, r * pixel - gap, w, gap)
+        for (var c = 1; c < g.columns; c++) ctx.clearRect(x0 + c * g.pitch - gap, 0, gap, h)
+        for (var r = 1; r < g.rows; r++) ctx.clearRect(x0, r * pixel - gap, w, gap)
       }
     }
   }
@@ -247,7 +257,7 @@ Item {
       ctx.fillStyle = root.baselineColor
       for (var bc = 0; bc < g.columns; bc += 2) {
         if (!(g.baseds ? g.baseds[bc] : g.based)) continue
-        ctx.fillRect(bc * g.pitch, (g.baseRows ? g.baseRows[bc] : g.baseRow) * pixel, pixel, pixel - root.gap)
+        ctx.fillRect(root.gridX + bc * g.pitch, (g.baseRows ? g.baseRows[bc] : g.baseRow) * pixel, pixel, pixel - root.gap)
       }
     }
   }
@@ -257,6 +267,7 @@ Item {
   // first trade's column.
   Item {
     id: curtain
+    x: root.gridX
     width: (root.replayX >= 0 ? Math.max(Math.ceil(root.grid.columns * Math.min(1, root.replayX)), root.grid.ownStart ? Chart.retroColumn(root.grid, root.replayX) + 1 : 0)
       : root.reveal >= 1 ? root.grid.columns
       : root.firstColumn + Math.ceil((root.inkColumns - root.firstColumn) * Math.max(0, root.reveal))) * root.grid.pitch
@@ -337,7 +348,7 @@ Item {
       readonly property int row: root.grid.baseRow
       readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
       visible: column < root.front && (column >= root.inkColumns || column * root.grid.pitch < curtain.width)
-      x: column * root.grid.pitch
+      x: root.gridX + column * root.grid.pitch
       y: cellTop
       width: root.pixel
       height: Math.min(root.height, (row + 2) * root.pixel) - cellTop
@@ -355,7 +366,7 @@ Item {
       readonly property int row: root.fromGrid ? root.fromGrid.baseRow : 0
       readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
       visible: column >= root.front
-      x: column * root.grid.pitch
+      x: root.gridX + column * root.grid.pitch
       y: cellTop
       width: root.pixel
       height: Math.min(root.height, (row + 2) * root.pixel) - cellTop
@@ -373,7 +384,7 @@ Item {
 
   Rectangle {
     visible: root.drawable && root.scrubColumn >= 0
-    x: root.scrubColumn * root.grid.pitch
+    x: root.gridX + root.scrubColumn * root.grid.pitch
     width: root.pixel
     height: root.height
     color: Util.alpha(root.hairlineColor, 0.3)
@@ -381,7 +392,7 @@ Item {
 
   Rectangle {
     visible: root.drawable && root.scrubColumn >= 0 && root.grid.levels[root.scrubColumn] !== undefined
-    x: root.scrubColumn * root.grid.pitch
+    x: root.gridX + root.scrubColumn * root.grid.pitch
     y: visible ? root.grid.levels[root.scrubColumn] * root.pixel : 0
     width: root.pixel
     height: root.pixel
@@ -394,8 +405,8 @@ Item {
     id: cap
     objectName: "liveCap"
     // At the open it lights halfway through the bell's beat (`bloom`).
-    visible: root.glow && root.day && root.shownGrid.newest >= 0 && root.replayX < 0 && x < curtain.width && root.bloomed >= 0.5
-    x: root.shownGrid.newest * root.grid.pitch
+    visible: root.glow && root.day && root.shownGrid.newest >= 0 && root.replayX < 0 && x < curtain.x + curtain.width && root.bloomed >= 0.5
+    x: root.gridX + root.shownGrid.newest * root.grid.pitch
     y: visible ? root.shownGrid.levels[root.shownGrid.newest] * root.pixel : 0
     width: root.pixel
     height: root.pixel
