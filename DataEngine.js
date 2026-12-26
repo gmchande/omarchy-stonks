@@ -528,7 +528,13 @@ function createEngine(cfg) {
   // while `updateListingDerived` skips unchanged listings in O(1).
   function syncDerived(scanAll) {
     var full = state.open || scanAll
-    var list = full ? state.symbols : (state.barSymbol ? [state.barSymbol] : [])
+    var closedList = []
+    if (!full) {
+      if (state.barSymbol) closedList.push(state.barSymbol)
+      for (var c = 0; c < state.charted.length; c++)
+        if (closedList.indexOf(state.charted[c]) < 0) closedList.push(state.charted[c])
+    }
+    var list = full ? state.symbols : closedList
     var nextOver = [], nextNight = [], newestHole = null
     var nextNights = {}, nightsCount = 0, nightsSame = true
     var nextNewest = full ? {} : Object.assign({}, state.newestTrades)
@@ -1642,7 +1648,13 @@ function createEngine(cfg) {
     },
 
     setCharted: function(list) {
-      state.charted = list ? list.slice() : []
+      var next = list ? list.slice() : []
+      var changed = !sameList(next, state.charted)
+      state.charted = next
+      if (changed && !state.open) {
+        var derivCh = syncDerived(false)
+        if (Object.keys(derivCh).length) emit(derivCh)
+      }
       askChartedSparks(false)
     },
 

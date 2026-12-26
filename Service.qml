@@ -125,8 +125,8 @@ Item {
       reading: function() { return Asks.readingOrder(root.openSurfaces.length ? root.view.featured : root.barSymbol, root.sights, root.view.shown, root.allSymbols) },
       mayAsk: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
       mayAskPreview: function(probe) { return root.previewShown && (probe ? root.screensClear() : !root.screensOff) },
-      mayAskHistory: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
-      mayAskFundamentals: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskHistory: function(probe) { return (root.openSurfaces.length > 0 || root.warmHistoryWanted()) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskFundamentals: function(probe) { return (root.openSurfaces.length > 0 || (root.pillInBar && root.fundamentalsWanted.length > 0)) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
       mayAskRelease: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (probe ? root.screensClear() : !root.screensOff) },
       onChange: function(ch) {
         if (root.tearingDown || !engine) return
@@ -314,6 +314,7 @@ Item {
   function surfaceShown(surface, open) {
     var next = openSurfaces.filter(function(s) { return s !== surface }).concat(open ? [surface] : [])
     if (next.length === openSurfaces.length) return
+    if (open) { bootChartKey = ""; bootFeaturedSymbol = "" }
     openSurfaces = next
     if (engine) engine.setOpen(openSurfaces.length > 0)
     if (!open) {
@@ -517,9 +518,36 @@ Item {
 
   // ---- Engine context sync
 
+  // One-shot cold-boot warm for the panel's initial featured chart when a bar
+  // pill is visible, so the first click opens with its chart and MKT CAP / P/E
+  // already drawn without polling hidden charts while closed.
+  property string bootChartKey: ""
+  property string bootFeaturedSymbol: ""
+  function warmHistoryWanted() {
+    return engineReady && openSurfaces.length === 0 && pillInBar
+      && bootChartKey !== "" && view.featured + "|" + view.range === bootChartKey
+      && view.range !== "1D" && !historyEntries[History.historyKey(view.featured, view.range)]
+  }
+  function warmFundamentalsWanted() {
+    return engineReady && openSurfaces.length === 0 && pillInBar
+      && bootFeaturedSymbol !== "" && view.featured === bootFeaturedSymbol
+      && !fundamentals[bootFeaturedSymbol]
+  }
+  function warmOvernightSymbol() {
+    return engineReady && openSurfaces.length === 0 && pillInBar
+      && bootFeaturedSymbol !== "" && view.featured === bootFeaturedSymbol && bootFeaturedSymbol !== barSymbol
+      && !overnightEntries[bootFeaturedSymbol] ? bootFeaturedSymbol : ""
+  }
+  function warmFeatured() {
+    return openSurfaces.length === 0 && pillInBar && bootFeaturedSymbol !== "" && view.featured === bootFeaturedSymbol
+      && allSymbols.indexOf(bootFeaturedSymbol) >= 0 && (!quotes[bootFeaturedSymbol] || quotes[bootFeaturedSymbol].closesOnly)
+      ? [bootFeaturedSymbol] : []
+  }
+
   function chartedOnShow() { return openSurfaces.length > 0 ? [view.featured].concat(previewShown ? [previewSymbol] : []) : [] }
   readonly property var fundamentalsWanted: {
     var c = chartedOnShow()
+    if (c.length === 0 && warmFundamentalsWanted()) c = [bootFeaturedSymbol]
     if (c.length === 0) return []
     var pqs = previewSymbol && previewQuote ? ({ [previewSymbol]: previewQuote }) : ({})
     return Asks.fundamentalsWanted(c, quotes, pqs)
@@ -550,7 +578,7 @@ Item {
     syncWatched()
     engine.setFeatured(openSurfaces.length ? view.featured : barSymbol)
     engine.setBarSymbol(barSymbol)
-    engine.setCharted(withPill(chartedOnShow().filter(function(s) { return allSymbols.indexOf(s) >= 0 })))
+    engine.setCharted(withPill(chartedOnShow().concat(warmFeatured()).filter(function(s) { return allSymbols.indexOf(s) >= 0 })))
     syncVisible()
     engine.setHistoryInUse(chartsInUse)
   }
@@ -580,7 +608,7 @@ Item {
     syncEngineContext()
     if (pillInBar) { askDue(); askOvernight(); armClockSoon() }
   }
-  onPillInBarChanged: { syncEngineContext(); askDue(); askOvernight(); armClockSoon() }
+  onPillInBarChanged: { syncEngineContext(); askDue(); askOvernight(); showHistory(false); armClockSoon() }
   onSoundsOnChanged: armClockSoon()
 
   property var watched: []
@@ -607,6 +635,7 @@ Item {
     var pq = previewQuote || previewResult
     return {
       open: openSurfaces.length > 0, pill: pillInBar, featured: openSurfaces.length ? view.featured : barSymbol,
+      warm: warmOvernightSymbol(),
       quoteEntries: entries, quotes: quotes, yahooHole: yahooHole,
       overnightSymbols: overnightSymbols, listSymbols: withPill(view.rows), allSymbols: allSymbols,
       inSight: withPill(rowsInSight()), preview: p, previewShown: previewShown, previewQuote: pq,
@@ -730,7 +759,10 @@ Item {
     if (stale !== "" && screensClear()) engine.requestHistory(stale, view.range, false)
   }
   function chartsOnShow() { return Asks.chartsOnShow(openSurfaces, view.featured, previewSymbol, previewSurface, previewShown) }
-  function historyCharts() { return Asks.historyCharts(chartsOnShow(), view.range) }
+  function historyCharts() {
+    var shown = Asks.historyCharts(chartsOnShow(), view.range)
+    return shown.length > 0 ? shown : (warmHistoryWanted() ? [view.featured] : [])
+  }
 
   property var sights: []
   property string sightsList: ""
@@ -758,7 +790,11 @@ Item {
   Timer { id: aheadDebounce; interval: 150; onTriggered: { root.askOvernight(); root.fetchAhead() } }
   function rowsInSight() { var out = []; sights.forEach(function(s) { out = out.concat(s.symbols) }); return out }
   function aheadRows() { return Asks.aheadRows(openSurfaces.length > 0, view.range, historyCharts(), sights, engine ? engine.historyKeep : 40) }
-  readonly property var chartsInUse: historyCharts().concat(aheadRows()).map(function(s) { return History.historyKey(s, view.range) })
+  readonly property var chartsInUse: {
+    var base = historyCharts().concat(aheadRows())
+    if (base.length === 0 && pillInBar && view.featured !== "" && view.range !== "1D") base = [view.featured]
+    return base.map(function(s) { return History.historyKey(s, view.range) })
+  }
   function fetchAhead() {
     aheadDebounce.stop()
     if (!engineReady || !engine || historyBusy || screensOff || !engine.gates.yahoo.spare()) return
@@ -783,7 +819,12 @@ Item {
   onEngineReadyChanged: {
     if (!engineReady) return
     ensureEngine()
+    if (openSurfaces.length === 0) {
+      bootFeaturedSymbol = view.featured
+      bootChartKey = view.featured !== "" && view.range !== "1D" ? view.featured + "|" + view.range : ""
+    }
     syncEngineContext()
+    engine.setFundamentalsWanted(fundamentalsWanted)
     askDue()
     engine.setReady(true)
     engine.setReleaseReady(releaseWanted)
@@ -913,7 +954,7 @@ Item {
     if (screensOff) return
     var at = now - now % 300
     if (at !== dayClock) dayClock = at
-    if (openSurfaces.length > 0 && viewDayClock !== dayClock) viewDayClock = dayClock
+    if ((openSurfaces.length > 0 || viewDayClock === 0) && viewDayClock !== dayClock) viewDayClock = dayClock
   }
   onScreensOffChanged: {
     stepDayClock()

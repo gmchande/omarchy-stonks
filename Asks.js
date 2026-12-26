@@ -415,21 +415,29 @@ function overnightAsks(s) {
   var tonight = cal && !s.open ? Overnight.nightAt(cal, s.now) : null
   var night = !!tonight && tonight.open && s.overnightSymbols.indexOf(featured) >= 0
   var kept = s.open || night
-  var featuredEntry = s.quoteEntries[featured]
-  var savedFresh = !!featuredEntry && featuredEntry.status === "saved" && !!s.quotes && !!s.quotes[featured]
-    && featuredEntry.receivedAt > 0 && s.now - featuredEntry.receivedAt <= SAVED_FRESH
-  var live = !!featuredEntry && (featuredEntry.status === "ok" || savedFresh) && s.overnightSymbols.indexOf(featured) >= 0
-  if (!kept && !live) return null
+  var freshQuote = function(sym) {
+    if (!sym || s.overnightSymbols.indexOf(sym) < 0) return false
+    var e = s.quoteEntries[sym]
+    var saved = !!e && e.status === "saved" && !!s.quotes && !!s.quotes[sym]
+      && e.receivedAt > 0 && s.now - e.receivedAt <= SAVED_FRESH
+    return !!e && (e.status === "ok" || saved)
+  }
+  var live = freshQuote(featured)
+  var warm = !s.open && s.pill && s.warm && s.warm !== featured && freshQuote(s.warm) ? s.warm : ""
+  var warmNeedsDate = warm !== "" && !s.listDates[warm] && Overnight.listDateDue(null, s.now)
+  var warmNeedsTrades = warm !== "" && !s.nights[warm]
+  if (!kept && !live && !warmNeedsDate && !warmNeedsTrades) return null
   var shown = shownListings(s)
   var previewing = shown.previewing
-  var waited = previewing ? s.preview : featured
-  var listings = s.open ? shown.listings : [featured]
+  var waited = previewing ? s.preview : (featured || warm)
+  var listings = s.open ? shown.listings : (kept || live ? [featured] : [])
   // By day with nothing open, once each stock the pill shows, and again
   // after a check that failed.
   var listDates = listings.filter(function(x) {
     var entry = s.listDates[x]
     return Overnight.listDateDue(entry, s.now) && (kept || !entry || entry.status === "failed")
   })
+  if (warmNeedsDate && listDates.indexOf(warm) < 0) listDates = listDates.concat([warm])
   // Listings asked together share `entry.at`, so each ask is judged once.
   var judged = {}
   var hole = null
@@ -471,6 +479,7 @@ function overnightAsks(s) {
   var trades = listings.filter(function(x) { return tradesDue(x, s.now) })
   if (trades.length > 0)
     trades = listings.filter(function(x) { return tradesDue(x, s.now + Overnight.OVERNIGHT_INTERVAL / 2) })
+  if (warmNeedsTrades && trades.indexOf(warm) < 0) trades = trades.concat([warm])
   if (listDates.length === 0 && trades.length === 0) return null
   return { listDates: waitedAlone(listDates, waited, s.listDates), trades: waitedAlone(trades, waited, s.nights) }
 }

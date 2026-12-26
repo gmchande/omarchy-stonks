@@ -199,8 +199,9 @@ Item {
   readonly property var chart: motion.chart
   readonly property bool chartLoading: motion.loading
   readonly property string chartSymbol: chart ? chart.symbol : ""
+  readonly property string shownSymbol: chartSymbol || featuredSymbol
   readonly property string chartRange: chart ? chart.range : "1D"
-  readonly property var fundamentalsEntry: chartSymbol ? fundamentalEntries[chartSymbol] || null : null
+  readonly property var fundamentalsEntry: shownSymbol ? fundamentalEntries[shownSymbol] || null : null
   readonly property bool historyActive: motion.historyActive
   readonly property var history: motion.history
   readonly property bool historyFailed: !!chart && chart.failed
@@ -212,35 +213,45 @@ Item {
   readonly property real scrubX: motion.scrubX
   readonly property bool dayScrubbed: !historyActive && scrubShown !== 0
 
-  readonly property var featuredQuote: motion.quote
+  readonly property var waitingQuote: !chart && featuredSymbol
+    ? ((previewing && previewSymbol === featuredSymbol ? service?.previewQuote : quotes[featuredSymbol]) || null)
+    : null
+  readonly property var featuredQuote: motion.quote || waitingQuote
   readonly property var featuredDay: motion.day
-  readonly property var featuredFreshness: Market.freshness(entryOf(chartSymbol || featuredSymbol), featuredQuote, now,
-    owed[chartSymbol || featuredSymbol] || 0, !!asking[chartSymbol || featuredSymbol], featuredNewest, !!nightFailed[chartSymbol || featuredSymbol], calendars)
+  readonly property var featuredFreshness: Market.freshness(entryOf(shownSymbol), featuredQuote, now,
+    owed[shownSymbol] || 0, !!asking[shownSymbol], featuredNewest, !!nightFailed[shownSymbol], calendars)
   readonly property var featuredGeometry: motion.geometry
-  readonly property var featuredNewest: featuredQuote && featuredDay ? Overnight.newestTrade(featuredQuote, motion.latest, calendars, featuredDay) : null
+  readonly property var featuredNewest: featuredQuote && featuredDay
+    ? Overnight.newestTrade(featuredQuote, motion.latest, calendars, featuredDay)
+    : (waitingQuote ? newestTrades[shownSymbol] || null : null)
   // The bar's stock, which the ⋯ menu's bar looks draw: the pinned one where
   // one is pinned, else the stock on show, as the pill has it
   // (`Service.barSymbol`). Where it is the stock on show, its day and newest
   // trade are the chart's own; a pinned stock's line is asked for only while
   // the menu shows.
-  readonly property string barSymbol: service && service.barSymbol ? service.barSymbol : chartSymbol || featuredSymbol
-  readonly property bool barOnShow: barSymbol === (chartSymbol || featuredSymbol)
+  readonly property string barSymbol: service && service.barSymbol ? service.barSymbol : shownSymbol
+  readonly property bool barOnShow: barSymbol === shownSymbol
   readonly property bool moreShown: moreOpen || (!!moreMenuLoader.item && (moreMenuLoader.item as ActionMenu).visible)
   readonly property var barQuote: barOnShow ? featuredQuote : quotes[barSymbol] || null
-  readonly property var barLine: !barOnShow && moreShown && barQuote && service && typeof service.lineFor === "function"
+  readonly property var barLine: (!barOnShow || !featuredDay) && moreShown && barQuote && service && typeof service.lineFor === "function"
     ? service.lineFor(barSymbol, dayClock) : null
-  readonly property var barDay: barOnShow ? featuredDay : barLine ? barLine.day : null
+  readonly property var barDay: barOnShow && featuredDay ? featuredDay : barLine ? barLine.day : null
   readonly property var barNewest: barOnShow ? featuredNewest : newestTrades[barSymbol] || null
   readonly property var dailyFeatured: featuredQuote
     ? Figures.rowModel(dayScrubbed ? featuredDay : featuredQuote, dayScrubbed ? scrubShown : 0, changeMode, featuredNewest) : null
-  readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown) : dailyFeatured
-  readonly property bool heroLive: (!historyActive || historyFailed) && !scrubT && featuredFreshness.live
+  readonly property var waitingFeatured: waitingQuote && dailyFeatured
+    ? (range === "1D" ? dailyFeatured
+      : Object.assign({}, dailyFeatured, { pct: null, abs: null, close: null, changeText: "", changeLine: "", tone: "flat", periodLabel: range }))
+    : null
+  readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown)
+    : (chart ? dailyFeatured : waitingFeatured)
+  readonly property bool heroLive: (!historyActive || historyFailed) && (!!chart || range === "1D") && !scrubT && featuredFreshness.live
 
   readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now, calendars) : 0
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
   readonly property string volume: Figures.dayVolume(featuredQuote, featuredDay)
-  readonly property var yearLine: chart ? Figures.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
+  readonly property var yearLine: (chart || waitingQuote) ? Figures.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
     historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
   readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
     function(t) { return Market.tradeClock(featuredQuote, t, calendars) })
@@ -249,7 +260,7 @@ Item {
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))
 
   readonly property string animalKind: Figures.headerAnimal(featuredQuote ? Figures.rowModel(featuredQuote, 0, "pct", featuredNewest) : null)
-  readonly property string animalChart: [chartSymbol, view.listKey, retro].join(" ")
+  readonly property string animalChart: [shownSymbol, view.listKey, retro].join(" ")
   readonly property int bellWindow: 5
   readonly property int animalSleep: {
     if (!featuredQuote) return 0
@@ -258,7 +269,7 @@ Item {
     var before = Overnight.marketAsleep(featuredQuote, atNight, now - bellWindow, calendars)
     return asleep ? (before ? 1 : 2) : (before ? 4 : 0)
   }
-  readonly property var animal: ({ kind: animalKind, chart: animalChart, stock: chartSymbol,
+  readonly property var animal: ({ kind: animalKind, chart: animalChart, stock: shownSymbol,
     asleep: animalSleep === 1 || animalSleep === 2, bell: animalSleep === 2 || animalSleep === 4 })
 
   readonly property int watchlistScrubShown: historyActive ? 0 : scrubShown
@@ -317,7 +328,8 @@ Item {
     }
     if (!featuredQuote && (listingWarns || yahooDown)) return listingNote
     if (chartLoading && featuredSymbol) {
-      var target = chartSymbol === featuredSymbol ? range : featuredSymbol + (range === "1D" ? "" : " " + range)
+      var onFeatured = (chartSymbol || (waitingQuote ? featuredSymbol : "")) === featuredSymbol
+      var target = onFeatured ? range : featuredSymbol + (range === "1D" ? "" : " " + range)
       return (listingNote && chartSymbol === featuredSymbol ? listingNote + " · " : "") + "LOADING " + target.toUpperCase() + "…"
     }
     return listingNote
@@ -983,15 +995,16 @@ Item {
     bandGap: root.measured.bandGap; visible: !root.pageOver; enabled: !root.showingHelp && !root.listViewOpen
     freshness: root.featuredFreshness; look: root.look; changeMode: root.changeMode
     scrubbing: root.scrubT !== 0; live: root.heroLive; still: !root.surfaceOpen; seen: root.seen
-    held: root.chartLoading; dimmed: motion.dimmed
+    held: root.chartLoading; dimmed: !root.chart && root.waitingQuote ? 0 : motion.dimmed
     waitingText: root.yahooDown && !root.featuredQuote ? "No price for " + root.featuredSymbol + " yet · Yahoo hasn't sent one" : ""
-    symbol: root.chartSymbol || root.featuredSymbol; view: root.featured; quote: root.featuredQuote
+    symbol: root.shownSymbol; view: root.featured; quote: root.featuredQuote
     day: root.featuredDay; latest: motion.latest; geometry: root.featuredGeometry
     scrubX: root.scrubX; reveal: motion.reveal; replayX: motion.replayX
     morphFrom: motion.morphFrom; morph: motion.morph; beat: motion.beat; arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight()); replayRunning: motion.replayRunning
     rangeOptions: root.rangeOptions; range: root.range; volume: root.volume; rangeMarks: root.rangeMarks
-    baselineText: root.baselineText; yearLine: root.yearLine; now: root.now; changeCycles: !root.historyShown
+    baselineText: root.baselineText; yearLine: root.yearLine; now: root.now
+    changeCycles: !root.historyShown && (!!root.chart || root.range === "1D")
     onChangeClicked: root.cycleChangeMode()
     onScrubRequested: function(fraction) { motion.scrubTo(fraction); root.chime(false) }
     onScrubCleared: if (root.surfaceOpen) motion.clearScrub()

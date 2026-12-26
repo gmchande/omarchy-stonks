@@ -2135,6 +2135,14 @@ test("Robinhood is asked once for each stock the pill shows with nothing open by
   expect(asks({ ...inAll, inSight: [] })).toEqual({ listDates: ["NVDA"], trades: ["NVDA"] })
   const toronto = { preview: "SHOP.TO", previewShown: true, previewQuote: { symbol: "SHOP.TO", exchange: "TOR", instrumentType: "EQUITY" } }
   expect(asks({ ...pillAnswered(60), ...toronto })).toEqual({ listDates: ["MSFT"], trades: ["MSFT"] })
+  // One-shot cold-boot warm for the closed panel's active stock when another stock or crypto is pinned in the bar.
+  expect(asks({ now: noon, featured: "BTC-USD", warm: "MSFT", quoteEntries: { "BTC-USD": answered(noon), MSFT: answered(noon) } }))
+    .toEqual({ listDates: ["MSFT"], trades: ["MSFT"] })
+  expect(asks({
+    now, featured: "BTC-USD", warm: "MSFT", quoteEntries: { "BTC-USD": answered(now), MSFT: answered(now) },
+    listDates: { MSFT: { status: "ok", listDate: null, at: now - 60 } },
+    nights: { MSFT: { status: "ok", bars: [{ t: now - 300, p: 10, s: "overnight" }], through: now - 300, at: now - 10 * 60 } }
+  })).toBe(null)
 })
 
 test("Robinhood's quote is asked each minute while a night trades, for the pill's stock with nothing open and the whole list on show with a surface open, skipping those whose trades show no night trade, and again whenever their trades are asked after it", () => {

@@ -85,6 +85,8 @@ Harness {
   }
 
   Component { id: restartService; Stonks.Service { pluginId: "grvc.stonks" } }
+  Component { id: serviceProbe; Stonks.Service {} }
+  Component { id: bodyProbe; Stonks.StonksBody {} }
   Item { id: restartHost }
   Stonks.Camera { id: failedShot; pluginId: "grvc.stonks" }
   Component { id: linkedStorage; Stonks.Storage {} }
@@ -145,6 +147,8 @@ Harness {
     function quiet() {
       tryVerify(function() {
         return service.arriving.length === 0 && !service.quotesInFlight
+          && !service.historyBusy && !service.overnightBusy && !service.listDateBusy
+          && (!service.fundamentalsWanted.length || service.fundamentalsWanted.every(function(s) { return !!service.fundamentals[s] }))
       }, 10000)
     }
     function landed() {
@@ -216,6 +220,62 @@ Harness {
         harness.check("cold-boot hidden bar, sessionLocked, and dpmsOff suppress all fetches",
           hiddenReady && hiddenReqs === 0 && lockedOff && lockReqs === 0 && dpmsOffOk && dpmsReqs === 0,
           JSON.stringify({ hiddenReady: hiddenReady, hiddenReqs: hiddenReqs, lockedOff: lockedOff, lockReqs: lockReqs, dpmsOffOk: dpmsOffOk, dpmsReqs: dpmsReqs }))
+
+        // With a bar pill visible while closed on a non-1D range (and crypto pinned), cold boot warms the panel's
+        // saved chart, fundamentals, and Robinhood nights once so the first click opens with no empty chart box;
+        // and if opened mid-fetch before history lands, Hero shows the headline price, currency, 52W, and volume
+        // right away without faking 1Y's move from 1D.
+        sh('printf \'{"version":1,"featured":"NVDA","pinned":"BTC-USD","range":"1Y","symbols":["NVDA","BTC-USD"],"lists":[]}\\n\' > "$2/test.warm1y.json"')
+        var warmSvc = serviceProbe.createObject(restartHost, { pluginId: "test.warm1y", wallClock: function() { return harness.time } })
+        warmSvc.pillShown("bar", true, false)
+        var warmChartReady = within(5000, function() {
+          return warmSvc.ready && warmSvc.seeded && warmSvc.openSurfaces.length === 0
+            && !!warmSvc.view.chart && warmSvc.view.chart.symbol === "NVDA" && warmSvc.view.chart.range === "1Y"
+            && !!warmSvc.view.chart.history && !!warmSvc.fundamentals.NVDA && !!warmSvc.overnightEntries.NVDA
+        })
+        var reqAfterWarm = harness.mockHttp.requests.length
+        warmSvc.feature("BTC-USD")
+        waitForRendering(pillWindow.contentItem)
+        var postWarmReqs = harness.mockHttp.requests.slice(reqAfterWarm)
+        var wheelHistoryReqs = postWarmReqs.filter(function(r) { return r.indexOf("history ") === 0 }).length
+
+        var fakeMidSvc = Qt.createQmlObject(
+          'import QtQuick; QtObject {'
+          + ' property var view: ({ featured: "NVDA", range: "1Y", list: "", listKey: "=", order: "manual", reversed: false, changeMode: "pct", rows: ["NVDA"], shown: ["NVDA"], allSymbols: ["NVDA"], chart: null });'
+          + ' property var surfaceState: ({});'
+          + ' property string pinned: ""; property string barSymbol: "NVDA"; property string pluginId: "test.mid";'
+          + ' property int viewDayClock: 0; property int now: 1791399600; property bool screensOff: false;'
+          + ' property var calendars: null; property string historyRequest: "NVDA|1Y";'
+          + ' function surfaceShown(s, o) {} function rowsSeen(s, r) {} function drawingIn(s, d) {} function preview(s, p, r) {}'
+          + ' }', restartHost)
+        fakeMidSvc.calendars = service.calendars
+        fakeMidSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ NVDA: warmSvc.quotes.NVDA }), entries: ({ NVDA: warmSvc.entries.NVDA }), fundamentals: warmSvc.fundamentals })
+        var midBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: fakeMidSvc, surfaceOpen: true, onScreen: true })
+        waitForRendering(pillWindow.contentItem)
+        var midHero = harness.find(midBody, "hero")
+        var midMeta = harness.find(midBody, "listingMeta")
+        var midNote = harness.find(midBody, "listingNote")
+        var midChange = harness.find(midBody, "changeText")
+        var midMetaText = midMeta ? midMeta.text : ""
+        var midNoteText = midNote ? midNote.text : ""
+        var midChangeText = midChange ? midChange.text : ""
+        var midPriceOk = !!midHero && midHero.priceText !== "…" && midHero.priceText !== "—" && midHero.priceText !== ""
+        var midMetaOk = midMetaText.indexOf("USD") >= 0
+        var midNoteOk = midNoteText === "LOADING 1Y…"
+        var midNoFakeMove = midChangeText === ""
+        var midFiguresOk = !!midBody.yearLine && midBody.volume !== ""
+        var warmDiag = { range: warmSvc.view.range, hasChart: !!warmSvc.view.chart,
+          hasFund: !!warmSvc.fundamentals.NVDA, hasOver: !!warmSvc.overnightEntries.NVDA }
+        midBody.destroy()
+        fakeMidSvc.destroy()
+        warmSvc.destroy()
+        sh('rm -f "$2/test.warm1y.json"')
+        harness.check("cold boot warms the active panel chart once while closed, and mid-fetch open shows true headline price and figures without a blank hero",
+          warmChartReady && wheelHistoryReqs === 0 && midPriceOk && midMetaOk && midNoteOk && midNoFakeMove && midFiguresOk,
+          JSON.stringify({ warmChartReady: warmChartReady, warmDiag: warmDiag, postWarmReqs: postWarmReqs,
+            wheelHistoryReqs: wheelHistoryReqs, midPriceOk: midPriceOk,
+            midMeta: midMetaText, midNote: midNoteText,
+            midChange: midChangeText, midFiguresOk: midFiguresOk }))
 
         // Cold boot does not spawn chmodProc on grvc.stonks.json before any edit,
         // and tightens the cache dir + quotes.json on first quote flush.

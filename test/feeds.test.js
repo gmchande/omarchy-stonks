@@ -1178,4 +1178,36 @@ describe("DataEngine.js unified store and runners", () => {
     expect(urls.some(u => u.includes("/chart/OFF"))).toBe(true)
     engine.destroy()
   })
+
+  test("closed charted warm derives overnightSymbols for the panel's active stock even when crypto is pinned in the bar", () => {
+    const clock = makeClock(1790000000)
+    const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
+    const transport = makeTransport((xhr, url) => {
+      if (url.includes("/chart/BTC-USD")) {
+        xhr.emit(4, {
+          status: 200,
+          responseText: JSON.stringify({
+            chart: { result: [{ meta: { symbol: "BTC-USD", shortName: "Bitcoin", instrumentType: "CRYPTOCURRENCY", exchangeName: "CCC", currency: "USD", regularMarketPrice: 95000, regularMarketTime: 1790000000, chartPreviousClose: 94000 }, timestamp: [1789999700, 1790000000], indicators: { quote: [{ open: [94000, 94500], high: [94600, 95100], low: [93900, 94400], close: [94500, 95000], volume: [10, 12] }] } }] }
+          })
+        })
+      } else if (url.includes("/chart/NVDA")) {
+        xhr.emit(4, { status: 200, responseText: chartPayload("NVDA", 216.57, 210.96) })
+      }
+    })
+    const engine = DataEngine.createEngine({
+      host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    })
+    engine.setCalendars(calendars, [])
+    engine.setSymbols(["BTC-USD", "NVDA"])
+    engine.setBarSymbol("BTC-USD")
+    engine.setFeatured("BTC-USD")
+    engine.setCharted(["NVDA", "BTC-USD"])
+    engine.setWatched(["BTC-USD"])
+    engine.setReady(true)
+    clock.flush()
+
+    expect(engine.snapshot().overnightSymbols).toEqual(["NVDA"])
+    expect(Boolean(engine.snapshot().quotes.NVDA.closesOnly)).toBe(false)
+    engine.destroy()
+  })
 })
