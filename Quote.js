@@ -420,6 +420,9 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   // isn't.
   var ahead = !evening && !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
   var firstRegular = regular && !ahead ? firstRegularBar(kept, regular, meta.gmtoffset) : null
+  var wholeDay = !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end
+  var prevClose = answerPrevClose(meta, days, chosen, quoted, regular)
+  if (closeMovedOn(meta, unpriced ? null : knownPrice(meta.regularMarketPrice), prevClose, points, wholeDay)) prevClose = null
   var out = {
     symbol: symbol,
     // Yahoo's short name comes in capitals for some listings, cut at 31.
@@ -437,7 +440,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
     price: unpriced ? null : knownPrice(meta.regularMarketPrice),
     priceDigits: Format.priceDigits(knownPrice(meta.regularMarketPrice) !== null ? meta.regularMarketPrice
       : (points.length ? points[points.length - 1].p : null), priceHint(meta), inCents(meta, centExchanges)),
-    prevClose: answerPrevClose(meta, days, chosen, quoted, regular),
+    prevClose: prevClose,
     marketTime: unpriced ? null : quoted,
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,
     // The session `dayOpen` opened.
@@ -454,7 +457,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
     figuresDay: ahead ? current.regular.start : sessionDate(regular, quoted),
     // Its trades are all the day will have, so the chart ends at the last
     // (`Chart.tradedAxis`).
-    wholeDay: !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end,
+    wholeDay: wholeDay,
     // It came once the day's trades had settled (`SETTLED`), so its last is
     // the day's close (`Chart.sessionClose`).
     settled: !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end + SETTLED,
@@ -585,6 +588,19 @@ function answerPrevClose(meta, days, chosen, quoted, regular) {
   var beforeHeadline = chosen === 0 && (quoted === null || !regular || quoted < regular.start)
   if (meta.chartPreviousClose !== undefined && (oneDay || beforeHeadline)) return knownPrice(meta.chartPreviousClose)
   return knownPrice(meta.previousClose)
+}
+
+// Once a future's day is over, Yahoo's previous close moves on to that day's
+// own settle. On 25 December 2026 ES=F read 7,494.25 against a previous
+// close of 7,494.25, flat, beside an index up 0.71% for the day. No field of
+// the answer still names the close the day counted from: its chart previous
+// close did for ES=F, and was another day's for BZ=F. So a day that is over,
+// whose trades moved, names no close here, and keeps the one Stonks held
+// while it traded (`Chart.carryClose`). A day that traded at one price was
+// flat.
+function closeMovedOn(meta, price, prevClose, points, over) {
+  if (meta.instrumentType !== "FUTURE" || !over || price === null || prevClose !== price) return false
+  return points.some(function(p) { return !sameClose(p.p, price) })
 }
 
 // Date a session by its trade. The open can be the evening before, or

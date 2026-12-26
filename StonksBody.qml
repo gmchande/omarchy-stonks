@@ -218,6 +218,19 @@ Item {
     owed[chartSymbol || featuredSymbol] || 0, !!asking[chartSymbol || featuredSymbol], featuredNewest, !!nightFailed[chartSymbol || featuredSymbol], calendars)
   readonly property var featuredGeometry: motion.geometry
   readonly property var featuredNewest: featuredQuote && featuredDay ? Overnight.newestTrade(featuredQuote, motion.latest, calendars, featuredDay) : null
+  // The bar's stock, which the ⋯ menu's bar looks draw: the pinned one where
+  // one is pinned, else the stock on show, as the pill has it
+  // (`Service.barSymbol`). Where it is the stock on show, its day and newest
+  // trade are the chart's own; a pinned stock's line is asked for only while
+  // the menu shows.
+  readonly property string barSymbol: service && service.barSymbol ? service.barSymbol : chartSymbol || featuredSymbol
+  readonly property bool barOnShow: barSymbol === (chartSymbol || featuredSymbol)
+  readonly property bool moreShown: moreOpen || (!!moreMenuLoader.item && (moreMenuLoader.item as ActionMenu).visible)
+  readonly property var barQuote: barOnShow ? featuredQuote : quotes[barSymbol] || null
+  readonly property var barLine: !barOnShow && moreShown && barQuote && service && typeof service.lineFor === "function"
+    ? service.lineFor(barSymbol, dayClock) : null
+  readonly property var barDay: barOnShow ? featuredDay : barLine ? barLine.day : null
+  readonly property var barNewest: barOnShow ? featuredNewest : newestTrades[barSymbol] || null
   readonly property var dailyFeatured: featuredQuote
     ? Figures.rowModel(dayScrubbed ? featuredDay : featuredQuote, dayScrubbed ? scrubShown : 0, changeMode, featuredNewest) : null
   readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown) : dailyFeatured
@@ -1250,8 +1263,8 @@ Item {
       y: header.y + header.height + Style.space(6)
       look: root.look; byKey: root.menuByKey; open: root.moreOpen; active: root.moreOpen && root.surfaceOpen
       windowHost: root.windowHost; barPill: root.barPill; soundsOn: root.soundsOn
-      symbol: header.symbol; quote: root.featuredQuote; day: root.featuredDay
-      newest: root.featuredNewest; changeMode: root.changeMode; calendars: root.calendars
+      symbol: root.barSymbol; quote: root.barQuote; day: root.barDay
+      newest: root.barNewest; changeMode: root.changeMode; calendars: root.calendars
       onSoundsRequested: root.toggleSounds()
       onHelpRequested: root.toggleHelp()
       onDismissed: root.popupMenu = ""

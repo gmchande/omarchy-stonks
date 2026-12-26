@@ -375,6 +375,7 @@ function yAt(points, x) {
 // with no calendar and no close held, which may be one.
 function carryClose(previous, quote, calendars, now) {
   if (!quote || quote.crypto || quote.instrumentType === "INDEX" || !quote.session.regular) return quote
+  quote = settledFuture(previous, quote)
   if (quote.before) quote = Object.assign({}, quote, { before: Object.assign({}, quote.before, { base: heldBase(previous, quote.before) }) })
   var cal = Calendar.calendarFor(calendars, quote)
   if (cal && cal.pre) return quote
@@ -403,6 +404,20 @@ function carryClose(previous, quote, calendars, now) {
   // the close seen.
   if (stale) return Object.assign({}, carried, { prevClose: seen.close })
   return carried
+}
+
+// A future's day that is over names no close to count from once Yahoo's has
+// moved on to the day's own settle (`Quote.closeMovedOn`). It keeps the one
+// Stonks held for that day while it traded, and none where Stonks held none:
+// "—" says the move isn't known, where 0.00% would say the day was flat. A
+// quote held from before this was known, whose close is its own price on a
+// day that is over, holds Yahoo's moved-on close and counts as none.
+function settledFuture(previous, quote) {
+  if (quote.instrumentType !== "FUTURE" || quote.prevClose !== null || !quote.wholeDay) return quote
+  var same = !!previous && !!previous.session && !!previous.session.regular
+    && previous.session.regular.start === quote.session.regular.start
+  var held = same && Format.isFiniteNumber(previous.prevClose) && !(previous.wholeDay && previous.prevClose === previous.price)
+  return held ? Object.assign({}, quote, { prevClose: previous.prevClose }) : quote
 }
 
 // A trade at the end of Yahoo's day is the session's close, and so is one in

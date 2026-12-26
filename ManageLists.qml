@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "Format.js" as Format
 import "Layout.js" as Layout
 
 // Manage lists: rename, drag-reorder, and delete named lists over
@@ -209,17 +210,20 @@ PickerSheet {
     if (root.renaming || root.naming) return
     var moving = (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier
     var repeat = !!event.isAutoRepeat
+    // Omarchy's panel keys, as the rows and the menus take them: j k move,
+    // Space activates, x removes.
+    var t = Format.typedKey(event)
     if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) { if (root.confirming) root.confirmDelete(); else root.startRenaming(root.cursor) } }
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) { if (!repeat) { if (root.confirming) root.confirmDelete(); else root.startRenaming(root.cursor) } }
     else if (moving && event.key === Qt.Key_Down) root.move(root.cursor, 1)
     else if (moving && event.key === Qt.Key_Up) root.move(root.cursor, -1)
-    else if (event.key === Qt.Key_Down) root.moveCursor(1)
-    else if (event.key === Qt.Key_Up) root.moveCursor(-1)
+    else if (event.key === Qt.Key_Down || t === "j") root.moveCursor(1)
+    else if (event.key === Qt.Key_Up || t === "k") root.moveCursor(-1)
     else if (event.key === Qt.Key_PageDown) root.moveCursor(root.pageRows())
     else if (event.key === Qt.Key_PageUp) root.moveCursor(-root.pageRows())
     else if (event.key === Qt.Key_End) root.moveCursor(root.choices.length)
     else if (event.key === Qt.Key_Home) root.moveCursor(-root.choices.length)
-    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) { if (!repeat) root.askDelete(root.cursor) }
+    else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace || t === "x") { if (!repeat) root.askDelete(root.cursor) }
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 

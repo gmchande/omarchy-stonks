@@ -178,9 +178,10 @@ Item {
     }
     if (root.unreadable || root.pending.length === 0 || settleWrite.running || chmodProc.running) return
     if (root.savePaused && !root.userRetry) return
-    // For an existing file, verify ownership/non-symlink and tighten to 0600
-    // BEFORE the final precheck read so invalid bytes placed before securing
-    // are caught by precheck and never overwritten.
+    // For an existing file, verify it is the reader's own, a dotfiles link's
+    // target included (`Commands.privateLists`), and tighten it to 0600 BEFORE
+    // the final precheck read so invalid bytes placed before securing are
+    // caught by precheck and never overwritten.
     if (root.disk.status === "ok" && !root.secured) {
       root.prechecked = false
       root.chmodCreate = false
@@ -343,9 +344,12 @@ Item {
       }
       if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
+    // A change is read again, never taken as someone else's: the watcher also
+    // tells of Stonks' own write, after it has saved. The file is checked
+    // again only once a read finds bytes Stonks didn't write (`onReadText`),
+    // so a run of saves starts no process after the first.
     onFileChanged: {
       if (root.destroying || root.busy === "securing" || root.busy === "reserving" || root.busy === "writing") return
-      root.secured = false
       root.watchDirty = true
       if (root.busy === "idle") root.scheduleStep()
     }
@@ -408,8 +412,8 @@ Item {
     root.scheduleStep()
   }
 
-  // Tightens an existing non-symlink file before the final precheck read, or
-  // exclusively reserves an empty 0600 file when missing on disk.
+  // Tightens an existing file before the final precheck read, or exclusively
+  // reserves an empty 0600 file when missing on disk.
   Process {
     id: chmodProc
     command: Commands.privateLists(root.path, root.chmodCreate)

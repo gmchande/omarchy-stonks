@@ -135,7 +135,15 @@ ListView {
     letGoUnseen()
   }
 
-  readonly property bool sortHeld: listHover.hovered || dragCtl.lifted !== "" || held
+  // A row chosen by key holds the order, as a resting pointer does: a refresh
+  // that re-ranked the rows would move the choice, or carry it out of sight
+  // and so let it go, and the next key would act on another stock. The pointer
+  // moving over the rows takes the choice over, and the choice going, or the
+  // surface closing, ends the hold.
+  property bool keyChosen: false
+  onCursorSymbolChanged: if (cursorSymbol === "") keyChosen = false
+  onSurfaceOpenChanged: if (!surfaceOpen) keyChosen = false
+  readonly property bool sortHeld: listHover.hovered || dragCtl.lifted !== "" || held || keyChosen
   readonly property bool manualOrder: view.order === "manual"
   readonly property bool listAnimating: listAnimTimer.running
   readonly property bool settling: glide.running || moving
@@ -243,6 +251,7 @@ ListView {
     onPointChanged: {
       if (!hovered || !root.surfaceOpen) return
       if (pointerGate.moved(root, point.position)) {
+        root.keyChosen = false
         root.scrolledUnder = ""
         root.pointAt(point.scenePosition.x, point.scenePosition.y)
         root.pointerMoved()
@@ -289,11 +298,13 @@ ListView {
     var current = displayedSymbols.indexOf(cursorRow)
     var next = Math.max(0, Math.min(displayedSymbols.length - 1, current < 0 ? 0 : current + delta))
     select(displayedSymbols[next])
+    keyChosen = cursorSymbol !== ""
   }
   function moveCursorTo(index) {
     endClick()
     if (displayedSymbols.length === 0) return
     select(displayedSymbols[Math.max(0, Math.min(displayedSymbols.length - 1, index))])
+    keyChosen = cursorSymbol !== ""
   }
   function select(symbol, pointed) {
     var index = displayedSymbols.indexOf(symbol)

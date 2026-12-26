@@ -4,6 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Format.js" as Format
 import "Layout.js" as Layout
 
 // A symbol's lists: a checkbox per list (All first, with inline confirmation
@@ -126,10 +127,13 @@ PickerSheet {
     event.accepted = true
     if (root.naming) return
     var repeat = !!event.isAutoRepeat
+    // Omarchy's panel keys, as the rows and the menus take them: j k move and
+    // Space activates.
+    var t = Format.typedKey(event)
     if (event.key === Qt.Key_Escape) { if (!repeat) { if (root.confirming) root.confirming = false; else root.dismissed() } }
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (!repeat) { if (root.confirming) root.confirmRemove(); else root.toggle(root.cursor) } }
-    else if (event.key === Qt.Key_Down) root.moveCursor(1)
-    else if (event.key === Qt.Key_Up) root.moveCursor(-1)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) { if (!repeat) { if (root.confirming) root.confirmRemove(); else root.toggle(root.cursor) } }
+    else if (event.key === Qt.Key_Down || t === "j") root.moveCursor(1)
+    else if (event.key === Qt.Key_Up || t === "k") root.moveCursor(-1)
   }
   Keys.onPressed: function(event) { root.pressKey(event) }
 

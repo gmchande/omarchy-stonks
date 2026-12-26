@@ -18,15 +18,20 @@ function bounded(seconds, argv) {
     + "wait $!", argv[3] || argv[0]].concat(argv.slice(4))
 }
 
-// FileView preserves permissions on atomic replacement.
+// FileView preserves permissions on atomic replacement, and writes through a
+// symlink to its target, leaving the link in place.
+// - A lists file that is a symlink, as a dotfiles folder linked file by file
+//   leaves it, stands for its target where that is a regular file the reader
+//   owns in a folder the reader owns: the target is the file tightened. Any
+//   other link is refused: a dangling one, one to a device, a folder or a
+//   pipe, or one to someone else's file or folder.
 // - When `createOnly` is false (existing file): verifies a user-owned parent
-//   directory (allowing a dotfiles symlink to a real directory), refuses a
-//   symlinked lists file, and tightens the existing file to 0600 (exits 3 if
-//   the file vanished meanwhile).
+//   directory (allowing a dotfiles symlink to a real directory) and tightens
+//   the existing file to 0600 (exits 3 if the file vanished meanwhile).
 // - When `createOnly` is true (missing file): creates the parent directory if
-//   needed, refuses a symlinked lists file, and reserves an empty 0600 file
-//   exclusively (exits 3 if a file appeared meanwhile so Storage reloads and
-//   validates it without overwriting).
+//   needed and reserves an empty 0600 file exclusively (exits 3 if a file
+//   appeared meanwhile so Storage reloads and validates it without
+//   overwriting).
 function privateLists(path, createOnly) {
   if (!path) return []
   return bounded(5, ["sh", "-c",
@@ -34,13 +39,16 @@ function privateLists(path, createOnly) {
     + "dir=${1%/*}\n"
     + "if [ -d \"$dir\" ]; then [ -O \"$dir\" ] || exit 1\n"
     + "else [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" && [ -d \"$dir\" ] && [ -O \"$dir\" ] || exit 1; fi\n"
-    + "[ ! -L \"$1\" ] || exit 1\n"
+    + "file=$1\n"
+    + "if [ -L \"$1\" ]; then\n"
+    + "  file=$(realpath -e -- \"$1\" 2>/dev/null) && [ -f \"$file\" ] && [ ! -L \"$file\" ] && [ -O \"$file\" ] && [ -O \"${file%/*}\" ] || exit 1\n"
+    + "fi\n"
     + (createOnly
-      ? "if [ -f \"$1\" ] && [ ! -s \"$1\" ]; then [ -O \"$1\" ] && chmod -h 600 -- \"$1\" || exit 1\n"
-        + "elif [ -e \"$1\" ]; then exit 3\n"
-        + "else (set -C && : > \"$1\") 2>/dev/null || { [ ! -L \"$1\" ] && [ -e \"$1\" ] && exit 3 || exit 1; }; fi"
-      : "if [ -f \"$1\" ]; then [ -O \"$1\" ] && chmod -h 600 -- \"$1\" || exit 1\n"
-        + "elif [ ! -e \"$1\" ]; then exit 3\n"
+      ? "if [ -f \"$file\" ] && [ ! -s \"$file\" ]; then [ -O \"$file\" ] && chmod -h 600 -- \"$file\" || exit 1\n"
+        + "elif [ -e \"$file\" ]; then exit 3\n"
+        + "else (set -C && : > \"$file\") 2>/dev/null || { [ ! -L \"$file\" ] && [ -e \"$file\" ] && exit 3 || exit 1; }; fi"
+      : "if [ -f \"$file\" ]; then [ -O \"$file\" ] && chmod -h 600 -- \"$file\" || exit 1\n"
+        + "elif [ ! -e \"$file\" ]; then exit 3\n"
         + "else exit 1; fi"),
     "sh", path])
 }
@@ -273,12 +281,14 @@ function restartShell() {
 // `$1` is used rather than an environment variable because `omarchy launch
 // floating terminal` goes through `uwsm-app` and `xdg-terminal-exec`, where
 // single-instance terminal daemons drop caller environment variables.
+// The terminal ends on "Failed" for any exit but 0, so only a failed update
+// exits so: one turned down, or already current, changed nothing and is done.
 function update(pluginId, restart) {
   if (!Settings.validPluginId(pluginId)) return []
   return ["omarchy", "launch", "floating", "terminal", "with", "presentation",
     "bash -c 'p=\"$HOME/.config/omarchy/plugins/$1\"; exec 9< \"$p\" && flock -n 9"
     + " || { echo \"Stonks is already updating in another terminal.\"; exit 1; };"
     + " was=$(git -C \"$p\" rev-parse HEAD); GIT_PAGER= omarchy plugin update \"$1\""
-    + (restart ? " && [[ $(git -C \"$p\" rev-parse HEAD) != \"$was\" ]] && omarchy-shell \"$1\" restartIfSaved" : "")
+    + (restart ? " || exit; [[ $(git -C \"$p\" rev-parse HEAD) == \"$was\" ]] || omarchy-shell \"$1\" restartIfSaved" : "")
     + "' bash '" + pluginId + "'"]
 }

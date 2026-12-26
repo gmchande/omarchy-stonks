@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { load, rules } from "./load.js"
@@ -385,6 +385,63 @@ test("a Texas Stock Exchange listing reads TXSE, uses the US calendar and cent r
   expect(M.calendarFor(calendars, { symbol: "^VIX", exchange: "CBOE INDICES", instrumentType: "INDEX" })).toBeNull()
 })
 
+test("a half day's after hours end at 17:00 by the calendar, whether Yahoo still sends the full day or has moved the close and left the evening", () => {
+  const day = "2026-12-24"
+  const session = regularEnd => ({
+    pre: { start: at(day, "04:00"), end: at(day, "09:30") },
+    regular: { start: at(day, "09:30"), end: at(day, regularEnd) },
+    post: { start: at(day, regularEnd), end: at(day, "20:00") }
+  })
+  const quote = regularEnd => ({
+    symbol: "AAPL", exchange: "NASDAQ", instrumentType: "EQUITY", timezoneName: "America/New_York", gmtoffset: -18000, zoneName: "EST",
+    clocks: [], crypto: false, price: 345.67, marketTime: at(day, "13:00"), prevClose: 342.43, points: [],
+    session: session(regularEnd), current: session(regularEnd)
+  })
+  // As Yahoo sent 24 December 2026: the close moved to 13:00, the after hours still to 20:00.
+  const moved = quote("13:00")
+  const full = quote("16:00")
+  for (const q of [moved, full]) {
+    const clamped = M.clampedSession(q.session, US)
+    expect([clamped.regular.end, clamped.post.start, clamped.post.end]).toEqual([at(day, "13:00"), at(day, "13:00"), at(day, "17:00")])
+    expect(clamped.pre).toBe(q.session.pre)
+    expect([marketStatus(q, at(day, "14:00"), 0, calendars), marketStatus(q, at(day, "16:59"), 0, calendars)])
+      .toEqual(["After hours · closed at 13:00", "After hours · closed at 13:00"])
+    expect(marketStatus(q, at(day, "17:30"), 0, calendars)).toBe("Closed · opens Mon 09:30")
+    expect([M.inExtendedHours(q, at(day, "16:59"), calendars), M.inExtendedHours(q, at(day, "17:30"), calendars)]).toEqual([true, false])
+    expect([quoteCadence(q, at(day, "16:00"), 60, true), quoteCadence(q, at(day, "17:30"), 60, true), quoteCadence(q, at(day, "19:30"), 60, true)])
+      .toEqual([60, 900, 900])
+  }
+  expect(M.clampedSession(moved.session, US).regular).toBe(moved.session.regular)
+  // A full day, and a half day whose after hours Yahoo already ends in time, stay Yahoo's own.
+  const wednesday = { pre: { start: at("2026-12-23", "04:00"), end: at("2026-12-23", "09:30") },
+    regular: { start: at("2026-12-23", "09:30"), end: at("2026-12-23", "16:00") },
+    post: { start: at("2026-12-23", "16:00"), end: at("2026-12-23", "20:00") } }
+  expect(M.clampedSession(wednesday, US)).toBe(wednesday)
+  const inTime = Object.assign(session("13:00"), { post: { start: at(day, "13:00"), end: at(day, "17:00") } })
+  expect(M.clampedSession(inTime, US)).toBe(inTime)
+  // Toronto has no after hours for the calendar to end: Yahoo's stand.
+  const toronto = { pre: null, regular: { start: at(day, "09:30"), end: at(day, "13:00") }, post: { start: at(day, "13:00"), end: at(day, "16:30") } }
+  expect(M.clampedSession(toronto, calendars.calendars.TSX)).toBe(toronto)
+})
+
+test("the very symbol typed leads the list's own longer matches, and a benchmark's words keep the benchmark first", () => {
+  const rows = (query, own, found) => M.shownResults(M.leadingSymbol(query, own, found), own, found).map(r => r.symbol)
+  const shell = [{ symbol: "SHEL" }, { symbol: "SHEL.L" }, { symbol: "SHELL.AS" }]
+  // SHEL.L is in the list: typing SHEL asks for New York's SHEL, which leads it.
+  expect(M.leadingSymbol(" shel ", [{ symbol: "SHEL.L" }], shell)).toBe("SHEL")
+  expect(rows("shel", [{ symbol: "SHEL.L" }], shell)).toEqual(["SHEL", "SHEL.L", "SHELL.AS"])
+  expect(rows("T", [{ symbol: "TSLA" }, { symbol: "TSM" }], [{ symbol: "TM" }, { symbol: "T" }])).toEqual(["T", "TSLA", "TSM", "TM"])
+  // The list's own rows lead as before where it holds the symbol itself, where nothing matches it exactly,
+  // and where the list has no match, when Yahoo's own order stands.
+  expect(rows("shel.l", [{ symbol: "SHEL.L" }], shell)).toEqual(["SHEL.L", "SHEL", "SHELL.AS"])
+  expect(rows("shel", [{ symbol: "SHEL" }, { symbol: "SHEL.L" }], shell)).toEqual(["SHEL", "SHEL.L", "SHELL.AS"])
+  expect(rows("she", [{ symbol: "SHEL.L" }], shell)).toEqual(["SHEL.L", "SHEL", "SHELL.AS"])
+  expect(rows("shel", [], [{ symbol: "SHELL.AS" }, { symbol: "SHEL" }])).toEqual(["SHELL.AS", "SHEL"])
+  expect(M.leadingSymbol("", [{ symbol: "SHEL.L" }], shell)).toBe("")
+  // "gold" asks for the gold future, not the company whose symbol is GOLD.
+  expect(rows("gold", [{ symbol: "GC=F" }], [{ symbol: "GOLD" }, { symbol: "GLD" }])).toEqual(["GC=F", "GOLD", "GLD"])
+})
+
 test("benchmarks lead on their own words, keeping a matching stock and appearing once", () => {
   const words = {
     "GC=F": ["gold"], "SI=F": ["silver"],
@@ -590,6 +647,9 @@ test("formatting", () => {
   expect(["AAPL", "^GSPC", "^DJI", "SHEL.L", "BTC-USD", "SHIB-USD", "BRK-B", "GOOGL", "RELIANCE.NS", "^STOXX50E"]
     .map(s => M.stackedSymbol(s).join(" ")))
     .toEqual(["AAPL", "GSPC", "DJI", "SHEL .L", "BTC -USD", "SHIB -USD", "BRK -B", "GOOG L", "RELI ANCE .NS", "STOX X50E"])
+  // A currency pair stacks as its two currencies; a future keeps its =F.
+  expect(["EURUSD=X", "USDJPY=X", "GBPUSD=X", "CL=F"].map(s => M.stackedSymbol(s).join(" ")))
+    .toEqual(["EUR USD", "USD JPY", "GBP USD", "CL=F"])
   expect(M.changeText({ abs: 0.91, pct: 0.52 }, "abs")).toBe("+0.91")
   expect(M.changeText({ abs: -1234.5, pct: -2 }, "abs")).toBe("\u22121,234.50")
   expect(M.nextChangeMode("pct")).toBe("abs")
@@ -646,6 +706,165 @@ test("HTTP status codes and Retry-After headers classify into Stonks answer kind
     M.retrySeconds("Wed, 21 Oct 2026 07:20:00 GMT", date - 90),
     M.retrySeconds("soon", date)
   ]).toEqual([30, 90, 0, 0])
+})
+
+test("a settled future never reads flat on Yahoo's moved-on previous close: it keeps the close held while its day traded, else shows no move", () => {
+  const cents = M.centExchanges(calendars)
+  const p = (start, end) => ({ timezone: "EST", start, end, gmtoffset: -18000 })
+  // Thursday 24 December 2026, a half day: Yahoo's session 09:30 to 13:00 New York, after a calendar day of bars.
+  const OPEN = 1798122600, CLOSE = 1798135200
+  const answer = (meta, bars) => ({ chart: { result: [{
+    meta: Object.assign({ instrumentType: "FUTURE", exchangeTimezoneName: "America/New_York", timezone: "EST", gmtoffset: -18000,
+      currency: "USD", priceHint: 2, range: "2d", dataGranularity: "5m", firstTradeDate: 969249600,
+      currentTradingPeriod: { pre: p(1798088400, OPEN), regular: p(OPEN, CLOSE), post: p(CLOSE, 1798174740) },
+      tradingPeriods: [[p(1798002000, 1798088340)], [p(OPEN, CLOSE)]] }, meta),
+    timestamp: bars.map(b => b[0]),
+    indicators: { quote: [{ open: bars.map(b => b[1]), close: bars.map(b => b[2]), high: bars.map(b => Math.max(b[1], b[2])),
+      low: bars.map(b => Math.min(b[1], b[2])), volume: bars.map(b => b[3]) }] }
+  }] } })
+  // As Yahoo answered on Friday 25 December, a holiday: each future's price, its time, the chart previous close
+  // beside it, and bars of the day before and of the session. `base` is the close the session counted from.
+  const futures = [
+    { symbol: "ES=F", exchangeName: "CME", price: 7494.25, time: 1798136099, chartPreviousClose: 7441.5, base: 7441.5, move: "+0.71%",
+      bars: [[1798087800, 7453.75, 7454.5, 158], [1798088100, 7454.5, 7454.75, 260], [OPEN, 7461.5, 7468.25, 23658], [OPEN + 300, 7468.5, 7476.75, 15070],
+        [1798128900, 7494.75, 7494.25, 5351], [CLOSE - 300, 7490.25, 7496.5, 45517], [CLOSE, 7496.5, 7493.5, 23229]] },
+    { symbol: "CL=F", exchangeName: "NYM", price: 80.93, time: 1798137899, chartPreviousClose: 81.29, base: 81.29, move: "\u22120.44%",
+      bars: [[1798087800, 80.86, 80.85, 145], [1798088100, 80.85, 80.84, 26], [OPEN, 80.36, 80.63, 1295], [OPEN + 300, 80.63, 80.58, 1211],
+        [1798128900, 80.91, 81, 796], [CLOSE - 300, 80.7, 80.53, 807], [CLOSE, 80.52, 80.58, 1074]] },
+    { symbol: "GC=F", exchangeName: "CMX", price: 3646.7, time: 1798137897, chartPreviousClose: 3618.6, base: 3618.6, move: "+0.78%",
+      bars: [[1798087800, 3654.6, 3656.6, 295], [1798088100, 3657.1, 3657.5, 163], [OPEN, 3651.8, 3646.5, 562], [OPEN + 300, 3646.5, 3649, 304],
+        [1798128900, 3647.7, 3650.4, 262], [CLOSE - 300, 3643.2, 3644.8, 258], [CLOSE, 3645.2, 3646.1, 327]] },
+    // Its chart previous close, 90.65, was no close of the day before, whose bars ended near 88.5.
+    { symbol: "BZ=F", exchangeName: "NYM", price: 88.22, time: 1798137817, chartPreviousClose: 90.65, base: 88.47, move: "\u22120.28%",
+      bars: [[1798087800, 87.79, 87.82, 13], [1798088100, 87.79, 87.79, 1], [OPEN, 87.6, 87.8, 490], [OPEN + 300, 87.8, 87.75, 378],
+        [1798128900, 88.12, 88.17, 158], [CLOSE - 300, 87.84, 87.73, 88], [CLOSE, 87.7, 87.78, 191]] }
+  ]
+  const holiday = 1798234200 // Friday 25 December, 16:30 New York
+  const shown = quote => {
+    const row = M.rowModel(quote, 0, "pct", null)
+    return [row.priceText, row.changeText, M.heroLines(quote, row, null, holiday, quote, calendars, "pct", false).caption.label]
+  }
+  for (const f of futures) {
+    const meta = { symbol: f.symbol, exchangeName: f.exchangeName, regularMarketPrice: f.price, regularMarketTime: f.time,
+      previousClose: f.price, chartPreviousClose: f.chartPreviousClose }
+    const settled = () => M.parseChart(answer(meta, f.bars), cents, holiday, null, f.symbol)
+    const priceText = M.money(f.price, 2)
+
+    // Read cold, with no close held: no move, never flat, never the chart previous close.
+    const cold = M.carryClose(null, settled(), calendars, holiday)
+    expect([cold.price, cold.prevClose, cold.wholeDay]).toEqual([f.price, null, true])
+    expect(shown(cold)).toEqual([priceText, "—", ""])
+    expect(marketStatus(cold, holiday, 0, calendars)).toBe("Closed")
+    // With no close known, the chart draws no dashed line, and no legend names one.
+    expect([M.hasBaseline(M.chartGeometry(cold, calendars)), M.scrubLegend(cold, 0, M.exchangeDay(cold, holiday, calendars), calendars)]).toEqual([false, ""])
+    // Still none on the next answer, and none from a quote held from before, flat on the moved-on close.
+    expect(M.carryClose(cold, settled(), calendars, holiday + 900).prevClose).toBeNull()
+    const before = Object.assign({}, cold, { prevClose: f.price })
+    expect(M.carryClose(before, settled(), calendars, holiday).prevClose).toBeNull()
+
+    // Held from the session: an answer while it traded named the close it counted from.
+    const midday = OPEN + 6300
+    const trading = M.carryClose(null, M.parseChart(answer(Object.assign({}, meta, { regularMarketPrice: f.bars[4][2], regularMarketTime: midday,
+      previousClose: f.base }), f.bars.slice(0, 5)), cents, midday + 5, null, f.symbol), calendars, midday + 5)
+    expect([trading.prevClose, trading.wholeDay]).toEqual([f.base, false])
+    const kept = M.carryClose(trading, settled(), calendars, holiday)
+    expect([kept.price, kept.prevClose]).toEqual([f.price, f.base])
+    expect(shown(kept)).toEqual([priceText, f.move, "THU"])
+    expect(M.scrubLegend(kept, 0, M.exchangeDay(kept, holiday, calendars), calendars)).toBe("┄ PREV CLOSE " + M.money(f.base, 2))
+    // The answers after it keep it too, as the same quote.
+    const again = M.carryClose(kept, settled(), calendars, holiday + 900)
+    expect(again.prevClose).toBe(f.base)
+    expect(M.sameQuote(again, kept)).toBe(true)
+
+    // The next session counts from Yahoo's own previous close again: this day's settle.
+    const reopen = 1798498800 // Sunday 27 December, 18:00 New York
+    const next = M.carryClose(kept, M.parseChart(answer(Object.assign({}, meta, { regularMarketPrice: f.price * 1.01, regularMarketTime: reopen + 600,
+      currentTradingPeriod: { regular: p(1798434000, 1798520340) }, tradingPeriods: [[p(OPEN, CLOSE)], [p(1798434000, 1798520340)]] }),
+      f.bars.concat([[reopen, f.price, f.price * 1.005, 10], [reopen + 300, f.price * 1.005, f.price * 1.01, 12]])), cents, reopen + 660, null, f.symbol),
+      calendars, reopen + 660)
+    expect([next.prevClose, next.wholeDay]).toEqual([f.price, false])
+  }
+
+  const es = futures[0]
+  const esMeta = { symbol: "ES=F", exchangeName: "CME", regularMarketPrice: es.price, regularMarketTime: es.time, previousClose: es.price, chartPreviousClose: 7441.5 }
+  // While the session trades, a price back at the previous close is flat, and says so.
+  const touching = M.parseChart(answer(Object.assign({}, esMeta, { regularMarketTime: OPEN + 6300 }), es.bars.slice(0, 5)), cents, OPEN + 6305, null, "ES=F")
+  expect([touching.prevClose, touching.wholeDay, M.rowModel(touching, 0, "pct", null).changeText]).toEqual([es.price, false, "0.00%"])
+  // A settled day that traded at one price alone was flat.
+  const still = es.bars.map(b => [b[0], es.price, es.price, b[3]])
+  expect(M.rowModel(M.parseChart(answer(esMeta, still), cents, holiday, null, "ES=F"), 0, "pct", null).changeText).toBe("0.00%")
+  // A stock's close is its exchange's, which Yahoo's previous close stays before: its flat day stands.
+  const stock = M.parseChart(answer(Object.assign({}, esMeta, { symbol: "SPY", instrumentType: "ETF", exchangeName: "PCX" }), es.bars), cents, holiday, null, "SPY")
+  expect([stock.prevClose, M.rowModel(stock, 0, "pct", null).changeText]).toEqual([es.price, "0.00%"])
+
+  // A weekend, in the shape Yahoo sends an ordinary Globex day: a calendar day of bars, read from the evening open.
+  const friday = Date.parse("2026-12-18T05:00:00Z") / 1000
+  const lastTrade = Date.parse("2026-12-18T21:59:00Z") / 1000
+  const week = (price, prev, time, received) => M.parseChart(answer({ symbol: "ES=F", exchangeName: "CME", regularMarketPrice: price, regularMarketTime: time,
+    previousClose: prev, chartPreviousClose: 7300, currentTradingPeriod: { regular: p(friday, friday + DAY - 60) },
+    tradingPeriods: [[p(friday - DAY, friday - 60)], [p(friday, friday + DAY - 60)]] },
+    [[friday + 36000, 7400, 7410, 900], [friday + 36300, 7410, 7405, 800], [lastTrade - 240, 7405, 7420, 700]]), cents, received, null, "ES=F")
+  const saturday = Date.parse("2026-12-19T15:00:00Z") / 1000
+  const duringFriday = M.carryClose(null, week(7405, 7380, friday + 36400, friday + 36405), calendars, friday + 36405)
+  const overWeekend = week(7420, 7420, lastTrade, saturday)
+  expect([duringFriday.prevClose, overWeekend.prevClose, overWeekend.wholeDay]).toEqual([7380, null, true])
+  expect(M.carryClose(duringFriday, overWeekend, calendars, saturday).prevClose).toBe(7380)
+  expect(M.rowModel(M.carryClose(null, overWeekend, calendars, saturday), 0, "pct", null).changeText).toBe("—")
+})
+
+test("on a US holiday FX and Globex are open only while they trade, and rest once they stop", () => {
+  const weekDay = (start) => ({ regular: { start, end: start + DAY - 60 } })
+  const pair = lastTrade => ({ symbol: "EURUSD=X", instrumentType: "CURRENCY", exchange: "FX", gmtoffset: 0, zoneName: "GMT",
+    session: weekDay(Date.parse("2026-12-25T00:00:00Z") / 1000), price: 1.0716, marketTime: lastTrade, points: [] })
+  const future = lastTrade => ({ symbol: "ES=F", instrumentType: "FUTURE", exchange: "CME", gmtoffset: -18000, timezoneName: "America/New_York",
+    session: { regular: { start: at("2026-11-25", "18:00"), end: at("2026-11-26", "17:00") } }, price: 7494.25, marketTime: lastTrade, points: [] })
+  const cadence = (q, now) => M.quoteCadence(q, now, 60, true, M.calendarsAt(calendars, now)(q))
+  const reads = (q, now) => [marketStatus(q, now, 0, calendars), M.tradingNow(q, now, calendars), cadence(q, now)]
+  const open = ["Market open", true, 60]
+
+  // Christmas Day 2026, a Friday: EUR/USD last traded at 02:49 New York time.
+  const christmas = pair(at("2026-12-25", "02:49"))
+  expect(reads(christmas, at("2026-12-25", "02:55"))).toEqual(open)
+  expect(reads(christmas, at("2026-12-25", "03:04"))).toEqual(open)
+  expect(reads(christmas, at("2026-12-25", "03:05"))).toEqual(["Christmas Day", false, 900])
+  expect(reads(christmas, at("2026-12-25", "16:30"))).toEqual(["Christmas Day", false, 900])
+  expect(M.statusForms(christmas, at("2026-12-25", "16:30"), 0, calendars)).toEqual(["Christmas Day", "Closed"])
+  expect(reads(christmas, at("2026-12-25", "17:30"))).toEqual(["Weekend", false, 900])
+  // Its price keeps its own time while it still counts as trading, and none once it rests.
+  const said = now => M.freshnessText(M.freshness({ status: "ok", receivedAt: now, answeredAt: now }, christmas, now, 0, false, null, false, calendars), christmas, calendars)
+  expect([said(at("2026-12-25", "03:00")), said(at("2026-12-25", "16:30"))]).toEqual(["AS OF 07:49 GMT", ""])
+  // The day begins the evening before: Christmas Eve's evening is Christmas Day's.
+  expect(reads(pair(at("2026-12-24", "16:59")), at("2026-12-24", "17:10"))).toEqual(open)
+  expect(reads(pair(at("2026-12-24", "16:59")), at("2026-12-24", "19:00"))).toEqual(["Christmas Day", false, 900])
+  expect(reads(pair(at("2026-12-24", "18:55")), at("2026-12-24", "19:00"))).toEqual(open)
+  // New Year's Day 2027, a Friday.
+  expect(reads(pair(at("2026-12-31", "16:58")), at("2027-01-01", "12:00"))).toEqual(["New Year's Day", false, 900])
+
+  // Thanksgiving: a pair trades all day, and Globex halts at 13:00.
+  expect(reads(pair(at("2026-11-26", "11:59")), at("2026-11-26", "12:00"))).toEqual(open)
+  const es = future(at("2026-11-26", "13:00"))
+  expect(reads(future(at("2026-11-26", "11:59")), at("2026-11-26", "12:00"))).toEqual(open)
+  expect(reads(es, at("2026-11-26", "13:14"))).toEqual(open)
+  expect(reads(es, at("2026-11-26", "13:16"))).toEqual(["Thanksgiving Day", false, 900])
+  expect(reads(es, at("2026-11-26", "17:30"))).toEqual(["Closed", false, 900])
+  // Its evening is Friday's day, which trades by the clock again.
+  expect(reads(es, at("2026-11-26", "18:05"))).toEqual(open)
+
+  // A week that opens on a Monday holiday starts by the clock, as any Sunday evening does, then waits for a trade.
+  const friday = at("2027-01-15", "16:59")
+  expect(reads(pair(friday), at("2027-01-17", "17:05"))).toEqual(open)
+  expect(reads(pair(friday), at("2027-01-17", "17:16"))).toEqual(["Martin Luther King, Jr. Day", false, 900])
+  expect(reads(pair(at("2027-01-17", "17:12")), at("2027-01-17", "17:16"))).toEqual(open)
+  expect(reads(pair(at("2027-01-18", "09:58")), at("2027-01-18", "10:00"))).toEqual(open)
+  // An ordinary Sunday evening and weekday read the clock alone, however old the price.
+  expect(reads(pair(at("2026-12-18", "16:59")), at("2026-12-20", "17:30"))).toEqual(open)
+  expect(reads(pair(at("2026-12-18", "16:59")), at("2026-12-22", "12:00"))).toEqual(open)
+  expect(reads(future(at("2026-12-18", "16:59")), at("2026-12-22", "12:00"))).toEqual(open)
+
+  // A future whose hours Stonks doesn't know says so on a holiday too.
+  const ttf = { symbol: "TTF=F", instrumentType: "FUTURE", exchange: "NYMEX", gmtoffset: -18000,
+    session: weekDay(at("2026-12-25", "00:00")), price: 63.871, marketTime: at("2026-12-24", "07:10"), points: [] }
+  expect(marketStatus(ttf, at("2026-12-25", "12:00"), 0, calendars)).toBe("Market hours unknown")
 })
 
 test("settled FX and Globex rows wait for Sunday's New York open across both clock changes", () => {
@@ -3033,6 +3252,39 @@ test("Commands parsers, screenshot symbol/stamp/editor validation, silence strea
   expect(C.update("grvc.stonks", true).at(-1)).toContain("' bash 'grvc.stonks'")
 })
 
+test("the footer's update ends on Done when it is turned down or already current, restarts only once the plugin moved, and fails only when the update did", () => {
+  const C = load("Commands.js")
+  const dir = mkdtempSync(join(tmpdir(), "stonks-update-"))
+  try {
+    const bin = join(dir, "bin")
+    const home = join(dir, "home")
+    mkdirSync(bin)
+    mkdirSync(join(home, ".config/omarchy/plugins/grvc.stonks"), { recursive: true })
+    const stub = (name, body) => { writeFileSync(join(bin, name), "#!/bin/sh\n" + body + "\n"); chmodSync(join(bin, name), 0o755) }
+    // `git rev-parse HEAD` answers the commit in $dir/head; the update moves
+    // it when told to, and says what it was asked.
+    stub("git", `cat "${dir}/head"`)
+    stub("omarchy", `echo "update $*" >> "${dir}/log"; [ ! -f "${dir}/moves" ] || echo new > "${dir}/head"; exit "$(cat "${dir}/code")"`)
+    stub("omarchy-shell", `echo "shell $*" >> "${dir}/log"`)
+    const script = C.update("grvc.stonks", true).at(-1)
+    const run = (code, moves) => {
+      writeFileSync(join(dir, "head"), "old\n")
+      writeFileSync(join(dir, "code"), String(code))
+      writeFileSync(join(dir, "log"), "")
+      rmSync(join(dir, "moves"), { force: true })
+      if (moves) writeFileSync(join(dir, "moves"), "")
+      const done = Bun.spawnSync(["bash", "-c", script], { env: { HOME: home, PATH: bin + ":/usr/bin:/bin" } })
+      return [done.exitCode, readFileSync(join(dir, "log"), "utf8").trim().split("\n")]
+    }
+    expect(run(0, false)).toEqual([0, ["update plugin update grvc.stonks"]])
+    expect(run(0, true)).toEqual([0, ["update plugin update grvc.stonks", "shell grvc.stonks restartIfSaved"]])
+    expect(run(3, false)).toEqual([3, ["update plugin update grvc.stonks"]])
+    expect(run(3, true)).toEqual([3, ["update plugin update grvc.stonks"]])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("ChartSound waking lead-in matches rate and timing rules", () => {
   const CS = load("ChartSound.js")
   const woke = { wokeAt: 0, awakeAt: -1, asleepAfter: 4000, silenceRunning: false }
@@ -3157,7 +3409,7 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
 })
 
-test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and privateLists handles symlinked config dirs, symlinked files, and empty/non-empty createOnly collisions", async () => {
+test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and privateLists handles symlinked config dirs, a dotfiles link to the reader's own file, every other symlink, and empty/non-empty createOnly collisions", async () => {
   const C = load("Commands.js")
   const dir = mkdtempSync(join(tmpdir(), "stonks-sec-"))
   try {
@@ -3233,15 +3485,81 @@ test("Commands.screenshotCommit never diverts into a directory symlink, allows s
     expect(Bun.spawnSync(C.privateLists(colPath, true)).exitCode).toBe(3)
     expect(readFileSync(colPath).equals(rawBad)).toBe(true)
 
-    // 4. privateLists refuses a symlinked lists file (exit 1) and leaves target untouched at 0644.
-    const sibling = join(dir, "sibling.json"), linkedLists = join(realCfg, "linked.json")
-    writeFileSync(sibling, "keep", { mode: 0o644 })
-    chmodSync(sibling, 0o644)
-    symlinkSync(sibling, linkedLists)
-    expect(Bun.spawnSync(C.privateLists(linkedLists, false)).exitCode).toBe(1)
-    expect(Bun.spawnSync(C.privateLists(linkedLists, true)).exitCode).toBe(1)
-    expect(statSync(sibling).mode & 0o777).toBe(0o644)
-    expect(readFileSync(sibling, "utf8")).toBe("keep")
+    // 4. A lists file kept as a dotfiles link, by a relative link as stow makes or through a second link,
+    //    stands for its target, the reader's own regular file in their own folder: the target is tightened
+    //    to 0600, its bytes and the links stay as they were.
+    const run = (path, createOnly) => Bun.spawnSync(C.privateLists(path, createOnly)).exitCode
+    const mode = path => statSync(path).mode & 0o777
+    const dotfiles = join(dir, "dotfiles", "stonks")
+    mkdirSync(dotfiles, { recursive: true })
+    const target = join(dotfiles, "grvc.stonks.json"), stowed = join(realCfg, "stowed.json"), twice = join(realCfg, "twice.json")
+    writeFileSync(target, "keep", { mode: 0o644 })
+    chmodSync(target, 0o644)
+    symlinkSync("../dotfiles/stonks/grvc.stonks.json", stowed)
+    symlinkSync("stowed.json", twice)
+    expect(run(stowed, false)).toBe(0)
+    expect([mode(target), readFileSync(target, "utf8"), lstatSync(stowed).isSymbolicLink()]).toEqual([0o600, "keep", true])
+    chmodSync(target, 0o644)
+    expect(run(twice, false)).toBe(0)
+    expect([mode(target), lstatSync(twice).isSymbolicLink(), lstatSync(stowed).isSymbolicLink()]).toEqual([0o600, true, true])
+    // Reached through the dotfiles-symlinked config folder too.
+    chmodSync(target, 0o644)
+    expect(run(join(linkCfg, "stowed.json"), false)).toBe(0)
+    expect(mode(target)).toBe(0o600)
+    // A link to an existing file with bytes collides with a reservation, and its bytes stay; one to an
+    // empty file is reserved in place.
+    expect(run(stowed, true)).toBe(3)
+    expect(readFileSync(target, "utf8")).toBe("keep")
+    const emptyTarget = join(dotfiles, "empty.json"), emptyLink = join(realCfg, "empty-link.json")
+    writeFileSync(emptyTarget, "", { mode: 0o644 })
+    chmodSync(emptyTarget, 0o644)
+    symlinkSync(emptyTarget, emptyLink)
+    expect(run(emptyLink, true)).toBe(0)
+    expect([mode(emptyTarget), lstatSync(emptyLink).isSymbolicLink()]).toEqual([0o600, true])
+
+    // 5. Every other link is refused, to save or to reserve, and nothing it points at is touched or made:
+    //    a dangling link, a loop, a folder, a pipe, a device, and someone else's file.
+    const refused = name => join(realCfg, name)
+    symlinkSync(join(dotfiles, "gone.json"), refused("dangling.json"))
+    symlinkSync("loop.json", refused("loop.json"))
+    mkdirSync(join(dotfiles, "folder"))
+    symlinkSync(join(dotfiles, "folder"), refused("folder.json"))
+    expect(Bun.spawnSync(["mkfifo", join(dotfiles, "pipe")]).exitCode).toBe(0)
+    symlinkSync(join(dotfiles, "pipe"), refused("pipe.json"))
+    symlinkSync("/dev/null", refused("device.json"))
+    symlinkSync("/etc/passwd", refused("theirs.json"))
+    const nullMode = mode("/dev/null"), passwdMode = mode("/etc/passwd")
+    for (const name of ["dangling.json", "loop.json", "folder.json", "pipe.json", "device.json", "theirs.json"]) {
+      expect([name, run(refused(name), false), run(refused(name), true)]).toEqual([name, 1, 1])
+      expect(lstatSync(refused(name)).isSymbolicLink()).toBe(true)
+    }
+    expect([existsSync(join(dotfiles, "gone.json")), mode("/dev/null"), mode("/etc/passwd"), mode(join(dotfiles, "folder"))])
+      .toEqual([false, nullMode, passwdMode, statSync(join(dotfiles, "folder")).mode & 0o777])
+    // The reader's own file in a folder that isn't theirs, as one dropped in a shared /tmp, is refused too.
+    if (statSync("/tmp").uid !== process.getuid()) {
+      const shared = join("/tmp", "stonks-shared-" + process.pid + ".json")
+      writeFileSync(shared, "keep", { mode: 0o644 })
+      try {
+        chmodSync(shared, 0o644)
+        symlinkSync(shared, refused("shared.json"))
+        expect([run(refused("shared.json"), false), mode(shared)]).toEqual([1, 0o644])
+      } finally {
+        rmSync(shared, { force: true })
+      }
+    }
+
+    // 6. The quotes cache follows no link at all: a linked folder or file is refused.
+    const cacheReal = join(dir, "cache-real"), cacheLink = join(dir, "cache-link")
+    mkdirSync(cacheReal)
+    symlinkSync(cacheReal, cacheLink)
+    expect(Bun.spawnSync(C.privateCache(cacheLink, join(cacheLink, "quotes.json"))).exitCode).not.toBe(0)
+    const cacheDir = join(dir, "cache-own"), cacheTarget = join(dir, "cache-target.json")
+    mkdirSync(cacheDir)
+    writeFileSync(cacheTarget, "{}", { mode: 0o644 })
+    chmodSync(cacheTarget, 0o644)
+    symlinkSync(cacheTarget, join(cacheDir, "quotes.json"))
+    expect(Bun.spawnSync(C.privateCache(cacheDir, join(cacheDir, "quotes.json"))).exitCode).not.toBe(0)
+    expect([mode(cacheTarget), readFileSync(cacheTarget, "utf8")]).toEqual([0o644, "{}"])
   } finally {
     rmSync(dir, { recursive: true })
   }

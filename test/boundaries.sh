@@ -157,7 +157,7 @@ done <<< "$allowed_hosts"
 
 # The external programs Stonks is allowed to start, enforced directly against
 # all production QML and JS sources.
-programs="timeout setpriv sh bash mkdir chmod rm ln cat pw-play
+programs="timeout setpriv sh bash mkdir chmod realpath rm ln cat pw-play
   omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 scripted() {

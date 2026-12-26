@@ -164,6 +164,27 @@ function symbolMatches(query, symbol) {
   return (!!first && symbol === first.symbol) || symbol.toLowerCase().indexOf(query.trim().toLowerCase()) === 0
 }
 
+// The one of Yahoo's results that leads the list's own matches (`own`), or
+// "": where the words typed are exactly its symbol and the list's own matches
+// only start with it. "T" asks for AT&T, though TSLA is in the list. A
+// benchmark's words ask for the benchmark: "gold" is the future, not the
+// company called GOLD.
+function leadingSymbol(query, own, results) {
+  var typed = String(query || "").trim().toUpperCase()
+  if (typed === "" || own.length === 0 || benchmark(typed)) return ""
+  if (own.some(function(r) { return r.symbol === typed })) return ""
+  return results.some(function(r) { return r.symbol === typed }) ? typed : ""
+}
+
+// The rows search shows: the result that leads (`lead`, `leadingSymbol`), the
+// list's own matches, then Yahoo's others.
+function shownResults(lead, own, results) {
+  var mine = Object.create(null)
+  for (var i = 0; i < own.length; i++) mine[own[i].symbol] = true
+  var first = lead === "" ? [] : results.filter(function(r) { return r.symbol === lead }).slice(0, 1)
+  return first.concat(own, results.filter(function(r) { return mine[r.symbol] !== true && r.symbol !== lead }))
+}
+
 // The benchmark, then the list's own matches: the exact symbol, symbols
 // starting with the query, then names with a word that does.
 function localMatches(query, symbols, quotes) {

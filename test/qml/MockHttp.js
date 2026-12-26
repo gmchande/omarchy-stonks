@@ -395,7 +395,8 @@ function install(Http, harness) {
         self._cancel = harness.defer(reply.delay || 0, function() {
           self._cancel = null
           if (self._aborted) return
-          self.responseURL = url
+          // As Qt prints it: a search's "%20" comes back as a space.
+          self.responseURL = url.replace(/%20/g, " ")
           self.status = reply.status
           self.readyState = 2
           if (typeof self.onreadystatechange === "function") self.onreadystatechange()

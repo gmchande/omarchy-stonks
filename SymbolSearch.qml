@@ -29,9 +29,15 @@ PickerSheet {
 
   property var results: []
   property var own: []
-  readonly property var ownSymbols: own.map(function(r) { return r.symbol })
-  readonly property var shown: own.concat(results.filter(function(r) { return ownSymbols.indexOf(r.symbol) < 0 }))
+  // An answer for the words on show can lead the list's own matches with the
+  // very symbol typed (`Search.leadingSymbol`); your own rows follow it.
+  readonly property string leadSymbol: answer === "results" && !stale ? Search.leadingSymbol(searchText, own, results) : ""
+  readonly property var shown: Search.shownResults(leadSymbol, own, results)
   readonly property int ownCount: own.length
+  // Read from `leadSymbol` itself, which `shown` is worked out from, so a
+  // handler of either reads the same rows.
+  function lead() { return leadSymbol === "" ? 0 : 1 }
+  function isOwn(index) { return index >= lead() && index < lead() + ownCount }
   function dimmed(index) { return stale && index >= own.length }
   property string note: ""
   readonly property bool messageShown: answer === "none" || answer === "failed" || (answer === "" && slow)
@@ -47,11 +53,16 @@ PickerSheet {
   // The query the row lit was last picked for: a new one picks again, while a
   // price coming in keeps yours.
   property string litFor: ""
+  // Whether the row lit is your own first match, lit as you typed and not by
+  // your own choice: the very symbol typed takes the light from it once
+  // Yahoo finds it (`leadSymbol`).
+  property bool ownLit: false
   onShownChanged: {
     var typed = searchText.trim() !== litFor
     litFor = searchText.trim()
     var at = chosenSymbol === "" ? -1 : shown.map(function(r) { return r.symbol }).indexOf(chosenSymbol)
     if (own.length > 0 && (typed || at < 0 || dimmed(at))) lightOwn()
+    else if (leadSymbol !== "" && ownLit) showResult(0)
     else if (at >= 0) resultIndex = at
     else if (chosenSymbol !== "") choose(-1)
   }
@@ -59,11 +70,15 @@ PickerSheet {
   // typing its symbol: a letter that starts some company's name isn't asking
   // for that company.
   function lightOwn() {
-    if (Search.symbolMatches(searchText, own[0].symbol)) { showResult(0); return }
-    resultIndex = 0
-    chosenSymbol = own[0].symbol
-    showIndex(0, 0)
-    chose("", null)
+    var at = lead()
+    if (Search.symbolMatches(searchText, own[0].symbol)) showResult(at)
+    else {
+      resultIndex = at
+      chosenSymbol = own[0].symbol
+      showIndex(at, 0)
+      chose("", null)
+    }
+    ownLit = true
   }
   property string searchText: ""
   property string placeholder: ""
@@ -202,7 +217,7 @@ PickerSheet {
   }
 
   function accept(index, pointed) {
-    if (index >= 0 && index < ownCount) { picked(shown[index].symbol, !!pointed); return }
+    if (isOwn(index)) { picked(shown[index].symbol, !!pointed); return }
     if (stale || (answer === "" && searchText.trim() !== "")) { enterFor = searchText.trim(); return }
     if (answer === "failed") retry()
     else if (index >= 0 && index < shown.length) picked(shown[index].symbol, !!pointed)
@@ -230,6 +245,7 @@ PickerSheet {
   }
 
   function choose(index) {
+    ownLit = false
     resultIndex = index
     var result = index >= 0 && index < shown.length ? shown[index] : null
     chosenSymbol = result ? result.symbol : ""
@@ -260,12 +276,14 @@ PickerSheet {
     var kept = root.enterFor
     root.enterFor = ""
     var taken = kept === root.resultsQuery && root.answer !== "failed"
+    // Yahoo's first: the very symbol typed where it leads your own rows.
+    var first = root.lead() > 0 ? 0 : root.ownCount
     if (root.ownCount === 0 || taken) {
       stopScroll()
       listView.contentY = 0
-      root.choose(root.note !== "" ? -1 : root.ownCount)
+      root.choose(root.note !== "" ? -1 : first)
     } else if (fromRetry) {
-      root.showResult(Math.min(root.ownCount, root.shown.length - (root.retryChoosable ? 0 : 1)))
+      root.showResult(Math.min(first, root.shown.length - (root.retryChoosable ? 0 : 1)))
     }
     searchField.forceActiveFocus()
     if (taken) root.accept(root.resultIndex)

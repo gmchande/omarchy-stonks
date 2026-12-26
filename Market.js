@@ -18,7 +18,10 @@ function calendarOf(calendars, quote) {
 
 // On a calendar half day where Yahoo still sends a full-day regular end,
 // clamp the regular close (and its after-hours span) to the early close so
-// the header, freshness, cadence and sleep agree with the exchange.
+// the header, freshness, cadence and sleep agree with the exchange. Yahoo
+// can move the close itself and still end the after hours at the full day's
+// 20:00, as on 24 December 2026, when its last bar came at 16:59: where the
+// calendar names the after hours, they end by it either way.
 function clampedSession(s, cal) {
   var cache = cal && cal.dateOf ? cal : null
   var c = cache ? cache.cal : cal
@@ -34,7 +37,10 @@ function clampedSession(s, cal) {
   }
   if (!early) return s
   var close = early.close
-  if (s.regular.end <= close) return s
+  if (s.regular.end <= close) {
+    if (!s.post || !c.post || s.post.end <= early.postEnd || early.postEnd <= s.post.start) return s
+    return { pre: s.pre, regular: s.regular, post: { start: s.post.start, end: early.postEnd } }
+  }
   var post = s.post ? { start: close, end: c.post ? early.postEnd : Math.min(s.post.end, close + (s.post.end - s.post.start)) } : null
   return { pre: s.pre, regular: { start: s.regular.start, end: close }, post: post }
 }
@@ -83,7 +89,33 @@ function weekPhase(quote, t, calendars) {
   // Without New York's clock, London alone can't date the weekend
   // boundaries when the two change clocks on different Sundays.
   if (quote.instrumentType === "CURRENCY" && !(map && map.US)) return local.weekday === 6 ? "weekend" : "open"
-  return weekPhaseAt(local, weekOpenHour(quote) || 17)
+  var phase = weekPhaseAt(local, weekOpenHour(quote) || 17)
+  return phase === "open" && weekHoliday(quote, t, calendars) ? "closed" : phase
+}
+
+// The week's clock knows no holiday. FX desks shut on Christmas Day and New
+// Year's Day and Globex halts early on every US holiday, yet on Thanksgiving
+// a currency pair trades all day, and no calendar Stonks carries tells the
+// two apart. So on a trading day New York's exchanges shut for a holiday, a
+// weekly market is open only while it trades: `Quote.SETTLED` after its last
+// trade, and after that day's own open, it is shut for the holiday, named
+// here, else "". Its day runs from the evening open before to 17:00 New York,
+// so the evening of a holiday is the next day's and trades by the clock again.
+function weekHoliday(quote, t, calendars) {
+  var map = Calendar.calendarMap(calendars)
+  var ny = map && map.US
+  var open = weekOpenHour(quote)
+  if (!ny || !open) return ""
+  var local = Calendar.localDate(t, ny)
+  if (weekPhaseAt(local, open) !== "open") return ""
+  var today = Calendar.dateStringOf(local)
+  var evening = local.hour >= open
+  var kind = Calendar.dayKind(ny, evening ? Calendar.nextDateString(today) : today)
+  if (kind.kind !== "closure") return ""
+  var opened = Calendar.epochAt(ny, evening ? today : Calendar.previousDateString(today), open + ":00")
+  var head = Quote.headlineQuote(quote)
+  var traded = head && head.t !== null ? head.t : 0
+  return t - Math.max(traded, opened) > Quote.SETTLED ? kind.name : ""
 }
 
 function weekPhaseAt(local, open) {
@@ -220,7 +252,8 @@ function statusForms(quote, now, scrubT, calendars, overnight) {
     var map = Calendar.calendarMap(calendars)
     var fx = quote.instrumentType === "CURRENCY" && map && map.US
     if (week === "open" && !fx && !Quote.globex(quote)) return ["Market hours unknown"]
-    return [phaseLabel(week)]
+    var holiday = week === "closed" ? weekHoliday(quote, now, calendars) : ""
+    return holiday ? [holidayName(holiday), phaseLabel(week)] : [phaseLabel(week)]
   }
   var cal = Calendar.calendarFor(calendars, quote)
   var brk = cal ? Calendar.breakUntil(cal, now) : null

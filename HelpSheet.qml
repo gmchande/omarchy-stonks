@@ -22,14 +22,14 @@ PickerSheet {
 
   readonly property var groups: [
     { title: "Watchlist", rows: [
-      { key: "↑ ↓", does: "Move the selection" },
+      { key: "↑ ↓ j k", does: "Move the selection" },
       { key: "PgUp PgDn", does: "Move a screenful" },
       { key: "Home End", does: "First or last row" },
       { key: "Enter", does: "Show the row's chart" },
       { key: "Ctrl+↑ ↓", does: "Move a row or watchlist" },
       { key: "p", does: "Pin to bar or unpin" },
       { key: "a /", does: "Find or add a symbol" },
-      { key: "Del ⌫", does: "Remove the row" },
+      { key: "Del ⌫ x", does: "Remove the row" },
       { key: "Ctrl+Z", does: "Undo a removal" },
       { key: "r", does: "Refresh the prices" }
     ]},

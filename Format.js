@@ -300,8 +300,12 @@ function stackChunks(text) {
   return out
 }
 
+// A currency pair reads as its two currencies, EUR over USD: cut four
+// letters in, EURUSD=X would read EURU over SD=X.
 function stackedSymbol(symbol) {
   var s = String(symbol).replace(/^\^/, "")
+  var pair = /^([A-Z]{3})([A-Z]{3})=X$/.exec(s)
+  if (pair) return [pair[1], pair[2]]
   if (s.length <= STACK_WIDTH) return [s]
   var at = s.search(/[.\-]/)
   var parts = at > 0 ? [s.slice(0, at), s.slice(at)] : [s]

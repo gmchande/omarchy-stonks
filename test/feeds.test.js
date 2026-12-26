@@ -212,6 +212,45 @@ describe("Http.js transport security and bounds", () => {
     expect(okXhr.onreadystatechange).toBeNull()
   })
 
+  test("takes the answer to a two-word search, whose address Qt reports back with its space decoded, and still turns a redirect away", () => {
+    const clock = makeClock()
+    const asked = load("Search.js").searchUrl("apple inc")
+    // As Qt prints `responseURL`: empty at HEADERS_RECEIVED, then the address
+    // with "%20" back as a space.
+    const reported = asked.replace(/%20/g, " ")
+    expect(asked).toContain("q=apple%20inc")
+    expect([Http.allowedUrl(asked), Http.allowedUrl(reported), Http.allowedResponseUrl(reported)]).toEqual([true, false, true])
+    let got = null
+    const transport = makeTransport(xhr => {
+      xhr.emit(2, { status: 200, responseURL: "" })
+      xhr.emit(3, { status: 200, responseURL: reported, responseText: '{"quotes"' })
+      xhr.emit(4, { status: 200, responseURL: reported, responseText: '{"quotes":[]}' })
+    })
+    Http.send(asked, { after: clock.after, transport, cap: Http.SEARCH_CAP }, r => { got = r })
+    expect([got.kind, got.status, got.body]).toEqual(["ok", 200, '{"quotes":[]}'])
+
+    for (const ok of [
+      reported,
+      "https://query1.finance.yahoo.com",
+      "https://QUERY2.FINANCE.YAHOO.COM/v1/finance/search?q=société générale <sa>&quotesCount=8",
+      "https://api.robinhood.com/marketdata/quotes/?symbols=BRK.B&bounds=24_5"
+    ]) expect(Http.allowedResponseUrl(ok), ok).toBe(true)
+
+    for (const bad of [
+      "",
+      "http://query2.finance.yahoo.com/v1/finance/search?q=apple inc",
+      "https://evil.test/v1/finance/search?q=apple inc",
+      "https://evil.test/?https://query2.finance.yahoo.com/",
+      "https://query2.finance.yahoo.com.evil.test/",
+      "https://query2.finance.yahoo.com@evil.test/",
+      "https://user:pass@query2.finance.yahoo.com/",
+      "https://query2.finance.yahoo.com:8443/v1/finance/search",
+      "https://query2.finance.yahoo.com/v1/finance/search?q=apple\ninc",
+      "https://query2.finance.yahoo.com/v1/finance/search?q=apple\x7finc",
+      "https://query2.finance.yahoo.com/" + "a".repeat(4100)
+    ]) expect(Http.allowedResponseUrl(bad), bad).toBe(false)
+  })
+
   test("enforces UTF-8 byte caps at HEADERS_RECEIVED (deferred abort), LOADING, and DONE", () => {
     const clock = makeClock()
 

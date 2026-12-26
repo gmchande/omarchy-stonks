@@ -50,6 +50,20 @@ function allowedUrl(url) {
   return ALLOWED_HOSTS[match[1].toLowerCase()] === true
 }
 
+// The address Qt says an answer came from (`responseURL`) is Qt's own print
+// of it, with a search's "%20" back as a space, so the rule for an address
+// Stonks builds would turn a good answer away. It is read only to catch a
+// redirect: still HTTPS and an allowlisted host, with no port, no userinfo
+// and no control character. Its path and query are Qt's to write.
+var RESPONSE_URL = /^https:\/\/([A-Za-z0-9.-]+)(?:$|[/?][^\x00-\x1f\x7f]*)$/
+
+function allowedResponseUrl(url) {
+  if (typeof url !== "string" || url.length === 0 || url.length > 4096) return false
+  var match = RESPONSE_URL.exec(url)
+  if (!match) return false
+  return ALLOWED_HOSTS[match[1].toLowerCase()] === true
+}
+
 // none: no HTTP answer, as with no network or a timeout before a status.
 // refused: the host wants fewer requests. missing: asking again won't help.
 function answerKind(status, overflow) {
@@ -199,7 +213,7 @@ function send(url, options, onDone) {
 
   function checkResponseUrl(deferAbort) {
     var actual = xhr.responseURL ? String(xhr.responseURL) : ""
-    if (actual !== "" && !allowedUrl(actual)) {
+    if (actual !== "" && !allowedResponseUrl(actual)) {
       abortRejected(deferAbort, false)
       return false
     }

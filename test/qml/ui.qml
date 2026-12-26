@@ -261,17 +261,46 @@ Harness {
         var linkedCacheDone = false, linkedCacheOk = true
         linked.writeAsync(linked.path, '{"version":1,"quotes":{}}', function(ok) { linkedCacheOk = ok; linkedCacheDone = true })
         tryVerify(function() { return linkedCacheDone }, 3000)
+        // The cache follows no link. A lists file linked from a dotfiles folder, as stow leaves it, is the
+        // reader's own file: it saves through the link, which stays a link, and its target is tightened.
         var linkedLists = linkedStorage.createObject(restartHost, { pluginId: "test.link" })
         tryVerify(function() { return linkedLists.ready })
         linkedLists.persist({ range: "5Y" })
-        tryVerify(function() { return linkedLists.saveFailed }, 3000)
-        var linkModes = sh('stat -c %a "$2/target.json" "$3/target.json" "$3"', linked.folder)
-        var targetUntouched = sh('cat "$2/target.json"').indexOf("5Y") < 0
-        harness.check("permissions and writes never follow a symlink",
-          !linkedCacheOk && linkedLists.saveFailed && targetUntouched && linkModes === "644\n644\n700",
-          linkedCacheOk + " " + linkedLists.saveFailed + " " + targetUntouched + " " + linkModes)
+        var linkSaved = within(3000, function() {
+          return !linkedLists.saving && !linkedLists.saveFailed && sh('cat "$2/target.json"').indexOf('"range": "5Y"') >= 0
+        })
+        var linkModes = sh('stat -c %a "$2/target.json" "$3/target.json" "$3"; test -L "$2/test.link.json" && echo link', linked.folder)
+        harness.check("the cache follows no symlink, and a lists file linked from a dotfiles folder saves through its link at 0600",
+          !linkedCacheOk && linkSaved && linkModes === "600\n644\n700\nlink",
+          linkedCacheOk + " " + linkSaved + " " + linkedLists.saveFailed + " " + linkModes)
         linkedLists.destroy()
         linked.destroy()
+
+        // Every other link fails closed, and nothing it points at is touched or made: a dangling one, one to
+        // a device, and one to the reader's own file in a folder that isn't theirs.
+        var sharedTmp = sh('[ "$(stat -c %u /tmp)" != "$(id -u)" ] && echo shared') === "shared"
+        var sharedFile = "/tmp/stonks-ui-" + Date.now() + ".json"
+        sh('ln -s "$2/gone.json" "$2/test.dangling.json"; ln -s /dev/null "$2/test.device.json"')
+        if (sharedTmp) sh('cp "$2/target.json" "$3" && chmod 644 "$3" && ln -s "$3" "$2/test.shared.json"', sharedFile)
+        var refusedKinds = sharedTmp ? ["dangling", "device", "shared"] : ["dangling", "device"]
+        var refusedAll = true
+        var refusedSaid = []
+        for (var rk = 0; rk < refusedKinds.length; rk++) {
+          var refusedStore = linkedStorage.createObject(restartHost, { pluginId: "test." + refusedKinds[rk] })
+          tryVerify(function() { return refusedStore.ready })
+          // A device reads as no file Stonks can read, so its change is held unsaved; the others fail to save.
+          refusedStore.persist({ range: "1Y" })
+          var failedClosed = within(3000, function() { return refusedStore.saveFailed || (refusedStore.unreadable && refusedStore.editsUnsaved) })
+          var stillLink = sh('test -L "$2/test.$3.json" && echo link', refusedKinds[rk]) === "link"
+          refusedSaid.push(refusedKinds[rk] + ":" + failedClosed + ":" + stillLink)
+          if (!failedClosed || !stillLink) refusedAll = false
+          refusedStore.destroy()
+        }
+        var untouched = sh('[ ! -e "$2/gone.json" ] && [ -c /dev/null ] && echo ok') === "ok"
+          && (!sharedTmp || sh('stat -c %a "$3"; grep -c \'"range": "1Y"\' "$3"', sharedFile) === "644\n0")
+        if (sharedTmp) sh('rm -f "$3"', sharedFile)
+        harness.check("a dangling link, a link to a device, and a link into a folder that isn't the reader's all fail closed",
+          refusedAll && untouched, refusedSaid.join(" ") + " " + untouched)
 
         // First real edit tightens existing grvc.stonks.json from 0644 to 0600.
         service.persist({ changeMode: "abs" })
@@ -280,6 +309,23 @@ Harness {
         service.persist({ changeMode: "pct" })
         tryVerify(function() { return !service.saving }, 3000)
         harness.check("first edit tightens existing lists file to 0600", afterEditMode === "600", afterEditMode)
+
+        // The saves after it start no process. A file loosened behind Stonks, its bytes unchanged, keeps that
+        // mode through the next save, which the permission helper would have tightened; bytes Stonks didn't
+        // write bring the check back.
+        sh('chmod 644 "$1"')
+        service.persist({ changeMode: "abs" })
+        tryVerify(function() { return !service.saving }, 3000)
+        var routineMode = sh('stat -c %a "$1"')
+        sh('sed -i "s/\\"changeMode\\": \\"abs\\"/\\"changeMode\\": \\"pct\\"/" "$1"')
+        var heardEdit = within(3000, function() { return service.changeMode === "pct" })
+        service.persist({ changeMode: "abs" })
+        tryVerify(function() { return !service.saving }, 3000)
+        var recheckedMode = sh('stat -c %a "$1"')
+        service.persist({ changeMode: "pct" })
+        tryVerify(function() { return !service.saving }, 3000)
+        harness.check("later saves start no permission helper until the file changes behind Stonks",
+          routineMode === "644" && heardEdit && recheckedMode === "600", routineMode + " " + heardEdit + " " + recheckedMode)
       }
 
       // 2. Camera 2400x1350 widescreen screenshot (works at scale 1 and scale 2).
@@ -355,6 +401,8 @@ Harness {
       keyInPanel(Qt.Key_Down)
       var movedDown = within(1000, function() { return pBody.watchlist.cursorRow !== startSym })
       var cursorAfterDown = pBody.watchlist.cursorRow
+      // A row chosen by key holds the order, as a resting pointer does.
+      var keyHolds = pBody.watchlist.keyChosen && pBody.watchlist.sortHeld
       keyInPanel(Qt.Key_Return)
       var featuredByEnter = within(1000, function() { return service.featuredSymbol === cursorAfterDown })
       keyInPanel(Qt.Key_BracketRight)
@@ -382,6 +430,22 @@ Harness {
       var pinnedOk = within(1000, function() { return service.pinned === cursorAfterDown && service.barSymbol === cursorAfterDown })
       keyInPanel(Qt.Key_P)
       within(1000, function() { return service.pinned === "" })
+      // The ⋯ menu's bar looks draw the bar's stock: a pinned one, though another is on the chart.
+      service.persist({ pinned: startSym })
+      pBody.openMore()
+      var moreMenu = null
+      var previewsPinned = within(3000, function() {
+        moreMenu = harness.find(pBody, "moreMenu")
+        return service.featuredSymbol === cursorAfterDown && cursorAfterDown !== startSym && pBody.barSymbol === startSym
+          && !!moreMenu && moreMenu.visible && moreMenu.symbol === startSym
+          && !!moreMenu.quote && moreMenu.quote.symbol === startSym && !!moreMenu.day && moreMenu.day.symbol === startSym
+      })
+      service.persist({ pinned: "" })
+      var previewsFollow = within(1500, function() {
+        return pBody.barSymbol === cursorAfterDown && !!moreMenu && moreMenu.symbol === cursorAfterDown && moreMenu.quote === pBody.featuredQuote
+      })
+      pBody.popupMenu = ""
+      within(1500, function() { return !pBody.moreOpen })
       keyInPanel(Qt.Key_Question, Qt.ShiftModifier)
       var helpOpened = within(1500, function() {
         var h = harness.find(pBody, "helpSheet")
@@ -391,6 +455,7 @@ Harness {
         for (var gi = 0; gi < h.groups.length; gi++)
           for (var ri = 0; ri < h.groups[gi].rows.length; ri++) keys.push(h.groups[gi].rows[ri].key)
         return keys.indexOf("m") >= 0 && keys.indexOf("Ctrl+↑ ↓") >= 0 && keys.indexOf("Esc") >= 0
+          && keys.indexOf("↑ ↓ j k") >= 0 && keys.indexOf("Del ⌫ x") >= 0
       })
       keyInPanel(Qt.Key_Escape)
       var helpClosed = within(1000, function() { return !pBody.showingHelp && pBody.surfaceOpen })
@@ -405,6 +470,9 @@ Harness {
       service.setManualOrder(beforeMove)
       panel.close()
       within(1500, function() { return !pBody.surfaceOpen })
+      var holdEnds = !pBody.watchlist.keyChosen
+      harness.check("a row chosen by key holds the sort until the panel closes, and the ⋯ menu's bar looks draw the pinned stock",
+        keyHolds && holdEnds && previewsPinned && previewsFollow, [keyHolds, holdEnds, previewsPinned, previewsFollow].join(" "))
       harness.check("panel keys navigate, feature, scrub/Esc, toggle style/unit/pin, show ? sheet with version, delete/undo, and Ctrl-move",
         movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled && noBlinkOnToggle && noBlinkBack
           && unitToggled && pinnedOk && helpOpened && helpClosed && deleted && undone && reorderedByKey,
@@ -707,6 +775,45 @@ Harness {
       sf.forceActiveFocus()
       keyClick(Qt.Key_Escape)
       var searchClosed = within(1500, function() { return !body.adding && footer.visible && harness.find(body, "listControl").visible })
+      // A company's name in two words finds it: Qt reports the answer's address with the space decoded.
+      click(body, "footerAdd")
+      within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
+      sf = harness.find(body, "searchField")
+      sf.forceActiveFocus()
+      var searchesBefore = harness.mockHttp.counts["SEARCH.asked"] || 0
+      sf.text = "apple inc"
+      var twoWordsFound = within(3000, function() {
+        return body.search.resultsQuery === "apple inc" && body.search.answer === "results"
+          && body.search.shown.some(function(r) { return r.symbol === "SHOP.TO" })
+      }) && (harness.mockHttp.counts["SEARCH.asked"] || 0) > searchesBefore
+      harness.check("A search in two words finds its results", twoWordsFound,
+        [body.search.resultsQuery, body.search.answer, body.search.failure].join(" "))
+      // The very symbol typed leads a longer one of your own and takes the light: with SHOP.TO in the list,
+      // "SHOP" lights SHOP, and Enter adds it.
+      body.cancelAdding()
+      within(1500, function() { return !body.adding && footer.visible && body.previewSymbol === "" })
+      service.addSymbol("SHOP.TO")
+      within(1500, function() { return service.allSymbols.indexOf("SHOP.TO") >= 0 })
+      tryVerify(function() { return footer.visible })
+      click(body, "footerAdd")
+      within(1500, function() { return body.adding && !!harness.find(body, "searchField") })
+      sf = harness.find(body, "searchField")
+      sf.forceActiveFocus()
+      sf.text = "SHOP"
+      var ownLitFirst = body.search.shown.length > 0 && body.search.shown[0].symbol === "SHOP.TO" && body.search.resultIndex === 0
+      var exactLeads = within(3000, function() {
+        return body.search.resultsQuery === "SHOP" && body.search.shown.length > 1 && body.search.shown[0].symbol === "SHOP"
+          && body.search.shown[1].symbol === "SHOP.TO" && body.search.resultIndex === 0 && body.search.chosenSymbol === "SHOP"
+      })
+      keyClick(Qt.Key_Return)
+      var exactAdded = within(2000, function() { return service.allSymbols.indexOf("SHOP") >= 0 })
+      body.cancelAdding()
+      within(1500, function() { return !body.adding && footer.visible && body.previewSymbol === "" })
+      service.removeSymbol("SHOP")
+      service.removeSymbol("SHOP.TO")
+      within(1500, function() { return service.allSymbols.indexOf("SHOP") < 0 && service.allSymbols.indexOf("SHOP.TO") < 0 })
+      harness.check("The very symbol typed leads a longer one already in the list, is lit, and Enter adds it",
+        ownLitFirst && exactLeads && exactAdded, [ownLitFirst, exactLeads, exactAdded, body.search ? body.search.resultIndex : ""].join(" "))
       // Show action on an already-in-list symbol features it and closes search.
       click(body, "footerAdd")
       within(1500, function() { return body.adding && !!body.search && body.search.full && body.search.shown.length >= 2 })
@@ -844,9 +951,18 @@ Harness {
       within(1000, function() { return ml.reorder.lifted === "Core" })
       mouseRelease(mlList, 40, endY)
       var draggedCore = within(1500, function() { return ml.reorder.lifted === "" && service.lists[0].name === "" && service.lists[1].name === "Core" })
-      ml.askDelete(ml.names.indexOf("Core"))
+      // Omarchy's panel keys work in the sheet as in the rows: j and k move, x asks to delete, Space takes it.
+      var typed = function(key, text) { return { key: key, text: text, modifiers: Qt.NoModifier, isAutoRepeat: false, accepted: false } }
+      ml.cursor = 0
+      ml.pressKey(typed(Qt.Key_J, "j"))
+      var jMoves = ml.cursor === 1
+      ml.pressKey(typed(Qt.Key_K, "k"))
+      var kMoves = ml.cursor === 0
+      ml.cursor = ml.names.indexOf("Core")
+      ml.pressKey(typed(Qt.Key_X, "x"))
+      var xAsks = ml.confirming && ml.pendingName === "Core"
       wait(Application.styleHints.mouseDoubleClickInterval + 50)
-      ml.confirmDelete()
+      ml.pressKey(typed(Qt.Key_Space, " "))
       var deletedCore = within(1500, function() { return !service.lists.some(function(l) { return l.name === "Core" }) })
       body.closeListViews()
 
@@ -857,6 +973,17 @@ Harness {
       within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active && sl.full })
       var slShield = harness.find(body, "openingShield")
       within(2000, function() { return !slShield || !slShield.visible })
+      // j and k move here too, and Space ticks a watchlist as Enter does.
+      sl.cursor = 0
+      sl.pressKey(typed(Qt.Key_J, "j"))
+      var slMoves = sl.cursor === 1
+      var wasMember = sl.member(1)
+      sl.pressKey(typed(Qt.Key_Space, " "))
+      var spaceTicks = within(1500, function() { return sl.member(1) !== wasMember })
+      sl.pressKey(typed(Qt.Key_Space, " "))
+      var spaceUnticks = within(1500, function() { return sl.member(1) === wasMember })
+      sl.pressKey(typed(Qt.Key_K, "k"))
+      slMoves = slMoves && sl.cursor === 0
       click(sl, harness.findAll(sl, "symbolListRow")[0])
       var askedAll = within(1500, function() {
         var box = harness.find(sl, "symbolRemoveConfirm")
@@ -879,6 +1006,9 @@ Harness {
           && askedAll && cancelKept && removedAll,
         JSON.stringify({ lmOpen: lmOpen, lmAllFirst: lmAllFirst, lmFlippedUp: lmFlippedUp, createdGrowth: createdGrowth,
           renamedCore: renamedCore, draggedCore: draggedCore, deletedCore: deletedCore, askedAll: askedAll, cancelKept: cancelKept, removedAll: removedAll }))
+      harness.check("j, k, x and Space work in the Manage and Choose watchlists sheets",
+        jMoves && kMoves && xAsks && deletedCore && slMoves && spaceTicks && spaceUnticks,
+        [jMoves, kMoves, xAsks, deletedCore, slMoves, spaceTicks, spaceUnticks].join(" "))
 
       // 8. Watchlist ListView: delete fold, wheel-drag uncullable overlay, offscreen-removal, and 16px right-edge scrollbar.
       for (var n = 1; n <= 12; n++) service.addSymbol("LONG" + n)
@@ -1115,26 +1245,25 @@ Harness {
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 
-      // Symlinked lists file fails closed both mid-session on the live service (even with identical target bytes) and on first save, leaving its 0644 target untouched, then recovers on saveAgain.
+      // A lists file kept as a dotfiles link saves through the link, mid-session on the live service and from a
+      // fresh one: its target takes each change and is tightened to 0600, and the link stays a link.
       var siblingLists = harness.listsPath + ".target"
       sh('cp "$1" "$1.target" && chmod 644 "$1.target" && rm -f "$1" && ln -s "$1.target" "$1"', "")
       waitForRendering(body)
+      var linkedRange = function() { try { return JSON.parse(harness.readFile(siblingLists)).range } catch (e) { return "" } }
       service.persist({ range: "1W" }, false)
-      var liveSymlinkRefused = within(3000, function() { return service.saveFailed })
-        && sh('stat -c %a "$3"', siblingLists) === "644"
-        && JSON.parse(harness.readFile(siblingLists)).range !== "1W"
+      var liveLinkSaved = within(3000, function() { return !service.saving && !service.saveFailed && linkedRange() === "1W" })
+        && sh('stat -c %a "$3"; test -L "$1" && echo link', siblingLists) === "600\nlink"
       var symSvc = restartService.createObject(restartHost)
-      var symReady = within(4000, function() { return symSvc.ready })
-      symSvc.persist({ range: "1W" }, false)
-      var listsSymlinkRefused = liveSymlinkRefused && symReady && within(3000, function() { return symSvc.saveFailed })
-        && sh('stat -c %a "$3"', siblingLists) === "644"
-        && JSON.parse(harness.readFile(siblingLists)).range !== "1W"
-      sh('rm -f "$1" && mv "$1.target" "$1"', "")
-      service.saveAgain()
-      symSvc.saveAgain()
-      var listsRecovered = within(3000, function() { return !service.saveFailed && !service.saving && !symSvc.saveFailed && !symSvc.saving })
-        && sh('stat -c %a "$1"') === "600"
+      var symReady = within(4000, function() { return symSvc.ready && symSvc.range === "1W" })
+      symSvc.persist({ range: "5Y" }, false)
+      var listsLinkSaved = liveLinkSaved && symReady
+        && within(3000, function() { return !symSvc.saving && !symSvc.saveFailed && linkedRange() === "5Y" })
+        && within(3000, function() { return service.range === "5Y" && !service.saving })
+        && sh('stat -c %a "$3"; test -L "$1" && echo link', siblingLists) === "600\nlink"
       symSvc.destroy()
+      sh('rm -f "$1" && mv "$1.target" "$1"', "")
+      within(3000, function() { return !service.listsUnreadable && !service.saving })
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
 
@@ -1151,14 +1280,14 @@ Harness {
       }
       sh('printf %s "$3" > "$1.new" && mv "$1.new" "$1"', baseText)
       within(3000, function() { return !service.listsUnreadable && !service.saving })
-      harness.check("Storage enforces 0600, handles 0-byte files, refuses unreadable JSON and symlinks, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
+      harness.check("Storage enforces 0600, handles 0-byte files, refuses unreadable JSON, saves through a dotfiles link, preserves unheard valid/broken edits on flush, and reads 1.0.0 & 1.4.6 files",
         savedOk && mode === "600" && cacheMode === "600" && cacheSecondOk && emptyBootOk && emptySaveOk
-          && listsSymlinkRefused && listsRecovered && noticedBad && keptBroken && mended && flushOk
+          && listsLinkSaved && noticedBad && keptBroken && mended && flushOk
           && afterFlush.note === "external-key" && afterFlush.symbols.indexOf("GOOG") >= 0
           && flushBrokenRefused && histOk,
         JSON.stringify({ savedOk: savedOk, mode: mode, cacheMode: cacheMode, cacheSecondOk: cacheSecondOk,
           emptyBootOk: emptyBootOk, emptySaveOk: emptySaveOk,
-          listsSymlinkRefused: listsSymlinkRefused, listsRecovered: listsRecovered,
+          liveLinkSaved: liveLinkSaved, listsLinkSaved: listsLinkSaved,
           noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 

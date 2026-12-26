@@ -281,8 +281,13 @@ function scrubBaselineText(day, t, today, calendars) {
   return named.label + (named.time ? " " + named.time : "") + " " + Quote.priceText(day, Quote.regularClose(day))
 }
 
+// A close that isn't known has no dashed line on the chart, and so no legend:
+// as at an open abroad before Yahoo counts from the close just gone, and on a
+// future's settled day whose close Yahoo has moved on from.
 function scrubLegend(day, t, today, calendars) {
-  return "┄ " + scrubBaselineText(day, t, today, calendars)
+  var bell = Chart.nightBell(day)
+  var close = bell === null || t < bell ? Quote.dayBase(day) : Quote.regularClose(day)
+  return Format.isFiniteNumber(close) ? "┄ " + scrubBaselineText(day, t, today, calendars) : ""
 }
 
 // The headline's close, named by its day once that day is past. Where Yahoo
@@ -416,10 +421,12 @@ function closeOnly(from, shown) {
 
 // A price of the session with no close to count from: for minutes after an
 // open, until Yahoo's answers count from the close just gone
-// (`Chart.carryClose`).
+// (`Chart.carryClose`). A day that is over waits for nothing: a future's
+// settled day whose close Yahoo has moved on from stays without a move
+// (`Quote.closeMovedOn`).
 function moveAwaited(quote, view) {
   var reg = quote.session.regular
-  return !!reg && !Format.isFiniteNumber(view.close) && Format.isFiniteNumber(view.asOf) && view.asOf >= reg.start
+  return !!reg && !quote.wholeDay && !Format.isFiniteNumber(view.close) && Format.isFiniteNumber(view.asOf) && view.asOf >= reg.start
 }
 
 // Before the first trade, label the offer so it can't read as a trade.

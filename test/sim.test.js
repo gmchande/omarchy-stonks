@@ -210,7 +210,7 @@ describe("headless 7-day DataEngine simulator", () => {
 
           clock.after(5, () => {
             if (this._aborted) return
-            this.responseURL = url
+            this.responseURL = url.replace(/%20/g, " ")
             this.status = status
             this.readyState = 2
             if (this.onreadystatechange) this.onreadystatechange()
