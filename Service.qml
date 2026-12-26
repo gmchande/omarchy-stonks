@@ -123,7 +123,7 @@ Item {
     engine = DataEngine.createEngine({
       host: feedHost(),
       reading: function() { return Asks.readingOrder(root.openSurfaces.length ? root.view.featured : root.barSymbol, root.sights, root.view.shown, root.allSymbols) },
-      mayAsk: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && !root.opening && (probe ? root.screensClear() : !root.screensOff) },
+      mayAsk: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
       mayAskPreview: function(probe) { return root.previewShown && (probe ? root.screensClear() : !root.screensOff) },
       mayAskHistory: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
       mayAskFundamentals: function(probe) { return root.openSurfaces.length > 0 && (probe ? root.screensClear() : !root.screensOff) },
@@ -540,12 +540,18 @@ Item {
     return w
   }
 
+  function syncVisible() {
+    if (!engine) return
+    engine.setVisible(withPill(chartsOnShow().concat(rowsInSight())))
+  }
+
   function syncEngineContext() {
     if (!engine) return
     syncWatched()
     engine.setFeatured(openSurfaces.length ? view.featured : barSymbol)
     engine.setBarSymbol(barSymbol)
     engine.setCharted(withPill(chartedOnShow().filter(function(s) { return allSymbols.indexOf(s) >= 0 })))
+    syncVisible()
     engine.setHistoryInUse(chartsInUse)
   }
 
@@ -742,7 +748,10 @@ Item {
     var first = sights.length === 0 && next.length > 0
     if (syms.length > 0) sightsList = listName; else if (next.length === 0) sightsList = ""
     sights = next
-    if (engine) engine.setHistoryInUse(chartsInUse)
+    if (engine) {
+      syncVisible()
+      engine.setHistoryInUse(chartsInUse)
+    }
     if (first || switched) askOvernight()
     if (next.length > 0) aheadDebounce.restart(); else aheadDebounce.stop()
   }

@@ -173,11 +173,9 @@ ListView {
   boundsBehavior: Flickable.StopAtBounds
   flickableDirection: Flickable.VerticalFlick
   interactive: contentHeight > height
-  displayMarginBeginning: rowPitch
-  displayMarginEnd: rowPitch
-  // Keep cached delegates alive even across fast glides so scrolling back
-  // never thrashes or blank-flashes sparklines.
-  cacheBuffer: Math.max(rowPitch * 4, Math.ceil(sightHeight))
+  // Pre-buffer one spare row above and below the 6-row viewport (8 delegates
+  // instead of 13) so first open stays fast without blank-flashing on scroll.
+  cacheBuffer: rowPitch * 2
 
   onMovementStarted: takeOver()
   onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && root.surfaceOpen) root.settleRows() })

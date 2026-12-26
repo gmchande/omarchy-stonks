@@ -1121,4 +1121,61 @@ describe("DataEngine.js unified store and runners", () => {
 
     engine.destroy()
   })
+
+  test("judges unjudged spark jumps only for visible rows until off-screen rows scroll into sight", () => {
+    const clock = makeClock()
+    const urls = []
+    const t0 = 1790000000
+    const jumpingSpark = symbols => JSON.stringify({
+      spark: {
+        result: symbols.map(symbol => ({
+          symbol,
+          response: [{
+            meta: {
+              symbol,
+              shortName: symbol + " Corp",
+              instrumentType: "EQUITY",
+              exchangeName: "NMS",
+              currency: "USD",
+              priceHint: 2,
+              regularMarketPrice: 100,
+              regularMarketTime: t0 + 300,
+              chartPreviousClose: 100,
+              currentTradingPeriod: {
+                regular: { start: t0, end: t0 + 600 },
+                post: { start: t0 + 600, end: t0 + 3600 }
+              }
+            },
+            timestamp: [t0, t0 + 300, t0 + 900, t0 + 1200],
+            indicators: { quote: [{ close: [100, 100, 135, 100] }] }
+          }]
+        }))
+      }
+    })
+    const transport = makeTransport((xhr, url) => {
+      requestUrl(url)
+      urls.push(url)
+      const chartMatch = url.match(/\/chart\/([^?]+)/)
+      if (chartMatch) xhr.emit(4, { status: 200, responseText: chartPayload(decodeURIComponent(chartMatch[1]), 100, 100) })
+      else if (url.includes("/spark")) xhr.emit(4, { status: 200, responseText: jumpingSpark(["VIS", "OFF"]) })
+      else xhr.emit(4, { status: 404, responseText: "" })
+    })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const engine = DataEngine.createEngine({ host })
+    engine.setFeatured("AAPL")
+    engine.setCharted(["AAPL"])
+    engine.setSymbols(["AAPL", "VIS", "OFF"])
+    engine.setWatched(["AAPL", "VIS", "OFF"])
+    engine.setVisible(["AAPL", "VIS"])
+    engine.setReady(true)
+    clock.flush()
+
+    expect(urls.some(u => u.includes("/chart/VIS"))).toBe(true)
+    expect(urls.some(u => u.includes("/chart/OFF"))).toBe(false)
+
+    engine.setVisible(["AAPL", "VIS", "OFF"])
+    clock.flush()
+    expect(urls.some(u => u.includes("/chart/OFF"))).toBe(true)
+    engine.destroy()
+  })
 })

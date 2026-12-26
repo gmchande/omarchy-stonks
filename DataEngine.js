@@ -362,7 +362,8 @@ function createEngine(cfg) {
     listDateRetried: false,
     releaseVersion: "",
     releaseReady: false,
-    releaseWaiting: false
+    releaseWaiting: false,
+    visible: null
   }
 
   var askedMs = Object.create(null)
@@ -918,7 +919,8 @@ function createEngine(cfg) {
     var held = state.retrying.concat(state.firstRun, state.refreshRun, state.previewRun)
     var waiting = Asks.runWaiting(state.symbols, state.asked, state.entries, first, held)
     if (!first) waiting = waiting.filter(function(s) { return state.watchedSet[s] === true })
-    var judging = first ? [] : Asks.runJudging(state.toJudge, state.asked, held, state.watched)
+    var judgePool = state.visible !== null ? state.visible : state.watched
+    var judging = first ? [] : Asks.runJudging(state.toJudge, state.asked, held, judgePool)
     if ((waiting.length === 0 && judging.length === 0) || (cfg.mayAsk && !cfg.mayAsk(true))) return
     var order = cfg.reading ? cfg.reading() : state.symbols
     var requests = Asks.quoteRequests(waiting, state.asked, order, state.featured, state.charted, true, state.quotes)
@@ -1617,6 +1619,13 @@ function createEngine(cfg) {
       }
       dropUnwatched()
       enqueueFirstAnswers()
+      sendWaiting()
+    },
+
+    setVisible: function(list) {
+      var next = list ? list.slice() : null
+      if (next && state.visible && sameList(next, state.visible)) return
+      state.visible = next
       sendWaiting()
     },
 

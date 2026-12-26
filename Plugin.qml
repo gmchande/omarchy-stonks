@@ -43,6 +43,18 @@ Item {
 
   Look.TrendColors { id: colors }
 
+  // Precompiles Panel.qml and StonksBody.qml on Qt's background QML type-loader
+  // thread once cold boot yields, instantiating zero UI items at idle while
+  // avoiding a synchronous ~115 ms QML compile stall on the first bar click.
+  property var warmedPanelType: null
+  Timer {
+    id: panelWarmup
+    interval: 0
+    running: true
+    onTriggered: if (!root.warmedPanelType)
+      root.warmedPanelType = Qt.createComponent(Qt.resolvedUrl("Panel.qml"), Component.Asynchronous)
+  }
+
   Loader {
     id: speakerLoader
     active: dataService.soundsOn
