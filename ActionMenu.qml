@@ -55,7 +55,7 @@ FocusScope {
 
   readonly property int inset: Style.space(4)
   readonly property int pad: Style.space(10)
-  readonly property int labelX: ticks ? Style.space(22) : pad
+  readonly property int markX: Style.space(22)
   readonly property int toggleWidth: Math.round(Style.font.body * 1.2 * 1.9)
 
   property int cursor: 0
@@ -100,7 +100,6 @@ FocusScope {
     return out
   }
   readonly property var items: entries.filter(function(entry) { return entry.kind === "item" })
-  readonly property bool ticks: items.some(function(item) { return item.ticked !== undefined })
   // The menu can lose rows while it's open, as when removing everywhere asks.
   onItemsChanged: cursor = Math.max(0, Math.min(cursor, items.length - 1))
 
@@ -109,16 +108,17 @@ FocusScope {
   implicitWidth: {
     var font = rowMetrics.font
     var gap = Style.space(18)
-    var widest = mode === "more" ? fullestFace.implicitWidth : mode === "row" ? Math.max(Style.space(100), rowMetrics.advanceWidth(question)) : 0
+    var inner = mode === "more" ? markX + fullestFace.implicitWidth : mode === "row" ? pad + Math.max(Style.space(100), rowMetrics.advanceWidth(question)) : 0
     for (var i = 0; i < items.length; i++) {
       var item = items[i]
-      if (item.form === "icon") widest = Math.max(widest, Style.bar.iconCanvas + Style.space(8) + rowMetrics.advanceWidth("Bull or bear"))
+      var left = item.ticked !== undefined ? markX : pad
+      if (item.form === "icon") inner = Math.max(inner, left + Style.bar.iconCanvas + Style.space(8) + rowMetrics.advanceWidth("Bull or bear"))
       else if (!item.form) {
         var right = item.detail ? gap + rowMetrics.advanceWidth(item.detail) : item.toggle ? gap + toggleWidth : 0
-        widest = Math.max(widest, rowMetrics.advanceWidth(item.label || "") + right)
+        inner = Math.max(inner, left + rowMetrics.advanceWidth(item.label || "") + right)
       }
     }
-    var total = Math.ceil(widest) + labelX + pad + inset * 2
+    var total = Math.ceil(inner) + pad + inset * 2
     return maxWidth > 0 ? Math.min(maxWidth, total) : total
   }
   height: contents.implicitHeight + 2 * inset
@@ -224,7 +224,7 @@ FocusScope {
         readonly property var entry: root.entries[index] || ({ kind: "sep" })
         objectName: entry.objectName || ""
         width: contents.width
-        height: entry.kind === "section" ? Style.space(index === 0 ? 20 : 24) : entry.kind === "sep" ? Style.space(9)
+        height: entry.kind === "section" ? Style.space(index === 0 ? 24 : 26) : entry.kind === "sep" ? Style.space(9)
           : entry.form === "stacked" ? content.implicitHeight + root.inset * 2 : row.implicitHeight
 
         PanelSeparator {
@@ -233,15 +233,14 @@ FocusScope {
           foreground: root.look.foreground
         }
 
-        StonksText {
+        PanelSectionHeader {
           visible: slot.entry.kind === "section"
-          x: root.labelX
+          x: root.pad
           anchors.bottom: parent.bottom
-          anchors.bottomMargin: Style.space(2)
+          anchors.bottomMargin: Style.space(4)
           text: slot.entry.kind === "section" ? slot.entry.label : ""
-          font.family: root.look.fontFamily
-          font.pixelSize: Style.font.caption
-          color: root.look.dim
+          foreground: root.look.foreground
+          fontFamily: root.look.fontFamily
         }
 
         MenuRow {
@@ -250,7 +249,7 @@ FocusScope {
           anchors.fill: parent
           look: root.look
           lit: root.cursorActive && slot.entry.at === root.cursor
-          marks: root.ticks
+          marks: slot.entry.ticked !== undefined
           mark: slot.entry.ticked ? "✓" : ""
           label: slot.entry.kind === "item" ? slot.entry.label || "" : ""
           detail: slot.entry.detail || ""
