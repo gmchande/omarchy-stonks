@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# A stand-in for wl-paste, first on PATH inside the harnesses, so no harness
+# ever reads the host's Wayland clipboard. Appends its arguments as one line to
+# STONKS_FAKE_STATE/wl-paste.calls, and prints wl-paste.primary (for --primary)
+# or wl-paste.text when present, exiting 1 otherwise.
+calls="$STONKS_FAKE_STATE/wl-paste.calls"
+echo "$*" >> "$calls"
+src="$STONKS_FAKE_STATE/wl-paste.text"
+case " $* " in *" --primary "*) src="$STONKS_FAKE_STATE/wl-paste.primary" ;; esac
+[ -f "$src" ] || exit 1
+cat -- "$src"

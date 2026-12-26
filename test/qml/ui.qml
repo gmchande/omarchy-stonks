@@ -87,6 +87,7 @@ Harness {
   Component { id: restartService; Stonks.Service { pluginId: "grvc.stonks" } }
   Component { id: serviceProbe; Stonks.Service {} }
   Component { id: bodyProbe; Stonks.StonksBody {} }
+  Component { id: fieldProbe; Stonks.Field {} }
   Item { id: restartHost }
   Stonks.Camera { id: failedShot; pluginId: "grvc.stonks" }
   Component { id: linkedStorage; Stonks.Storage {} }
@@ -370,13 +371,16 @@ Harness {
         tryVerify(function() { return !service.saving }, 3000)
         harness.check("first edit tightens existing lists file to 0600", afterEditMode === "600", afterEditMode)
 
-        // The saves after it start no process. A file loosened behind Stonks, its bytes unchanged, keeps that
-        // mode through the next save, which the permission helper would have tightened; bytes Stonks didn't
-        // write bring the check back.
-        sh('chmod 644 "$1"')
+        // Explicitly read-only watchlists (0444) fail closed without clobbering mode or bytes; once made writable
+        // again, Try again saves at 0600, and external edits are heard and preserved.
+        sh('chmod 444 "$1"')
         service.persist({ changeMode: "abs" })
-        tryVerify(function() { return !service.saving }, 3000)
-        var routineMode = sh('stat -c %a "$1"')
+        var roRefused = within(3000, function() { return service.saveFailed })
+          && sh('stat -c %a "$1"; grep -c \'"changeMode": "pct"\' "$1"') === "444\n1"
+        sh('chmod 644 "$1"')
+        service.saveAgain()
+        var recoveredOk = within(3000, function() { return !service.saving && !service.saveFailed })
+          && sh('stat -c %a "$1"; grep -c \'"changeMode": "abs"\' "$1"') === "600\n1"
         sh('sed -i "s/\\"changeMode\\": \\"abs\\"/\\"changeMode\\": \\"pct\\"/" "$1"')
         var heardEdit = within(3000, function() { return service.changeMode === "pct" })
         service.persist({ changeMode: "abs" })
@@ -384,8 +388,29 @@ Harness {
         var recheckedMode = sh('stat -c %a "$1"')
         service.persist({ changeMode: "pct" })
         tryVerify(function() { return !service.saving }, 3000)
-        harness.check("later saves start no permission helper until the file changes behind Stonks",
-          routineMode === "644" && heardEdit && recheckedMode === "600", routineMode + " " + heardEdit + " " + recheckedMode)
+
+        // Off-thread bounded Wayland paste on Field accepts <=4096-byte pastes (collapsing newlines), supports
+        // middle-click primary paste, and refuses >4096-byte oversized clipboard payloads.
+        var pasteField = fieldProbe.createObject(pillWindow.contentItem, { width: 200, height: 32, visible: true })
+        pasteField.forceActiveFocus()
+        sh('printf "NVDA\\nMSFT" > "$3/wl-paste.text" && printf "SPY" > "$3/wl-paste.primary"', harness.fakeState)
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        var ctrlVPasted = within(2000, function() { return pasteField.text === "NVDA MSFT" })
+        pasteField.text = ""
+        mouseClick(pasteField, pasteField.width / 2, pasteField.height / 2, Qt.MiddleButton)
+        var midPasted = within(2000, function() { return pasteField.text === "SPY" })
+        sh('head -c 5000 /dev/zero | tr "\\0" "A" > "$3/wl-paste.text"', harness.fakeState)
+        var pasteCallsBefore = harness.lines("wl-paste.calls").length
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        var bigPasteRan = within(2000, function() {
+          return harness.lines("wl-paste.calls").length > pasteCallsBefore && !pasteField.pasteBusy
+        })
+        var bigPasteRefused = bigPasteRan && pasteField.text === "SPY"
+        pasteField.destroy()
+
+        harness.check("read-only watchlists fail closed without mode override, external edits re-tighten to 0600, and Field paste runs bounded off-thread",
+          roRefused && recoveredOk && heardEdit && recheckedMode === "600" && ctrlVPasted && midPasted && bigPasteRefused,
+          [roRefused, recoveredOk, heardEdit, recheckedMode, ctrlVPasted, midPasted, bigPasteRefused].join(" "))
       }
 
       // 2. Camera 2400x1350 widescreen screenshot (works at scale 1 and scale 2).

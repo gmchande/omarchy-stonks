@@ -2,15 +2,16 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "Commands.js" as Commands
-import "Format.js" as Format
 import "Overnight.js" as Overnight
 import "Quote.js" as Quote
 import "Settings.js" as Settings
 
-// The lists file (~/.config/omarchy/<id>.json), read, watched, and atomically
-// written asynchronously via native Quickshell FileView. Reloads before
-// writing so unheard external edits or malformed JSON are preserved, and
-// spawns no processes at cold boot or idle.
+// The lists file (~/.config/omarchy/<id>.json), watched via FileView and
+// read/published off the shell's thread (`Commands.readLists`,
+// `Commands.publishLists`) with byte-bounded non-blocking reads, read-only
+// `[ -w ]` protection, and atomic `mv --exchange` revision swaps so concurrent
+// external saves or malformed files are never clobbered. Spawns zero processes
+// at idle or during price refreshes.
 Item {
   id: root
 
@@ -26,7 +27,9 @@ Item {
 
   readonly property string homeDir: absEnv("HOME")
   readonly property string path: pluginId && homeDir ? homeDir + "/" + Settings.listsFile(pluginId) : ""
+  readonly property string shellPath: homeDir ? homeDir + "/.config/omarchy/shell.json" : ""
   readonly property int cap: 131072
+  readonly property int saveCap: cap - 128
   readonly property int maxPending: 256
   property bool ready: false
   property bool unreadable: false
@@ -35,22 +38,25 @@ Item {
   property bool saveFailed: false
   readonly property bool saving: pending.length > 0 || inFlight.length > 0
 
-  property var disk: ({ status: "unknown", text: "", settings: null })
+  property var disk: ({ status: "unknown", text: "", settings: null, rev: "", writable: true })
+  property string lastGoodText: ""
   property var pending: []
   property var inFlight: []
-  property var writeJob: null
+  property var pubJob: null
+  property string pubMode: ""
+  property int readCode: -1
+  property int shellCode: -1
+  property int pubCode: -1
 
-  // "idle" | "reading" | "securing" | "precheck" | "reserving" | "writing"
+  // "idle" | "reading" | "shell" | "writing"
   property string busy: "idle"
-  property bool prechecked: false
   property bool watchDirty: false
   property bool needRead: false
   property bool savePaused: false
   property bool userRetry: false
-  property bool secured: false
-  property bool chmodCreate: false
-  property int chmodCode: -1
-  property int reserveRetries: 0
+  property bool recheckedWritable: false
+  property int conflicts: 0
+  property int deferred: 0
   property bool destroying: false
   property bool stepScheduled: false
 
@@ -116,13 +122,16 @@ Item {
       root.fileSettings = next
     }
     root.savePaused = false
-    root.reserveRetries = 0
+    root.conflicts = 0
+    root.deferred = 0
+    retryTimer.stop()
     if (settles) { settleWrite.restart(); return }
     settleWrite.stop()
     root.step()
   }
 
   Timer { id: settleWrite; interval: 400; onTriggered: root.step() }
+  Timer { id: retryTimer; interval: 500; onTriggered: { root.needRead = true; root.step() } }
 
   function flush() {
     if (!settleWrite.running) return
@@ -132,25 +141,31 @@ Item {
 
   function saveAgain() {
     settleWrite.stop()
+    retryTimer.stop()
+    root.conflicts = 0
+    root.deferred = 0
     root.savePaused = false
     root.userRetry = true
-    root.reserveRetries = 0
-    root.secured = false
+    root.recheckedWritable = false
     root.needRead = true
     root.step()
   }
 
-  Component.onDestruction: { root.destroying = true; settleWrite.stop() }
+  Component.onDestruction: {
+    root.destroying = true
+    settleWrite.stop()
+    retryTimer.stop()
+    if (readerProc.running) readerProc.running = false
+    if (shellProc.running) shellProc.running = false
+  }
 
   onPathChanged: {
-    root.secured = false
-    root.chmodCreate = false
-    root.chmodCode = -1
-    root.reserveRetries = 0
-    root.prechecked = false
-    root.watchDirty = false
+    root.conflicts = 0
+    root.deferred = 0
+    root.watchDirty = true
     root.needRead = false
-    root.busy = root.path !== "" ? "reading" : "idle"
+    root.recheckedWritable = false
+    if (root.path !== "" && root.busy === "idle") root.scheduleStep()
   }
 
   function scheduleStep() {
@@ -159,69 +174,49 @@ Item {
     Qt.callLater(function() { root.stepScheduled = false; root.step() })
   }
 
-  function commitWrite() {
-    var job = root.writeJob
-    if (!job) { root.busy = "idle"; return }
-    root.busy = "writing"
-    fileView.setText(job.body)
+  function tooLarge(settings) {
+    return Commands.fileBytes(JSON.stringify(settings, null, 2) + "\n") > root.saveCap
   }
 
   function step() {
     if (root.destroying || root.path === "" || root.busy !== "idle") return
     if (!root.ready || root.watchDirty || root.needRead) {
-      root.prechecked = false
       root.watchDirty = false
       root.needRead = false
+      root.readCode = -1
       root.busy = "reading"
-      fileView.reload()
+      readerProc.running = true
       return
     }
-    if (root.unreadable || root.pending.length === 0 || settleWrite.running || chmodProc.running) return
+    if (root.unreadable || root.pending.length === 0 || settleWrite.running || retryTimer.running) return
     if (root.savePaused && !root.userRetry) return
-    // For an existing file, verify it is the reader's own, a dotfiles link's
-    // target included (`Commands.privateLists`), and tighten it to 0600 BEFORE
-    // the final precheck read so invalid bytes placed before securing are
-    // caught by precheck and never overwritten.
-    if (root.disk.status === "ok" && !root.secured) {
-      root.prechecked = false
-      root.chmodCreate = false
-      root.chmodCode = -1
-      root.busy = "securing"
-      chmodProc.running = true
-      return
-    }
-    if (!root.prechecked) {
-      root.busy = "precheck"
-      fileView.reload()
-      return
-    }
-    root.prechecked = false
     var base = root.disk.status === "ok" ? root.disk.settings : Settings.fileSettings(null)
     var merged = root.replayOps(base, root.pending)
     var body = JSON.stringify(merged, null, 2) + "\n"
+    if (Commands.fileBytes(body) > root.saveCap) { root.failSave(); return }
     if (root.disk.status === "ok" && body === root.disk.text) {
       root.pending = []
+      root.conflicts = 0
+      root.deferred = 0
       root.saveFailed = false
       root.savePaused = false
-      root.reserveRetries = 0
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
-    root.inFlight = root.pending
-    root.pending = []
-    var created = root.disk.status === "missing"
-    root.writeJob = { body: body, settings: merged, created: created }
-    // When missing on disk, reserve an empty 0600 file exclusively before
-    // writing so FileView preserves 0600 from the first byte written and a
-    // colliding file is reloaded and validated instead of overwritten.
-    if (created) {
-      root.chmodCreate = true
-      root.chmodCode = -1
-      root.busy = "reserving"
-      chmodProc.running = true
+    if ((root.disk.status === "ok" || root.disk.status === "empty") && !root.disk.writable) {
+      if (root.userRetry && !root.recheckedWritable) {
+        root.recheckedWritable = true
+        root.needRead = true
+        root.scheduleStep()
+        return
+      }
+      root.recheckedWritable = false
+      console.warn("stonks: failed to write " + root.path)
+      root.failSave()
       return
     }
-    root.commitWrite()
+    root.recheckedWritable = false
+    root.startPublish(root.disk.status === "missing" ? "create" : "replace", body, merged)
   }
 
   function failSave() {
@@ -232,6 +227,22 @@ Item {
     if (notify) root.saveChecked(false)
   }
 
+  function deferRetry() {
+    root.conflicts = 0
+    if (root.pending.length === 0) {
+      if (!retryTimer.running) { retryTimer.interval = 500; retryTimer.start() }
+      return
+    }
+    if (root.deferred < 2) {
+      root.deferred += 1
+      retryTimer.interval = root.deferred * 500
+      retryTimer.restart()
+      return
+    }
+    console.warn("stonks: " + root.path + " kept changing; keeping your changes until a save can land")
+    root.failSave()
+  }
+
   function adopt(settings) {
     root.fileSettings = Settings.fileSettings(settings)
     if (!root.ready) { root.ready = true; root.started() }
@@ -239,162 +250,168 @@ Item {
 
   function takeUnreadable() {
     if (!root.unreadable) console.warn("stonks: " + root.path + " can't be read; saving nothing until it can")
+    var keepingOverCap = root.saveFailed && root.tooLarge(root.fileSettings)
     if (settleWrite.running) { settleWrite.stop(); root.editsUnsaved = true }
-    if (root.pending.length > 0 && !root.savePaused) root.editsUnsaved = true
-    root.pending = []
-    root.saveFailed = false
-    root.savePaused = false
+    retryTimer.stop()
+    if (!keepingOverCap) {
+      if (root.pending.length > 0 && !root.savePaused) root.editsUnsaved = true
+      root.pending = []
+      root.saveFailed = false
+      root.savePaused = false
+    }
     root.userRetry = false
-    root.secured = false
     root.unreadable = true
     if (!root.ready) root.adopt(root.fileSettings)
   }
 
-  function onReadText(text, valid, isPrecheck) {
-    if (!valid) {
-      root.disk = { status: "unreadable", text: "", settings: null }
+  FileView {
+    id: fileWatcher
+    path: root.path
+    watchChanges: true
+    preload: false
+    printErrors: false
+    onFileChanged: {
+      if (root.destroying) return
+      root.watchDirty = true
+      if (root.busy === "idle" && !retryTimer.running) root.scheduleStep()
+    }
+  }
+
+  Process {
+    id: readerProc
+    command: Commands.readLists(root.path, root.cap)
+    stdout: StdioCollector { id: readOut }
+    stderr: StdioCollector { id: readMeta }
+    onExited: function(code) { root.readCode = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      var answer = Commands.readListsAnswer(root.readCode, readOut.data.byteLength, readOut.text, readMeta.text, root.cap)
+      root.busy = "idle"
+      root.onReadDone(answer)
+    }
+  }
+
+  function onReadDone(answer) {
+    if (answer.kind === "changed" || root.watchDirty) {
+      root.watchDirty = false
+      if (root.savePaused && !root.userRetry) { retryTimer.interval = 1000; retryTimer.restart(); return }
+      if (root.conflicts < 3) { root.conflicts += 1; root.needRead = true; root.scheduleStep(); return }
+      root.deferRetry()
+      return
+    }
+    if (answer.kind === "refused") {
+      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
       root.takeUnreadable()
       return
     }
-    if (!isPrecheck && root.ready && root.disk.status === "ok" && text === root.disk.text && root.pending.length === 0) {
+    if (answer.kind === "missing") {
+      root.disk = { status: "missing", text: "", settings: null, rev: "", writable: true }
+      root.unreadable = false
+      if (!root.ready) {
+        if (root.shellPath === "") root.takeShell("")
+        else { root.busy = "shell"; root.shellCode = -1; shellProc.running = true }
+        return
+      }
+      if (root.pending.length > 0) {
+        if (root.saveFailed && root.tooLarge(root.fileSettings)) {
+          root.pending = []
+          root.saveFailed = false
+          root.savePaused = false
+          root.adopt(Settings.fileSettings(null))
+          return
+        }
+        var mergedMissing = root.replayOps(Settings.fileSettings(null), root.pending)
+        if (!Settings.settingsEqual(mergedMissing, root.fileSettings)) root.adopt(mergedMissing)
+        root.scheduleStep()
+        return
+      }
+      root.saveFailed = false
+      root.savePaused = false
+      root.conflicts = 0
+      root.deferred = 0
+      if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
+      root.adopt(Settings.fileSettings(null))
+      return
+    }
+    if (answer.text === "") {
+      root.disk = { status: "empty", text: "", settings: null, rev: answer.rev, writable: answer.writable }
+      root.unreadable = false
+      if (root.pending.length > 0) {
+        if (root.saveFailed && root.tooLarge(root.fileSettings)) {
+          root.pending = []
+          root.saveFailed = false
+          root.savePaused = false
+          root.adopt(Settings.fileSettings(null))
+          return
+        }
+        var mergedEmpty = root.replayOps(Settings.fileSettings(null), root.pending)
+        if (!root.ready || !Settings.settingsEqual(mergedEmpty, root.fileSettings)) root.adopt(mergedEmpty)
+        root.scheduleStep()
+        return
+      }
+      root.saveFailed = false
+      root.savePaused = false
+      root.conflicts = 0
+      root.deferred = 0
+      if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
+      root.adopt(Settings.fileSettings(null))
+      return
+    }
+    if (root.ready && root.disk.status === "ok" && answer.rev === root.disk.rev
+        && answer.text === root.disk.text && answer.writable === root.disk.writable && root.pending.length === 0) {
+      root.conflicts = 0
+      root.deferred = 0
       if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
       return
     }
-    var parsed = Settings.readListsFile(text)
+    var parsed = Settings.readListsFile(answer.text)
     if (!parsed) {
-      root.disk = { status: "unreadable", text: "", settings: null }
+      root.disk = { status: "unreadable", text: "", settings: null, rev: "", writable: false }
       root.takeUnreadable()
       return
     }
-    if (root.ready && (root.disk.status !== "ok" || text !== root.disk.text)) root.secured = false
-    root.disk = { status: "ok", text: text, settings: parsed }
+    var sameAsGood = answer.text === root.lastGoodText
+    root.disk = { status: "ok", text: answer.text, settings: parsed, rev: answer.rev, writable: answer.writable }
+    root.lastGoodText = answer.text
     root.unreadable = false
     if (root.pending.some(function(op) { return !!op.init }))
       root.pending = root.pending.filter(function(op) { return !op.init })
     if (root.pending.length > 0) {
+      if (root.saveFailed && root.tooLarge(root.fileSettings)) {
+        if (sameAsGood) { if (root.userRetry) root.failSave(); return }
+        root.pending = []
+        root.saveFailed = false
+        root.savePaused = false
+        root.userRetry = false
+        root.adopt(parsed)
+        return
+      }
       var merged = root.replayOps(parsed, root.pending)
       if (!root.ready || !Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
-      if (isPrecheck && root.secured) root.prechecked = true
       root.scheduleStep()
       return
     }
     root.saveFailed = false
     root.savePaused = false
+    root.conflicts = 0
+    root.deferred = 0
     if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
     if (!root.ready || !Settings.settingsEqual(parsed, root.fileSettings)) root.adopt(parsed)
   }
 
-  function onReadMissing(isPrecheck) {
-    root.disk = { status: "missing", text: "", settings: null }
-    root.secured = false
-    root.unreadable = false
-    if (!root.ready) {
-      shellView.path = root.homeDir ? root.homeDir + "/.config/omarchy/shell.json" : ""
-      if (shellView.path === "") root.takeShell("")
-      return
-    }
-    if (root.pending.length > 0) {
-      var merged = root.replayOps(Settings.fileSettings(null), root.pending)
-      if (!Settings.settingsEqual(merged, root.fileSettings)) root.adopt(merged)
-      if (isPrecheck) root.prechecked = true
-      root.scheduleStep()
-      return
-    }
-    root.saveFailed = false
-    root.savePaused = false
-    if (root.userRetry) { root.userRetry = false; root.saveChecked(true) }
-    root.adopt(Settings.fileSettings(null))
-  }
-
-  FileView {
-    id: fileView
-    path: root.path
-    preload: true
-    blockLoading: false
-    blockWrites: false
-    atomicWrites: true
-    watchChanges: true
-    printErrors: false
-    onLoaded: {
-      if (root.destroying) return
-      var wasPrecheck = root.busy === "precheck"
-      var raw = fileView.data()
-      var bytes = raw ? raw.byteLength : 0
-      if (bytes === 0) {
-        root.busy = "idle"
-        root.onReadMissing(wasPrecheck)
-        if (root.watchDirty && root.busy === "idle") root.scheduleStep()
-        return
-      }
-      var valid = bytes <= root.cap && Format.validUtf8(raw)
-      var text = valid ? String(fileView.text() || "") : ""
-      root.busy = "idle"
-      root.onReadText(text, valid, wasPrecheck)
-      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
-    }
-    onLoadFailed: function(error) {
-      if (root.destroying) return
-      var wasPrecheck = root.busy === "precheck"
-      root.busy = "idle"
-      if (error === FileViewError.FileNotFound) {
-        root.onReadMissing(wasPrecheck)
-      } else {
-        root.disk = { status: "unreadable", text: "", settings: null }
-        root.takeUnreadable()
-      }
-      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
-    }
-    // A change is read again, never taken as someone else's: the watcher also
-    // tells of Stonks' own write, after it has saved. The file is checked
-    // again only once a read finds bytes Stonks didn't write (`onReadText`),
-    // so a run of saves starts no process after the first.
-    onFileChanged: {
-      if (root.destroying || root.busy === "securing" || root.busy === "reserving" || root.busy === "writing") return
-      root.watchDirty = true
-      if (root.busy === "idle") root.scheduleStep()
-    }
-    onSaved: {
-      if (root.destroying) return
-      root.busy = "idle"
-      var job = root.writeJob
-      root.inFlight = []
-      root.writeJob = null
-      root.reserveRetries = 0
-      if (job) root.disk = { status: "ok", text: job.body, settings: job.settings }
-      root.saveFailed = false
-      root.savePaused = false
-      root.userRetry = false
-      root.saveChecked(true)
-      root.scheduleStep()
-    }
-    onSaveFailed: {
-      if (root.destroying) return
-      root.busy = "idle"
-      var sent = root.inFlight
-      root.inFlight = []
-      root.writeJob = null
-      root.secured = false
-      root.pending = root.concatOps(sent, root.pending).ops
-      console.warn("stonks: failed to write " + root.path)
-      root.failSave()
-    }
-  }
-
   // First-run migration from an older Stonks' bar entry in shell.json.
-  FileView {
-    id: shellView
-    path: ""
-    preload: true
-    blockLoading: false
-    printErrors: false
-    onLoaded: {
-      var raw = shellView.data()
-      var bytes = raw ? raw.byteLength : 0
-      var text = bytes > 0 && bytes <= 1048576 && Format.validUtf8(raw) ? String(shellView.text() || "") : ""
-      shellView.path = ""
-      root.takeShell(text)
+  Process {
+    id: shellProc
+    command: Commands.readSaved(root.shellPath, 1048576)
+    stdout: StdioCollector { id: shellOut }
+    onExited: function(code) { root.shellCode = code }
+    onRunningChanged: {
+      if (running || root.destroying) return
+      root.busy = "idle"
+      var ans = Commands.readSavedFile(root.shellCode, shellOut.data.byteLength, shellOut.text, 1048576)
+      root.takeShell(ans && ans.text ? ans.text : "")
+      if (root.watchDirty && root.busy === "idle") root.scheduleStep()
     }
-    onLoadFailed: { shellView.path = ""; root.takeShell("") }
   }
 
   function takeShell(text) {
@@ -412,63 +429,59 @@ Item {
     root.scheduleStep()
   }
 
-  // Tightens an existing file before the final precheck read, or exclusively
-  // reserves an empty 0600 file when missing on disk.
+  readonly property var pubEnv: root.pubJob ? ({ STONKS_TEXT: root.pubJob.body, STONKS_REV: root.pubJob.rev || "" }) : ({})
+  function startPublish(mode, body, settings) {
+    root.busy = "writing"
+    root.inFlight = root.pending
+    root.pending = []
+    root.pubCode = -1
+    root.pubMode = mode
+    root.pubJob = { mode: mode, body: body, settings: settings, rev: root.disk.rev || "" }
+    pubProc.running = true
+  }
+
   Process {
-    id: chmodProc
-    command: Commands.privateLists(root.path, root.chmodCreate)
-    onExited: function(code) { root.chmodCode = code }
+    id: pubProc
+    command: Commands.publishLists(root.path, root.pubMode)
+    environment: root.pubEnv
+    stdout: StdioCollector { id: pubOut }
+    stderr: StdioCollector { id: pubErr }
+    onExited: function(code) { root.pubCode = code }
     onRunningChanged: {
       if (running || root.destroying) return
-      if (root.busy === "securing") {
-        if (root.chmodCode === 0) {
-          root.secured = true
-          root.watchDirty = false
-          root.busy = "idle"
-          root.scheduleStep()
-        } else if (root.chmodCode === 3 && root.reserveRetries < 2) {
-          root.reserveRetries++
-          root.secured = false
-          root.prechecked = false
-          root.needRead = true
-          root.busy = "idle"
-          root.scheduleStep()
-        } else {
-          root.secured = false
-          root.prechecked = false
-          root.busy = "idle"
-          root.failSave()
-        }
+      root.busy = "idle"
+      var sent = root.inFlight
+      var job = root.pubJob
+      root.inFlight = []
+      root.pubJob = null
+      if (root.pubCode === 0 && job) {
+        var rev = Commands.readPublishedLists(pubOut.text)
+        root.disk = { status: "ok", text: job.body, settings: job.settings, rev: rev, writable: true }
+        root.lastGoodText = job.body
+        if (rev === "") root.needRead = true
+        root.conflicts = 0
+        root.deferred = 0
+        root.saveFailed = false
+        root.savePaused = false
+        root.userRetry = false
+        root.saveChecked(true)
+        root.scheduleStep()
         return
       }
-      if (root.busy === "reserving") {
-        if (root.chmodCode === 0) {
-          root.secured = true
-          root.watchDirty = false
-          root.commitWrite()
-          return
-        }
-        root.busy = "idle"
-        var sent = root.inFlight
-        root.inFlight = []
-        root.writeJob = null
-        root.pending = root.concatOps(sent, root.pending).ops
-        if (root.chmodCode === 3 && root.reserveRetries < 2) {
-          root.reserveRetries++
-          root.prechecked = false
-          root.secured = false
-          root.needRead = true
-          root.scheduleStep()
-        } else {
-          root.failSave()
-        }
+      root.pending = root.concatOps(sent, root.pending).ops
+      if (root.pubCode === 2) {
+        if (root.conflicts < 3) { root.conflicts += 1; root.needRead = true; root.scheduleStep(); return }
+        root.deferRetry()
         return
       }
-      root.scheduleStep()
+      var note = String(pubErr.text || "").trim()
+      if (note !== "") console.warn(note)
+      console.warn("stonks: failed to write " + root.path)
+      root.failSave()
     }
   }
 
-  Component.onCompleted: if (root.path !== "") root.busy = "reading"
+  Component.onCompleted: if (root.path !== "") root.step()
 
   component QuotesCache: Item {
     id: quotesCache
@@ -506,31 +519,28 @@ Item {
     property var savedAnswer: null
     property bool seeded: false
     property var persisted: Object.create(null)
+    property int cacheReadCode: -1
+    property bool readingCache: false
 
-    Component.onDestruction: { quotesCache.destroying = true; textStep.stop(); dirProbe.path = "" }
+    Component.onDestruction: {
+      quotesCache.destroying = true
+      if (cacheReader.running) cacheReader.running = false
+      textStep.stop()
+      dirProbe.path = ""
+    }
 
-    // ---- Boot seed read (strict byte-cap + raw UTF-8 check before .text())
+    // ---- Boot seed read (byte-capped, non-blocking regular-file read refusing symlinks)
 
-    FileView {
-      id: reader
-      path: quotesCache.path
-      preload: true
-      blockLoading: false
-      printErrors: false
-      onLoaded: {
-        if (quotesCache.destroying) return
-        var raw = reader.data()
-        var bytes = raw ? raw.byteLength : 0
-        var valid = bytes > 0 && bytes <= quotesCache.cap && Format.validUtf8(raw)
-        var text = valid ? String(reader.text() || "") : ""
-        quotesCache.savedAnswer = { text: text }
-        reader.path = ""
-        quotesCache.seed()
-      }
-      onLoadFailed: {
-        if (quotesCache.destroying) return
-        quotesCache.savedAnswer = { text: "" }
-        reader.path = ""
+    Process {
+      id: cacheReader
+      command: Commands.readSaved(quotesCache.path, quotesCache.cap)
+      stdout: StdioCollector { id: cacheReadOut }
+      onExited: function(code) { quotesCache.cacheReadCode = code }
+      onRunningChanged: {
+        if (running || quotesCache.destroying) return
+        quotesCache.readingCache = false
+        var ans = Commands.readSavedFile(quotesCache.cacheReadCode, cacheReadOut.data.byteLength, cacheReadOut.text, quotesCache.cap)
+        quotesCache.savedAnswer = { text: ans && ans.text ? ans.text : "" }
         quotesCache.seed()
       }
     }
@@ -544,7 +554,15 @@ Item {
         quotesCache.seeded = true
         return
       }
-      if (quotesCache.savedAnswer === null || !quotesCache.engine) return
+      if (quotesCache.savedAnswer === null) {
+        if (!quotesCache.readingCache) {
+          quotesCache.readingCache = true
+          quotesCache.cacheReadCode = -1
+          cacheReader.running = true
+        }
+        return
+      }
+      if (!quotesCache.engine) return
       var text = quotesCache.savedAnswer.text || ""
       quotesCache.savedAnswer = null
       var saved = quotesCache.parseSaved(text)

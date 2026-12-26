@@ -3417,16 +3417,18 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
 })
 
-test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and privateLists handles symlinked config dirs, a dotfiles link to the reader's own file, every other symlink, and empty/non-empty createOnly collisions", async () => {
+test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and readLists/publishLists/readSaved/pastedText enforce byte caps, read-only watchlists, mv --exchange conflict rollback, and dotfiles link rules", async () => {
   const C = load("Commands.js")
   const dir = mkdtempSync(join(tmpdir(), "stonks-sec-"))
   try {
-    // Stub wl-copy first on PATH so unit tests never touch the developer's Wayland clipboard.
-    const binDir = join(dir, "bin"), clipOut = join(dir, "clip.png")
+    // Stub wl-copy and wl-paste first on PATH so unit tests never touch the developer's Wayland clipboard.
+    const binDir = join(dir, "bin"), clipOut = join(dir, "clip.png"), pasteFile = join(dir, "paste.txt")
     mkdirSync(binDir, { recursive: true })
     writeFileSync(join(binDir, "wl-copy"), "#!/bin/sh\ncat > \"$STONKS_CLIP_OUT\"\n")
     chmodSync(join(binDir, "wl-copy"), 0o755)
-    const testEnv = { ...process.env, PATH: binDir + ":" + (process.env.PATH || ""), STONKS_CLIP_OUT: clipOut }
+    writeFileSync(join(binDir, "wl-paste"), "#!/bin/sh\ncat -- \"$STONKS_PASTE_IN\"\n")
+    chmodSync(join(binDir, "wl-paste"), 0o755)
+    const testEnv = { ...process.env, PATH: binDir + ":" + (process.env.PATH || ""), STONKS_CLIP_OUT: clipOut, STONKS_PASTE_IN: pasteFile }
 
     // 1. screenshotCommit with proposed PNG name symlinked to a directory skips to -2.png and leaves the directory empty.
     const outDir = join(dir, "out"), otherDir = join(dir, "other"), stage = join(dir, "shot.png")
@@ -3470,34 +3472,59 @@ test("Commands.screenshotCommit never diverts into a directory symlink, allows s
     expect(readFileSync(linkDest, "utf8")).toBe("LINKPNG")
     expect(readFileSync(join(realShots, "stonks-aapl-" + stamp + ".png"), "utf8")).toBe("LINKPNG")
 
-    // 2. privateLists tightens an existing 0644 file inside a dotfiles-symlinked config dir to 0600.
+    const mode = path => statSync(path).mode & 0o777
+    const readL = (path, cap = 131072) => {
+      const r = Bun.spawnSync(C.readLists(path, cap))
+      return C.readListsAnswer(r.exitCode, r.stdout.byteLength, r.stdout.toString(), r.stderr.toString(), cap)
+    }
+    const pubL = (path, pubMode, body, rev = "") => Bun.spawnSync(C.publishLists(path, pubMode), {
+      env: { ...process.env, STONKS_TEXT: body, STONKS_REV: rev }
+    })
+
+    // 2. readLists leaves 0644 untouched on read; publishLists swaps in 0600 inside a dotfiles-symlinked config dir,
+    //    detects external concurrent edits via STONKS_REV (exit 2 without overwriting), and respects read-only 0444 files (exit 1).
     const realCfg = join(dir, "dotfiles-omarchy"), linkCfg = join(dir, "config-omarchy")
     mkdirSync(realCfg, { recursive: true })
     symlinkSync(realCfg, linkCfg)
     const listsPath = join(linkCfg, "grvc.stonks.json")
     writeFileSync(listsPath, '{"symbols":["AAPL"]}\n', { mode: 0o644 })
     chmodSync(listsPath, 0o644)
-    expect(Bun.spawnSync(C.privateLists(listsPath, false)).exitCode).toBe(0)
-    expect(statSync(listsPath).mode & 0o777).toBe(0o600)
+    const r1 = readL(listsPath)
+    expect([r1.kind, r1.writable, mode(listsPath)]).toEqual(["ok", true, 0o644])
+    const p1 = pubL(listsPath, "replace", '{"symbols":["NVDA"]}\n', r1.rev)
+    expect([p1.exitCode, mode(listsPath), readFileSync(listsPath, "utf8")]).toEqual([0, 0o600, '{"symbols":["NVDA"]}\n'])
+    // Stale STONKS_REV fails with conflict (exit 2) and leaves the newer bytes untouched.
+    expect(pubL(listsPath, "replace", '{"symbols":["OLD"]}\n', r1.rev).exitCode).toBe(2)
+    expect(readFileSync(listsPath, "utf8")).toBe('{"symbols":["NVDA"]}\n')
+    // Read-only watchlist (0444) is readable (writable: false) and refuses replacement (exit 1) without altering 0444 or bytes.
+    chmodSync(listsPath, 0o444)
+    const rRo = readL(listsPath)
+    expect([rRo.kind, rRo.writable, mode(listsPath)]).toEqual(["ok", false, 0o444])
+    expect(pubL(listsPath, "replace", '{"symbols":["OVERWRITE"]}\n', rRo.rev).exitCode).toBe(1)
+    expect([mode(listsPath), readFileSync(listsPath, "utf8")]).toEqual([0o444, '{"symbols":["NVDA"]}\n'])
+    chmodSync(listsPath, 0o600)
 
-    // 3. privateLists(createOnly=true) tightens a 0-byte leftover file to 0600 (exit 0)
-    //    and returns exit 3 on a non-empty collision without touching existing bytes.
-    const emptyPath = join(realCfg, "empty.json")
-    writeFileSync(emptyPath, "", { mode: 0o644 })
-    chmodSync(emptyPath, 0o644)
-    expect(Bun.spawnSync(C.privateLists(emptyPath, true)).exitCode).toBe(0)
-    expect(statSync(emptyPath).mode & 0o777).toBe(0o600)
+    // 3. publishLists("create") creates a missing file at 0600, and returns exit 2 on an unexpected collision without touching bytes;
+    //    a 0-byte file reads ok ("") and replaces cleanly to 0600.
+    const createdPath = join(realCfg, "created.json")
+    expect(readL(createdPath).kind).toBe("missing")
+    expect(pubL(createdPath, "create", '{"symbols":["MSFT"]}\n').exitCode).toBe(0)
+    expect([mode(createdPath), readFileSync(createdPath, "utf8")]).toEqual([0o600, '{"symbols":["MSFT"]}\n'])
     const rawBad = Buffer.from([0x7b, 0xff, 0x7d])
     const colPath = join(realCfg, "collide.json")
     writeFileSync(colPath, rawBad)
-    expect(Bun.spawnSync(C.privateLists(colPath, true)).exitCode).toBe(3)
+    expect(pubL(colPath, "create", '{"symbols":["MSFT"]}\n').exitCode).toBe(2)
     expect(readFileSync(colPath).equals(rawBad)).toBe(true)
+    expect(readL(colPath).kind).toBe("refused")
+    const emptyPath = join(realCfg, "empty.json")
+    writeFileSync(emptyPath, "", { mode: 0o644 })
+    chmodSync(emptyPath, 0o644)
+    const rEmpty = readL(emptyPath)
+    expect([rEmpty.kind, rEmpty.text]).toEqual(["ok", ""])
+    expect(pubL(emptyPath, "replace", '{"symbols":["SPY"]}\n', rEmpty.rev).exitCode).toBe(0)
+    expect([mode(emptyPath), readFileSync(emptyPath, "utf8")]).toEqual([0o600, '{"symbols":["SPY"]}\n'])
 
-    // 4. A lists file kept as a dotfiles link, by a relative link as stow makes or through a second link,
-    //    stands for its target, the reader's own regular file in their own folder: the target is tightened
-    //    to 0600, its bytes and the links stay as they were.
-    const run = (path, createOnly) => Bun.spawnSync(C.privateLists(path, createOnly)).exitCode
-    const mode = path => statSync(path).mode & 0o777
+    // 4. A lists file kept as a dotfiles link (relative stow link or chained link) leaves 0644 on read and swaps target to 0600 on save.
     const dotfiles = join(dir, "dotfiles", "stonks")
     mkdirSync(dotfiles, { recursive: true })
     const target = join(dotfiles, "grvc.stonks.json"), stowed = join(realCfg, "stowed.json"), twice = join(realCfg, "twice.json")
@@ -3505,28 +3532,24 @@ test("Commands.screenshotCommit never diverts into a directory symlink, allows s
     chmodSync(target, 0o644)
     symlinkSync("../dotfiles/stonks/grvc.stonks.json", stowed)
     symlinkSync("stowed.json", twice)
-    expect(run(stowed, false)).toBe(0)
-    expect([mode(target), readFileSync(target, "utf8"), lstatSync(stowed).isSymbolicLink()]).toEqual([0o600, "keep", true])
+    const rStow = readL(stowed)
+    expect([rStow.kind, mode(target)]).toEqual(["ok", 0o644])
+    expect(pubL(stowed, "replace", '{"symbols":["AAPL"]}\n', rStow.rev).exitCode).toBe(0)
+    expect([mode(target), readFileSync(target, "utf8"), lstatSync(stowed).isSymbolicLink()]).toEqual([0o600, '{"symbols":["AAPL"]}\n', true])
     chmodSync(target, 0o644)
-    expect(run(twice, false)).toBe(0)
+    const rTwice = readL(twice)
+    expect(pubL(twice, "replace", '{"symbols":["GOOGL"]}\n', rTwice.rev).exitCode).toBe(0)
     expect([mode(target), lstatSync(twice).isSymbolicLink(), lstatSync(stowed).isSymbolicLink()]).toEqual([0o600, true, true])
-    // Reached through the dotfiles-symlinked config folder too.
-    chmodSync(target, 0o644)
-    expect(run(join(linkCfg, "stowed.json"), false)).toBe(0)
-    expect(mode(target)).toBe(0o600)
-    // A link to an existing file with bytes collides with a reservation, and its bytes stay; one to an
-    // empty file is reserved in place.
-    expect(run(stowed, true)).toBe(3)
-    expect(readFileSync(target, "utf8")).toBe("keep")
     const emptyTarget = join(dotfiles, "empty.json"), emptyLink = join(realCfg, "empty-link.json")
     writeFileSync(emptyTarget, "", { mode: 0o644 })
     chmodSync(emptyTarget, 0o644)
     symlinkSync(emptyTarget, emptyLink)
-    expect(run(emptyLink, true)).toBe(0)
+    const rEmptyLink = readL(emptyLink)
+    expect(pubL(emptyLink, "replace", '{"symbols":["NVDA"]}\n', rEmptyLink.rev).exitCode).toBe(0)
     expect([mode(emptyTarget), lstatSync(emptyLink).isSymbolicLink()]).toEqual([0o600, true])
 
-    // 5. Every other link is refused, to save or to reserve, and nothing it points at is touched or made:
-    //    a dangling link, a loop, a folder, a pipe, a device, and someone else's file.
+    // 5. Every other link is refused on both read and publish, and nothing it points at is touched or made:
+    //    a dangling link, a loop, a folder, a pipe (non-blocking!), a device, someone else's file, and /tmp.
     const refused = name => join(realCfg, name)
     symlinkSync(join(dotfiles, "gone.json"), refused("dangling.json"))
     symlinkSync("loop.json", refused("loop.json"))
@@ -3538,36 +3561,52 @@ test("Commands.screenshotCommit never diverts into a directory symlink, allows s
     symlinkSync("/etc/passwd", refused("theirs.json"))
     const nullMode = mode("/dev/null"), passwdMode = mode("/etc/passwd")
     for (const name of ["dangling.json", "loop.json", "folder.json", "pipe.json", "device.json", "theirs.json"]) {
-      expect([name, run(refused(name), false), run(refused(name), true)]).toEqual([name, 1, 1])
+      expect([name, readL(refused(name)).kind]).toEqual([name, "refused"])
+      expect(pubL(refused(name), "replace", "{}", "1:0").exitCode).toBe(1)
+      expect(pubL(refused(name), "create", "{}").exitCode).toBe(2)
       expect(lstatSync(refused(name)).isSymbolicLink()).toBe(true)
     }
+    // Over-cap read is capped at `cap + 1` bytes on the read itself and refused.
+    const hugePath = join(realCfg, "huge.json")
+    writeFileSync(hugePath, "x".repeat(200))
+    expect(readL(hugePath, 100).kind).toBe("refused")
     expect([existsSync(join(dotfiles, "gone.json")), mode("/dev/null"), mode("/etc/passwd"), mode(join(dotfiles, "folder"))])
       .toEqual([false, nullMode, passwdMode, statSync(join(dotfiles, "folder")).mode & 0o777])
-    // The reader's own file in a folder that isn't theirs, as one dropped in a shared /tmp, is refused too.
     if (statSync("/tmp").uid !== process.getuid()) {
       const shared = join("/tmp", "stonks-shared-" + process.pid + ".json")
       writeFileSync(shared, "keep", { mode: 0o644 })
       try {
         chmodSync(shared, 0o644)
         symlinkSync(shared, refused("shared.json"))
-        expect([run(refused("shared.json"), false), mode(shared)]).toEqual([1, 0o644])
+        expect([readL(refused("shared.json")).kind, pubL(refused("shared.json"), "replace", "{}", "1:0").exitCode, mode(shared)])
+          .toEqual(["refused", 1, 0o644])
       } finally {
         rmSync(shared, { force: true })
       }
     }
 
-    // 6. The quotes cache follows no link at all: a linked folder or file is refused.
+    // 6. The quotes cache follows no link at all (neither readSaved nor privateCache), and pastedText caps bytes off-thread.
     const cacheReal = join(dir, "cache-real"), cacheLink = join(dir, "cache-link")
     mkdirSync(cacheReal)
     symlinkSync(cacheReal, cacheLink)
     expect(Bun.spawnSync(C.privateCache(cacheLink, join(cacheLink, "quotes.json"))).exitCode).not.toBe(0)
+    expect(Bun.spawnSync(C.readSaved(join(cacheLink, "quotes.json"), 1024)).exitCode).toBe(4)
     const cacheDir = join(dir, "cache-own"), cacheTarget = join(dir, "cache-target.json")
     mkdirSync(cacheDir)
     writeFileSync(cacheTarget, "{}", { mode: 0o644 })
     chmodSync(cacheTarget, 0o644)
     symlinkSync(cacheTarget, join(cacheDir, "quotes.json"))
     expect(Bun.spawnSync(C.privateCache(cacheDir, join(cacheDir, "quotes.json"))).exitCode).not.toBe(0)
+    expect(Bun.spawnSync(C.readSaved(join(cacheDir, "quotes.json"), 1024)).exitCode).toBe(4)
     expect([mode(cacheTarget), readFileSync(cacheTarget, "utf8")]).toEqual([0o644, "{}"])
+
+    writeFileSync(pasteFile, "NVDA\nGOOGL")
+    const pasteOk = Bun.spawnSync(C.pastedText(false, 64), { env: testEnv })
+    expect(C.readPastedText(pasteOk.exitCode, pasteOk.stdout.byteLength, pasteOk.stdout.toString(), 64)).toBe("NVDA GOOGL")
+    writeFileSync(pasteFile, "A".repeat(100))
+    const pasteBig = Bun.spawnSync(C.pastedText(false, 64), { env: testEnv })
+    expect(pasteBig.stdout.byteLength).toBe(65)
+    expect(C.readPastedText(pasteBig.exitCode, pasteBig.stdout.byteLength, pasteBig.stdout.toString(), 64)).toBeNull()
   } finally {
     rmSync(dir, { recursive: true })
   }

@@ -67,11 +67,13 @@ Update with `omarchy plugin update grvc.stonks` followed by
 Outside the Omarchy shell's own HTTP requests to the five sites above,
 Stonks starts external commands only on demand:
 
-- **Files:** `mkdir`, `chmod`, `realpath`, `rm`, `ln`, and `cat` (bounded
-  with `timeout` and `setpriv`) to keep your watchlists file (`0600`),
-  cache folder (`0700`), and staged screenshots private. A watchlists file
-  you keep as a symlink, as in a dotfiles folder, is saved through the
-  link.
+- **Files and paste:** `mkdir`, `chmod`, `realpath`, `stat`, `dd`,
+  `mktemp`, `mv`, `rm`, `ln`, and `cat` (bounded with `timeout` and
+  `setpriv`) to read and atomically swap your watchlists file (`0600`),
+  keep your cache folder (`0700`) and staged screenshots private, and save
+  through a dotfiles symlink without clobbering concurrent edits or
+  read-only files; `wl-paste` and `head` to bound text pasted into search
+  and watchlist fields off the shell's thread.
 - **Screenshots (camera button):** `wl-copy` to put the PNG on the
   clipboard, `omarchy-notification-send` to confirm the save, and your
   configured editor (`omasnap`, `$OMARCHY_SCREENSHOT_EDITOR`, or

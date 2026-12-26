@@ -37,7 +37,7 @@ none() {
 # External commands run only in updates, sounds, camera,
 # and 0600/0700 setup in Storage.
 only '\.startDetached\s*\(' Plugin.qml
-only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml
+only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml Field.qml
 only '\bFileView\s*\{' Service.qml Storage.qml Plugin.qml Look.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Layout.duration`
@@ -58,7 +58,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
   || fail "Commands.js: bounded does not run single binaries under timeout -k 1"
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
-for made in screenshotPrepare screenshotCommit screenshotNotify screenshotDiscard dndCheck privateCache privateLists play; do
+for made in screenshotPrepare screenshotCommit screenshotNotify screenshotDiscard dndCheck privateCache readLists publishLists readSaved pastedText play; do
   rg -qUP "function $made\\([^)]*\\) \\{(?:\\n  (?:if|var) [^\\n]+)*\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -96,7 +96,7 @@ const comments = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/;
 const strings = /"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\\])*\x60/;
 const regex = /(?<=(?:^|[(:,=!?;{\[&|]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/;
 const quoted = new RegExp([comments, strings, regex].map(re => re.source).join("|"), "gm");
-const command = /^Commands\.(?:privateLists|privateCache|screenshotPrepare|screenshotCommit|screenshotNotify|screenshotDiscard|play|silence|dndCheck|restartShell|update)\([\w., \t]*\)$/;
+const command = /^Commands\.(?:readLists|publishLists|readSaved|privateCache|pastedText|screenshotPrepare|screenshotCommit|screenshotNotify|screenshotDiscard|play|silence|dndCheck|restartShell|update)\([\w., \t]*\)$/;
 const bannedTypes = /\b(?:(Text)|(Label|TextEdit|TextArea|Image|AnimatedImage|BorderImage|SizedImage|BackgroundMedia|ToolTip|WebView))\s*\{/g;
 for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
   const code = fs.readFileSync(path, "utf8").replace(quoted, (s, comment) => s.replace(/[^\n]/g, comment ? " " : "#"));
@@ -157,8 +157,8 @@ done <<< "$allowed_hosts"
 
 # The external programs Stonks is allowed to start, enforced directly against
 # all production QML and JS sources.
-programs="timeout setpriv sh bash mkdir chmod realpath rm ln cat pw-play
-  omarchy-shell wl-copy omarchy-notification-send omasnap tensaku-edit omarchy git flock"
+programs="timeout setpriv sh bash mkdir chmod realpath stat dd mktemp mv rm ln cat head
+  pw-play omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 scripted() {
   rg -U -o --no-filename -P '(?m)(?:"-[a-z]*c"|"presentation"),[\s\S]*?(?:,\s*"(?:[^"]*/)?(?:ba)?sh"\s*[,\]]|(?<!\\)"\s*\])' -- *.qml *.js \

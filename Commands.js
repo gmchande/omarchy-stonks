@@ -18,39 +18,211 @@ function bounded(seconds, argv) {
     + "wait $!", argv[3] || argv[0]].concat(argv.slice(4))
 }
 
-// FileView preserves permissions on atomic replacement, and writes through a
-// symlink to its target, leaving the link in place.
-// - A lists file that is a symlink, as a dotfiles folder linked file by file
-//   leaves it, stands for its target where that is a regular file the reader
-//   owns in a folder the reader owns: the target is the file tightened. Any
-//   other link is refused: a dangling one, one to a device, a folder or a
-//   pipe, or one to someone else's file or folder.
-// - When `createOnly` is false (existing file): verifies a user-owned parent
-//   directory (allowing a dotfiles symlink to a real directory) and tightens
-//   the existing file to 0600 (exits 3 if the file vanished meanwhile).
-// - When `createOnly` is true (missing file): creates the parent directory if
-//   needed and reserves an empty 0600 file exclusively (exits 3 if a file
-//   appeared meanwhile so Storage reloads and validates it without
-//   overwriting).
-function privateLists(path, createOnly) {
+// How many bytes `text` takes in a file, as UTF-8.
+function fileBytes(text) {
+  var bytes = 0
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) { bytes += 4; i++ }
+    else bytes += 3
+  }
+  return bytes
+}
+
+// Qt reads each byte that isn't UTF-8 as U+FFFD (3 bytes) and drops a leading
+// UTF-8 BOM (3 bytes): text holding U+FFFD is whole only when its UTF-8 byte
+// count matches the bytes read (or 3 fewer).
+function wholeText(text, bytes) {
+  if (text.indexOf("\ufffd") < 0) return true
+  var made = fileBytes(text)
+  return made === bytes || made === bytes - 3
+}
+
+// Reads the watchlists file off the shell's thread (`Storage`): resolves a
+// dotfiles symlink where the target is a regular file owned by the reader in a
+// folder owned by the reader (refusing dangling links, devices, pipes,
+// folders, and links into folders owned by others), reads at most `cap + 1`
+// bytes with `O_NONBLOCK` so a FIFO or huge file can never stall or exhaust
+// shell memory, and confirms `stat` and link target held across the read.
+// Never changes permissions on read.
+// Exits: 0 = ok (stdout = bytes, stderr = "meta <rev> <writable>"),
+//        2 = changed mid-read, 3 = missing, 4 = refused.
+function readLists(path, cap) {
   if (!path) return []
   return bounded(5, ["sh", "-c",
-    "umask 077\n"
-    + "dir=${1%/*}\n"
+    "path=$1; cap=$2; dir=${path%/*}\n"
+    + "if [ -L \"$path\" ]; then\n"
+    + "  [ -d \"$dir\" ] && [ -O \"$dir\" ] || exit 4\n"
+    + "  link=1\n"
+    + "  target=$(realpath -e -- \"$path\" 2>/dev/null) || exit 4\n"
+    + "  [ -f \"$target\" ] && [ ! -L \"$target\" ] && [ -O \"$target\" ] && [ -O \"${target%/*}\" ] || exit 4\n"
+    + "else\n"
+    + "  link=0\n"
+    + "  if [ ! -d \"$dir\" ]; then [ ! -e \"$dir\" ] && [ ! -L \"$dir\" ] && exit 3 || exit 4; fi\n"
+    + "  [ -O \"$dir\" ] || exit 4\n"
+    + "  [ -e \"$path\" ] || exit 3\n"
+    + "  [ -f \"$path\" ] && [ -O \"$path\" ] || exit 4\n"
+    + "  target=$path\n"
+    + "fi\n"
+    + "[ -w \"$target\" ] && writable=1 || writable=0\n"
+    + "rev1=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2>/dev/null) || exit 4\n"
+    + "dd if=\"$target\" iflag=nonblock,count_bytes bs=65536 count=\"$((cap + 1))\" status=none || exit 4\n"
+    + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$target\" 2>/dev/null) || exit 4\n"
+    + "[ \"$rev1\" = \"$rev2\" ] || exit 2\n"
+    + "if [ \"$link\" = 1 ]; then\n"
+    + "  t2=$(realpath -e -- \"$path\" 2>/dev/null) || exit 2\n"
+    + "  [ \"$t2\" = \"$target\" ] || exit 2\n"
+    + "else\n"
+    + "  [ ! -L \"$path\" ] || exit 2\n"
+    + "fi\n"
+    + "printf 'meta %s:%s %s\\n' \"$link\" \"$rev2\" \"$writable\" >&2",
+    "sh", path, String(cap)])
+}
+
+function readListsAnswer(code, bytes, text, stderr, cap) {
+  if (code === 3) return { kind: "missing" }
+  if (code === 2) return { kind: "changed" }
+  if (code !== 0 || bytes > cap || !wholeText(String(text), bytes)) return { kind: "refused" }
+  var m = String(stderr || "").match(/(?:^|\n)meta (\S+) ([01])(?:\n|$)/)
+  if (!m) return { kind: "changed" }
+  return { kind: "ok", text: String(text), rev: m[1], writable: m[2] === "1" }
+}
+
+// Publishes the watchlists file into a private 0600 temp file beside the
+// target and commits it atomically: `create` hard-links exclusively (`ln`) so
+// an unexpected colliding file is never clobbered; `replace` verifies
+// ownership, writability (`[ -w ]`, never overriding a read-only watchlist),
+// and `STONKS_REV` before staging and right before `mv --exchange`, then
+// verifies the displaced file's metadata matches `STONKS_REV` (aside from
+// ctime, which `RENAME_EXCHANGE` updates) — swapping the displaced file back
+// if an external save landed in between. `STONKS_TEXT` and `STONKS_REV` travel
+// via process environment rather than argv.
+// Exits: 0 = landed ("<rev>"), 2 = conflict, 1 = error/refused.
+function publishLists(path, mode) {
+  if (!path || (mode !== "create" && mode !== "replace")) return []
+  return bounded(5, ["sh", "-c",
+    "path=$1; mode=$2; dir=${path%/*}\n"
+    + "[ -n \"$STONKS_TEXT\" ] || exit 1\n"
     + "if [ -d \"$dir\" ]; then [ -O \"$dir\" ] || exit 1\n"
     + "else [ ! -L \"$dir\" ] && mkdir -p -- \"$dir\" && [ -d \"$dir\" ] && [ -O \"$dir\" ] || exit 1; fi\n"
-    + "file=$1\n"
-    + "if [ -L \"$1\" ]; then\n"
-    + "  file=$(realpath -e -- \"$1\" 2>/dev/null) && [ -f \"$file\" ] && [ ! -L \"$file\" ] && [ -O \"$file\" ] && [ -O \"${file%/*}\" ] || exit 1\n"
+    + "if [ \"$mode\" = create ]; then\n"
+    + "  [ ! -e \"$path\" ] && [ ! -L \"$path\" ] || exit 2\n"
+    + "  stage=$path\n"
+    + "else\n"
+    + "  [ -n \"$STONKS_REV\" ] || exit 2\n"
+    + "  if [ -L \"$path\" ]; then\n"
+    + "    link=1\n"
+    + "    stage=$(realpath -e -- \"$path\" 2>/dev/null) || exit 1\n"
+    + "    [ -O \"${stage%/*}\" ] || exit 1\n"
+    + "  else\n"
+    + "    link=0\n"
+    + "    [ -e \"$path\" ] || exit 2\n"
+    + "    stage=$path\n"
+    + "  fi\n"
+    + "  [ -f \"$stage\" ] && [ ! -L \"$stage\" ] && [ -O \"$stage\" ] && [ -w \"$stage\" ] || exit 1\n"
+    + "  rev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2>/dev/null) || exit 2\n"
+    + "  [ \"$link:$rev\" = \"$STONKS_REV\" ] || exit 2\n"
     + "fi\n"
-    + (createOnly
-      ? "if [ -f \"$file\" ] && [ ! -s \"$file\" ]; then [ -O \"$file\" ] && chmod -h 600 -- \"$file\" || exit 1\n"
-        + "elif [ -e \"$file\" ]; then exit 3\n"
-        + "else (set -C && : > \"$file\") 2>/dev/null || { [ ! -L \"$file\" ] && [ -e \"$file\" ] && exit 3 || exit 1; }; fi"
-      : "if [ -f \"$file\" ]; then [ -O \"$file\" ] && chmod -h 600 -- \"$file\" || exit 1\n"
-        + "elif [ ! -e \"$file\" ]; then exit 3\n"
-        + "else exit 1; fi"),
-    "sh", path])
+    + "umask 077 && tmp=$(mktemp -- \"$stage.XXXXXX\") || exit 1\n"
+    + "trap '[ -n \"$tmp\" ] && rm -f -- \"$tmp\"' EXIT\n"
+    + "trap 'exit 143' INT TERM\n"
+    + "printf '%s' \"$STONKS_TEXT\" > \"$tmp\" || exit 1\n"
+    + "ours=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$tmp\" 2>/dev/null) || exit 1\n"
+    + "if [ \"$mode\" = create ]; then\n"
+    + "  if ! ln -- \"$tmp\" \"$path\" 2>/dev/null; then\n"
+    + "    [ -e \"$path\" ] || [ -L \"$path\" ] && exit 2\n"
+    + "    exit 1\n"
+    + "  fi\n"
+    + "  trap '' INT TERM\n"
+    + "  rm -f -- \"$tmp\"\n"
+    + "  tmp=\n"
+    + "  newrev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$path\" 2>/dev/null) || exit 0\n"
+    + "  [ \"${newrev%:*}\" = \"$ours\" ] && printf '0:%s\\n' \"$newrev\"\n"
+    + "  exit 0\n"
+    + "fi\n"
+    + "if [ -L \"$path\" ]; then\n"
+    + "  link2=1\n"
+    + "  target2=$(realpath -e -- \"$path\" 2>/dev/null) || exit 1\n"
+    + "else\n"
+    + "  link2=0\n"
+    + "  target2=$path\n"
+    + "fi\n"
+    + "[ \"$link2\" = \"$link\" ] && [ \"$target2\" = \"$stage\" ] || exit 2\n"
+    + "[ -f \"$stage\" ] && [ ! -L \"$stage\" ] && [ -O \"$stage\" ] && [ -w \"$stage\" ] || exit 1\n"
+    + "rev2=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2>/dev/null) || exit 2\n"
+    + "[ \"$link:$rev2\" = \"$STONKS_REV\" ] || exit 2\n"
+    + "staged=$tmp\n"
+    + "tmp=\n"
+    + "trap '' INT TERM\n"
+    + "if ! mv --exchange -- \"$staged\" \"$stage\" 2>/dev/null; then\n"
+    + "  rm -f -- \"$staged\"\n"
+    + "  [ ! -e \"$stage\" ] && [ ! -L \"$stage\" ] && exit 2\n"
+    + "  exit 1\n"
+    + "fi\n"
+    + "displaced=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$staged\" 2>/dev/null) || displaced=\n"
+    + "if [ \"$link\" = 1 ]; then\n"
+    + "  t3=$(realpath -e -- \"$path\" 2>/dev/null) || t3=\n"
+    + "else\n"
+    + "  [ ! -L \"$path\" ] && t3=$path || t3=\n"
+    + "fi\n"
+    + "if [ \"$link:$displaced\" = \"${STONKS_REV%:*}\" ] && [ \"$t3\" = \"$stage\" ]; then\n"
+    + "  rm -f -- \"$staged\"\n"
+    + "  newrev=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g:%.9Z' -- \"$stage\" 2>/dev/null) || exit 0\n"
+    + "  [ \"${newrev%:*}\" = \"$ours\" ] && printf '%s:%s\\n' \"$link\" \"$newrev\"\n"
+    + "  exit 0\n"
+    + "fi\n"
+    + "cur=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$stage\" 2>/dev/null) || cur=\n"
+    + "if [ \"$cur\" = \"$ours\" ] && mv --exchange -- \"$staged\" \"$stage\" 2>/dev/null; then\n"
+    + "  back=$(stat -c '%d:%i:%h:%s:%.9Y:%04a:%u:%g' -- \"$staged\" 2>/dev/null) || back=\n"
+    + "  if [ \"$back\" = \"$ours\" ]; then\n"
+    + "    rm -f -- \"$staged\"\n"
+    + "    exit 2\n"
+    + "  fi\n"
+    + "fi\n"
+    + "printf 'stonks: preserved displaced watchlist at %s\\n' \"$staged\" >&2\n"
+    + "exit 1",
+    "sh", path, mode])
+}
+
+function readPublishedLists(text) {
+  var rev = String(text || "").trim()
+  return /^[01]:\S+$/.test(rev) ? rev : ""
+}
+
+// Byte-bounded, non-blocking regular-file reader for boot cache seed and
+// first-run shell.json migration (refuses symlinks, FIFOs, devices, and files
+// owned by other users; caps the read itself at `cap + 1` bytes).
+function readSaved(path, cap) {
+  if (!path) return []
+  return bounded(5, ["sh", "-c",
+    "dir=${1%/*}\n"
+    + "[ ! -L \"$dir\" ] && [ ! -L \"$1\" ] || exit 4\n"
+    + "[ -e \"$1\" ] || exit 3\n"
+    + "[ -f \"$1\" ] && [ -O \"$1\" ] || exit 4\n"
+    + "exec dd if=\"$1\" iflag=nonblock,count_bytes bs=65536 count=\"$2\" status=none",
+    "sh", path, String((Number(cap) > 0 ? Math.floor(Number(cap)) : 0) + 1)])
+}
+
+function readSavedFile(code, bytes, text, cap) {
+  if (code === 0 && bytes <= cap && wholeText(String(text), bytes)) return { text: String(text) }
+  if (code === 3) return { missing: true }
+  return { refused: true }
+}
+
+// Off-thread Wayland clipboard / primary-selection reader (`Field`): bounded
+// to 2 s and `cap + 1` bytes so a streaming or oversized clipboard provider
+// never blocks the shell's GUI thread or exhausts its memory.
+function pastedText(primary, cap) {
+  var limit = cap > 0 ? Math.floor(cap) : 4096
+  return bounded(2, ["bash", "-c", "set -o pipefail; wl-paste " + (primary ? "--primary " : "")
+    + "--no-newline --type text | head -c " + (limit + 1)])
+}
+
+function readPastedText(code, bytes, text, cap) {
+  if (code !== 0 || bytes > cap || !wholeText(String(text), bytes)) return null
+  return String(text).replace(/\r\n|[\r\n\u2028\u2029]/g, " ")
 }
 
 function privateCache(folder, path) {
