@@ -2732,7 +2732,9 @@ test("the header says trouble first, then a chart loading, a refresh asked for, 
   const said = (forms, trouble = false, offersRetry = false) => ({ forms, trouble, offersRetry })
   const cantGet = said(["Can't get prices · Stonks keeps trying", "Can't get prices"], true)
   const failed = said(["Refresh failed for NVDA · Retrying", "Refresh failed · Retrying", "Refresh failed"], true)
+  const latePrices = said(["Prices late · Retrying", "Prices late"], true)
   expect(line({})).toEqual(said(market))
+  expect(line({ warnings: 1 })).toEqual(latePrices)
   expect(line({ hasService: false, yahooDown: true, warnings: 3 })).toEqual(said(["No data"]))
   expect(line({ quoted: false })).toEqual(said(["No data"]))
   expect(line({ pause })).toEqual(said(market))
@@ -3453,7 +3455,7 @@ test("Commands.screenshotCommit never diverts into a directory symlink, allows s
     // Ensure `omasnap` is shadowed absent in PATH so the 4.0.6 OMARCHY_SCREENSHOT_EDITOR branch executes.
     const prepBin = join(dir, "no-omasnap-bin")
     mkdirSync(prepBin, { recursive: true })
-    for (const tool of ["sh", "timeout", "setpriv", "mkdir", "chmod", "ln", "rm", "cat", "wl-copy"]) {
+    for (const tool of ["sh", "timeout", "setpriv", "mkdir", "chmod", "ln", "rm", "cat", "stat", "wl-copy"]) {
       const p = tool === "wl-copy" ? join(binDir, "wl-copy") : Bun.which(tool)
       if (p) symlinkSync(p, join(prepBin, tool))
     }

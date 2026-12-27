@@ -64,24 +64,30 @@ Update with `omarchy plugin update grvc.stonks` followed by
 
 ### What it runs
 
-Outside the Omarchy shell's own HTTP requests to the five sites above,
-Stonks starts external commands only on demand:
+Stonks keeps no background helpers running and starts commands only when
+it needs to fetch, save, paste, play a sound, take a screenshot, or
+update. Finite commands run under `timeout` (and shell pipelines under
+`setpriv` so nothing outlives a timeout):
 
+- **Market data and release checks:** `curl` (`-q`, HTTPS only, redirects
+  off, and URLs passed over standard input) with `stdbuf` and `head` to
+  cap responses from the five sites above.
 - **Files and paste:** `mkdir`, `chmod`, `realpath`, `stat`, `dd`,
-  `mktemp`, `mv`, `rm`, `ln`, and `cat` (bounded with `timeout` and
-  `setpriv`) to read and atomically swap your watchlists file (`0600`),
-  keep your cache folder (`0700`) and staged screenshots private, and save
-  through a dotfiles symlink without clobbering concurrent edits or
-  read-only files; `wl-paste` and `head` to bound text pasted into search
-  and watchlist fields off the shell's thread.
-- **Screenshots (camera button):** `wl-copy` to put the PNG on the
+  `mktemp`, `mv`, `rm`, `ln`, and `cat` to read and atomically swap your
+  watchlists file (`0600`), keep your cache folder (`0700`) and staged
+  screenshots private, and save through a dotfiles symlink without
+  overwriting concurrent edits or read-only files; `wl-paste` and `head`
+  to cap text pasted into search and watchlist fields off the shell's
+  thread.
+- **Screenshots (camera button):** `wl-copy` to copy the PNG to the
   clipboard, `omarchy-notification-send` to confirm the save, and your
   configured editor (`omasnap`, `$OMARCHY_SCREENSHOT_EDITOR`, or
   `tensaku-edit`) if you click the notification to edit it. Files land
   in your configured Omasnap or Pictures screenshots folder.
-- **Optional sounds (`⋯` menu):** `pw-play` for chimes and market bells,
-  and `omarchy-shell notifications isDnd` to stay silent during Do Not
-  Disturb.
+- **Optional sounds (`⋯` menu):** `pw-play` for chimes and market bells
+  (with a `setpriv`-guarded silent stream holding PipeWire awake only
+  while scrubbing or replaying), and `omarchy-shell notifications isDnd`
+  to stay silent during Do Not Disturb.
 - **Updates (footer button):** `git` (for a git clone), `flock`,
   `omarchy plugin update`, and `omarchy-shell` / `omarchy restart shell`
   in a floating terminal when you ask to update.

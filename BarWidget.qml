@@ -78,7 +78,7 @@ BarWidget {
     : Format.sentenceCase(Market.freshnessText(freshness, featuredQuote, service.calendars))
   readonly property string retryText: !warns ? ""
     : hostPause ? "\n" + hostPause.why + "\n" + hostPause.when
-    : freshness.state === "failed" && featured ? "\nRetrying" : ""
+    : featured ? "\nRetrying now." : ""
   // The shell copies the words on entry. Send just the changes while the
   // pointer rests, once per turn even when several figures land together.
   function reshowTooltip() {

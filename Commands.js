@@ -40,6 +40,18 @@ function wholeText(text, bytes) {
   return made === bytes || made === bytes - 3
 }
 
+// Bounded HTTPS batch runner (`Http.js` + `Service.qml`): `curl -q -K -` reads
+// allowlisted HTTPS URLs, headers, and limits over stdin so nothing appears in
+// `/proc/<pid>/cmdline`, `~/.curlrc` (`-q`) is ignored, and redirects stay off;
+// `stdbuf -o0 head -c` caps decompressed stdout.
+function curlFetch(urlCount, totalCap) {
+  var n = urlCount > 0 ? Math.min(10, Math.floor(urlCount)) : 0
+  var cap = totalCap > 0 ? Math.min(64 * 1024 * 1024, Math.floor(totalCap)) : 0
+  if (n === 0 || cap === 0) return []
+  return bounded(10 * n + 5, ["sh", "-c",
+    "curl -q -K - | exec stdbuf -o0 head -c \"$1\"", "sh", String(cap)])
+}
+
 // Reads the watchlists file off the shell's thread (`Storage`): resolves a
 // dotfiles symlink where the target is a regular file owned by the reader in a
 // folder owned by the reader (refusing dangling links, devices, pipes,
@@ -304,8 +316,9 @@ function validEditor(editor) {
 
 // Process 1 of 3 for screenshots: resolves editor and target folder (allowing a
 // symlinked screenshots folder to a real writable directory while keeping
-// no-follow enforcement on the final target PNG) and reserves a private 0600
-// staging PNG inside Stonks' 0700 cache directory.
+// no-follow enforcement on the final target PNG), prunes abandoned staging
+// reservations older than 10 minutes, and reserves a private 0600 staging PNG
+// inside Stonks' 0700 cache directory.
 function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPictures, cacheDir) {
   if (!validShotSymbol(symbol) || !validShotStamp(stamp)) return []
   var cache = String(cacheDir || "")
@@ -334,6 +347,14 @@ function screenshotPrepare(symbol, stamp, omasnapDir, xdgPictures, legacyPicture
     + "case $cache in *\"$nl\"*) exit 1 ;; esac\n"
     + "umask 077\n"
     + "[ ! -L \"$cache\" ] && mkdir -p -m 700 -- \"$cache\" && chmod -h 700 -- \"$cache\" && [ -d \"$cache\" ] && [ -O \"$cache\" ] || exit 1\n"
+    + "now=${EPOCHSECONDS:-0}\n"
+    + "if [ \"$now\" -gt 0 ] && command -v stat > /dev/null; then\n"
+    + "  for old in \"$cache\"/shot-*.png; do\n"
+    + "    [ -f \"$old\" ] && [ ! -L \"$old\" ] && [ -O \"$old\" ] || continue\n"
+    + "    mt=$(stat -c %Y -- \"$old\" 2>/dev/null) || continue\n"
+    + "    [ $((now - mt)) -ge 600 ] && rm -f -- \"$old\"\n"
+    + "  done\n"
+    + "fi\n"
     + "stage=$cache/shot-$1-$2.png\n"
     + "n=1\n"
     + "while [ -e \"$stage\" ] || [ -L \"$stage\" ] || ! (umask 077 && set -C && : > \"$stage\") 2>/dev/null; do\n"

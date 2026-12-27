@@ -51,47 +51,97 @@ function makeClock(startSec = 1790000000) {
   }
 }
 
-// Controllable mock XMLHttpRequest factory. `handler(xhr, url)` either resolves
-// immediately or stores `xhr` for manual step-by-step state transitions.
-function makeTransport(handler) {
+// Controllable mock `batchTransport` runner exercising the real shipping
+// `Http.sendBatch` (`curlConfig` + `createCurlDecoder`) sequentially per URL,
+// matching `curl -q -K -` + `SplitParser`.
+function makeBatchTransport(handler) {
   const created = []
-  const factory = () => {
-    const headers = {}
+  const batches = []
+  const runner = spec => {
+    const urls = []
     const reqHeaders = {}
-    const xhr = {
-      readyState: 0,
-      status: 0,
-      responseText: "",
-      responseURL: "",
-      onreadystatechange: null,
-      aborted: false,
-      method: "",
-      url: "",
-      reqHeaders,
-      open(method, url) { this.method = method; this.url = url; this.readyState = 1 },
-      setRequestHeader(k, v) { reqHeaders[k] = v },
-      getResponseHeader(k) {
-        const lower = String(k).toLowerCase()
-        for (const key of Object.keys(headers)) if (key.toLowerCase() === lower) return headers[key]
-        return ""
-      },
-      setResponseHeaders(map) { Object.assign(headers, map) },
-      abort() { this.aborted = true },
-      emit(state, props = {}) {
-        Object.assign(this, props)
-        if (props.headers) this.setResponseHeaders(props.headers)
-        this.readyState = state
-        if (typeof this.onreadystatechange === "function") this.onreadystatechange()
-      },
-      send() {
-        created.push(this)
-        handler(this, this.url)
+    let includeHeaders = false
+    let maxFilesize = 0
+    let maxTimeSec = 10
+    for (const line of String(spec.stdin || "").split("\n")) {
+      if (line === "include") includeHeaders = true
+      else if (line.startsWith('url = "')) urls.push(line.slice(7, -1))
+      else if (line.startsWith('user-agent = "')) reqHeaders["User-Agent"] = line.slice(14, -1)
+      else if (line.startsWith('header = "')) {
+        const raw = line.slice(10, -1), sep = raw.indexOf(": ")
+        if (sep > 0) reqHeaders[raw.slice(0, sep)] = raw.slice(sep + 2)
+      } else if (line.startsWith("max-filesize = ")) maxFilesize = Number(line.slice(15)) || 0
+      else if (line.startsWith("max-time = ")) maxTimeSec = Number(line.slice(11)) || 10
+    }
+    let stopped = false
+    let idx = 0
+    let active = null
+    const batchRec = { spec, urls, reqHeaders, includeHeaders, maxFilesize, maxTimeSec, get stopped() { return stopped } }
+    batches.push(batchRec)
+
+    function next() {
+      if (stopped) return
+      if (idx >= urls.length) {
+        if (spec.onExit) spec.onExit()
+        return
+      }
+      const i = idx++
+      const req = {
+        url: urls[i],
+        index: i,
+        reqHeaders,
+        includeHeaders,
+        maxFilesize,
+        maxTimeSec,
+        aborted: false,
+        settled: false,
+        emit(_state, props = {}) {
+          if (stopped || this.aborted || this.settled) return
+          this.settled = true
+          active = null
+          const status = Number(props.status) || 0
+          const exitCode = props.exitCode !== undefined ? props.exitCode : (status === 0 ? 28 : 0)
+          const hdrs = props.headers || {}
+          let retryAfter = ""
+          let headBlock = ""
+          if (status > 0) {
+            const hLines = ["HTTP/2 " + status]
+            for (const [k, v] of Object.entries(hdrs)) {
+              if (k.toLowerCase() === "retry-after") retryAfter = String(v)
+              hLines.push(k + ": " + v)
+            }
+            if (includeHeaders) headBlock = hLines.join("\r\n") + "\r\n\r\n"
+          }
+          const raw = headBlock + String(props.responseText || "")
+            + "\n@@stonks " + i + " " + String(status + 1000).slice(1) + " " + exitCode + " " + retryAfter
+          for (const line of raw.split("\n")) {
+            if (stopped) break
+            if (spec.onLine && spec.onLine(line) === false) {
+              stopped = true
+              break
+            }
+          }
+          if (!stopped) next()
+        }
+      }
+      active = req
+      created.push(req)
+      handler(req, req.url)
+    }
+
+    next()
+    return {
+      stop() {
+        if (stopped) return
+        stopped = true
+        if (active && !active.settled) active.aborted = true
+        active = null
       }
     }
-    return xhr
   }
-  factory.created = created
-  return factory
+  runner.created = created
+  runner.batches = batches
+  return runner
 }
 
 function chartPayload(symbol, price = 200, prev = 195) {
@@ -171,156 +221,139 @@ describe("Http.js transport security and bounds", () => {
     ]) expect(Http.allowedUrl(bad), bad).toBe(false)
 
     const clock = makeClock()
-    const transport = makeTransport(() => { throw new Error("must not open XHR") })
+    const batchTransport = makeBatchTransport(() => { throw new Error("must not spawn curl on disallowed URL") })
     let got = null
-    Http.send("https://evil.test/steal", { after: clock.after, transport }, r => { got = r })
+    Http.sendBatch(["https://evil.test/steal"], { after: clock.after, batchTransport }, { onEnded: res => { got = res } })
     clock.flush()
-    expect(transport.created.length).toBe(0)
-    expect(got.kind).toBe("bad")
+    expect(batchTransport.created.length).toBe(0)
+    expect(got).toEqual([{ index: 0, status: 0, kind: "bad", body: "", retryAfter: 0 }])
   })
 
-  test("rejects off-allowlist responseURL at states 2, 3, and 4, deferring abort out of state 2 to avoid Qt reentrancy", () => {
-    const clock = makeClock()
-    for (const state of [2, 3, 4]) {
-      let lastXhr = null
-      let got = null
-      const transport = makeTransport(xhr => {
-        lastXhr = xhr
-        xhr.emit(state, { status: 200, responseURL: "https://evil.example/redirected", responseText: '{"ok":true}' })
-      })
-      Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", { after: clock.after, transport }, r => { got = r })
-      // In state 2, abort is deferred out of HEADERS_RECEIVED (Qt 6.12 crashes
-      // on synchronous abort inside state 2) while onDone and handler cleanup happen immediately.
-      expect([state, got.kind, got.body, lastXhr.onreadystatechange]).toEqual([state, "bad", "", null])
-      expect(lastXhr.aborted).toBe(state !== 2)
-      clock.advance(0)
-      expect(lastXhr.aborted).toBe(true)
+  test("builds one-block curlConfig without location or next and rejects header/user-agent directive injection", () => {
+    const cfg = Http.curlConfig([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v7/finance/spark?symbols=MSFT"
+    ], [Http.DAY_CAP, Http.SPARK_CAP], {
+      headers: ["Cookie: A3=abc123"],
+      timeoutMs: 10000
+    })
+    expect(cfg).not.toBeNull()
+    expect(cfg.urlCount).toBe(2)
+    expect(cfg.text).toContain('proto = "=https"\n')
+    expect(cfg.text).toContain("max-redirs = 0\n")
+    expect(cfg.text).toContain("max-filesize = " + Http.SPARK_CAP + "\n")
+    expect(cfg.text).toContain('header = "Cookie: A3=abc123"\n')
+    expect(cfg.text).toContain('write-out = "\\n@@stonks %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n"\n')
+    expect(cfg.text).not.toContain("\nnext\n")
+    expect(cfg.text).not.toContain("location")
+
+    // Reject header / user-agent / URL injection attempts.
+    expect(Http.curlConfig(["https://evil.example/a"], null, {})).toBeNull()
+    expect(Http.curlConfig(["https://query1.finance.yahoo.com/a"], null, { headers: ['Cookie: a"\nlocation\n'] })).toBeNull()
+    expect(Http.curlConfig(["https://query1.finance.yahoo.com/a"], null, { headers: ["Cookie: a\\b"] })).toBeNull()
+    expect(Http.curlConfig(["https://query1.finance.yahoo.com/a"], null, { userAgent: 'Bad"\nlocation' })).toBeNull()
+  })
+
+  test("decodes exact bodies across 9 framing cases, enforces per-URL UTF-8 byte caps, and rejects redirect statuses", () => {
+    const cases = [
+      '{"a":1}',
+      '{"a":1}\n',
+      '{"a":1}\n\n',
+      "",
+      "\n",
+      'line1\n\nline3',
+      'HTTP/2 200\r\nSet-Cookie: A3=ok\r\n\r\n{"utf8":"€€"}',
+      '{"spoof_inline":"@@stonks 1 429 0 999"}',
+      "trailing spaces   "
+    ]
+    for (const fold of [false, true]) {
+      const got = []
+      const decode = Http.createCurlDecoder(cases.length, null, { cap: 4096 }, () => 0, a => got.push(a))
+      const full = cases.map((body, i) => body + `\n@@stonks ${i} 200 0 \n`).join("")
+      const pieces = fold
+        ? full.slice(0, -1).replace(/\n+(?=@@stonks )/g, m => "\x00" + m.slice(1)).split(/\n|\x00/)
+        : full.slice(0, -1).split("\n")
+      for (const line of pieces) decode(line)
+      expect(got.map(a => a.body)).toEqual(cases)
     }
 
-    // Redirect staying inside the allowlist succeeds and sends Stonks' User-Agent.
-    let okXhr = null
-    let okGot = null
-    const okTransport = makeTransport(xhr => {
-      okXhr = xhr
-      xhr.emit(2, { status: 200, responseURL: "https://query2.finance.yahoo.com/v8/finance/chart/AAPL", headers: { "Content-Length": "12" } })
-      xhr.emit(4, { status: 200, responseURL: "https://query2.finance.yahoo.com/v8/finance/chart/AAPL", responseText: '{"ok":true}!' })
+    // Per-URL UTF-8 byte cap ("€€" = 6 UTF-8 bytes > cap 4) drops URL 0 and still reads URL 1.
+    const clock = makeClock()
+    let capped = null
+    Http.sendBatch([
+      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
+      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
+    ], {
+      caps: [4, 64],
+      after: clock.after,
+      batchTransport: makeBatchTransport((req, url) => {
+        req.emit(4, { status: 200, responseText: url.includes("AAPL") ? "€€" : '{"ok":true}' })
+      })
+    }, { onEnded: res => { capped = res } })
+    expect(capped.map(a => [a.kind, a.body])).toEqual([["bad", ""], ["ok", '{"ok":true}']])
+
+    // Any 3xx response (curl without location) is rejected as kind: "bad" with empty body.
+    for (const code of [301, 302, 303, 307, 308]) {
+      let redir = null
+      Http.sendBatch(["https://query1.finance.yahoo.com/v8/finance/chart/AAPL"], {
+        after: clock.after,
+        batchTransport: makeBatchTransport(req => req.emit(4, { status: code, responseText: "Moved" }))
+      }, { onEnded: res => { redir = res[0] } })
+      expect([code, redir.kind, redir.body]).toEqual([code, "bad", ""])
+    }
+  })
+
+  test("stops active batch on explicit stop() and never hangs fundamentals or a paused gate when mayAsk turns false mid-flight", () => {
+    const clock = makeClock()
+    let cancelled = null, endedGot = null, endedHalted = null
+    const handle = Http.sendBatch(["https://query1.finance.yahoo.com/v8/finance/chart/AAPL"], {
+      after: clock.after,
+      batchTransport: makeBatchTransport(req => { cancelled = req })
+    }, { onEnded: (got, halted) => { endedGot = got; endedHalted = halted } })
+    handle.stop()
+    expect(cancelled.aborted).toBe(true)
+    clock.flush()
+    expect([handle.isOut(), endedHalted, endedGot]).toEqual([false, true, []])
+
+    // Closing the panel while fc.yahoo.com cookie is in flight must finish
+    // the batch cleanly so reopening still loads MKT CAP / P/E.
+    let open = true
+    const pending = []
+    const host = {
+      now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0,
+      batchTransport: makeBatchTransport((req, url) => { pending.push({ req, url }) })
+    }
+    const engine = DataEngine.createEngine({
+      host,
+      mayAskFundamentals: () => open
     })
-    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", { after: clock.after, transport: okTransport, cap: 64 }, r => { okGot = r })
-    expect(okGot.kind).toBe("ok")
-    expect(okGot.body).toBe('{"ok":true}!')
-    expect(okXhr.reqHeaders["User-Agent"]).toBe(Http.USER_AGENT)
-    expect(okXhr.onreadystatechange).toBeNull()
-  })
+    engine.setFundamentalsWanted(["AAPL"])
+    expect(pending.length).toBe(1)
+    expect(pending[0].url).toBe("https://fc.yahoo.com")
 
-  test("takes the answer to a two-word search, whose address Qt reports back with its space decoded, and still turns a redirect away", () => {
-    const clock = makeClock()
-    const asked = load("Search.js").searchUrl("apple inc")
-    // As Qt prints `responseURL`: empty at HEADERS_RECEIVED, then the address
-    // with "%20" back as a space.
-    const reported = asked.replace(/%20/g, " ")
-    expect(asked).toContain("q=apple%20inc")
-    expect([Http.allowedUrl(asked), Http.allowedUrl(reported), Http.allowedResponseUrl(reported)]).toEqual([true, false, true])
-    let got = null
-    const transport = makeTransport(xhr => {
-      xhr.emit(2, { status: 200, responseURL: "" })
-      xhr.emit(3, { status: 200, responseURL: reported, responseText: '{"quotes"' })
-      xhr.emit(4, { status: 200, responseURL: reported, responseText: '{"quotes":[]}' })
+    // Panel closes BEFORE cookie answer lands.
+    open = false
+    pending.shift().req.emit(4, {
+      status: 404,
+      responseText: "404",
+      headers: { "Set-Cookie": "A3=cookie-1; Path=/" }
     })
-    Http.send(asked, { after: clock.after, transport, cap: Http.SEARCH_CAP }, r => { got = r })
-    expect([got.kind, got.status, got.body]).toEqual(["ok", 200, '{"quotes":[]}'])
+    clock.flush()
+    expect(pending.length).toBe(0)
 
-    for (const ok of [
-      reported,
-      "https://query1.finance.yahoo.com",
-      "https://QUERY2.FINANCE.YAHOO.COM/v1/finance/search?q=société générale <sa>&quotesCount=8",
-      "https://api.robinhood.com/marketdata/quotes/?symbols=BRK.B&bounds=24_5"
-    ]) expect(Http.allowedResponseUrl(ok), ok).toBe(true)
-
-    for (const bad of [
-      "",
-      "http://query2.finance.yahoo.com/v1/finance/search?q=apple inc",
-      "https://evil.test/v1/finance/search?q=apple inc",
-      "https://evil.test/?https://query2.finance.yahoo.com/",
-      "https://query2.finance.yahoo.com.evil.test/",
-      "https://query2.finance.yahoo.com@evil.test/",
-      "https://user:pass@query2.finance.yahoo.com/",
-      "https://query2.finance.yahoo.com:8443/v1/finance/search",
-      "https://query2.finance.yahoo.com/v1/finance/search?q=apple\ninc",
-      "https://query2.finance.yahoo.com/v1/finance/search?q=apple\x7finc",
-      "https://query2.finance.yahoo.com/" + "a".repeat(4100)
-    ]) expect(Http.allowedResponseUrl(bad), bad).toBe(false)
-  })
-
-  test("enforces UTF-8 byte caps at HEADERS_RECEIVED (deferred abort), LOADING, and DONE", () => {
-    const clock = makeClock()
-
-    // Content-Length cap at HEADERS_RECEIVED defers xhr.abort() out of state 2.
-    let hXhr = null, hGot = null
-    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      cap: 100,
-      after: clock.after,
-      transport: makeTransport(xhr => {
-        hXhr = xhr
-        xhr.emit(2, { headers: { "Content-Length": "101" } })
-      })
-    }, r => { hGot = r })
-    expect([hGot.kind, hXhr.aborted, hXhr.onreadystatechange]).toEqual(["bad", false, null])
-    clock.advance(0)
-    expect(hXhr.aborted).toBe(true)
-
-    // Streaming chunked body cap at LOADING counts UTF-8 bytes ("€€" = 6 bytes > cap 4).
-    let lXhr = null, lGot = null
-    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      cap: 4,
-      after: clock.after,
-      transport: makeTransport(xhr => {
-        lXhr = xhr
-        xhr.emit(2, {})
-        xhr.emit(3, { responseText: "€" })
-        expect(lGot).toBeNull()
-        xhr.emit(3, { responseText: "€€" })
-      })
-    }, r => { lGot = r })
-    expect([lGot.kind, lXhr.aborted, lXhr.onreadystatechange]).toEqual(["bad", true, null])
-
-    // Final DONE cap check also counts UTF-8 bytes.
-    let dXhr = null, dGot = null
-    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      cap: 4,
-      after: clock.after,
-      transport: makeTransport(xhr => {
-        dXhr = xhr
-        xhr.emit(4, { status: 200, responseText: "€€" })
-      })
-    }, r => { dGot = r })
-    expect([dGot.kind, dGot.body, dXhr.onreadystatechange]).toEqual(["bad", "", null])
-  })
-
-  test("aborts and clears onreadystatechange on timeout and on explicit cancel", () => {
-    const clock = makeClock()
-    let stuck = null, timedOut = null
-    Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      timeoutMs: 3000,
-      after: clock.after,
-      transport: makeTransport(xhr => { stuck = xhr })
-    }, r => { timedOut = r })
-    clock.advance(2999)
-    expect(timedOut).toBeNull()
-    clock.advance(1)
-    expect([timedOut.kind, stuck.aborted, stuck.onreadystatechange]).toEqual(["none", true, null])
-
-    // Explicit abort clears handler and ignores late replies.
-    let cancelled = null, lateCalled = false
-    const handle = Http.send("https://query1.finance.yahoo.com/v8/finance/chart/AAPL", {
-      timeoutMs: 3000,
-      after: clock.after,
-      transport: makeTransport(xhr => { cancelled = xhr })
-    }, () => { lateCalled = true })
-    handle.abort()
-    expect([cancelled.aborted, cancelled.onreadystatechange]).toEqual([true, null])
-    cancelled.emit(4, { status: 200, responseText: "{}" })
-    clock.advance(5000)
-    expect(lateCalled).toBe(false)
+    // Reopen panel 60s later: fundamentals runner must NOT be hung!
+    clock.advance(60000)
+    open = true
+    engine.sendWaiting()
+    while (pending.length > 0) {
+      const { req, url } = pending.shift()
+      if (url === "https://fc.yahoo.com") req.emit(4, { status: 404, responseText: "404", headers: { "Set-Cookie": "A3=cookie-1; Path=/" } })
+      else if (url.includes("/getcrumb")) req.emit(4, { status: 200, responseText: "crumb-1" })
+      else req.emit(4, { status: 200, responseText: JSON.stringify({ quoteResponse: { result: [{ symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 200, marketCap: 3e12, trailingPE: 28 }], error: null } }) })
+    }
+    clock.flush()
+    expect(engine.snapshot().fundamentals.AAPL?.status).toBe("ok")
+    engine.destroy()
   })
 
   test("sendBatch streams answers in order, stops immediately on 429/503, and updates the gate before onEnded", () => {
@@ -329,7 +362,8 @@ describe("Http.js transport security and bounds", () => {
     const sentUrls = []
     const streamed = []
     let pausedAtOnEnded = null
-    const transport = makeTransport((xhr, url) => {
+    let haltedAtOnEnded = null
+    const batchTransport = makeBatchTransport((xhr, url) => {
       sentUrls.push(url)
       if (sentUrls.length === 1) {
         xhr.emit(4, { status: 200, responseText: '{"n":1}' })
@@ -343,128 +377,79 @@ describe("Http.js transport security and bounds", () => {
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
       "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
-    ], { gate, after: clock.after, transport, streaming: true }, {
+    ], { gate, after: clock.after, batchTransport, streaming: true }, {
       onAnswer: a => streamed.push([a.index, a.kind, a.retryAfter]),
-      onEnded: () => { pausedAtOnEnded = gate.state().pause }
+      onEnded: (_got, halted) => { pausedAtOnEnded = gate.state().pause; haltedAtOnEnded = halted }
     })
     expect(sentUrls.length).toBe(2)
     expect(streamed).toEqual([[0, "ok", 0], [1, "refused", 45]])
     expect(pausedAtOnEnded).toBe("refused")
+    expect(haltedAtOnEnded).toBe(false)
     expect(gate.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 45)
   })
 
-  test("preserves 429/503 refusals across timeout and cap overflow, stops concurrent batches on shared pause, and enforces per-URL caps", () => {
+  test("preserves 429/503 refusals across exit 63 / cap overflow, stops concurrent batches on shared pause, and enforces per-URL caps", () => {
     const clock = makeClock()
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0 }
 
-    // 1. State 2 sends 503 + Retry-After: 120 then stalls until timeout -> preserves refusal and skips URL 2.
+    // 1. 503 with non-zero curl exit (e.g. 28 timeout or 63 max-filesize) + Retry-After: 120 preserves refusal and skips URL 2.
     const gate1 = DataEngine.createGate({ hostName: "Yahoo", host })
     const sent1 = []
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
     ], {
-      gate: gate1, cap: 4, timeoutMs: 1000, concurrency: 1, after: clock.after,
-      transport: makeTransport((xhr, url) => {
+      gate: gate1, cap: 4, after: clock.after,
+      batchTransport: makeBatchTransport((xhr, url) => {
         sent1.push(url)
-        xhr.emit(2, { status: 503, headers: { "Retry-After": "120" } })
+        xhr.emit(4, { status: 503, exitCode: 28, headers: { "Retry-After": "120" } })
       })
     }, {})
-    clock.advance(1000)
     expect(sent1.length).toBe(1)
     expect(gate1.state().pause).toBe("refused")
     expect(gate1.state().pausedUntil).toBeGreaterThanOrEqual(clock.now() + 120)
 
-    // 2. State 3 sends 429 with body > cap -> preserves refusal and skips URL 2.
+    // 2. 429 with body > cap -> preserves refusal and skips URL 2.
     const gate2 = DataEngine.createGate({ hostName: "Yahoo", host })
     const sent2 = []
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
     ], {
-      gate: gate2, cap: 4, concurrency: 1, after: clock.after,
-      transport: makeTransport((xhr, url) => {
+      gate: gate2, cap: 4, after: clock.after,
+      batchTransport: makeBatchTransport((xhr, url) => {
         sent2.push(url)
-        xhr.emit(3, { status: 429, responseText: "12345" })
+        xhr.emit(4, { status: 429, responseText: "12345" })
       })
     }, {})
     expect(sent2.length).toBe(1)
     expect(gate2.state().pause).toBe("refused")
 
-    // 3. Concurrent batch B hits 429 while batch A's URL 1 is out -> batch A skips URL 2.
+    // 3. Concurrent batch B hits 429 while batch A's URL 1 is out -> batch A stops after URL 1 and skips URL 2.
     const gate3 = DataEngine.createGate({ hostName: "Yahoo", host })
-    const xhrs3 = []
-    const t3 = makeTransport(xhr => { xhrs3.push(xhr) })
-    Http.sendBatch([
+    const reqs3 = []
+    const t3 = makeBatchTransport(req => { reqs3.push(req) })
+    let endedA = 0
+    const batchA = Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v8/finance/chart/MSFT"
-    ], { gate: gate3, concurrency: 1, after: clock.after, transport: t3 }, {})
+    ], { gate: gate3, after: clock.after, batchTransport: t3 }, { onEnded: () => { endedA++ } })
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
-    ], { gate: gate3, concurrency: 1, after: clock.after, transport: t3 }, {})
-    expect(xhrs3.length).toBe(2)
-    xhrs3[1].emit(4, { status: 429, responseText: "Too Many Requests" })
-    xhrs3[0].emit(4, { status: 200, responseText: "{}" })
-    expect(xhrs3.length).toBe(2)
-    expect(gate3.state().pause).toBe("refused")
+    ], { gate: gate3, after: clock.after, batchTransport: t3 }, {})
+    expect(reqs3.length).toBe(2)
+    reqs3[1].emit(4, { status: 429, responseText: "Too Many Requests" })
+    reqs3[0].emit(4, { status: 200, responseText: "{}" })
+    expect([reqs3.length, gate3.state().pause, endedA, batchA.isOut()]).toEqual([2, "refused", 1, false])
 
-    // 4. Bounded 3-way concurrency launches index 0 first, holds URL 4 until a slot frees,
-    //    and aborts in-flight peers immediately on 429 without opening URL 4.
-    const gate4 = DataEngine.createGate({ hostName: "Yahoo", host })
-    const xhrs4 = []
-    const sent4 = []
-    let ended4 = null
-    Http.sendBatch([
-      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
-      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
-      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA",
-      "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL"
-    ], {
-      gate: gate4, after: clock.after,
-      transport: makeTransport((xhr, url) => { sent4.push(url); xhrs4.push(xhr) })
-    }, { onEnded: got => { ended4 = got } })
-    expect(sent4.map(u => u.split("/").pop())).toEqual(["AAPL", "MSFT", "NVDA"])
-    xhrs4[1].emit(4, { status: 429, responseText: "Too Many Requests", headers: { "Retry-After": "30" } })
-    expect([sent4.length, xhrs4[0].aborted, xhrs4[2].aborted, gate4.state().pause]).toEqual([3, true, true, "refused"])
-    expect(ended4.map(a => [a.index, a.kind])).toEqual([[1, "refused"]])
-
-    // 5. Overlapping 429 on a second batch sharing a gate terminates the first 4-URL batch cleanly
-    //    (aborting peers, calling onEnded once, and leaving isOut() === false).
-    const gate5 = DataEngine.createGate({ hostName: "Yahoo", host })
-    const xhrs5 = []
-    let ended5 = 0
-    const batch5 = Http.sendBatch([
-      "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
-      "https://query1.finance.yahoo.com/v8/finance/chart/MSFT",
-      "https://query1.finance.yahoo.com/v8/finance/chart/NVDA",
-      "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL"
-    ], {
-      gate: gate5, after: clock.after,
-      transport: makeTransport(xhr => { xhrs5.push(xhr) })
-    }, { onEnded: () => { ended5++ } })
-    let xhr5Other = null
-    Http.sendBatch(["https://query1.finance.yahoo.com/v8/finance/chart/SPY"], {
-      gate: gate5, after: clock.after,
-      transport: makeTransport(xhr => { xhr5Other = xhr })
-    }, {})
-    expect(xhrs5.length).toBe(3)
-    xhr5Other.emit(4, { status: 429, responseText: "Too Many Requests" })
-    xhrs5[0].emit(4, { status: 200, responseText: "{}" })
-    xhrs5[1].emit(4, { status: 200, responseText: "{}" })
-    xhrs5[2].emit(4, { status: 200, responseText: "{}" })
-    clock.advance(120000)
-    batch5.stop()
-    clock.flush()
-    expect([gate5.state().pause, ended5, batch5.isOut(), xhrs5.length]).toEqual(["refused", 1, false, 3])
-
-    // 6. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
+    // 4. Per-URL caps array rejects a 64001-byte chart while accepting a larger spark in the same batch.
     let mixedRes = null
     Http.sendBatch([
       "https://query1.finance.yahoo.com/v8/finance/chart/AAPL",
       "https://query1.finance.yahoo.com/v7/finance/spark?symbols=MSFT"
     ], {
       caps: [Http.DAY_CAP, Http.SPARK_CAP], after: clock.after,
-      transport: makeTransport((xhr, url) => {
+      batchTransport: makeBatchTransport((xhr, url) => {
         const len = url.includes("/chart/") ? Http.DAY_CAP + 1 : Http.DAY_CAP + 500
         xhr.emit(4, { status: 200, responseText: "a".repeat(len) })
       })
@@ -499,7 +484,7 @@ describe("DataEngine.js unified store and runners", () => {
     const clock = makeClock()
     const urls = []
     let failMsftOnce = true
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       urls.push(url)
       if (url.includes("/chart/AAPL")) {
@@ -517,7 +502,7 @@ describe("DataEngine.js unified store and runners", () => {
         xhr.emit(4, { status: 404, responseText: "" })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     engine.setFeatured("AAPL")
     engine.setCharted(["AAPL"])
@@ -539,7 +524,7 @@ describe("DataEngine.js unified store and runners", () => {
     const clock = makeClock()
     let malformedOnce = true
     const urls = []
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       urls.push(url)
       if (url.includes("/chart/AAPL")) {
@@ -555,7 +540,7 @@ describe("DataEngine.js unified store and runners", () => {
         xhr.emit(4, { status: 404, responseText: "" })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     engine.setFeatured("AAPL")
     engine.setCharted(["AAPL"])
@@ -596,7 +581,7 @@ describe("DataEngine.js unified store and runners", () => {
       }
     })
     let step = 0
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       if (url.includes("/chart/AAPL")) {
         xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 210, 200) })
@@ -612,7 +597,7 @@ describe("DataEngine.js unified store and runners", () => {
         xhr.emit(4, { status: 404, responseText: "" })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     engine.setFeatured("AAPL")
     engine.setCharted(["AAPL"])
@@ -653,11 +638,11 @@ describe("DataEngine.js unified store and runners", () => {
     const log = []
     let staleOnce = true
     let crumbVersion = 1
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       if (url === "https://fc.yahoo.com") {
         log.push("cookie")
-        xhr.emit(4, { status: 404, responseText: "<html>404</html>" })
+        xhr.emit(4, { status: 404, responseText: "<html>404</html>", headers: { "Set-Cookie": "A3=cookie-" + crumbVersion + "; Path=/" } })
       } else if (url.includes("/v1/test/getcrumb")) {
         log.push("crumb:" + crumbVersion)
         xhr.emit(4, { status: 200, responseText: "crumb-" + crumbVersion })
@@ -679,7 +664,7 @@ describe("DataEngine.js unified store and runners", () => {
         })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host })
     engine.setFundamentalsWanted(["AAPL"])
     clock.flush()
@@ -708,7 +693,7 @@ describe("DataEngine.js unified store and runners", () => {
     const clock = makeClock()
     const batchSizes = []
     let failFirst = true
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       const syms = /symbols=([^&]+)/.exec(url)[1].split(",")
       batchSizes.push(syms.length)
@@ -722,7 +707,7 @@ describe("DataEngine.js unified store and runners", () => {
         responseText: JSON.stringify({ results: syms.map(symbol => ({ symbol, last_non_reg_trade_price: "150.00", venue_last_non_reg_trade_time: "2026-10-08T05:00:00Z" })) })
       })
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host, retryAfter: 500 })
     const syms = Array.from({ length: 80 }, (_, i) => "SYM" + i)
     engine.setOpen(true)
@@ -741,13 +726,13 @@ describe("DataEngine.js unified store and runners", () => {
     const pending = []
     const asked = []
     const answers = []
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       const q = new URL(url).searchParams.get("q")
       asked.push(q)
       pending.push({ xhr, q })
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const gate = DataEngine.createGate({ hostName: "Yahoo", host })
     const sf = DataEngine.createSearchFeed({
       host, gate, debounceMs: 250,
@@ -785,7 +770,7 @@ describe("DataEngine.js unified store and runners", () => {
     const clock = makeClock()
     const asked = []
     let offlineOnce = true
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       asked.push(url)
       if (offlineOnce) {
@@ -795,7 +780,7 @@ describe("DataEngine.js unified store and runners", () => {
         xhr.emit(4, { status: 200, responseText: JSON.stringify({ version: "1.6.0" }) })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const versions = []
     const engine = DataEngine.createEngine({ host, onReleaseChanged: v => versions.push(v) })
 
@@ -819,19 +804,19 @@ describe("DataEngine.js unified store and runners", () => {
   test("history and fundamentals emit waitingForBudget and resume once the budget refills", () => {
     const clock = makeClock()
     const sent = []
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       sent.push(url)
       if (url.includes("/chart/")) {
         xhr.emit(4, { status: 200, responseText: chartPayload("MSFT", 400, 395) })
       } else if (url === "https://fc.yahoo.com") {
-        xhr.emit(4, { status: 404, responseText: "" })
+        xhr.emit(4, { status: 404, responseText: "", headers: { "Set-Cookie": "A3=cookie-1; Path=/" } })
       } else if (url.includes("/v1/test/getcrumb")) {
         xhr.emit(4, { status: 200, responseText: "crumb-1" })
       } else {
         xhr.emit(4, { status: 200, responseText: JSON.stringify({ quoteResponse: { result: [{ symbol: "MSFT", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 400, marketCap: 3e12, trailingPE: 32 }], error: null } }) })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
 
     const e1 = DataEngine.createEngine({ host, yahooCapacity: 1, yahooReserve: 0, yahooPerMinute: 60 })
     expect(e1.gates.yahoo.take(1)).toBe(1)
@@ -864,7 +849,7 @@ describe("DataEngine.js unified store and runners", () => {
     const clock = makeClock(1790000000) // 2026-09-21
     const urls = []
     let price = 100
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       urls.push(url)
       if (url.includes("/chart/")) {
         const sym = /\/chart\/([^?]+)/.exec(url)[1]
@@ -876,7 +861,7 @@ describe("DataEngine.js unified store and runners", () => {
         xhr.emit(4, { status: 200, responseText: sparkPayload(syms) })
       }
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host })
     engine.setSymbols(["OLDCO", "NEWCO", "OTHER"])
 
@@ -949,27 +934,27 @@ describe("DataEngine.js unified store and runners", () => {
     const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
     let allowed = true
     const pending = []
-    const transport = makeTransport((xhr, url) => { pending.push({ xhr, url }) })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const batchTransport = makeBatchTransport((xhr, url) => { pending.push({ xhr, url }) })
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const changes = []
     const engine = DataEngine.createEngine({
       host, mayAsk: () => allowed, onChange: ch => { changes.push(ch) }
     })
     engine.setCalendars(calendars, [])
 
-    // 1. 80-symbol warmup: locking mid-batch (mayAsk -> false) after 3 dispatches starts 0 further URLs,
-    //    leaves remaining symbols cleanly in asked (not failed), and completes them when unlocked.
+    // 1. 80-symbol warmup: locking mid-batch (mayAsk -> false) stops the batch after URL 0,
+    //    starts 0 further URLs, leaves remaining symbols cleanly in asked (not failed or owed), and completes them when unlocked.
     const syms80 = ["AAPL"].concat(Array.from({ length: 79 }, (_, i) => "US" + (i + 1)))
     engine.setSymbols(syms80)
     engine.setFeatured("AAPL")
     engine.setCharted(["AAPL"])
     engine.setWatched(["AAPL"])
     engine.setReady(true)
-    expect(pending.length).toBe(3)
+    expect(pending.length).toBe(1)
     allowed = false
     pending.shift().xhr.emit(4, { status: 200, responseText: chartPayload("AAPL", 200, 198) })
     clock.flush()
-    expect(pending.length).toBe(2) // aborted peers, zero 4th/5th dispatch while locked!
+    expect(pending.length).toBe(0) // stopped batch immediately, zero spark dispatches while locked!
     expect(engine.snapshot().quotes.AAPL.price).toBe(200)
     expect(Object.values(engine.snapshot().entries).some(e => e.status === "failed")).toBe(false)
     pending.length = 0
@@ -1060,12 +1045,12 @@ describe("DataEngine.js unified store and runners", () => {
     engine.setOpen(true)
     engine.setWatched(syms226)
     engine.fetchLastTrade(syms226, clock.now())
-    expect(pending.length).toBe(3) // 4 batches, concurrency 3
+    expect(pending.length).toBe(1) // 4 batches queued sequentially in one curl run
     engine.setOpen(false)
     engine.setWatched([])
     pending.shift().xhr.emit(4, { status: 200, responseText: JSON.stringify({ results: [] }) })
     clock.advance(5000)
-    expect(pending.length).toBe(2) // zero 4th URL dispatched while hidden
+    expect(pending.length).toBe(0) // zero 2nd/3rd/4th URL dispatched while hidden
     pending.length = 0
     engine.setOpen(true)
     engine.setWatched(["AAPL"])
@@ -1077,13 +1062,13 @@ describe("DataEngine.js unified store and runners", () => {
     clock.advance(5000)
     expect(pending.length).toBe(0) // zero hidden retry after 502
 
-    // 7. Slow multi-wave batches (>1 s per answer) never re-probe Hyprland monitors or abort in-flight requests mid-batch.
+    // 7. Slow multi-URL batches (>1 s per answer) never re-probe Hyprland monitors or abort in-flight requests mid-batch.
     const slowPending = []
     let monitorProbes = 0, screensAnsweredAt = -10000
     const slowClock = makeClock(1_760_000_000)
-    const slowTransport = makeTransport((xhr, url) => { slowPending.push({ url, xhr }) })
+    const slowTransport = makeBatchTransport((xhr, url) => { slowPending.push({ url, xhr }) })
     const slowEngine = DataEngine.createEngine({
-      host: { now: slowClock.now, nowMs: slowClock.nowMs, after: slowClock.after, random: () => 0.1, transport: slowTransport },
+      host: { now: slowClock.now, nowMs: slowClock.nowMs, after: slowClock.after, random: () => 0.1, batchTransport: slowTransport },
       mayAsk: (probe) => {
         if (!probe) return true
         if (slowClock.nowMs() - screensAnsweredAt < 1000) return true
@@ -1100,8 +1085,8 @@ describe("DataEngine.js unified store and runners", () => {
     slowEngine.setReady(true)
     expect(monitorProbes).toBe(1)
     expect(slowPending.length).toBe(0)
-    slowClock.advance(5) // monitor probe completes, wave 1 (3 requests) launches
-    expect(slowPending.length).toBe(3)
+    slowClock.advance(5) // monitor probe completes, 9-URL batch launches
+    expect(slowPending.length).toBe(1)
     while (slowPending.length > 0) {
       slowClock.advance(1200) // >1000 ms latency so screensClear() would be stale if probed mid-batch
       const req = slowPending.shift()
@@ -1152,7 +1137,7 @@ describe("DataEngine.js unified store and runners", () => {
         }))
       }
     })
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       requestUrl(url)
       urls.push(url)
       const chartMatch = url.match(/\/chart\/([^?]+)/)
@@ -1160,7 +1145,7 @@ describe("DataEngine.js unified store and runners", () => {
       else if (url.includes("/spark")) xhr.emit(4, { status: 200, responseText: jumpingSpark(["VIS", "OFF"]) })
       else xhr.emit(4, { status: 404, responseText: "" })
     })
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host })
     engine.setFeatured("AAPL")
     engine.setCharted(["AAPL"])
@@ -1182,7 +1167,7 @@ describe("DataEngine.js unified store and runners", () => {
   test("closed charted warm derives overnightSymbols for the panel's active stock even when crypto is pinned in the bar", () => {
     const clock = makeClock(1790000000)
     const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
-    const transport = makeTransport((xhr, url) => {
+    const batchTransport = makeBatchTransport((xhr, url) => {
       if (url.includes("/chart/BTC-USD")) {
         xhr.emit(4, {
           status: 200,
@@ -1195,7 +1180,7 @@ describe("DataEngine.js unified store and runners", () => {
       }
     })
     const engine = DataEngine.createEngine({
-      host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, transport }
+      host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     })
     engine.setCalendars(calendars, [])
     engine.setSymbols(["BTC-USD", "NVDA"])
@@ -1209,5 +1194,92 @@ describe("DataEngine.js unified store and runners", () => {
     expect(engine.snapshot().overnightSymbols).toEqual(["NVDA"])
     expect(Boolean(engine.snapshot().quotes.NVDA.closesOnly)).toBe(false)
     engine.destroy()
+  })
+
+  test("never marks settled closed-market quotes owed, drops unanswered owed symbols when halted by Stonks, and logs host gate pauses", () => {
+    const calendars = JSON.parse(readFileSync(join(import.meta.dir, "../calendars.json"), "utf8"))
+    const Quote = load("Quote.js")
+    // Saturday 2026-12-26 07:01:51 UTC (02:01:51 EST): market shut since Thu Dec 24 early close (13:00 EST, post 17:00 EST).
+    const satBoot = Date.UTC(2026, 11, 26, 7, 1, 51) / 1000
+    const thuRegStart = Date.UTC(2026, 11, 24, 14, 30, 0) / 1000
+    const thuRegEnd = Date.UTC(2026, 11, 24, 18, 0, 0) / 1000
+    const thuPostEnd = Date.UTC(2026, 11, 24, 22, 0, 0) / 1000
+    const clock = makeClock(satBoot)
+    const warnings = []
+
+    const thuQuote = Quote.parseChart({
+      chart: {
+        result: [{
+          meta: {
+            symbol: "NVDA", shortName: "NVIDIA Corporation", instrumentType: "EQUITY",
+            exchangeName: "NMS", exchangeTimezoneName: "America/New_York", gmtoffset: -18000,
+            currency: "USD", priceHint: 2, regularMarketPrice: 56.67,
+            regularMarketTime: thuRegEnd - 60, chartPreviousClose: 55.73,
+            currentTradingPeriod: {
+              regular: { start: thuRegStart, end: thuRegEnd, gmtoffset: -18000, timezone: "EST" },
+              post: { start: thuRegEnd, end: thuPostEnd, gmtoffset: -18000, timezone: "EST" }
+            }
+          },
+          timestamp: [thuRegStart, thuPostEnd - 60],
+          indicators: { quote: [{ open: [55.8, 56.6], high: [56.7, 56.7], low: [55.7, 56.5], close: [56.1, 56.67], volume: [100, 50] }] }
+        }]
+      }
+    }, [], satBoot)
+
+    let pending = []
+    const host = {
+      now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0,
+      warn: msg => warnings.push(msg),
+      batchTransport: makeBatchTransport((req, url) => { pending.push({ req, url }) })
+    }
+    const engine = DataEngine.createEngine({ host })
+    engine.setCalendars(calendars, ["NMS"])
+    engine.setSymbols(["NVDA"])
+    // Seed NVDA as received Friday (well after Thursday post-market settled).
+    engine.seed({ NVDA: { quote: thuQuote, receivedAt: thuPostEnd + 3600, listed: true } })
+    engine.setBarSymbol("NVDA")
+    engine.setFeatured("NVDA")
+    engine.setCharted(["NVDA"])
+    engine.setWatched(["NVDA"])
+    engine.setReady(true)
+
+    // Cold boot sends the safety check, and even after two 429 refusals (>90s), NVDA is settled so owed stays empty!
+    expect(pending.length).toBe(1)
+    expect(engine.snapshot().owed).toEqual({})
+    pending.shift().req.emit(4, { status: 429, responseText: "Too Many Requests", headers: { "Retry-After": "120" } })
+    expect(warnings.some(w => w.includes("Yahoo refused requests, retrying in"))).toBe(true)
+    clock.advance(95000)
+    expect(engine.snapshot().owed).toEqual({})
+    engine.destroy()
+
+    // During open Tuesday regular hours, pauseForScreens() halts an in-flight refresh and clears unanswered owed so wake doesn't flash "!".
+    const tueOpen = Date.UTC(2026, 9, 27, 15, 0, 0) / 1000
+    const openClock = makeClock(tueOpen)
+    pending = []
+    let screensOn = true
+    const e2 = DataEngine.createEngine({
+      host: {
+        now: openClock.now, nowMs: openClock.nowMs, after: openClock.after, random: () => 0,
+        batchTransport: makeBatchTransport((req, url) => { pending.push({ req, url }) })
+      },
+      mayAsk: () => screensOn
+    })
+    e2.setCalendars(calendars, ["NMS"])
+    e2.setSymbols(["AAPL"])
+    e2.setBarSymbol("AAPL")
+    e2.setFeatured("AAPL")
+    e2.setCharted(["AAPL"])
+    e2.setWatched(["AAPL"])
+    e2.setReady(true)
+    expect(pending.length).toBe(1)
+    expect(e2.snapshot().owed.AAPL).toBe(tueOpen)
+
+    screensOn = false
+    e2.pauseForScreens()
+    openClock.flush()
+    expect(e2.snapshot().owed).toEqual({})
+    openClock.advance(10 * 60 * 1000) // wake 10 minutes later: still not overdue before wake fetch lands!
+    expect(e2.snapshot().owed).toEqual({})
+    e2.destroy()
   })
 })

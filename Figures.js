@@ -166,6 +166,7 @@ function headerLine(s) {
     var trouble = s.pause && s.warnings > 0 ? (s.compact ? s.pause.forms.slice(1) : s.pause.forms)
       : s.yahooDown ? ["Can't get prices · Stonks keeps trying", "Can't get prices"]
       : s.quoted && s.featuredFailed ? ["Refresh failed for " + s.symbol + " · Retrying", "Refresh failed · Retrying", "Refresh failed"]
+      : s.warnings > 0 ? ["Prices late · Retrying", "Prices late"]
       : null
     if (trouble) return { forms: trouble, trouble: true, offersRetry: false }
   }

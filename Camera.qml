@@ -27,6 +27,7 @@ Item {
   property var shotTaken: null
   property var shotDone: null
   property int confPending: 0
+  property bool destroying: false
   readonly property bool busy: shotDone !== null
 
   function absEnv(name) {
@@ -42,8 +43,18 @@ Item {
     return decodeURIComponent(String(StandardPaths.writableLocation(location)).replace(/^file:\/\//, ""))
   }
 
+  Component.onDestruction: {
+    root.destroying = true
+    omasnapConf.path = ""
+    userDirs.path = ""
+    if (naming.running) naming.running = false
+    if (discard.running) discard.running = false
+    if (commitShot.running) commitShot.running = false
+    if (notifyShot.running) notifyShot.running = false
+  }
+
   function confReadDone() {
-    if (!root.shotDone) return
+    if (root.destroying || !root.shotDone) return
     if (--root.confPending <= 0) naming.running = true
   }
 
@@ -54,6 +65,7 @@ Item {
     blockLoading: false
     printErrors: false
     onLoaded: {
+      if (root.destroying) return
       var raw = omasnapConf.data()
       var bytes = raw ? raw.byteLength : 0
       var text = bytes > 0 && bytes <= 65536 && Format.validUtf8(raw) ? String(omasnapConf.text() || "") : ""
@@ -62,6 +74,7 @@ Item {
       root.confReadDone()
     }
     onLoadFailed: {
+      if (root.destroying) return
       root.shotOmasnapFolder = ""
       omasnapConf.path = ""
       root.confReadDone()
@@ -75,6 +88,7 @@ Item {
     blockLoading: false
     printErrors: false
     onLoaded: {
+      if (root.destroying) return
       var raw = userDirs.data()
       var bytes = raw ? raw.byteLength : 0
       var text = bytes > 0 && bytes <= 65536 && Format.validUtf8(raw) ? String(userDirs.text() || "") : ""
@@ -83,6 +97,7 @@ Item {
       root.confReadDone()
     }
     onLoadFailed: {
+      if (root.destroying) return
       root.shotLegacyPictures = ""
       userDirs.path = ""
       root.confReadDone()
@@ -92,7 +107,7 @@ Item {
   // `taken()` hears the picture taken before it is saved; `done(code)` gets
   // 0 (saved, copied, announced), 1 (not saved), or 2 (saved, copy failed).
   function shoot(item, symbol, taken, done) {
-    if (busy) return false
+    if (busy || destroying) return false
     shotSymbol = Figures.fileSymbol(symbol)
     shotStamp = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss")
     shotItem = item
@@ -121,7 +136,7 @@ Item {
     shotDir = ""
     shotFile = ""
     shotEditor = ""
-    if (done) {
+    if (done && !destroying) {
       try { done(code) } catch (e) {}
     }
   }
@@ -134,6 +149,7 @@ Item {
     stdout: StdioCollector {
       id: namingOut
       onStreamFinished: {
+        if (root.destroying) return
         var named = namingOut.data.byteLength > 8192 ? null : Commands.readScreenshotPrepare(text)
         if (!named) return root.finish(1)
         root.shotEditor = named.editor
@@ -141,6 +157,7 @@ Item {
         root.shotDir = named.dir
         var item = root.shotItem
         if (!item || !item.grabToImage(function(result) {
+          if (root.destroying) return
           var taken = root.shotTaken
           root.shotTaken = null
           root.shotItem = null
@@ -155,13 +172,13 @@ Item {
         }
       }
     }
-    onRunningChanged: if (!running && root.shotDone && root.shotStage === "") root.finish(1)
+    onRunningChanged: if (!running && !root.destroying && root.shotDone && root.shotStage === "") root.finish(1)
   }
 
   Process {
     id: discard
     command: Commands.screenshotDiscard(root.shotStage)
-    onRunningChanged: if (!running) root.finish(1)
+    onRunningChanged: if (!running && !root.destroying) root.finish(1)
   }
 
   // Process 2 of 3: copy staged PNG to clipboard and atomically commit to destination.
@@ -172,7 +189,7 @@ Item {
     stdout: StdioCollector { id: commitOut }
     onExited: function(code) { commitShot.code = code }
     onRunningChanged: {
-      if (running) return
+      if (running || root.destroying) return
       var dest = commitOut.data.byteLength <= 8192 ? Commands.readScreenshotCommit(commitOut.text) : ""
       if (!dest || (commitShot.code !== 0 && commitShot.code !== 2)) {
         root.finish(1)
@@ -191,6 +208,6 @@ Item {
   Process {
     id: notifyShot
     command: Commands.screenshotNotify(root.shotFile, root.shotEditor)
-    onRunningChanged: if (!running) root.finish(0)
+    onRunningChanged: if (!running && !root.destroying) root.finish(0)
   }
 }

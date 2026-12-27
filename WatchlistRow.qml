@@ -193,14 +193,13 @@ Rectangle {
   readonly property bool beforeFirst: !!view && !!view.beforeFirst
   readonly property bool showRestingNotes: scrubX < 0 && !beforeFirst
   readonly property bool warns: showRestingNotes && Market.freshnessWarns(shownFreshness)
-  readonly property string freshnessNote: quote && showRestingNotes ? Market.freshnessText(shownFreshness, quote, calendars) : ""
+  readonly property string freshnessNote: quote && showRestingNotes
+    ? Market.freshnessText(warns ? Market.quietFreshness(shownFreshness) : shownFreshness, quote, calendars) : ""
   readonly property string rowNote: showRestingNotes ? Figures.rowNote(quote, view, overnightList, minuteNow, calendars) : ""
   readonly property string rowName: view ? view.name : ""
-  readonly property string noteTag: freshnessNote !== "" && !warns
-    ? Format.sentenceCase(freshnessNote)
-    : (freshnessNote === "" ? rowNote : "")
-  readonly property string detail: quote
-    ? (warns && freshnessNote !== "" ? "! " + Format.sentenceCase(freshnessNote) : rowName)
+  readonly property string detailPrefix: quote && warns ? "! " : ""
+  readonly property string noteTag: freshnessNote !== "" ? Format.sentenceCase(freshnessNote) : rowNote
+  readonly property string detail: quote ? rowName
     : sourceDown ? "" : (status === "failed" ? "! No data for this symbol" : warns ? "! No data" : "Loading…")
   readonly property string detailTag: quote && noteTag !== ""
     ? (detail !== "" ? " · " : "") + noteTag : ""
@@ -283,23 +282,26 @@ Rectangle {
     font.bold: true
   }
 
+  TextMetrics { id: prefixMetrics; font: detailText.font; text: row.detailPrefix }
   TextMetrics { id: tagMetrics; font: detailText.font; text: row.detailTag }
   TextMetrics {
     id: nameMetrics
     font: detailText.font
     text: row.detailTag !== "" ? row.detail : ""
     elide: Text.ElideRight
-    elideWidth: Math.max(0, detailText.width - Math.ceil(tagMetrics.advanceWidth))
+    elideWidth: Math.max(0, detailText.width - Math.ceil(prefixMetrics.advanceWidth) - Math.ceil(tagMetrics.advanceWidth))
   }
 
   StonksText {
     id: detailText
+    objectName: "rowDetail"
     x: row.gap
     anchors.bottom: parent.bottom
     anchors.bottomMargin: row.inset
     width: row.width - x - row.priceWidth - row.gap * 2 - row.sparkWidth - row.gap
-    text: row.detailTag === "" ? row.detail
-      : (row.detail === "" ? "" : nameMetrics.elidedText.replace(/ (\u2026|\.\.\.)$/, "$1")) + row.detailTag
+    readonly property string shownName: row.detailTag === "" ? row.detail
+      : (row.detail === "" ? "" : nameMetrics.elidedText.replace(/ (\u2026|\.\.\.)$/, "$1"))
+    text: row.detailPrefix + (row.detailTag === "" ? shownName : (shownName !== "" ? shownName + row.detailTag : row.noteTag))
     color: row.warns ? row.look.foreground : row.look.dim
     font.family: row.look.fontFamily
     font.pixelSize: Style.font.bodySmall

@@ -37,7 +37,7 @@ none() {
 # External commands run only in updates, sounds, camera,
 # and 0600/0700 setup in Storage.
 only '\.startDetached\s*\(' Plugin.qml
-only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml Field.qml
+only '\bProcess\s*\{' Plugin.qml Sounds.qml Camera.qml Storage.qml Field.qml Service.qml
 only '\bFileView\s*\{' Service.qml Storage.qml Plugin.qml Look.qml Sounds.qml Camera.qml
 only '\bSettings\s*\{|^import QtCore' Camera.qml
 # Every animation's length goes through the shell's timing (`Layout.duration`
@@ -58,7 +58,7 @@ rg -qUP 'return \["timeout", "-k", "1", String\(seconds\)\]\.concat\(argv\)' Com
   || fail "Commands.js: bounded does not run single binaries under timeout -k 1"
 rg -qUP 'return \["timeout", "-k", "1", String\(seconds\), "setpriv", "--pdeathsig", ' Commands.js \
   || fail "Commands.js: bounded does not guard shell pipelines with setpriv --pdeathsig"
-for made in screenshotPrepare screenshotCommit screenshotNotify screenshotDiscard dndCheck privateCache readLists publishLists readSaved pastedText play; do
+for made in curlFetch screenshotPrepare screenshotCommit screenshotNotify screenshotDiscard dndCheck privateCache readLists publishLists readSaved pastedText play; do
   rg -qUP "function $made\\([^)]*\\) \\{(?:\\n  (?:if|var) [^\\n]+)*\\n  return bounded\\(" Commands.js || fail "Commands.js: $made does not run under bounded"
 done
 # Hyprland's dispatcher can start a program too: only the plugin's entry
@@ -75,13 +75,14 @@ none '\bQt\.openUrlExternally\b|\beval\s*\(|\bFunction\s*\(|\bWebView\b' *.qml *
 only '\bQt\.createQmlObject\b' Service.qml
 none '\bQt\.createQmlObject\b' *.js
 
-# In-process HTTP lives exclusively in Http.js, enforcing strict https:// host
-# allowlisting, responseURL redirect checks, and onreadystatechange cleanup.
-none 'execDetached|XMLHttpRequest|https?://' *.qml
-no_xhr_js=()
-for file in *.js; do [ "$file" = Http.js ] || no_xhr_js+=("$file"); done
-none 'XMLHttpRequest' "${no_xhr_js[@]}"
-for token in ALLOWED_HOSTS allowedUrl responseURL 'onreadystatechange = null'; do
+# Production HTTP goes strictly through Http.js + Commands.curlFetch with
+# redirects left disabled (-q first, no location/-L, max-redirs = 0,
+# proto = "=https") and strict https:// host allowlisting; Qt's
+# auto-redirecting XMLHttpRequest is banned.
+none 'execDetached|XMLHttpRequest' *.qml *.js
+none '\bcurl\b[^\n|]*(?:--location(?:-trusted)?|\s-L\b)|\blocation(?:-trusted)?\s*=' Http.js Commands.js
+none 'https?://' *.qml
+for token in ALLOWED_HOSTS allowedUrl curlConfig 'proto = "=https"' 'max-redirs = 0'; do
   rg -q -F -- "$token" Http.js || fail "Http.js: missing required HTTP guard '$token'"
 done
 
@@ -96,7 +97,7 @@ const comments = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/;
 const strings = /"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|\x60(?:\\.|[^\x60\\])*\x60/;
 const regex = /(?<=(?:^|[(:,=!?;{\[&|]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/;
 const quoted = new RegExp([comments, strings, regex].map(re => re.source).join("|"), "gm");
-const command = /^Commands\.(?:readLists|publishLists|readSaved|privateCache|pastedText|screenshotPrepare|screenshotCommit|screenshotNotify|screenshotDiscard|play|silence|dndCheck|restartShell|update)\([\w., \t]*\)$/;
+const command = /^Commands\.(?:curlFetch|readLists|publishLists|readSaved|privateCache|pastedText|screenshotPrepare|screenshotCommit|screenshotNotify|screenshotDiscard|play|silence|dndCheck|restartShell|update)\([\w., \t]*\)$/;
 const bannedTypes = /\b(?:(Text)|(Label|TextEdit|TextArea|Image|AnimatedImage|BorderImage|SizedImage|BackgroundMedia|ToolTip|WebView))\s*\{/g;
 for (const path of fs.readdirSync(".").filter(f => f.endsWith(".qml")).sort()) {
   const code = fs.readFileSync(path, "utf8").replace(quoted, (s, comment) => s.replace(/[^\n]/g, comment ? " " : "#"));
@@ -157,12 +158,12 @@ done <<< "$allowed_hosts"
 
 # The external programs Stonks is allowed to start, enforced directly against
 # all production QML and JS sources.
-programs="timeout setpriv sh bash mkdir chmod realpath stat dd mktemp mv rm ln cat head
+programs="timeout setpriv sh bash curl stdbuf mkdir chmod realpath stat dd mktemp mv rm ln cat head
   pw-play omarchy-shell wl-copy wl-paste omarchy-notification-send omasnap tensaku-edit omarchy git flock"
 programs=$(tr -s ' \n' '\n' <<< "$programs" | sed '/^$/d' | sort -u)
 scripted() {
   rg -U -o --no-filename -P '(?m)(?:"-[a-z]*c"|"presentation"),[\s\S]*?(?:,\s*"(?:[^"]*/)?(?:ba)?sh"\s*[,\]]|(?<!\\)"\s*\])' -- *.qml *.js \
-    | sed -E 's/^("-[a-z]*c"|"presentation"),/"\\n",/' \
+    | sed -E 's/("-[a-z]*c"|"presentation"),/"\\n",/g' \
     | rg -o -P '"(?:\\.|[^"\\])*"' | sed -E 's/^"//; s/"$//' | tr '\n' ' ' \
     | sed -E 's/\$\{[^}]*\}//g; s/\$\(\(([^)]*)\)\)//g; s/\\n/\n/g; s/\\"/"/g; s/\$\(/\n/g; s/(&&|\|\||[;|{(!`])/\n/g; s/\b(if|elif|while|then|do|else|exec)\b/\n/g' \
     | sed -E 's/^[[:space:]]+//; :lead; s/^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']*)[[:space:]]+//; t lead; s/^command([[:space:]]+(-p|--))+[[:space:]]+//; t lead; s/^command[[:space:]]+([^-])/\1/; t lead; s/^timeout( +-[a-z-]+( +[0-9]+)?)* +[0-9.]+ +//; t lead' \

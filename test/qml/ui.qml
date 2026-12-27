@@ -136,7 +136,7 @@ Harness {
 
   Steps {
     name: "UI"
-    when: service.ready && pillWindow.visible
+    when: service.engineReady && pillWindow.visible
 
     function sh(script, arg) {
       shProc.done = false
@@ -147,8 +147,8 @@ Harness {
     }
     function quiet() {
       tryVerify(function() {
-        return service.arriving.length === 0 && !service.quotesInFlight
-          && !service.historyBusy && !service.overnightBusy && !service.listDateBusy
+        return service.engineReady && service.arriving.length === 0 && !service.quotesInFlight && !service.quotesBusy
+          && !service.historyBusy && !service.overnightBusy && !service.listDateBusy && !service.lastTradeBusy
           && (!service.fundamentalsWanted.length || service.fundamentalsWanted.every(function(s) { return !!service.fundamentals[s] }))
       }, 10000)
     }
@@ -1376,13 +1376,45 @@ Harness {
           noticedBad: noticedBad, keptBroken: keptBroken, mended: mended,
           flushOk: flushOk, note: afterFlush.note || "", flushBrokenRefused: flushBrokenRefused, histOk: histOk }))
 
-      // 11. Live unload teardown safety: detaching service & destroying BarWidget + StonksBody emits zero delayed QML TypeErrors.
+      // 11. 480 px warning row, header, and bar tooltip + live unload teardown safety.
       var unloadHost = Qt.createQmlObject('import QtQuick; Item { width: 480; height: 800 }', pillWindow.contentItem)
       var unloadPillComp = Qt.createComponent("plugin/BarWidget.qml")
       var unloadBodyComp = Qt.createComponent("plugin/StonksBody.qml")
       var uPill = unloadPillComp.createObject(unloadHost, { bar: barApi, moduleName: "grvc.stonks" })
-      var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, surfaceOpen: true, onScreen: true })
+      var uBody = unloadBodyComp.createObject(unloadHost, { width: 480, height: 790, service: service, switchesPanels: true, surfaceOpen: true, onScreen: true })
       wait(50)
+      var warnSym = service.featuredSymbol
+      var origOwed = service.owed
+      var origQuotes = service.quotes
+      var origQuote = origQuotes[warnSym]
+      if (warnSym && origQuote) {
+        var longQuotes = Object.assign({}, origQuotes)
+        longQuotes[warnSym] = Object.assign({}, origQuote, {
+          name: "NVIDIA Corporation Common Shares",
+          marketTime: service.now - 300
+        })
+        service.quotes = longQuotes
+        var nextOwed = Object.assign({}, origOwed)
+        nextOwed[warnSym] = service.now - 120
+        service.owed = nextOwed
+        waitForRendering(uBody)
+        var warnRow = uBody.watchlist ? uBody.watchlist.rowItem(warnSym) : null
+        var warnDetail = warnRow ? harness.find(warnRow, "rowDetail") : null
+        var warnDetailText = warnDetail ? String(warnDetail.text) : ""
+        var pillBtn = harness.find(pill, "pillButton")
+        var pillTip = pillBtn ? String(pillBtn.tooltipText) : ""
+        var rowKeepsTime = warnDetailText.indexOf("! ") === 0
+          && warnDetailText.indexOf(" · ") > 2
+          && !/(?:\u2026|\.\.\.)$/.test(warnDetailText)
+        var headerExplainsLate = uBody.headerLine.trouble === true
+          && uBody.headerLine.forms[0] === "Prices late · Retrying"
+        var pillExplainsRetry = pillTip.indexOf("Retrying now.") >= 0
+        harness.check("At 480 px an overdue row keeps its timestamp whole after '! Name… · ', the header says 'Prices late · Retrying', and the bar hover ends with 'Retrying now.'",
+          rowKeepsTime && headerExplainsLate && pillExplainsRetry,
+          JSON.stringify({ detail: warnDetailText, header: uBody.headerLine.forms, tooltip: pillTip }))
+        service.quotes = origQuotes
+        service.owed = origOwed
+      }
       uBody.service = null
       var released = service.openSurfaces.indexOf(uBody) < 0 && service.drawing.indexOf(uBody) < 0
       uPill.bar = null

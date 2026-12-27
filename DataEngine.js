@@ -34,7 +34,7 @@ function defaultHost(host) {
     after: h.after || Http.defaultAfter,
     warn: h.warn || function(msg) { console.warn(msg) },
     random: h.random || Math.random,
-    transport: h.transport || null
+    batchTransport: h.batchTransport || null
   }
 }
 
@@ -65,7 +65,7 @@ function makeTimers(host) {
 }
 
 function sendHttp(urls, host, gate, opts, callbacks) {
-  var o = Object.assign({ gate: gate, after: host.after, transport: host.transport }, opts)
+  var o = Object.assign({ gate: gate, after: host.after, batchTransport: host.batchTransport }, opts)
   var batch = Http.sendBatch(urls, o, callbacks)
   return batch.isOut() ? batch : null
 }
@@ -154,8 +154,16 @@ function createGate(cfg) {
       return Http.gateHasSpare(state, limits)
     },
     report: function(kinds, retryAfter, sentUnder) {
-      var heard = Http.gateAfterAnswers(state, kinds, retryAfter, sentUnder, host.now(), host.random())
-      state = heard.gate; emit(heard.reopened)
+      var prevPauses = state.pauses
+      var now = host.now()
+      var heard = Http.gateAfterAnswers(state, kinds, retryAfter, sentUnder, now, host.random())
+      state = heard.gate
+      if (name && state.pause !== "" && state.pauses !== prevPauses) {
+        var wait = Math.max(1, state.pausedUntil - now)
+        host.warn("stonks: " + name + (state.pause === "refused" ? " refused requests" : " did not answer")
+          + ", retrying in " + wait + "s")
+      }
+      emit(heard.reopened)
     },
     retryNow: function() {
       var next = Http.gateRetriedNow(state, host.now())
@@ -342,6 +350,7 @@ function createEngine(cfg) {
     historyWaitingScreen: false,
     historyWaitingBudget: false,
     fundWanted: [],
+    fundCookie: "",
     fundCrumb: "",
     fundAuthBlockedUntil: 0,
     fundJob: null,
@@ -713,12 +722,23 @@ function createEngine(cfg) {
     emit({ asked: true, owed: owedChanged, busy: true })
   }
 
+  function quoteSettled(sym, now, dayOf) {
+    var l = listings[sym]
+    if (!l || !l.quote || !l.quoteEntry || !l.quoteEntry.receivedAt) return false
+    var cal = Calendar.calendarNow(Calendar.calendarFor(state.calendars, l.quote), now, state.calendars)
+    return Asks.quietUntil(l.quote, l.quoteEntry.receivedAt, now, cal, dayOf) > 0
+  }
+
   function markOwed(list) {
-    var next = null, at = host.now()
+    if (!list.length) return
+    var next = null, at = host.now(), dayOf = null
     for (var i = 0; i < list.length; i++) {
-      if (list[i] in state.owed) continue
+      var sym = list[i]
+      if (sym in state.owed) continue
+      if (!dayOf) dayOf = Calendar.tradingDays()
+      if (quoteSettled(sym, at, dayOf)) continue
       if (!next) next = Object.assign({}, state.owed)
-      next[list[i]] = at
+      next[sym] = at
     }
     if (next) { state.owed = next; emit({ owed: true }) }
   }
@@ -901,11 +921,24 @@ function createEngine(cfg) {
         else refreshBatch = null
         var job = runOf(kind)
         if (!job) return
-        if (!halted && !isYahooPaused()) {
-          var seen = Object.create(null)
-          for (var a = 0; a < job.answers.length; a++) seen[job.answers[a].index] = true
-          for (var b = 0; b < job.requests.length; b++)
-            if (!seen[b]) job.answers.push({ index: b, status: 0, kind: "bad", body: "", retryAfter: 0 })
+        var seen = Object.create(null)
+        for (var a = 0; a < job.answers.length; a++) seen[job.answers[a].index] = true
+        if (!isYahooPaused()) {
+          if (!halted) {
+            for (var b = 0; b < job.requests.length; b++)
+              if (!seen[b]) job.answers.push({ index: b, status: 0, kind: "bad", body: "", retryAfter: 0 })
+          } else {
+            var clear = Object.create(null), anyClear = false
+            for (var c = 0; c < job.requests.length; c++) {
+              if (seen[c]) continue
+              var syms = job.requests[c].symbols
+              for (var s = 0; s < syms.length; s++) { clear[syms[s]] = true; anyClear = true }
+            }
+            if (anyClear) {
+              var owing = pruneMap(state.owed, function(sym) { return clear[sym] !== true })
+              if (owing !== state.owed) { state.owed = owing; emit({ owed: true }) }
+            }
+          }
         }
         job.ended = true
         scheduleQuoteLand()
@@ -1154,7 +1187,8 @@ function createEngine(cfg) {
   function dueFund(sym) {
     if (state.fundFailed.indexOf(sym) >= 0) return false
     var at = host.now(), l = listings[sym]
-    return (!!state.fundCrumb || at >= state.fundAuthBlockedUntil) && Quote.fundamentalsDue(l ? l.fundamentals : null, at)
+    var hasAuth = !!state.fundCrumb && !!state.fundCookie
+    return (hasAuth || at >= state.fundAuthBlockedUntil) && Quote.fundamentalsDue(l ? l.fundamentals : null, at)
   }
   function keepFund(sym, entry) {
     var l = ensureListing(sym, !state.symbolSet[sym])
@@ -1162,6 +1196,7 @@ function createEngine(cfg) {
     if (syncListingMap("fundamentals", "fundamentals")) emit({ fundamentals: true })
   }
   function clearFundAuth(block) {
+    state.fundCookie = ""
     state.fundCrumb = ""
     if (block) state.fundAuthBlockedUntil = host.now() + Quote.AUTH_COOLDOWN
   }
@@ -1187,10 +1222,12 @@ function createEngine(cfg) {
     }
     var answer = got.length ? got[0] : null, step = state.fundJob.step, sym = state.fundJob.symbol
     if (step === "cookie" || step === "crumb") {
-      var ok = step === "cookie" ? (!!answer && (answer.kind === "ok" || answer.kind === "missing"))
+      var parsedCookie = step === "cookie" && answer ? Quote.parseCookie(answer.body) : ""
+      var ok = step === "cookie" ? (!!answer && (answer.kind === "ok" || answer.kind === "missing") && parsedCookie !== "")
         : (!!answer && answer.kind === "ok" && !!Quote.parseCrumb(answer.body))
       if (!ok) { clearFundAuth(!answer || (answer.kind !== "refused" && answer.kind !== "none")); failFund(sym); return }
-      if (step === "crumb") state.fundCrumb = Quote.parseCrumb(answer.body)
+      if (step === "cookie") state.fundCookie = parsedCookie
+      else state.fundCrumb = Quote.parseCrumb(answer.body)
       if (!wantsFund(sym)) { doneFund(); return }
       state.fundJob = Object.assign({}, state.fundJob, { step: step === "cookie" ? "crumb" : "quote" })
       runFundamentals()
@@ -1218,10 +1255,17 @@ function createEngine(cfg) {
       return
     }
     emit({ busy: true })
-    var url = state.fundJob.step === "cookie" ? Quote.COOKIE_URL
-      : state.fundJob.step === "crumb" ? Quote.CRUMB_URL
+    var step = state.fundJob.step
+    var url = step === "cookie" ? Quote.COOKIE_URL
+      : step === "crumb" ? Quote.CRUMB_URL
       : Quote.quoteUrl(state.fundJob.symbol, state.fundCrumb)
-    fundBatch = sendHttp([url], host, gates.yahoo, { cap: Http.FUNDAMENTALS_CAP, mayAsk: function() { return fundMayAsk(false) } }, { onEnded: receiveFundamentals })
+    var reqOpts = {
+      cap: Http.FUNDAMENTALS_CAP,
+      includeHeaders: step === "cookie",
+      headers: step !== "cookie" && state.fundCookie ? ["Cookie: " + state.fundCookie] : undefined,
+      mayAsk: function() { return fundMayAsk(false) }
+    }
+    fundBatch = sendHttp([url], host, gates.yahoo, reqOpts, { onEnded: receiveFundamentals })
   }
   function lookFundamentals() {
     var still = state.fundFailed.filter(wantsFund)
@@ -1232,7 +1276,7 @@ function createEngine(cfg) {
     }
     var next = state.fundWanted.filter(dueFund)[0]
     if (!next) return
-    var needAuth = !state.fundCrumb
+    var needAuth = !state.fundCrumb || !state.fundCookie
     state.fundJob = { symbol: next, step: needAuth ? "cookie" : "quote", refreshedAuth: needAuth }
     runFundamentals()
   }

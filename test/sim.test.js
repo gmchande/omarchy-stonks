@@ -140,88 +140,96 @@ describe("headless 7-day DataEngine simulator", () => {
     let coldBootWarmed = false
     let wakeBeforeDeadline = 0
 
-    const transport = () => {
-      const xhr = {
-        readyState: 0, status: 0, responseText: "", responseURL: "",
-        onreadystatechange: null, _url: "", _aborted: false,
-        open(_m, url) { this._url = url; this.readyState = 1 },
-        setRequestHeader() {},
-        getResponseHeader() { return this._retryAfter || "" },
-        abort() { this._aborted = true },
-        send() {
-          totalReqs++
-          if (screensOff || sessionLocked) lockedOrOffReqs++
-          if (!surfaceOpen && !pillInBar) hiddenReqs++
-          const url = this._url
-          const now = clock.now()
-          if (coldBootWarmed && !surfaceOpen && pillInBar && (url.includes("/v8/finance/chart/") || url.includes("/v7/finance/spark"))) {
-            const mChart = /\/v8\/finance\/chart\/([^?]+)/.exec(url)
-            const mSpark = /symbols=([^&]+)/.exec(url)
-            const syms = mChart ? [decodeURIComponent(mChart[1])] : mSpark ? decodeURIComponent(mSpark[1]).split(",") : []
-            const entries = engine.snapshot().entries
-            if (syms.some(s => s !== barSymbol && !!entries[s])) steadyClosedNonBarQuoteReqs++
-          }
+    const batchTransport = spec => {
+      const urls = []
+      let includeHeaders = false
+      for (const line of String(spec.stdin || "").split("\n")) {
+        if (line === "include") includeHeaders = true
+        else if (line.startsWith('url = "')) urls.push(line.slice(7, -1))
+      }
+      let stopped = false
+      let idx = 0
 
-          let status = 200, body = ""
-          if (stormMode === "offline") {
-            status = 0
-          } else if (stormMode === "429") {
-            status = 429
-            this._retryAfter = "60"
-            body = "Too Many Requests"
-          } else if (url.includes("/v8/finance/chart/")) {
-            const sym = decodeURIComponent(/\/v8\/finance\/chart\/([^?]+)/.exec(url)[1])
-            body = JSON.stringify({ chart: { result: [makeChartBody(sym, now, priceOf(sym))] } })
-          } else if (url.includes("/v7/finance/spark")) {
-            const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
-            const result = syms.map(s => {
-              const r = makeChartBody(s, now, priceOf(s))
-              return { symbol: s, response: [{ meta: r.meta, timestamp: r.timestamp, indicators: { quote: [{ close: r.indicators.quote[0].close }] } }] }
-            })
-            body = JSON.stringify({ spark: { result } })
-          } else if (url.includes("/instruments/")) {
-            const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
-            body = JSON.stringify({ results: syms.map(s => ({ symbol: s, list_date: "2010-01-04" })) })
-          } else if (url.includes("/marketdata/historicals/")) {
-            const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
-            const barTime = new Date(Math.floor(now / 300) * 300 * 1000).toISOString()
-            body = JSON.stringify({
-              results: syms.map(s => ({
-                symbol: s,
-                historicals: [{ begins_at: barTime, open_price: "100", close_price: "101", high_price: "101", low_price: "100", volume: 50, session: "overnight", interpolated: false }]
-              }))
-            })
-          } else if (url.includes("/marketdata/quotes/")) {
-            const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
-            const tIso = new Date(now * 1000).toISOString()
-            body = JSON.stringify({
-              results: syms.map(s => ({ symbol: s, last_non_reg_trade_price: "101.25", venue_last_non_reg_trade_time: tIso, last_non_reg_trade_price_source: "boats" }))
-            })
-          } else if (url === "https://fc.yahoo.com") {
-            status = 404; body = "404"
-          } else if (url.includes("/getcrumb")) {
-            body = "sim-crumb"
-          } else if (url.includes("/v7/finance/quote")) {
-            const sym = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1])
-            body = JSON.stringify({ quoteResponse: { result: [{ symbol: sym, quoteType: "EQUITY", currency: "USD", regularMarketPrice: priceOf(sym), marketCap: 5e11, trailingPE: 25 }] } })
-          } else if (url.includes("manifest.json")) {
-            body = JSON.stringify({ version: "1.5.0" })
-          }
+      function serveOne(url) {
+        totalReqs++
+        if (screensOff || sessionLocked) lockedOrOffReqs++
+        if (!surfaceOpen && !pillInBar) hiddenReqs++
+        const now = clock.now()
+        if (coldBootWarmed && !surfaceOpen && pillInBar && (url.includes("/v8/finance/chart/") || url.includes("/v7/finance/spark"))) {
+          const mChart = /\/v8\/finance\/chart\/([^?]+)/.exec(url)
+          const mSpark = /symbols=([^&]+)/.exec(url)
+          const syms = mChart ? [decodeURIComponent(mChart[1])] : mSpark ? decodeURIComponent(mSpark[1]).split(",") : []
+          const entries = engine.snapshot().entries
+          if (syms.some(s => s !== barSymbol && !!entries[s])) steadyClosedNonBarQuoteReqs++
+        }
 
-          clock.after(5, () => {
-            if (this._aborted) return
-            this.responseURL = url.replace(/%20/g, " ")
-            this.status = status
-            this.readyState = 2
-            if (this.onreadystatechange) this.onreadystatechange()
-            if (this._aborted) return
-            this.responseText = body
-            this.readyState = 4
-            if (this.onreadystatechange) this.onreadystatechange()
+        let status = 200, body = "", retryAfter = "", head = ""
+        if (stormMode === "offline") {
+          status = 0
+        } else if (stormMode === "429") {
+          status = 429
+          retryAfter = "60"
+          body = "Too Many Requests"
+        } else if (url.includes("/v8/finance/chart/")) {
+          const sym = decodeURIComponent(/\/v8\/finance\/chart\/([^?]+)/.exec(url)[1])
+          body = JSON.stringify({ chart: { result: [makeChartBody(sym, now, priceOf(sym))] } })
+        } else if (url.includes("/v7/finance/spark")) {
+          const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
+          const result = syms.map(s => {
+            const r = makeChartBody(s, now, priceOf(s))
+            return { symbol: s, response: [{ meta: r.meta, timestamp: r.timestamp, indicators: { quote: [{ close: r.indicators.quote[0].close }] } }] }
           })
+          body = JSON.stringify({ spark: { result } })
+        } else if (url.includes("/instruments/")) {
+          const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
+          body = JSON.stringify({ results: syms.map(s => ({ symbol: s, list_date: "2010-01-04" })) })
+        } else if (url.includes("/marketdata/historicals/")) {
+          const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
+          const barTime = new Date(Math.floor(now / 300) * 300 * 1000).toISOString()
+          body = JSON.stringify({
+            results: syms.map(s => ({
+              symbol: s,
+              historicals: [{ begins_at: barTime, open_price: "100", close_price: "101", high_price: "101", low_price: "100", volume: 50, session: "overnight", interpolated: false }]
+            }))
+          })
+        } else if (url.includes("/marketdata/quotes/")) {
+          const syms = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1]).split(",")
+          const tIso = new Date(now * 1000).toISOString()
+          body = JSON.stringify({
+            results: syms.map(s => ({ symbol: s, last_non_reg_trade_price: "101.25", venue_last_non_reg_trade_time: tIso, last_non_reg_trade_price_source: "boats" }))
+          })
+        } else if (url === "https://fc.yahoo.com") {
+          status = 404; body = "404"
+          if (includeHeaders) head = "HTTP/2 404\r\nSet-Cookie: A3=sim-cookie; Path=/\r\n\r\n"
+        } else if (url.includes("/getcrumb")) {
+          body = "sim-crumb"
+        } else if (url.includes("/v7/finance/quote")) {
+          const sym = decodeURIComponent(/symbols=([^&]+)/.exec(url)[1])
+          body = JSON.stringify({ quoteResponse: { result: [{ symbol: sym, quoteType: "EQUITY", currency: "USD", regularMarketPrice: priceOf(sym), marketCap: 5e11, trailingPE: 25 }] } })
+        } else if (url.includes("manifest.json")) {
+          body = JSON.stringify({ version: "1.5.0" })
+        }
+        return { status, text: head + body, retryAfter, exitCode: status === 0 ? 28 : 0 }
+      }
+
+      const cancel = clock.after(5, () => {
+        while (!stopped && idx < urls.length) {
+          const i = idx++
+          const ans = serveOne(urls[i])
+          const raw = ans.text + "\n@@stonks " + i + " " + String(ans.status + 1000).slice(1) + " " + ans.exitCode + " " + ans.retryAfter
+          for (const line of raw.split("\n")) {
+            if (spec.onLine) spec.onLine(line)
+          }
+        }
+        if (!stopped && spec.onExit) spec.onExit()
+      })
+
+      return {
+        stop() {
+          stopped = true
+          cancel()
         }
       }
-      return xhr
     }
 
     const screensClear = () => !screensOff && !sessionLocked
@@ -233,7 +241,7 @@ describe("headless 7-day DataEngine simulator", () => {
       return out
     }
 
-    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0.1, transport }
+    const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0.1, batchTransport }
     const engine = DataEngine.createEngine({
       host,
       mayAsk: () => screensClear(),

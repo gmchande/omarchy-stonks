@@ -1,8 +1,9 @@
 .pragma library
-// In-process mock XMLHttpRequest transport for QML walks and picture harnesses.
-// Validates every request against the independent HTTP contract (matching
-// test/request-url.js), serves fixture JSONs from STONKS_FIXTURES in memory
-// without spawning curl/jq/flock, and records per-kind counts and request logs.
+// In-process mock batchTransport for QML walks and picture harnesses.
+// Exercises the exact shipping `Http.sendBatch` (`curlConfig` + `createCurlDecoder`),
+// validates every request against the independent HTTP contract (matching
+// test/request-url.js), serves fixture JSONs from STONKS_FIXTURES in memory,
+// and records per-kind counts and request logs.
 
 var HISTORY_INTERVALS = {
   "5d": "15m", "1mo": "1h", "3mo": "1d", "6mo": "1d",
@@ -127,11 +128,48 @@ function stamp(raw, sym) {
   return raw.replace(/"symbol":"[^"]*"/, '"symbol":"' + sym + '"')
 }
 
+function readCurlStdin(stdin) {
+  var cfg = { urls: [], headers: Object.create(null), includeHeaders: false }
+  var lines = String(stdin || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (line === "include") cfg.includeHeaders = true
+    else if (line.indexOf('url = "') === 0) cfg.urls.push(line.slice(7, -1))
+    else if (line.indexOf('header = "') === 0) {
+      var raw = line.slice(10, -1), sep = raw.indexOf(": ")
+      if (sep > 0) cfg.headers[raw.slice(0, sep).toLowerCase()] = raw.slice(sep + 2)
+    }
+  }
+  return cfg
+}
+
+function emitCurlLines(spec, idx, status, body, headers, includeHeaders) {
+  var code = Number(status) || 0
+  var exitCode = code === 0 ? 28 : 0
+  var retryAfter = ""
+  var headBlock = ""
+  if (code > 0) {
+    var hLines = ["HTTP/2 " + code]
+    if (headers) {
+      for (var k in headers) {
+        if (k.toLowerCase() === "retry-after") retryAfter = String(headers[k])
+        hLines.push(k + ": " + headers[k])
+      }
+    }
+    if (includeHeaders) headBlock = hLines.join("\r\n") + "\r\n\r\n"
+  }
+  var raw = headBlock + String(body || "")
+    + "\n@@stonks " + idx + " " + String(code + 1000).slice(1) + " " + exitCode + " " + retryAfter
+  var lines = raw.split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    if (spec.onLine) spec.onLine(lines[i])
+  }
+}
+
 function install(Http, harness) {
   var stateDir = harness.env("STONKS_FAKE_STATE")
   var fixturesDir = harness.env("STONKS_FIXTURES")
   var fileCache = Object.create(null)
-  var cookieJar = false
 
   var api = {
     counts: Object.create(null),
@@ -142,7 +180,6 @@ function install(Http, harness) {
       api.counts = Object.create(null)
       api.requests = []
       api.runs = []
-      cookieJar = false
     }
   }
 
@@ -224,18 +261,25 @@ function install(Http, harness) {
     return dRaw !== null ? { status: 200, body: dRaw } : { status: 502, body: "" }
   }
 
-  function serve(u, rawUrl) {
+  function serve(u, rawUrl, reqHeaders) {
+    var hasCookie = !!(reqHeaders && reqHeaders.cookie === "A3=fake-cookie-1")
     if (u.host === "raw.githubusercontent.com") {
       return { status: 502, body: "", delay: 0, kind: "manifest", name: "manifest" }
     }
     if (u.host === "fc.yahoo.com") {
       bump("COOKIE")
-      cookieJar = true
-      return { status: 404, body: "<!doctype html>404", delay: 0, kind: "cookie", name: "cookie" }
+      return {
+        status: 404,
+        body: "<!doctype html>404",
+        headers: { "Set-Cookie": "A3=fake-cookie-1; Domain=.yahoo.com; Path=/; Secure; HttpOnly" },
+        delay: 0,
+        kind: "cookie",
+        name: "cookie"
+      }
     }
     if (u.pathname === "/v1/test/getcrumb") {
       bump("CRUMB")
-      if (!cookieJar) {
+      if (!hasCookie) {
         return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "crumb", name: "crumb" }
       }
       return { status: 200, body: "fake-crumb-1", delay: 0, kind: "crumb", name: "crumb" }
@@ -249,7 +293,7 @@ function install(Http, harness) {
       var qSym = u.q.symbols
       bump("FUNDAMENTALS")
       bump(qSym + ".fundamentals")
-      if (!cookieJar || u.q.crumb !== "fake-crumb-1") {
+      if (!hasCookie || u.q.crumb !== "fake-crumb-1") {
         return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "fundamentals", name: qSym }
       }
       var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
@@ -355,59 +399,49 @@ function install(Http, harness) {
     return { status: 502, body: "", delay: 0, kind: "other", name: rawUrl }
   }
 
-  Http.setTransport(function() {
-    var xhr = {
-      readyState: 0,
-      status: 0,
-      responseText: "",
-      responseURL: "",
-      onreadystatechange: null,
-      _url: "",
-      _aborted: false,
-      _cancel: null,
-      open: function(method, url) { this._url = String(url || ""); this.readyState = 1 },
-      setRequestHeader: function() {},
-      getResponseHeader: function() { return "" },
-      abort: function() {
-        this._aborted = true
-        if (this._cancel) { this._cancel(); this._cancel = null }
-      },
-      send: function() {
-        var self = this
-        var url = this._url
+  Http.setBatchTransport(function(spec) {
+    var cfg = readCurlStdin(spec.stdin)
+    var stopped = false
+    var cancel = null
+    var idx = 0
+
+    function step() {
+      cancel = null
+      while (!stopped && idx < cfg.urls.length) {
+        var i = idx++
+        var url = cfg.urls[i]
         var check = validateUrl(url)
         if (check.error) {
           console.log("FAIL unexpected HTTP request — " + url + ": " + check.error)
-          self._cancel = harness.defer(0, function() {
-            if (self._aborted) return
-            self.status = 0
-            self.responseText = ""
-            self.readyState = 4
-            if (typeof self.onreadystatechange === "function") self.onreadystatechange()
-          })
-          return
+          emitCurlLines(spec, i, 0, "", null, cfg.includeHeaders)
+          continue
         }
-        var reply = serve(check.url, url)
+        var reply = serve(check.url, url, cfg.headers)
         if (reply.kind) {
           api.requests.push(reply.kind + " " + reply.name + " " + reply.status)
           api.runs.push(reply.kind + ":" + reply.name)
         }
-        self._cancel = harness.defer(reply.delay || 0, function() {
-          self._cancel = null
-          if (self._aborted) return
-          // As Qt prints it: a search's "%20" comes back as a space.
-          self.responseURL = url.replace(/%20/g, " ")
-          self.status = reply.status
-          self.readyState = 2
-          if (typeof self.onreadystatechange === "function") self.onreadystatechange()
-          if (self._aborted) return
-          self.responseText = reply.body
-          self.readyState = 4
-          if (typeof self.onreadystatechange === "function") self.onreadystatechange()
-        })
+        if (reply.delay > 0) {
+          cancel = harness.defer(reply.delay, function() {
+            cancel = null
+            if (stopped) return
+            emitCurlLines(spec, i, reply.status, reply.body, reply.headers, cfg.includeHeaders)
+            if (!stopped) step()
+          })
+          return
+        }
+        emitCurlLines(spec, i, reply.status, reply.body, reply.headers, cfg.includeHeaders)
+      }
+      if (!stopped && spec.onExit) spec.onExit()
+    }
+
+    cancel = harness.defer(0, step)
+    return {
+      stop: function() {
+        stopped = true
+        if (cancel) { cancel(); cancel = null }
       }
     }
-    return xhr
   })
 
   return api

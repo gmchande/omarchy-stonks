@@ -3,6 +3,7 @@ import Quickshell.Io
 import "Asks.js" as Asks
 import "Calendar.js" as Calendar
 import "Chart.js" as Chart
+import "Commands.js" as Commands
 import "DataEngine.js" as DataEngine
 import "History.js" as History
 import "Layout.js" as Layout
@@ -154,10 +155,10 @@ Item {
           if (root.githubGate !== s.gates.github) root.githubGate = s.gates.github
         }
         if (ch.release && root.mainVersion !== s.releaseVersion) root.mainVersion = s.releaseVersion
-        root.quotesInFlight = s.quotesInFlight
-        root.quotesBusy = s.quotesBusy
-        root.userOut = s.userOut
-        root.landingCount = s.landing.length
+        if (root.quotesInFlight !== s.quotesInFlight) root.quotesInFlight = s.quotesInFlight
+        if (root.quotesBusy !== s.quotesBusy) root.quotesBusy = s.quotesBusy
+        if (root.userOut !== s.userOut) root.userOut = s.userOut
+        if (root.landingCount !== s.landing.length) root.landingCount = s.landing.length
         root.historyBusy = s.historyBusy
         root.historyWaitingBudget = s.historyWaitingBudget
         root.historyJob = s.historyJob
@@ -176,6 +177,11 @@ Item {
         if (ch.quotes || ch.overnight || ch.nights) Qt.callLater(root.logVisibleFills)
         if (ch.busy || ch.landing || ch.gates) Qt.callLater(root.releaseOrder)
         if (ch.gates || ch.owed || ch.newestTrades || (ch.quotes && root.soundsOn)) root.armClockSoon()
+        if (!root.bootQuotesLanded && root.engineReady && !s.quotesInFlight && s.landing.length === 0
+            && (!root.bootFeaturedSymbol || (!!s.entries[root.bootFeaturedSymbol] && s.entries[root.bootFeaturedSymbol].status !== "saved"))) {
+          root.bootQuotesLanded = true
+          root.showHistory(false)
+        }
       },
       onGateReopened: function(hostName) {
         if (root.tearingDown) return
@@ -491,8 +497,94 @@ Item {
 
   property bool tearingDown: false
   property var timerPool: []
+  property var activeHttpProcs: []
+  property var queuedHttpRuns: []
+  readonly property int maxHttpProcs: 6
   Item { id: timerHost }
   Component { id: timerComp; Timer {} }
+  Component {
+    id: httpProcComp
+    Process {
+      id: httpProc
+      property int urlCount: 0
+      property int totalCap: 0
+      property string stdinConfig: ""
+      property var lineFn: null
+      property var exitFn: null
+      command: Commands.curlFetch(httpProc.urlCount, httpProc.totalCap)
+      stdinEnabled: true
+      stdout: SplitParser {
+        splitMarker: "\n"
+        onRead: function(line) { if (httpProc.lineFn) httpProc.lineFn(line) }
+      }
+      onStarted: {
+        if (httpProc.stdinConfig !== "") write(httpProc.stdinConfig)
+        httpProc.stdinConfig = ""
+        stdinEnabled = false
+      }
+      onRunningChanged: {
+        if (!running) {
+          httpProc.stdinConfig = ""
+          var done = httpProc.exitFn
+          httpProc.lineFn = null
+          httpProc.exitFn = null
+          if (done) done()
+        }
+      }
+    }
+  }
+  function drainHttpQueue() {
+    while (!tearingDown && activeHttpProcs.length < maxHttpProcs && queuedHttpRuns.length > 0) {
+      var job = queuedHttpRuns.shift()
+      if (!job.cancelled) job.start()
+    }
+  }
+  function runHttpBatch(spec) {
+    if (tearingDown) return { stop: function() {} }
+    var job = { proc: null, cancelled: false, start: null }
+    job.start = function() {
+      if (tearingDown || job.cancelled) { root.drainHttpQueue(); return }
+      var p = httpProcComp.createObject(timerHost, {
+        urlCount: spec.urlCount,
+        totalCap: spec.totalCap,
+        stdinConfig: spec.stdin,
+        lineFn: spec.onLine
+      })
+      job.proc = p
+      activeHttpProcs.push(p)
+      p.exitFn = function() {
+        var idx = activeHttpProcs.indexOf(p)
+        if (idx >= 0) activeHttpProcs.splice(idx, 1)
+        job.proc = null
+        Qt.callLater(function() { p.destroy() })
+        root.drainHttpQueue()
+        if (!root.tearingDown && !job.cancelled && spec.onExit) spec.onExit()
+      }
+      p.running = true
+    }
+    if (activeHttpProcs.length < maxHttpProcs) job.start()
+    else queuedHttpRuns.push(job)
+    return {
+      stop: function() {
+        if (job.cancelled) return
+        job.cancelled = true
+        var qIdx = queuedHttpRuns.indexOf(job)
+        if (qIdx >= 0) queuedHttpRuns.splice(qIdx, 1)
+        if (job.proc) {
+          var p = job.proc
+          job.proc = null
+          var aIdx = activeHttpProcs.indexOf(p)
+          if (aIdx >= 0) activeHttpProcs.splice(aIdx, 1)
+          p.lineFn = null
+          p.exitFn = null
+          p.stdinConfig = ""
+          p.running = false
+          Qt.callLater(function() { p.destroy() })
+          root.drainHttpQueue()
+        }
+      }
+    }
+  }
   function scheduleAfter(ms, fn) {
     if (tearingDown) return function() {}
     var t = timerPool.length > 0 ? timerPool.pop() : timerComp.createObject(timerHost)
@@ -513,23 +605,25 @@ Item {
   }
   function feedHost() {
     return { now: function() { return root.wallSecond() }, nowMs: function() { return Date.now() },
-      after: root.scheduleAfter, warn: function(m) { console.warn(m) } }
+      after: root.scheduleAfter, batchTransport: root.runHttpBatch, warn: function(m) { console.warn(m) } }
   }
 
   // ---- Engine context sync
 
   // One-shot cold-boot warm for the panel's initial featured chart when a bar
-  // pill is visible, so the first click opens with its chart and MKT CAP / P/E
-  // already drawn without polling hidden charts while closed.
+  // pill is visible, paced behind initial quotes so boot starts with a single
+  // Yahoo quote batch while the first click still opens with chart and
+  // MKT CAP / P/E already drawn.
   property string bootChartKey: ""
   property string bootFeaturedSymbol: ""
+  property bool bootQuotesLanded: false
   function warmHistoryWanted() {
-    return engineReady && openSurfaces.length === 0 && pillInBar
+    return engineReady && bootQuotesLanded && openSurfaces.length === 0 && pillInBar
       && bootChartKey !== "" && view.featured + "|" + view.range === bootChartKey
       && view.range !== "1D" && !historyEntries[History.historyKey(view.featured, view.range)]
   }
   function warmFundamentalsWanted() {
-    return engineReady && openSurfaces.length === 0 && pillInBar
+    return engineReady && bootQuotesLanded && openSurfaces.length === 0 && pillInBar
       && bootFeaturedSymbol !== "" && view.featured === bootFeaturedSymbol
       && !fundamentals[bootFeaturedSymbol]
   }
@@ -822,6 +916,8 @@ Item {
     if (openSurfaces.length === 0) {
       bootFeaturedSymbol = view.featured
       bootChartKey = view.featured !== "" && view.range !== "1D" ? view.featured + "|" + view.range : ""
+    } else {
+      bootQuotesLanded = true
     }
     syncEngineContext()
     engine.setFundamentalsWanted(fundamentalsWanted)
@@ -970,6 +1066,15 @@ Item {
   Component.onCompleted: { ensureEngine(); stepDayClock(); attachNetworking() }
   Component.onDestruction: {
     tearingDown = true
+    queuedHttpRuns = []
+    var running = activeHttpProcs.slice()
+    activeHttpProcs = []
+    for (var i = 0; i < running.length; i++) {
+      running[i].lineFn = null
+      running[i].exitFn = null
+      running[i].stdinConfig = ""
+      running[i].running = false
+    }
     if (engine) { engine.destroy(); engine = null }
   }
 }

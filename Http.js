@@ -1,11 +1,17 @@
 .pragma library
 .import "Format.js" as Format
-// In-process HTTPS transport over Qt's XMLHttpRequest (and QNetworkCookieJar),
-// with a strict host allowlist, responseURL validation, UTF-8 response size
-// caps, timeouts, refusal preservation, and an injectable XHR factory for fast
-// unit and QML tests.
+// HTTPS transport over bounded `curl -q -K -` batches (`Service.qml` +
+// `Commands.curlFetch`). Redirects stay off (`-q` ignores `~/.curlrc`,
+// `location` is never set, and `max-redirs = 0` + `proto = "=https"` hold),
+// every URL is checked against the HTTPS host allowlist before dispatch,
+// URLs and headers travel over stdin rather than `/proc/<pid>/cmdline`, and
+// answers stream line by line under per-URL UTF-8 byte caps.
 
 var USER_AGENT = "Mozilla/5.0 (Omarchy Stonks)"
+
+// Curl writes this line after each answer; a JSON body never holds a newline
+// followed by it, and every batch goes to one host.
+var ANSWER_MARK = "@@stonks"
 
 // Each cap is above the largest real answer, uncompressed: a day's chart up
 // to 22 KB, a spark of 20 listings 90 KB, a history of 500 bars 60 KB,
@@ -17,11 +23,12 @@ var FUNDAMENTALS_CAP = 64000
 var SEARCH_CAP = 64000
 var HISTORY_CAP = 256000
 var MANIFEST_CAP = 16000
+var HEADER_CAP = 16384
+var MARK_ROOM = 1024
 
 var MOST_URLS = 10
 var MOST_OVERNIGHT_URLS = 4
 var DEFAULT_TIMEOUT_MS = 10000
-var DEFAULT_CONCURRENCY = 3
 
 var ALLOWED_HOSTS = Object.assign(Object.create(null), {
   "query1.finance.yahoo.com": true,
@@ -50,25 +57,73 @@ function allowedUrl(url) {
   return ALLOWED_HOSTS[match[1].toLowerCase()] === true
 }
 
-// The address Qt says an answer came from (`responseURL`) is Qt's own print
-// of it, with a search's "%20" back as a space, so the rule for an address
-// Stonks builds would turn a good answer away. It is read only to catch a
-// redirect: still HTTPS and an allowlisted host, with no port, no userinfo
-// and no control character. Its path and query are Qt's to write.
-var RESPONSE_URL = /^https:\/\/([A-Za-z0-9.-]+)(?:$|[/?][^\x00-\x1f\x7f]*)$/
+// Request headers and user-agent riding `curl -K -` stdin (never argv) reject
+// quotes, backslashes, newlines, control characters, and non-ASCII bytes so no
+// value can inject another curl config directive.
+var SAFE_HEADER = /^[A-Za-z0-9-]+: [\x21\x23-\x5b\x5d-\x7e](?:[\x20-\x21\x23-\x5b\x5d-\x7e]*[\x21\x23-\x5b\x5d-\x7e])?$/
+var SAFE_UA = /^[\x20-\x21\x23-\x5b\x5d-\x7e]{1,256}$/
+var MOST_HEADERS = 4
+var MOST_HEADER_BYTES = 4096
 
-function allowedResponseUrl(url) {
-  if (typeof url !== "string" || url.length === 0 || url.length > 4096) return false
-  var match = RESPONSE_URL.exec(url)
-  if (!match) return false
-  return ALLOWED_HOSTS[match[1].toLowerCase()] === true
+function capAt(caps, index, fallback) {
+  var raw = caps && caps[index] > 0 ? caps[index] : (fallback > 0 ? fallback : DAY_CAP)
+  return Math.max(1, Math.floor(raw))
+}
+
+// Builds a single-block `curl -q -K -` stdin config for one batch: `location`
+// is omitted (with `max-redirs = 0` and `proto = "=https"` alongside) so curl
+// never follows a 3xx redirect, all URLs share one kept-alive TLS/HTTP2 pool,
+// and URLs and headers stay out of `/proc/<pid>/cmdline`.
+function curlConfig(urls, caps, options) {
+  if (!Array.isArray(urls) || urls.length === 0 || urls.length > MOST_URLS) return null
+  var opts = options || {}
+  var ua = opts.userAgent || USER_AGENT
+  if (!SAFE_UA.test(ua)) return null
+  var includeHeaders = !!opts.includeHeaders
+  var headers = []
+  if (opts.headers !== undefined) {
+    if (!Array.isArray(opts.headers) || opts.headers.length > MOST_HEADERS) return null
+    for (var h = 0; h < opts.headers.length; h++) {
+      var hdr = opts.headers[h]
+      if (typeof hdr !== "string" || hdr.length > MOST_HEADER_BYTES || !SAFE_HEADER.test(hdr)) return null
+      headers.push(hdr)
+    }
+  }
+  var timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS
+  var timeoutSec = Math.max(1, Math.min(30, Math.ceil(timeoutMs / 1000)))
+  var maxWireCap = 0
+  var totalCap = 0
+  var urlLines = []
+  for (var i = 0; i < urls.length; i++) {
+    if (!allowedUrl(urls[i])) return null
+    var cap = capAt(caps, i, opts.cap)
+    var wireCap = cap + (includeHeaders ? HEADER_CAP : 0)
+    if (wireCap > maxWireCap) maxWireCap = wireCap
+    totalCap += wireCap + MARK_ROOM
+    urlLines.push('url = "' + urls[i] + '"')
+  }
+  var lines = [
+    'proto = "=https"',
+    "max-redirs = 0",
+    "silent",
+    "globoff",
+    "compressed",
+    "connect-timeout = 5",
+    "max-time = " + timeoutSec,
+    "max-filesize = " + maxWireCap,
+    'user-agent = "' + ua + '"'
+  ]
+  if (includeHeaders) lines.push("include")
+  for (var j = 0; j < headers.length; j++) lines.push('header = "' + headers[j] + '"')
+  lines.push('write-out = "\\n' + ANSWER_MARK + ' %{urlnum} %{http_code} %{exitcode} %header{retry-after}\\n"')
+  return { text: lines.concat(urlLines).join("\n") + "\n", totalCap: totalCap, urlCount: urls.length }
 }
 
 // none: no HTTP answer, as with no network or a timeout before a status.
 // refused: the host wants fewer requests. missing: asking again won't help.
-function answerKind(status, overflow) {
+function answerKind(status, bad) {
   if (status === 429 || status === 503) return "refused"
-  if (overflow) return "bad"
+  if (bad) return "bad"
   if (status === 0) return "none"
   if (status >= 500) return "bad"
   if (status >= 400) return "missing"
@@ -85,6 +140,80 @@ function retrySeconds(header, now) {
   return at === at ? Math.max(0, at - now) : 0
 }
 
+var MARK_TAIL = /^(\d{1,2}) (\d{3}) (\d{1,3}) ?([^\r\n]*)$/
+
+function parseMarkLine(line) {
+  if (typeof line !== "string") return null
+  var pos = 0
+  while (pos < line.length && line.charCodeAt(pos) === 10) pos++
+  if (line.indexOf(ANSWER_MARK + " ", pos) !== pos) return null
+  var m = MARK_TAIL.exec(line.slice(pos + ANSWER_MARK.length + 1))
+  if (!m) return null
+  return {
+    leading: pos,
+    index: Number(m[1]),
+    status: Number(m[2]),
+    exit: Number(m[3]),
+    retryHeader: m[4]
+  }
+}
+
+// Streaming `\n`-line decoder for `curl -q -K -` stdout (`SplitParser`),
+// enforcing each URL's own UTF-8 byte cap in memory as lines arrive so a
+// compressed payload cannot accumulate past its transfer's cap.
+function createCurlDecoder(count, caps, options, nowFn, onAnswer) {
+  var opts = options || {}
+  var includeHeaders = !!opts.includeHeaders
+  var currentIndex = 0
+  var seen = Object.create(null)
+  var chunks = []
+  var chunkBytes = 0
+  var chunkOverflow = false
+
+  function activeCap(idx) {
+    return capAt(caps, idx, opts.cap) + (includeHeaders ? HEADER_CAP : 0)
+  }
+
+  return function readLine(line) {
+    var m = parseMarkLine(line)
+    if (!m) {
+      if (chunkOverflow) return
+      var added = Format.utf8Bytes(line) + (chunks.length > 0 ? 1 : 0)
+      var limit = activeCap(currentIndex)
+      if (chunkBytes + added > limit) {
+        chunkOverflow = true
+        chunks = []
+        return
+      }
+      chunkBytes += added
+      chunks.push(line)
+      return
+    }
+    var idx = m.index
+    var cap = activeCap(idx)
+    var trailingBytes = chunks.length > 0 ? m.leading : Math.max(0, m.leading - 1)
+    var overflow = chunkOverflow || (chunkBytes + trailingBytes > cap)
+    var body = overflow ? ""
+      : chunks.length > 0
+        ? chunks.join("\n") + (m.leading > 0 ? "\n".repeat(m.leading) : "")
+        : (m.leading > 1 ? "\n".repeat(m.leading - 1) : "")
+    chunks = []
+    chunkBytes = 0
+    chunkOverflow = false
+    currentIndex = idx + 1
+    if (idx < 0 || idx >= count || seen[idx] === true) return
+    seen[idx] = true
+    var kind = answerKind(m.status, overflow || m.exit === 63 || (m.status !== 0 && m.exit !== 0))
+    onAnswer({
+      index: idx,
+      status: m.status,
+      kind: kind,
+      body: kind === "bad" || kind === "refused" ? "" : body,
+      retryAfter: retrySeconds(m.retryHeader, nowFn ? nowFn() : 0)
+    })
+  }
+}
+
 // Default timer fallback for Node/Bun tests when no QML scheduler is passed.
 function defaultAfter(ms, fn) {
   if (typeof setTimeout === "function") {
@@ -95,331 +224,138 @@ function defaultAfter(ms, fn) {
   return function() {}
 }
 
-var _transport = null
+var _batchTransport = null
 
-function setTransport(factory) {
-  _transport = typeof factory === "function" ? factory : null
+function setBatchTransport(runner) {
+  _batchTransport = typeof runner === "function" ? runner : null
 }
 
-function defaultTransport() {
-  return new XMLHttpRequest()
-}
-
-// Sends one GET request over XMLHttpRequest (or an injected transport),
-// enforcing the host allowlist before open() and on responseURL at
-// HEADERS_RECEIVED (2), LOADING (3), and DONE (4), plus Content-Length and
-// UTF-8 streaming body caps and a timeout. Defers xhr.abort() out of
-// HEADERS_RECEIVED (state 2) because synchronous abort inside Qt 6.12's
-// header handler re-enters QQmlXMLHttpRequest and crashes the process.
-// Always preserves a 429/503 status and Retry-After once heard, and always
-// clears onreadystatechange on completion, abort, or timeout.
-function send(url, options, onDone) {
-  var opts = options || {}
-  var cap = opts.cap > 0 ? opts.cap : 0
-  var timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS
-  var after = opts.after || defaultAfter
-  var nowFn = opts.now || function() { return 0 }
-  var factory = opts.transport || _transport || defaultTransport
-  var ua = opts.userAgent || USER_AGENT
-
-  if (!allowedUrl(url)) {
-    var cancelledInvalid = false
-    var cancelInvalid = after(0, function() {
-      if (!cancelledInvalid) onDone({ status: 0, kind: "bad", body: "", retryAfter: 0, url: url })
-    })
-    return {
-      abort: function() {
-        cancelledInvalid = true
-        if (cancelInvalid) cancelInvalid()
-      }
-    }
-  }
-
-  var xhr = factory()
-  var settled = false
-  var cancelTimer = null
-  var seenStatus = 0
-  var seenRetry = ""
-
-  function cleanup() {
-    if (cancelTimer) {
-      var c = cancelTimer
-      cancelTimer = null
-      c()
-    }
-    if (xhr) {
-      try { xhr.onreadystatechange = null } catch (e) {}
-    }
-  }
-
-  function safeAbort(defer) {
-    if (!xhr) return
-    if (defer) {
-      var target = xhr
-      after(0, function() {
-        try { target.abort() } catch (e) {}
-      })
-    } else {
-      try { xhr.abort() } catch (e) {}
-    }
-  }
-
-  function headerOf(name) {
-    try {
-      return typeof xhr.getResponseHeader === "function" ? (xhr.getResponseHeader(name) || "") : ""
-    } catch (e) {
-      return ""
-    }
-  }
-
-  function noteHeaders() {
-    var st = Number(xhr.status) || 0
-    if (st > 0) seenStatus = st
-    var rh = headerOf("Retry-After")
-    if (rh !== "") seenRetry = rh
-  }
-
-  function finish(status, body, retryHeader, forcedKind) {
-    if (settled) return
-    settled = true
-    cleanup()
-    var finalStatus = status || seenStatus
-    var finalRetry = retryHeader || seenRetry
-    var kind = forcedKind || answerKind(finalStatus, false)
-    if (finalStatus === 429 || finalStatus === 503) kind = "refused"
-    onDone({
-      status: finalStatus,
-      kind: kind,
-      body: kind === "bad" || kind === "refused" ? "" : body,
-      retryAfter: retrySeconds(finalRetry, nowFn()),
-      url: url
-    })
-  }
-
-  function abortRejected(deferAbort, preserveRefusal) {
-    if (settled) return
-    settled = true
-    cleanup()
-    safeAbort(deferAbort)
-    var isRefused = preserveRefusal && (seenStatus === 429 || seenStatus === 503)
-    onDone({
-      status: isRefused ? seenStatus : 0,
-      kind: isRefused ? "refused" : "bad",
-      body: "",
-      retryAfter: isRefused ? retrySeconds(seenRetry, nowFn()) : 0,
-      url: url
-    })
-  }
-
-  function checkResponseUrl(deferAbort) {
-    var actual = xhr.responseURL ? String(xhr.responseURL) : ""
-    if (actual !== "" && !allowedResponseUrl(actual)) {
-      abortRejected(deferAbort, false)
-      return false
-    }
-    return true
-  }
-
-  xhr.onreadystatechange = function() {
-    if (settled) return
-    var state = xhr.readyState
-    if (state === 2) {
-      noteHeaders()
-      if (!checkResponseUrl(true)) return
-      var cl = Number(headerOf("Content-Length") || 0)
-      if (cap > 0 && cl > 0 && cl > cap) {
-        abortRejected(true, true)
-        return
-      }
-      return
-    }
-    if (state === 3) {
-      noteHeaders()
-      if (!checkResponseUrl(false)) return
-      var partial = typeof xhr.responseText === "string" ? xhr.responseText : ""
-      if (Format.exceedsBytes(partial, cap)) {
-        abortRejected(false, true)
-        return
-      }
-      return
-    }
-    if (state === 4) {
-      noteHeaders()
-      if (!checkResponseUrl(false)) return
-      var status = Number(xhr.status) || seenStatus
-      var body = typeof xhr.responseText === "string" ? xhr.responseText : ""
-      var retryHdr = headerOf("Retry-After") || seenRetry
-      if (Format.exceedsBytes(body, cap)) {
-        finish(status, "", retryHdr, answerKind(status, true))
-        return
-      }
-      finish(status, body, retryHdr, null)
-    }
-  }
-
-  cancelTimer = after(timeoutMs, function() {
-    if (settled) return
-    settled = true
-    cancelTimer = null
-    try { xhr.onreadystatechange = null } catch (e) {}
-    safeAbort(false)
-    var isRefused = seenStatus === 429 || seenStatus === 503
-    onDone({
-      status: isRefused ? seenStatus : 0,
-      kind: isRefused ? "refused" : "none",
-      body: "",
-      retryAfter: isRefused ? retrySeconds(seenRetry, nowFn()) : 0,
-      url: url
-    })
-  })
-
-  try {
-    xhr.open("GET", url, true)
-    if (typeof xhr.setRequestHeader === "function") xhr.setRequestHeader("User-Agent", ua)
-    xhr.send()
-  } catch (e) {
-    finish(0, "", "", "none")
-  }
-
-  return {
-    abort: function() {
-      if (settled) return
-      settled = true
-      cleanup()
-      safeAbort(false)
-    }
-  }
-}
-
-// Sends a batch of URLs with bounded concurrency (default 3) over the shared
-// QNetworkAccessManager keep-alive pool, launching index 0 first so featured
-// charts keep priority. Reports to `gate` once before `onEnded` so anything
-// triggered by `onEnded` sees the updated pause state, aborts in-flight peers
-// and stops the rest of the batch immediately on a 429/503 refusal, and
-// re-checks the shared gate before opening any subsequent URL.
+// Sends a batch of URLs over one `batchTransport` (`curl -q -K -` in
+// `Service.qml`, or an injected line runner in tests). Reports to `gate` once
+// before `onEnded`, stops immediately on a 429/503 refusal, and finishes
+// cleanly (`halted = true`) when `mayAsk` turns false or another batch pauses
+// `gate` mid-run.
 function sendBatch(urls, options, callbacks) {
   var opts = options || {}
   var cbs = callbacks || {}
+  var list = Array.isArray(urls) ? urls.slice(0, MOST_URLS) : []
+  var batchRunner = _batchTransport || opts.batchTransport
   var gate = opts.gate || null
   var after = opts.after || defaultAfter
+  var nowFn = gate ? gate.now : (opts.now || function() { return 0 })
   var streaming = !!opts.streaming
-  var concurrency = opts.concurrency > 0 ? Math.min(DEFAULT_CONCURRENCY, Math.floor(opts.concurrency)) : DEFAULT_CONCURRENCY
-  var list = Array.isArray(urls) ? urls.slice(0, MOST_URLS) : []
   var caps = Array.isArray(opts.caps) ? opts.caps : null
   var sentUnder = gate ? gate.pauses() : 0
   var got = []
-  var nextIndex = 0
-  var inFlight = []
   var out = true
   var stopped = false
+  var refusedStop = false
   var told = false
-  var launching = false
+  var handle = null
   var cancelEnd = null
 
-  function abortInFlight() {
-    var running = inFlight
-    inFlight = []
-    for (var i = 0; i < running.length; i++) {
-      running[i].done = true
-      if (running[i].handle) running[i].handle.abort()
-    }
-  }
-
-  function tell() {
+  function tell(badConfig) {
     if (told) return
     told = true
     if (!gate) return
     var kinds = got.map(function(a) { return a.kind })
-    if (kinds.length === 0 && !stopped && list.length > 0) kinds = ["none"]
+    if (kinds.length === 0 && !stopped && list.length > 0) kinds = [badConfig ? "bad" : "none"]
     var retryAfter = 0
     for (var i = 0; i < got.length; i++) if (got[i].retryAfter > retryAfter) retryAfter = got[i].retryAfter
     gate.report(kinds, retryAfter, sentUnder)
   }
 
-  function finish() {
+  function finish(badConfig) {
     if (!out) return
     out = false
-    abortInFlight()
-    if (cancelEnd) {
-      cancelEnd()
-      cancelEnd = null
-    }
-    tell()
+    if (cancelEnd) { cancelEnd(); cancelEnd = null }
+    var h = handle
+    handle = null
+    if (h) h.stop()
+    tell(!!badConfig)
     var answers = got
     got = []
     answers.sort(function(a, b) { return a.index - b.index })
-    if (cbs.onEnded) cbs.onEnded(answers, stopped)
+    if (cbs.onEnded) cbs.onEnded(answers, stopped && !refusedStop)
   }
 
-  function startOne(index) {
-    var url = list[index]
-    var reqOpts = {
-      cap: caps && caps[index] > 0 ? caps[index] : opts.cap,
-      timeoutMs: opts.timeoutMs,
-      now: gate ? gate.now : opts.now,
-      after: after,
-      transport: opts.transport,
-      userAgent: opts.userAgent
-    }
-    var slot = { handle: null, done: false }
-    inFlight.push(slot)
-    var handle = send(url, reqOpts, function(res) {
-      if (slot.done || !out || stopped) return
-      slot.done = true
-      var pos = inFlight.indexOf(slot)
-      if (pos >= 0) inFlight.splice(pos, 1)
-      var answer = {
-        index: index,
-        status: res.status,
-        kind: res.kind,
-        body: res.body,
-        retryAfter: res.retryAfter
-      }
-      got.push(answer)
-      if (answer.kind === "refused") {
+  if (list.length === 0 || (opts.mayAsk && !opts.mayAsk())) {
+    stopped = list.length > 0
+    cancelEnd = after(0, function() { finish(false) })
+    return {
+      isOut: function() { return out },
+      stop: function() {
+        if (!out) return
         stopped = true
-        abortInFlight()
-        tell()
-        if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
-        finish()
-        return
+        finish(false)
       }
-      var allLanded = nextIndex >= list.length && inFlight.length === 0
-      if (allLanded) tell()
+    }
+  }
+
+  var cfg = curlConfig(list, caps, opts)
+  if (!cfg) {
+    for (var b = 0; b < list.length; b++)
+      got.push({ index: b, status: 0, kind: "bad", body: "", retryAfter: 0 })
+    cancelEnd = after(0, function() { finish(true) })
+    return {
+      isOut: function() { return out },
+      stop: function() {
+        if (!out) return
+        stopped = true
+        finish(true)
+      }
+    }
+  }
+
+  if (!batchRunner) {
+    cancelEnd = after(0, function() { finish(false) })
+    return {
+      isOut: function() { return out },
+      stop: function() {
+        if (!out) return
+        stopped = true
+        finish(false)
+      }
+    }
+  }
+
+  var decode = createCurlDecoder(list.length, caps, opts, nowFn, function(answer) {
+    if (!out || stopped) return
+    got.push(answer)
+    if (answer.kind === "refused") {
+      stopped = true
+      refusedStop = true
+      tell(false)
       if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
-      if (!launching) launch()
-    })
-    if (!slot.done) slot.handle = handle
-  }
-
-  function launch() {
-    if (launching || !out) return
-    launching = true
-    try {
-      while (out && !stopped && inFlight.length < concurrency && nextIndex < list.length) {
-        // Stop opening further URLs and abort in-flight peers when a concurrent
-        // batch paused the shared gate (e.g. 429/503) or eligibility flipped off
-        // (e.g. screen lock or last surface hidden), completing once cleanly.
-        if ((nextIndex > 0 && gate && gate.state().paused) || (opts.mayAsk && !opts.mayAsk())) {
-          stopped = true
-          abortInFlight()
-          break
-        }
-        startOne(nextIndex++)
-      }
-    } finally {
-      launching = false
+      finish(false)
+      return
     }
-    if (out && inFlight.length === 0 && (stopped || nextIndex >= list.length)) {
-      if (nextIndex === 0) cancelEnd = after(0, finish)
-      else finish()
+    var mayContinue = !opts.mayAsk || opts.mayAsk()
+    var peerPaused = got.length < list.length && gate && gate.state().paused
+    if (!mayContinue || peerPaused) {
+      stopped = true
+      if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
+      finish(false)
+      return
     }
-  }
+    if (got.length >= list.length) tell(false)
+    if (streaming && cbs.onAnswer) cbs.onAnswer(answer)
+  })
 
-  if (list.length === 0) {
-    cancelEnd = after(0, finish)
+  var h = batchRunner({
+    urlCount: cfg.urlCount,
+    totalCap: cfg.totalCap,
+    stdin: cfg.text,
+    onLine: function(line) {
+      decode(line)
+      return out && !stopped
+    },
+    onExit: function() { finish(false) }
+  })
+  if (!out) {
+    if (h) h.stop()
   } else {
-    launch()
+    handle = h
   }
 
   return {
@@ -427,8 +363,12 @@ function sendBatch(urls, options, callbacks) {
     stop: function() {
       if (!out || stopped) return
       stopped = true
-      abortInFlight()
-      cancelEnd = after(0, finish)
+      if (handle) {
+        var h = handle
+        handle = null
+        h.stop()
+      }
+      cancelEnd = after(0, function() { finish(false) })
     }
   }
 }

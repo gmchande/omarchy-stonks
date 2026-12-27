@@ -525,6 +525,7 @@ Item {
     Component.onDestruction: {
       quotesCache.destroying = true
       if (cacheReader.running) cacheReader.running = false
+      if (dirProc.running) dirProc.running = false
       textStep.stop()
       dirProbe.path = ""
     }
