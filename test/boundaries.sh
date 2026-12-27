@@ -221,13 +221,5 @@ code=$?
 [ "$code" -ne 0 ] || while read -r hit; do
   fail "$hit: a harness quits only by setting exitCode on its HarnessExit and starting it"
 done <<< "$hits"
-# GitHub's checks (.github/workflows/) name only files a clone holds.
-hits=$(rg -noP '(?<![\w$/.*-])[\w.-]+(?:/[\w.-]+)*\.(?:sh|js|mjs|json|desktop|qml|py)\b' -- .github/workflows)
-code=$?
-[ "$code" -le 1 ] || fail "rg could not check .github/workflows for the files it names"
-[ "$code" -ne 0 ] || while IFS=: read -r workflow line path; do
-  git ls-files --error-unmatch -- ":(literal)$path" > /dev/null 2>&1 && [ -e "$path" ] \
-    || fail "$workflow:$line: names $path, which a clone doesn't hold"
-done <<< "$hits"
 
 exit "$failed"

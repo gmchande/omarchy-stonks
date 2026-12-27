@@ -13,7 +13,6 @@ test("boundaries catch unsafe bindings and fail when either Bun check cannot run
   }
   try {
     mkdirSync(join(cwd, "test/qml"), { recursive: true })
-    mkdirSync(join(cwd, ".github/workflows"), { recursive: true })
     const sources = readdirSync(root).filter(f => /\.(js|qml)$/.test(f))
     for (const path of [...sources, "README.md", "manifest.json", "test/boundaries.sh", "test/load.js"])
       copyFileSync(join(root, path), join(cwd, path))

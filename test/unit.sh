@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every unit-test file in this checkout (*.test.js, tracked or new, never an
 # ignored one), each in a bun of its own. The files are found, never named,
-# so a new or moved one can't be left out. test/all.sh and CI run this.
+# so a new or moved one can't be left out. test/all.sh runs this.
 #
 # A file that needs the saved answers says why and exits 77 without them
 # (saved.test.js), which stops its own bun only. This exits 77 when one did
