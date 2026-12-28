@@ -27,21 +27,32 @@ Item {
   readonly property string voice: retro ? "retro" : "smooth"
   readonly property string cachePrefix: "v1-"
 
-  // Market open/close bell on the stock you last looked at.
+  // Market open/close bell on the stock on show, or the bar's while closed.
   property var pipewireNodes: undefined
+  property string bellSymbol: ""
   property int bellHeardAt: 0
-  function initBellClock() { if (service && bellHeardAt === 0) bellHeardAt = service.now }
+  function initBellClock() {
+    if (!service) return
+    if (bellHeardAt === 0) bellHeardAt = service.now
+    bellSymbol = service.bellSymbol
+  }
   Component.onCompleted: initBellClock()
   onServiceChanged: initBellClock()
   readonly property bool bellWanted: turnedOn && (!service || !service.screensOff)
   Connections {
     target: root.service
+    function onBellSymbolChanged() {
+      var next = root.service ? root.service.bellSymbol : ""
+      if (next === root.bellSymbol) return
+      root.bellSymbol = next
+      if (root.service) root.bellHeardAt = root.service.wallSecond()
+    }
     function onNowChanged() {
       var before = root.bellHeardAt
       if (root.service.now <= before) return
       root.bellHeardAt = root.service.now
       if (!root.bellWanted) return
-      var quote = root.service.quotes[root.service.featuredSymbol]
+      var quote = root.service.quotes[root.service.bellSymbol]
       if (Market.bellBetween(quote, before, root.service.now, root.service.calendars) !== "")
         root.ring(function() { return root.bellWanted })
     }
@@ -314,6 +325,7 @@ Item {
   }
 
   function start(file) {
+    if (player.running) player.running = false
     player.exec(Commands.play(file))
   }
 

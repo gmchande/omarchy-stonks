@@ -289,6 +289,8 @@ Item {
   readonly property string featuredSymbol: view.featured
   readonly property string pinned: fileSettings.pinned
   readonly property string barSymbol: view.barSymbol
+  readonly property string bellSymbol: openSurfaces.length > 0 ? featuredSymbol : barSymbol
+  onBellSymbolChanged: if (soundsOn) armClockSoon()
   readonly property var shown: view.shown
 
   readonly property int nightStart: {
@@ -993,7 +995,7 @@ Item {
       open: open, now: now, dueAt: dueAt, lastTradeDueAt: lastTradeDueAt, overnightDueAt: overnightDueAt,
       gates: [yahooGate, robinhoodGate, githubGate], owed: owed, quotes: quotes, visible: visible,
       newestStaleAt: newestStaleAt(visible, now), bellWindowEndAt: bellWindowEndAt(now),
-      soundsOn: soundsOn, featured: view.featured, calendars: calendars
+      soundsOn: soundsOn, featured: bellSymbol, calendars: calendars
     })
     var waitMs = Asks.clockWait(open, nowMs, now, deadlines)
     if (waitMs <= 0) { clock.stop(); return }

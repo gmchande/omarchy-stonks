@@ -741,14 +741,39 @@ Harness {
       var bellPlayed = within(3000, function() {
         return harness.lines("played").slice(playedBefore).some(function(p) { return p.indexOf("bell.wav") >= 0 })
       })
+      // Closed shell with a pinned stock rings the pinned bar stock's bell even when a bell-less listing was last viewed.
+      var quotesBeforeBell = service.quotes
+      var qPinnedBell = Object.assign({}, quotesBeforeBell)
+      qPinnedBell.MSFT = Object.assign({}, qPinnedBell.MSFT, { crypto: true, instrumentType: "CRYPTOCURRENCY" })
+      service.quotes = qPinnedBell
+      harness.time = 1791466140 // 09:29 New York, 8 Oct 2026 (one minute before opening bell)
+      service.tick()
+      service.persist({ pinned: "AAPL", featured: "MSFT" })
+      var openOnFeatured = within(1500, function() {
+        return service.barSymbol === "AAPL" && service.featuredSymbol === "MSFT" && service.bellSymbol === "MSFT"
+      })
+      app.close()
+      var closedOnPinned = within(1500, function() { return service.openSurfaces.length === 0 && service.bellSymbol === "AAPL" })
+      var playedPinnedBefore = harness.lines("played").length
+      harness.time = 1791466200 // 09:30 New York opening bell
+      service.tick()
+      var pinnedBellPlayed = within(3000, function() {
+        return harness.lines("played").slice(playedPinnedBefore).some(function(p) { return p.indexOf("bell.wav") >= 0 })
+      })
+      service.quotes = quotesBeforeBell
+      plugin.windowHost.open("{}")
+      within(1500, function() { return body.surfaceOpen })
+      service.persist({ pinned: "", featured: "AAPL" })
+      within(1500, function() { return service.pinned === "" && service.featuredSymbol === "AAPL" })
       harness.time = 1791399600
       service.tick()
       service.persist({ sounds: false })
       within(1500, function() { return !service.soundsOn && plugin.sounds === null })
       body.closeViews()
       harness.check("More menu toggles lazy Sounds with PipeWire mic suppression and rings closing bell when enabled just before close",
-        moreOpened && soundsActivated && micSuppressed && bellPlayed,
+        moreOpened && soundsActivated && micSuppressed && bellPlayed && openOnFeatured && closedOnPinned && pinnedBellPlayed,
         JSON.stringify({ moreOpened: moreOpened, soundsActivated: soundsActivated, micSuppressed: micSuppressed, bellPlayed: bellPlayed,
+          openOnFeatured: openOnFeatured, closedOnPinned: closedOnPinned, pinnedBellPlayed: pinnedBellPlayed,
           played: harness.lines("played").slice(playedBefore) }))
 
       // 1Y featuredSnap identity: updating another stock's quote does not rebuild AAPL's 1Y snapshot.
