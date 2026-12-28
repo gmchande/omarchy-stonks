@@ -1,7 +1,8 @@
 # Stonks
 
-Stonks puts your stock watchlists in the Omarchy 4 bar, with live
-charts and overnight US prices.
+Stonks is a stock ticker and watchlist for the Omarchy 4 bar. Follow
+stocks, crypto, ETFs, indexes, currencies and futures, with live charts
+and overnight US prices. It's free, with no account or API key.
 
 <img src="preview.png" alt="The Omarchy bar shows NVDA up 2.66% beside Apple and SPY on the watchlist, with its chart climbing to 216.57 after hours.">
 
@@ -48,10 +49,10 @@ Everything works with the mouse alone. Common keys:
 
 ## Data and updates
 
-Stonks runs on Omarchy 4.0.6 and later with no account or API key. It
-reads public market data from `query1.finance.yahoo.com`,
-`query2.finance.yahoo.com`, `fc.yahoo.com`, and `api.robinhood.com`, and
-checks for new releases on `raw.githubusercontent.com`. Quotes show each listing's currency and
+Stonks runs on Omarchy 4.0.6 and later. It reads public market data from
+`query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `fc.yahoo.com`,
+and `api.robinhood.com`, and checks for new releases on
+`raw.githubusercontent.com`. Quotes show each listing's currency and
 exchange time without guessing or converting. Stonks updates the market
 cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
 exchange rate when earnings are reported in another currency.

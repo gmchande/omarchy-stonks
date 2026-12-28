@@ -5,7 +5,7 @@
   "version": "1.5.1",
   "author": "Gaurav Chande",
   "license": "MIT",
-  "description": "Stock watchlist and bar ticker. Follow live charts, crypto prices, FX, futures, indexes and US 24/5 overnight trades in each listing's currency. Scroll or pin a stock in the bar. Free, no API key, from Yahoo Finance and Robinhood.",
+  "description": "A stock ticker for your bar, with a watchlist and charts one click away. Follow stocks, ETFs, indexes like the S&P 500 and Nasdaq, crypto like Bitcoin and Ethereum, currencies, and futures like gold and oil. US stock prices carry on through premarket, after hours and overnight trading. Scroll over the ticker to switch stocks, or pin one. Free, with no account or API key. Prices come from Yahoo Finance and Robinhood.",
   "kinds": ["service", "bar-widget"],
   "keepLoaded": true,
   "entryPoints": {
@@ -16,7 +16,7 @@
     "displayName": "Stonks",
     "description": "Today's move for the stock you pin or the last one you looked at.",
     "category": "Info",
-    "aliases": ["stocks", "finance", "markets", "watchlist", "ticker", "crypto", "bitcoin", "futures"],
+    "aliases": ["stocks", "stock prices", "stock market", "stock watchlist", "stock app", "crypto tracker", "cryptocurrency", "finance"],
     "allowMultiple": false,
     "defaultSection": "center",
     "defaults": {
