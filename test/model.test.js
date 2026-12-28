@@ -3374,6 +3374,30 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.updatesFromMain('[remote "origin"]\n\turl = https://evil-github.com/gmchande/omarchy-stonks.git\n')).toBe(false)
   expect(M.parseChart(chartAnswer(null, [[period(T0 + 300, T0)]]))).toBeNull()
   expect(M.parseChart(chartAnswer(r => { r.meta.symbol = "OTHER" }), [], undefined, undefined, "AAPL")).toBeNull()
+  // Yahoo answers short USD currency pairs (CNY=X, CAD=X, CHF=X) under either XXX=X or USDXXX=X per backend node.
+  const cnyAsUsdCny = M.parseChart(chartAnswer(r => {
+    r.meta.symbol = "USDCNY=X"
+    r.meta.instrumentType = "CURRENCY"
+  }), [], undefined, undefined, "CNY=X")
+  expect(cnyAsUsdCny?.symbol).toBe("CNY=X")
+  const sparkCny = M.sparkQuote(chartAnswer(r => {
+    r.meta.symbol = "USDCNY=X"
+    r.meta.instrumentType = "CURRENCY"
+  }).chart.result[0], null, [], undefined, undefined, "CNY=X")
+  expect(sparkCny?.quote.symbol).toBe("CNY=X")
+  const usdCnyAsCny = M.parseChart(chartAnswer(r => {
+    r.meta.symbol = "CNY=X"
+    r.meta.instrumentType = "CURRENCY"
+  }), [], undefined, undefined, "USDCNY=X")
+  expect(usdCnyAsCny?.symbol).toBe("USDCNY=X")
+  expect(M.parseChart(chartAnswer(r => {
+    r.meta.symbol = "USDCNY=X"
+    r.meta.instrumentType = "EQUITY"
+  }), [], undefined, undefined, "CNY=X")).toBeNull()
+  expect(M.parseChart(chartAnswer(r => {
+    r.meta.symbol = "EURUSD=X"
+    r.meta.instrumentType = "CURRENCY"
+  }), [], undefined, undefined, "CNY=X")).toBeNull()
   // Large-unit currencies (KRW/VND/IDR) legitimately exceed 1e15 (Samsung Electronics > 1,000T KRW), while garbage >1e21 is rejected.
   const samsung = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "005930.KS", quoteType: "EQUITY", currency: "KRW", financialCurrency: "KRW",

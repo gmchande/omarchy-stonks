@@ -337,6 +337,15 @@ function globexSession(t, offset) {
   return { regular: { start: start, end: start + 23 * 3600 } }
 }
 
+// Yahoo's servers answer a short USD pair (CNY=X, CAD=X, CHF=X) under
+// either XXX=X or USDXXX=X from one request to the next.
+function sameQuotedSymbol(got, want, instrumentType) {
+  if (got === want) return true
+  if (instrumentType !== "CURRENCY") return false
+  return (/^[A-Z]{3}=X$/.test(want) && got === "USD" + want)
+    || (/^[A-Z]{3}=X$/.test(got) && want === "USD" + got)
+}
+
 // Null for a malformed answer. Yahoo never sends bars out of time order,
 // and one would land off the chart's grid. `receivedAt` is when it came.
 // `nightOf` gives a listing's night (`Overnight.yahooNight`), whose bars
@@ -393,10 +402,15 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   // counts from its session.
   if (!periods.regular || (before && !days[chosen - 1].regular)) return null
   var series = { o: opens, c: closes, v: volumes, h: highs, l: lows }
+  var instrumentType = Format.fetchedText(meta.instrumentType, Format.MOST_CODE)
   var rawSymbol = Format.fetchedText(meta.symbol, Format.MOST_CODE)
   var symbol = Format.validSymbol(rawSymbol) ? rawSymbol : ""
-  if (expectedSymbol && symbol.toUpperCase() !== String(expectedSymbol).trim().toUpperCase()) return null
-  var instrumentType = Format.fetchedText(meta.instrumentType, Format.MOST_CODE)
+  if (expectedSymbol) {
+    var wanted = String(expectedSymbol).trim().toUpperCase()
+    var got = symbol.trim().toUpperCase()
+    if (!sameQuotedSymbol(got, wanted, instrumentType)) return null
+    if (got !== wanted) symbol = wanted
+  }
   var exchange = exchangeOf(meta)
   var night = nightOf ? nightOf({ symbol: symbol, exchange: exchange, instrumentType: instrumentType }) : null
   var bars = answerBars(timestamps, series, from, night)
