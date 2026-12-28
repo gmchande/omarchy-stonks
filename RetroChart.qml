@@ -76,6 +76,9 @@ Item {
   // to 1: the columns come at an even pace, so every frame takes some.
   property var morphFrom: null
   property real morph: 1
+  property int bendRev: 0
+  property bool refreshing: false
+  property real switchProgress: 1
   // A replay's place, 0..1, or -1 without one: the columns fill in behind it.
   property real replayX: -1
   // The surface under the chart, which the stems are seen against.
@@ -97,12 +100,16 @@ Item {
   // from the columns on screen.
   property var fromGrid: null
   property var lastGrid: null
-  onMorphFromChanged: fromGrid = !morphFrom ? null
-    : morph < 1 && lastGrid ? lastGrid : Chart.retroGrid(morphFrom, width, height, pixel, gap)
+  function syncFromGrid() {
+    fromGrid = !morphFrom ? null
+      : morph < 1 && lastGrid ? lastGrid : Chart.retroGrid(morphFrom, width, height, pixel, gap)
+  }
+  onMorphFromChanged: syncFromGrid()
+  onBendRevChanged: syncFromGrid()
   // The columns the new chart has taken, a whole number, so a frame that
   // takes none paints nothing.
   readonly property int front: fromGrid && morph < 1 ? Math.floor(morph * grid.columns) : grid.columns
-  readonly property var shownGrid: fromGrid && front < grid.columns ? ChartPaint.wave(fromGrid, grid, front) : grid
+  readonly property var shownGrid: fromGrid && front < grid.columns ? ChartPaint.wave(fromGrid, grid, front, refreshing) : grid
   readonly property bool day: !!geometry && geometry.day === true
   readonly property bool directionKnown: typeof up === "boolean"
   readonly property color aboveColor: directionKnown ? upColor : baselineColor
@@ -120,7 +127,7 @@ Item {
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : gridX + curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
   // half (`HeroBand.RangeMarks`).
-  readonly property real marksShown: Math.max(0, Math.min(1, morph * 2 - 1))
+  readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // The stems are retro's wash: each side adds the lightness the up colour's
   // does at 35% (`Layout.washAlpha`), less under a lighter cap. `solid` draws each
   // stem at its cap's ink, for a chart so small that faint stems leave the
@@ -135,17 +142,17 @@ Item {
   readonly property real belowStemDim: solid ? lighterInk : stemAlpha(belowColor, 0.35 * lighterInk, lighterInk)
   readonly property real aboveStemAside: stemAlpha(greyAside ? greyColor : aboveColor, 0.35 * asideShare, asideShare)
   readonly property real belowStemAside: stemAlpha(greyAside ? greyColor : belowColor, 0.35 * asideShare, asideShare)
-  // The inks with the move's direction known, for a wave's old columns when
-  // the new chart knows none: the same rule in green and red.
-  function knownInks() {
-    var wash = function(color, share, ink) { return Layout.washAlpha(color, upColor, ground, share, ink) }
+  // The inks for a column's direction and lighter-hours share (`hoursInk` on
+  // an even full-session day, `0.45` otherwise), including a wave's old
+  // columns when the new chart knows no direction.
+  function inksFor(aboveCol, belowCol, lightShare) {
     return {
-      above: upColor, below: downColor,
-      aboveStem: solid ? 1 : wash(upColor, 0.35, 1), belowStem: solid ? 1 : wash(downColor, 0.35, 1),
-      aboveStemDim: solid ? lighterInk : wash(upColor, 0.35 * lighterInk, lighterInk),
-      belowStemDim: solid ? lighterInk : wash(downColor, 0.35 * lighterInk, lighterInk),
-      aboveStemAside: wash(greyAside ? greyColor : upColor, 0.35 * asideShare, asideShare),
-      belowStemAside: wash(greyAside ? greyColor : downColor, 0.35 * asideShare, asideShare)
+      above: aboveCol, below: belowCol, light: lightShare,
+      aboveStem: solid ? 1 : stemAlpha(aboveCol, 0.35, 1), belowStem: solid ? 1 : stemAlpha(belowCol, 0.35, 1),
+      aboveStemDim: solid ? lightShare : stemAlpha(aboveCol, 0.35 * lightShare, lightShare),
+      belowStemDim: solid ? lightShare : stemAlpha(belowCol, 0.35 * lightShare, lightShare),
+      aboveStemAside: stemAlpha(greyAside ? greyColor : aboveCol, 0.35 * asideShare, asideShare),
+      belowStemAside: stemAlpha(greyAside ? greyColor : belowCol, 0.35 * asideShare, asideShare)
     }
   }
 
@@ -289,11 +296,12 @@ Item {
         root.lastGrid = g
         var pixel = root.pixel
         var asideInk = root.asideInk
-        // The chart on show's inks; a wave's old columns that have a close
-        // keep their own green and red, whatever the new chart knows.
-        var own = { above: root.aboveColor, below: root.belowColor, aboveStem: root.aboveStem, belowStem: root.belowStem,
-          aboveStemDim: root.aboveStemDim, belowStemDim: root.belowStemDim, aboveStemAside: root.aboveStemAside, belowStemAside: root.belowStemAside }
-        var old = g.olds && !root.directionKnown ? root.knownInks() : own
+        // The chart on show's inks; each column keeps its own chart's evenness
+        // and, when the new chart knows no direction, its own green and red.
+        var ownEven = root.inksFor(root.aboveColor, root.belowColor, root.hoursInk)
+        var ownDim = root.inksFor(root.aboveColor, root.belowColor, 0.45)
+        var oldEven = g.olds && !root.directionKnown ? root.inksFor(root.upColor, root.downColor, root.hoursInk) : ownEven
+        var oldDim = g.olds && !root.directionKnown ? root.inksFor(root.upColor, root.downColor, 0.45) : ownDim
         for (var c = 0; c < g.columns; c++) {
           if (g.levels[c] === undefined) continue
           var baseRow = g.baseRows ? g.baseRows[c] : g.baseRow
@@ -301,12 +309,13 @@ Item {
           var y = g.levels[c] * pixel
           var above = g.above[c]
           var aside = g.aside ? g.aside[c] : c >= g.asideFrom && c < g.asideTo
-          var ink = g.olds && g.olds[c] ? old : own
+          var colEven = root.fullSession && (g.evens ? g.evens[c] : g.even)
+          var ink = g.olds && g.olds[c] ? (colEven ? oldEven : oldDim) : (colEven ? ownEven : ownDim)
           // With no line under it, a column takes the baseline's ink.
           var based = g.baseds ? g.baseds[c] : g.based
           var color = aside && root.greyAside ? root.greyColor : !based ? root.baselineColor : above ? ink.above : ink.below
           var lighter = root.fullSession ? g.faint[c] : g.dim[c]
-          var dim = aside ? asideInk : lighter ? root.lighterInk : 1
+          var dim = aside ? asideInk : lighter ? ink.light : 1
           var x = c * g.pitch
           // The stem fills the rows between the baseline's and the cap's, on
           // both sides alike, so equal moves stand equally long and the
@@ -337,35 +346,18 @@ Item {
   // rows a baseline on the top or bottom row would put a cell outside it.
   // Those the columns have reached draw in with them; those ahead, in hours
   // still to come, are there with the baseline. While a chart takes over,
-  // each side of the wave has its own chart's.
+  // each side of the wave keeps its own chart's ticks and baseline row.
   Repeater {
-    model: root.bells && root.hasBaseline ? root.geometry.ticks.length : 0
+    model: root.bells && root.shownGrid && root.shownGrid.tickCols ? root.shownGrid.tickCols.length : 0
 
     Rectangle {
       required property int index
-      readonly property int column: root.geometry && root.geometry.ticks && index < root.geometry.ticks.length
-        ? Math.min(root.grid.columns - 1, Math.floor(root.geometry.ticks[index] * root.grid.columns)) : 0
-      readonly property int row: root.grid.baseRow
+      readonly property var tick: root.shownGrid && root.shownGrid.tickCols && index < root.shownGrid.tickCols.length
+        ? root.shownGrid.tickCols[index] : ({ col: 0, row: 0 })
+      readonly property int column: tick.col
+      readonly property int row: tick.row
       readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
-      visible: column < root.front && (column >= root.inkColumns || column * root.grid.pitch < curtain.width)
-      x: root.gridX + column * root.grid.pitch
-      y: cellTop
-      width: root.pixel
-      height: Math.min(root.height, (row + 2) * root.pixel) - cellTop
-      color: root.baselineColor
-    }
-  }
-
-  Repeater {
-    model: root.bells && root.fromGrid && Chart.hasBaseline(root.morphFrom) && root.front < root.grid.columns ? root.morphFrom.ticks.length : 0
-
-    Rectangle {
-      required property int index
-      readonly property int column: root.fromGrid && root.morphFrom && root.morphFrom.ticks && index < root.morphFrom.ticks.length
-        ? Math.min(root.fromGrid.columns - 1, Math.floor(root.morphFrom.ticks[index] * root.fromGrid.columns)) : 0
-      readonly property int row: root.fromGrid ? root.fromGrid.baseRow : 0
-      readonly property real cellTop: Math.max(0, (row - 1) * root.pixel)
-      visible: column >= root.front
+      visible: column >= root.front || column >= root.inkColumns || column * root.grid.pitch < curtain.width
       x: root.gridX + column * root.grid.pitch
       y: cellTop
       width: root.pixel

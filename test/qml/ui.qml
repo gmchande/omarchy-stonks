@@ -278,6 +278,109 @@ Harness {
             midMeta: midMetaText, midNote: midNoteText,
             midChange: midChangeText, midFiguresOk: midFiguresOk }))
 
+        // Hero chart motion: post-close 16:00 -> 20:00 refresh bends smoothly by trade time without folding or restarting
+        // the header animal/range marks, mid-switch refresh re-anchors from lastShown without snapping, and sub-pixel
+        // rounding refreshes start no animation.
+        var baseQuote = service.quotes.AAPL
+        if (baseQuote && baseQuote.session && baseQuote.session.regular) {
+          var reg0 = baseQuote.session.regular.start
+          var reg1 = baseQuote.session.regular.end
+          var post1 = (baseQuote.session.post || baseQuote.session.regular).end
+          var mkPts = function(count, startT, baseP, slope) {
+            var arr = []
+            for (var mi = 0; mi < count; mi++) arr.push({ t: startT + mi * 300, p: baseP + Math.sin(mi * 0.35) * 1.5 + mi * slope })
+            return arr
+          }
+          var tslaPts = mkPts(80, reg0, 250, -0.05)
+          var nvdaPrePts = mkPts(79, reg0, 140, 0.04)
+          var nvdaPostPts = nvdaPrePts.concat([{ t: reg1 + 300, p: 144.2 }, { t: reg1 + 600, p: 144.8 }, { t: reg1 + 900, p: 145.1 }])
+          var mkDayQuote = function(sym, pts, axisEnd) {
+            return Object.assign({}, baseQuote, {
+              symbol: sym, name: sym + " Corp", prevClose: pts[0].p, price: pts[pts.length - 1].p,
+              marketTime: pts[pts.length - 1].t, points: pts,
+              axis: { start: reg0, end: axisEnd, ticks: [reg0, reg1] }
+            })
+          }
+          var qTsla = mkDayQuote("TSLA", tslaPts, post1)
+          var qNvdaPre = mkDayQuote("NVDA", nvdaPrePts, reg1)
+          var qNvdaPost = mkDayQuote("NVDA", nvdaPostPts, post1)
+          var mkChartObj = function(sym, q) {
+            return { symbol: sym, range: "1D", quote: q, day: q, latest: null, history: null, failed: false, tradesAtNight: false }
+          }
+          var motionSvc = Qt.createQmlObject(
+            'import QtQuick; QtObject {'
+            + ' property var view: null; property var surfaceState: ({});'
+            + ' property string pinned: ""; property string barSymbol: "TSLA"; property string pluginId: "test.motion";'
+            + ' property int viewDayClock: 0; property int now: 1791399600; property bool screensOff: false;'
+            + ' property var calendars: null; property string historyRequest: "";'
+            + ' function surfaceShown(s, o) {} function rowsSeen(s, r) {} function drawingIn(s, d) {} function preview(s, p, r) {}'
+            + ' }', restartHost)
+          motionSvc.calendars = service.calendars
+          var mkView = function(sym, cObj) {
+            return { featured: sym, range: "1D", list: "", listKey: "=", order: "manual", reversed: false,
+              changeMode: "pct", rows: ["TSLA", "NVDA"], shown: ["TSLA", "NVDA"], allSymbols: ["TSLA", "NVDA"], chart: cObj }
+          }
+          motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}) })
+          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+          var motionBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
+          waitForRendering(pillWindow.contentItem)
+          var sChart = harness.find(motionBody, "smoothChart")
+
+          // 1) Switch TSLA (20:00 axis) -> NVDA (cached 16:00 axis), let switch settle, then land NVDA 20:00 after-hours refresh.
+          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+          var switchedInFlight = motionBody.motion.drawingIn && motionBody.motion.stockSwitch && motionBody.motion.crossing < 1
+          within(1000, function() { return !motionBody.motion.drawingIn && motionBody.motion.morph === 1 })
+          waitForRendering(pillWindow.contentItem)
+          var preEndPx = sChart.shown.points[sChart.shown.points.length - 1].x
+
+          motionSvc.surfaceState = Object.assign({}, motionSvc.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPost }) })
+          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
+          var refreshStarted = motionBody.motion.refreshBend && motionBody.motion.morph < 1
+          var refreshKeepsSwitchIdle = !motionBody.motion.drawingIn && motionBody.motion.arrival === 1
+            && motionBody.motion.crossing === 1 && sChart.marksShown === 1
+          var firstRefreshEndX = sChart.shown.points[sChart.shown.points.length - 1].x
+          var noTeleportOnRefresh = Math.abs(firstRefreshEndX - preEndPx) < 0.08
+          var monotonicAllFrames = true
+          while (motionBody.motion.morph < 1) {
+            wait(16)
+            waitForRendering(pillWindow.contentItem)
+            var mPts = sChart.shown.points
+            for (var pi = 1; pi < mPts.length; pi++) {
+              if (mPts[pi].x < mPts[pi - 1].x - 1e-9) monotonicAllFrames = false
+            }
+          }
+          var landedPostEndX = sChart.shown.points[sChart.shown.points.length - 1].x
+
+          // 2) No-op / 3-decimal rounding refresh starts zero animation frames.
+          var qNvdaRounded = mkDayQuote("NVDA", nvdaPostPts.map(function(pt) {
+            return { t: pt.t, p: Math.round(pt.p * 1000) / 1000 }
+          }), post1)
+          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaRounded))
+          var noopStaysStill = motionBody.motion.morph === 1
+
+          // 3) Mid-switch refresh re-anchors bendFrom to lastShown without sending crossing backward.
+          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+          within(1000, function() { return motionBody.motion.morph === 1 && motionBody.motion.crossing === 1 })
+          waitForRendering(pillWindow.contentItem)
+          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+          within(400, function() { return motionBody.motion.morph > 0.25 && motionBody.motion.morph < 0.95 && !!sChart.lastShown })
+          var anchorSnap = sChart.lastShown
+          var crossingMid = motionBody.motion.crossing
+          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
+          var reanchoredToLastShown = sChart.bendFrom === anchorSnap && motionBody.motion.crossing >= crossingMid
+          within(1000, function() { return motionBody.motion.morph === 1 && motionBody.motion.crossing === 1 })
+
+          motionBody.destroy()
+          motionSvc.destroy()
+          harness.check("same-chart refreshes bend smoothly by time without folding or restarting animal/marks, mid-switch updates re-anchor from lastShown, and rounding noise stays still",
+            switchedInFlight && refreshStarted && refreshKeepsSwitchIdle && noTeleportOnRefresh
+              && monotonicAllFrames && landedPostEndX < 0.8 && noopStaysStill && reanchoredToLastShown,
+            JSON.stringify({ switchedInFlight: switchedInFlight, refreshStarted: refreshStarted,
+              refreshKeepsSwitchIdle: refreshKeepsSwitchIdle, preEndPx: preEndPx, firstRefreshEndX: firstRefreshEndX,
+              noTeleportOnRefresh: noTeleportOnRefresh, monotonicAllFrames: monotonicAllFrames,
+              landedPostEndX: landedPostEndX, noopStaysStill: noopStaysStill, reanchoredToLastShown: reanchoredToLastShown }))
+        }
+
         // Cold boot does not spawn chmodProc on grvc.stonks.json before any edit,
         // and tightens the cache dir + quotes.json on first quote flush.
         var bootListsMode = sh('stat -c %a "$1"')

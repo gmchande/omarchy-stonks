@@ -91,19 +91,25 @@ Item {
   // The painters sweep the draw-in from the first trade to the newest, so a
   // day partly gone takes its whole time too.
   property real reveal: 1
-  // Another stock's chart bends out of the one before (`morphFrom`), and
-  // the animal crosses with it (`arrival`), while the words and figures
-  // change at once. One clock, even in time (`beat`, 0 to 1): what travels
-  // eases it on OutCubic (`morph`), and retro's wave takes columns at its
-  // even pace, so none of its frames stands still.
+  // Two clocks, both even in time (0 to 1): the shape clock (`beat` / `morph`)
+  // bends the line or sweeps retro's wave on switches and same-chart refreshes
+  // alike; the switch clock (`switchBeat` / `switchMorph`) drives only what
+  // crosses when the stock or range changes (`arrival`, `crossing`, range
+  // marks, and `drawingIn`'s landing hold), so a refresh never sends the
+  // animal back or blinks the marks.
   property var morphFrom: null
+  property int bendRev: 0
+  property bool refreshBend: false
   property real beat: 1
   readonly property real morph: 1 - Math.pow(1 - beat, 3)
+  property real switchBeat: 1
+  readonly property real switchMorph: 1 - Math.pow(1 - switchBeat, 3)
   property bool stockSwitch: false
-  readonly property real arrival: stockSwitch ? morph : 1
+  readonly property real arrival: stockSwitch ? switchMorph : 1
   // Smooth eases on OutCubic, retro steps evenly in time: drives the header
   // animal across both stock switches and range switches.
-  readonly property real crossing: beat < 1 ? (retro ? beat : morph) : 1
+  readonly property real crossing: switchBeat < 1 ? (retro ? switchBeat : switchMorph) : 1
+  readonly property real switchProgress: switchMorph
   property real replayPosition: 0
   readonly property bool replayRunning: replayAnim.running
   // What plays alongside keeps to it, and to its InOutSine. The reader asks
@@ -120,9 +126,9 @@ Item {
   readonly property real replayX: replayRunning && scrubX >= 0 ? scrubX : -1
 
   // Each change of the view is compared with this once: another stock's
-  // chart, or another range's, bends out of the one on screen; one asked for
-  // and not ready keeps the chart on screen whole and still; new data for the
-  // same chart is taken as it is.
+  // chart, or another range's, bends out of the one on screen by fraction;
+  // new data for the same chart bends by trade time from what is on screen;
+  // one asked for and not ready keeps the chart on screen whole and still.
   property var seen: null
   onViewChanged: {
     var before = seen
@@ -138,15 +144,20 @@ Item {
     // that still holds their moment.
     if (moved || asked || (refreshed && scrubT && !covers(next, scrubT))) clearScrub()
     var stock = moved && !!last && !!next && last.symbol !== next.symbol
-    if (moved && !!last && !!next && (stock || last.range !== next.range)) {
-      if (shows) bend(geometryOf(last), stock)
+    if (moved && !!last && !!next && (stock || last.range !== next.range || last.failed !== next.failed)) {
+      if (shows) startSwitch(geometryOf(last), geometryOf(next), stock)
       else finish()
     } else if (moved) {
       if (shows) drawIn()
       else finish()
+    } else if (refreshed && !!last && !!next) {
+      if (shows && !scrubT && !replayRunning) startRefresh(geometryOf(last), geometryOf(next))
+      else if (!shows) finish()
     } else if (asked) {
-      drawInAnim.stop()
-      reveal = 1
+      if (!morphAnim.running) {
+        drawInAnim.stop()
+        reveal = 1
+      }
       if (loading && dimmed === 0 && surfaceOpen) slowTimer.restart()
     }
   }
@@ -169,7 +180,7 @@ Item {
   function scrubTo(fraction) {
     if (loading || !surfaceOpen) return
     // A scrub reads the chart it lands on.
-    if (morphAnim.running) endBend()
+    if (morphAnim.running || switchAnim.running) endBend()
     if (historyActive) {
       if (!historyShown) return
       var bar = History.historyBarAt(history, fraction)
@@ -185,7 +196,7 @@ Item {
   function nudgeScrub(steps) {
     if (loading) return
     // A scrub reads the chart it lands on.
-    if (morphAnim.running) endBend()
+    if (morphAnim.running || switchAnim.running) endBend()
     if (historyActive) {
       var drawn = historyShown ? History.drawnBars(history).length : 0
       if (drawn < 2) return
@@ -202,7 +213,7 @@ Item {
     scrubT = 0
   }
 
-  readonly property bool drawingIn: drawInAnim.running || morphAnim.running
+  readonly property bool drawingIn: drawInAnim.running || switchAnim.running
   function drawIn() {
     endBend()
     drawInAnim.restart()
@@ -211,16 +222,50 @@ Item {
   // `stock`: another stock, whose figures arrive with it; another range
   // keeps the price still. Smooth bends only between charts with a trade
   // each: else the new one draws in from its first trade, on the same beat.
-  function bend(from, stock) {
+  function startSwitch(from, to, stock) {
     drawInAnim.stop()
     reveal = 1
     morphAnim.stop()
+    switchAnim.stop()
+    if (Layout.duration(Style, Layout.SWITCH_MS) <= 0) {
+      endBend()
+      return
+    }
     stockSwitch = stock
-    var bends = retro || (!!ChartPaint.span(from) && !!ChartPaint.span(geometry))
+    refreshBend = false
+    var bends = retro || (!!ChartPaint.span(from) && !!ChartPaint.span(to))
     morphFrom = bends ? from : null
+    bendRev++
+    switchBeat = 0
+    beat = bends ? 0 : 1
+    switchAnim.start()
+    if (bends) morphAnim.start()
+    else drawInAnim.start()
+  }
+
+  // New data for the chart on screen: bends by trade time on the shape clock
+  // alone, re-anchoring from the frame on screen if another bend is running.
+  function startRefresh(from, to) {
+    if (Layout.duration(Style, Layout.SWITCH_MS) <= 0) {
+      endShape()
+      return
+    }
+    if (Chart.sameGeometry(from, to, 5e-4)) return
+    if (retro && !morphAnim.running && Chart.sameScale(from, to)) return
+    var bends = retro || (!!ChartPaint.span(from) && !!ChartPaint.span(to))
+    if (!bends) {
+      endShape()
+      if (!!ChartPaint.span(to) && !ChartPaint.span(from)) drawInAnim.restart()
+      return
+    }
+    drawInAnim.stop()
+    reveal = 1
+    morphAnim.stop()
+    refreshBend = true
+    morphFrom = from
+    bendRev++
     beat = 0
     morphAnim.start()
-    if (!bends) drawInAnim.start()
   }
 
   // What moves is shown at its end at once: for a surface no screen shows,
@@ -228,7 +273,7 @@ Item {
   property bool onScreen: true
   readonly property bool shows: surfaceOpen && onScreen
   function finish() {
-    if (morphAnim.running) endBend()
+    if (morphAnim.running || switchAnim.running) endBend()
     if (drawInAnim.running) {
       drawInAnim.stop()
       reveal = 1
@@ -242,11 +287,22 @@ Item {
     function onReduceMotionChanged() { if (Style.reduceMotion) root.finish() }
   }
 
-  function endBend() {
+  function endShape() {
     morphAnim.stop()
     beat = 1
     morphFrom = null
+    refreshBend = false
+  }
+
+  function endSwitch() {
+    switchAnim.stop()
+    switchBeat = 1
     stockSwitch = false
+  }
+
+  function endBend() {
+    endShape()
+    endSwitch()
   }
 
   // While the chart asked for is on its way, the one on screen stays whole and
@@ -292,6 +348,7 @@ Item {
     }
     drawInAnim.stop()
     morphAnim.stop()
+    switchAnim.stop()
     slowTimer.stop()
     dimAnim.stop()
   }
@@ -328,7 +385,16 @@ Item {
     property: "beat"
     to: 1
     duration: Layout.duration(Style, Layout.SWITCH_MS)
-    onFinished: root.endBend()
+    onFinished: root.endShape()
+  }
+
+  NumberAnimation {
+    id: switchAnim
+    target: root
+    property: "switchBeat"
+    to: 1
+    duration: Layout.duration(Style, Layout.SWITCH_MS)
+    onFinished: root.endSwitch()
   }
 
   NumberAnimation {

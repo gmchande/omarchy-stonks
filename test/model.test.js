@@ -2994,6 +2994,162 @@ test("a chart of one trade grows out of the other's line into its own dot, and s
   expect(Morph.frame(out, 1 - 1e-9).lone[0].share).toBeCloseTo(0, 6)
 })
 
+describe("new data for the chart on screen bends by trade time without folding or shifting shared trades", () => {
+  const Morph = load("ChartPaint.js")
+  const Chart = load("Chart.js")
+  const History = load("History.js")
+  const open = at(WED, "09:30"), close = at(WED, "16:00"), postEnd = at(WED, "20:00")
+  const makeQuote = (bars, regEnd = close) => ({
+    symbol: "NVDA", currency: "USD", exchange: "NASDAQ", instrumentType: "EQUITY", crypto: false,
+    prevClose: 140, price: bars.at(-1).p, marketTime: bars.at(-1).t, priceDigits: 2,
+    gmtoffset: -14400, zoneName: "EDT", clocks: [{ start: open - 86400, end: postEnd + 86400, offset: -14400, zone: "EDT" }],
+    session: { pre: { start: at(WED, "04:00"), end: open }, regular: { start: open, end: regEnd }, post: { start: regEnd, end: postEnd } },
+    current: { pre: { start: at(WED, "04:00"), end: open }, regular: { start: open, end: regEnd }, post: { start: regEnd, end: postEnd } },
+    points: bars
+  })
+  const nonDecreasingX = pts => pts.every((p, i) => i === 0 || p.x >= pts[i - 1].x - 1e-12)
+
+  test("adding 1, 2, or 15 bars at the same axis and scale keeps earlier trades still and never folds backwards", () => {
+    const baseBars = Array.from({ length: 20 }, (_, i) => ({ t: open + i * 300, p: 138 + (i % 5) * 1.1 + (i === 0 ? -2 : i === 4 ? 4 : 0) }))
+    for (const add of [1, 2, 15]) {
+      const moreBars = baseBars.concat(Array.from({ length: add }, (_, k) => ({ t: open + (20 + k) * 300, p: 139 + (k % 3) * 0.6 })))
+      const g1 = Chart.chartGeometry(makeQuote(baseBars), calendars)
+      const g2 = Chart.chartGeometry(makeQuote(moreBars), calendars)
+      expect([g1.start, g1.end, g1.lo, g1.hi]).toEqual([g2.start, g2.end, g2.lo, g2.hi])
+      const p = Morph.plan(g1, g2, true)
+      expect(p.timed).toBe(true)
+      for (const frac of [0.05, 0.25, 0.5, 0.8, 0.99]) {
+        const f = Morph.frame(p, frac)
+        expect(nonDecreasingX(f.points)).toBe(true)
+        for (const orig of g1.points) {
+          const match = f.points.find(pt => Math.abs(pt.t - orig.t) < 1e-6)
+          expect(match).toBeDefined()
+          expect(Math.abs(match.x - orig.x)).toBeLessThan(1e-12)
+          expect(Math.abs(match.y - orig.y)).toBeLessThan(1e-12)
+        }
+      }
+    }
+  })
+
+  test("16:00 to 20:00 close compression, dropped strays, mid-refresh re-anchoring, ranges, and retro refresh waves stay monotonic and keep flags", () => {
+    const regBars = Array.from({ length: 79 }, (_, i) => ({ t: open + i * 300, p: 140 + Math.sin(i * 0.3) * 2 }))
+    const postBars = regBars.concat([
+      { t: close + 300, p: 141.2 },
+      { t: close + 600, p: 141.6 }
+    ])
+    const preClose = Chart.chartGeometry(Chart.sessionDay(makeQuote(regBars), close - 30, calendars.calendars.US), calendars)
+    const afterClose = Chart.chartGeometry(Chart.sessionDay(makeQuote(postBars), close + 600, calendars.calendars.US), calendars)
+    expect([preClose.end, afterClose.end]).toEqual([close, postEnd])
+    const closePlan = Morph.plan(preClose, afterClose, true)
+    expect(Morph.frame(closePlan, 0)).toBe(preClose)
+    expect(Morph.frame(closePlan, 1)).toBe(afterClose)
+    for (const frac of [1e-6, 0.2, 0.5, 0.85, 1 - 1e-6]) {
+      const f = Morph.frame(closePlan, frac)
+      expect(nonDecreasingX(f.points)).toBe(true)
+      // Regular trades stay bright; unfolding after-hours trades stay faint/ext from frame 1.
+      const regSample = f.points.find(pt => Math.abs(pt.t - (open + 1800)) < 1e-3)
+      const postSample = f.points.find(pt => pt.t > close + 60)
+      expect([regSample.faint, regSample.ext]).toEqual([false, false])
+      expect([postSample.faint, postSample.ext]).toEqual([true, true])
+    }
+    // Mid-refresh re-anchor preserves timestamps and starts from the exact mid-bend frame.
+    const mid = Morph.frame(closePlan, 0.4)
+    const laterClose = Chart.chartGeometry(Chart.sessionDay(makeQuote(postBars.concat([{ t: close + 900, p: 142.8 }])), close + 900, calendars.calendars.US), calendars)
+    const reanchored = Morph.plan(mid, laterClose, true)
+    expect(reanchored.timed).toBe(true)
+    expect(Morph.frame(reanchored, 0)).toBe(mid)
+    expect(nonDecreasingX(Morph.frame(reanchored, 0.3).points)).toBe(true)
+
+    // Dropped stray bar melts smoothly into the line without moving neighbors' x.
+    const withStray = Chart.chartGeometry(makeQuote([
+      { t: open, p: 140 }, { t: open + 300, p: 140.5 }, { t: open + 600, p: 149 }, { t: open + 900, p: 140.7 }
+    ]), calendars)
+    const clean = Chart.chartGeometry(makeQuote([
+      { t: open, p: 140 }, { t: open + 300, p: 140.5 }, { t: open + 900, p: 140.7 }
+    ]), calendars)
+    const strayMid = Morph.frame(Morph.plan(withStray, clean, true), 0.5)
+    expect(nonDecreasingX(strayMid.points)).toBe(true)
+
+    // Range gaining a bar bends smoothly by time.
+    const hBars = Array.from({ length: 6 }, (_, i) => ({ t: open - (6 - i) * 86400, o: 130 + i, h: 132 + i, l: 129 + i, c: 131 + i, v: 100 }))
+    const hg1 = History.historyGeometry({ range: "1W", interval: "1d", baseline: 130, bars: hBars })
+    const hg2 = History.historyGeometry({ range: "1W", interval: "1d", baseline: 130, bars: hBars.concat([{ t: open, o: 137, h: 139, l: 136, c: 138, v: 100 }]) })
+    const hp = Morph.plan(hg1, hg2, true)
+    expect(hp.timed).toBe(true)
+    expect(nonDecreasingX(Morph.frame(hp, 0.5).points)).toBe(true)
+
+    // Retro refresh wave keeps cap lit, preserves per-column evenness, and keeps tick rows across an interrupted wave.
+    const gridA = Chart.retroGrid(preClose, 300, 120, 5, 1)
+    const gridB = Chart.retroGrid(Object.assign({}, afterClose, { baselineY: 0.2, aside: { from: 0, to: 0.6 } }), 300, 120, 5, 1)
+    const midWave = Morph.wave(gridA, gridB, 25, true)
+    expect(midWave.newest).toBeGreaterThanOrEqual(0)
+    expect(midWave.evens[10]).toBe(false)
+    expect(midWave.evens[40]).toBe(true)
+    const gridC = Chart.retroGrid(Object.assign({}, afterClose, { baselineY: 0.8 }), 300, 120, 5, 1)
+    const cutWave = Morph.wave(midWave, gridC, 10, false)
+    for (const tc of cutWave.tickCols) expect(tc.row).toBe(cutWave.baseRows[tc.col])
+  })
+})
+
+test("rows answered before a slowing bell take one normal-pace post-bell ask, and two-day batches strip unwanted before days on landing", () => {
+  const closeAt = at(WED, "16:00")
+  const stocks = { AAPL: usStock("AAPL"), NVDA: usStock("NVDA") }
+  // Answered at 15:59:30 (regular 60s pace): due once at 16:00:30, then 5 min (16:05:30) after answering in post-market.
+  const firstPost = M.quotesDue(["AAPL", "NVDA"], { AAPL: answered(closeAt - 30), NVDA: answered(closeAt - 30) }, {},
+    stocks, ["AAPL"], "AAPL", closeAt + 30, 60, M.calendarsAt(calendars, closeAt + 30))
+  expect(firstPost.due.sort()).toEqual(["AAPL", "NVDA"])
+  const secondPost = M.quotesDue(["AAPL", "NVDA"], { AAPL: answered(closeAt + 30), NVDA: answered(closeAt + 30) }, {},
+    stocks, ["AAPL"], "AAPL", closeAt + 90, 60, M.calendarsAt(calendars, closeAt + 90))
+  expect(secondPost).toEqual({ due: ["AAPL"], next: closeAt + 330 })
+
+  // Tokyo morning close into lunch (11:30 JST): answered 30s before lunch takes one 60s poll at 11:30:30, then 15m lunch pace.
+  const tse = calendars.calendars.JPX
+  const lunchStart = M.epochAt(tse, WED, "11:30")
+  const toyota = {
+    symbol: "7203.T", currency: "JPY", exchange: "TSE", instrumentType: "EQUITY", crypto: false,
+    prevClose: 2500, price: 2510, marketTime: lunchStart - 30,
+    session: { pre: null, regular: { start: M.epochAt(tse, WED, "09:00"), end: M.epochAt(tse, WED, "15:30") }, post: null },
+    current: { pre: null, regular: { start: M.epochAt(tse, WED, "09:00"), end: M.epochAt(tse, WED, "15:30") }, post: null },
+    points: [{ t: lunchStart - 300, p: 2510 }]
+  }
+  expect(M.quotesDue(["7203.T"], { "7203.T": answered(lunchStart - 30) }, {}, { "7203.T": toyota }, [], "",
+    lunchStart + 30, 60, M.calendarsAt(calendars, lunchStart + 30)).due).toEqual(["7203.T"])
+  expect(M.quotesDue(["7203.T"], { "7203.T": answered(lunchStart + 30) }, {}, { "7203.T": toyota }, [], "",
+    lunchStart + 90, 60, M.calendarsAt(calendars, lunchStart + 90))).toEqual({ due: [], next: lunchStart + 930 })
+
+  // Shared 2-day spark batch drops `before` for an INDEX (^GSPC at 09:35) and for a quiet 1-bar equity past HOLD_LIMIT (SPCX at 11:00).
+  const openAt = at(WED, "09:30")
+  const yesterday = {
+    session: { pre: null, regular: { start: openAt - 86400, end: closeAt - 86400 }, post: null },
+    points: [{ t: openAt - 86400, p: 99 }, { t: closeAt - 86400, p: 100 }],
+    dayOpen: 99, openSession: openAt - 86400, dayLow: 99, dayHigh: 100
+  }
+  const gspc2d = {
+    ...usStock("^GSPC"), symbol: "^GSPC", instrumentType: "INDEX",
+    session: { pre: null, regular: { start: openAt, end: closeAt }, post: null },
+    points: [{ t: openAt, p: 5800 }], before: yesterday
+  }
+  const spcx2d = {
+    ...usStock("SPCX"), symbol: "SPCX",
+    points: [{ t: openAt + 300, p: 25 }], before: yesterday
+  }
+  const active2d = {
+    ...usStock("NVDA"), symbol: "NVDA",
+    points: [{ t: openAt, p: 140 }], before: yesterday
+  }
+  const reqs = [{ symbols: ["^GSPC", "NVDA"], spark: true }]
+  const morningLand = M.quotesLanded({ quotes: {}, entries: {}, asked: { "^GSPC": openAt, NVDA: openAt }, tries: {}, toJudge: [] },
+    reqs, [{ index: 0, kind: "ok", outcomes: { "^GSPC": { quote: gspc2d, unjudged: false }, NVDA: { quote: active2d, unjudged: false } } }],
+    ["^GSPC", "NVDA"], calendars, openAt + 300)
+  expect(morningLand.quotes["^GSPC"].before).toBeNull()
+  expect(morningLand.quotes.NVDA.before).not.toBeNull()
+
+  const elevenLand = M.quotesLanded({ quotes: {}, entries: {}, asked: { SPCX: openAt + 5400 }, tries: {}, toJudge: [] },
+    [{ symbols: ["SPCX"], spark: true }], [{ index: 0, kind: "ok", outcomes: { SPCX: { quote: spcx2d, unjudged: false } } }],
+    ["SPCX"], calendars, openAt + 5400)
+  expect(elevenLand.quotes.SPCX.before).toBeNull()
+})
+
 test("prototype keys like __proto__, constructor, and toString do not collide in quote, search, or row maps", () => {
   const Rows = load("Layout.js")
   const chart = M.parseChart({

@@ -20,14 +20,22 @@ var REFRESH_AGAIN = 10
 
 var TRIES = 3
 
-// Reads each calendar once, not once a listing.
+// Reads each calendar once per moment, not once a listing.
 function calendarsAt(calendars, now) {
   var read = new Map()
+  var atTimes = null
   var lookup = Calendar.calendarLookup(calendars)
-  return function(quote) {
+  return function(quote, at) {
     var cal = lookup(quote)
-    if (!read.has(cal)) read.set(cal, Calendar.calendarNow(cal, now, calendars))
-    return read.get(cal)
+    if (at === undefined || at === now) {
+      if (!read.has(cal)) read.set(cal, Calendar.calendarNow(cal, now, calendars))
+      return read.get(cal)
+    }
+    if (!atTimes) atTimes = new Map()
+    var bucket = atTimes.get(at)
+    if (!bucket) { bucket = new Map(); atTimes.set(at, bucket) }
+    if (!bucket.has(cal)) bucket.set(cal, Calendar.calendarNow(cal, at, calendars))
+    return bucket.get(cal)
   }
 }
 
@@ -101,9 +109,17 @@ function quotesDue(watched, entries, asked, quotes, charted, featured, now, inte
     var cal = calNow(quotes[s])
     var quiet = s === featured || entry.status !== "ok" ? 0 : quietUntil(quotes[s], entry.receivedAt, now, cal, dayOf)
     // A batch can take a refresh early, but never before the market reopens.
+    // An answer given before a bell or break keeps the faster pace in force
+    // then for one post-boundary refresh before settling to the slower pace.
     if (entry.answeredAt > now) at[s] = now
     else if (quiet) next = next ? Math.min(next, quiet) : quiet
-    else at[s] = entry.answeredAt + quoteCadence(quotes[s], now, interval, charted.indexOf(s) >= 0, cal)
+    else {
+      var isCharted = charted.indexOf(s) >= 0
+      var pace = quoteCadence(quotes[s], now, interval, isCharted, cal)
+      if (entry.answeredAt > 0 && entry.answeredAt < now && entry.answeredAt + pace > now)
+        pace = Math.min(pace, quoteCadence(quotes[s], entry.answeredAt, interval, isCharted, calNow(quotes[s], entry.answeredAt)))
+      at[s] = entry.answeredAt + pace
+    }
   })
   var symbols = Object.keys(at)
   var asking = symbols.some(function(s) { return at[s] <= now })
@@ -260,6 +276,8 @@ function quotesLanded(held, requests, got, symbols, calendars, now) {
       entries[symbol] = { status: "ok", receivedAt: prevEntry && prevEntry.receivedAt > 0 ? prevEntry.receivedAt : now, answeredAt: now }
       return false
     }
+    if (answered.before && !twoDays(answered, now, calendars))
+      answered = Object.assign({}, answered, { before: null })
     var carried = Chart.carryClose(previous, answered, calendars, now)
     // It keeps the listing date its quote was given (`Overnight.withListDates`),
     // so an unchanged answer stays the same quote.

@@ -21,7 +21,6 @@ Item {
   id: root
 
   property var geometry: null
-  property string stock: ""
   property color upColor: Commons.Color.foreground
   property color downColor: Commons.Color.urgent
   property color baselineColor: Layout.dimmer(Commons.Color.foreground, Commons.Color.background)
@@ -41,6 +40,9 @@ Item {
   // The chart this one bends out of, and how far it has come, 0 to 1.
   property var morphFrom: null
   property real morph: 1
+  property int bendRev: 0
+  property bool refreshing: false
+  property real switchProgress: 1
   // A replay's place, 0..1, or -1 without one: the ink draws in behind it.
   property real replayX: -1
   // The dot ripples while the market trades: three pulses when a new price
@@ -73,55 +75,17 @@ Item {
   // comes mid-bend bends on from the frame on screen.
   property var bendFrom: null
   property var lastShown: null
-  onMorphFromChanged: bendFrom = morphFrom && morph < 1 && lastShown ? lastShown : morphFrom
-  readonly property var plan: bendFrom && geometry ? ChartPaint.plan(bendFrom, geometry) : null
-
-  // A live tick on the same 1D day glides the newest point and live dot on the
-  // digits' 260 ms beat, stopping within half a pixel.
-  property var prevGeometry: null
-  property string prevStock: ""
-  property var tailFrom: null
-  property real tailT: 1
-  function endTail() {
-    tailAnim.stop()
-    tailT = 1
-    tailFrom = null
+  function syncBendFrom() {
+    bendFrom = morphFrom && morph < 1 && lastShown ? lastShown : morphFrom
   }
+  onMorphFromChanged: syncBendFrom()
+  onBendRevChanged: syncBendFrom()
+  readonly property var plan: bendFrom && geometry ? ChartPaint.plan(bendFrom, geometry, refreshing) : null
+
   function settle() {
-    endTail()
     bloomAnim.stop()
     bloomed = 1
   }
-  function tailGeometry(g, from, t) {
-    if (!g || !from || !g.points || !g.points.length) return g
-    var pts = g.points.slice()
-    var last = pts[pts.length - 1]
-    pts[pts.length - 1] = Object.assign({}, last, {
-      x: from.x + (last.x - from.x) * t,
-      y: from.y + (last.y - from.y) * t
-    })
-    return Object.assign({}, g, { points: pts })
-  }
-  NumberAnimation {
-    id: tailAnim
-    target: root
-    property: "tailT"
-    to: 1
-    duration: Layout.duration(Style, Layout.SWITCH_MS)
-    easing.type: Easing.OutCubic
-    onFinished: root.endTail()
-  }
-  onTailTChanged: if (tailAnim.running && tailFrom && geometry) {
-    var to = Chart.newestPoint(geometry)
-    if (!to) { endTail(); return }
-    var rem = 1 - tailT
-    if (Math.hypot((to.x - tailFrom.x) * rem * (width - pad * 2), (to.y - tailFrom.y) * rem * (height - pad * 2)) < 0.5)
-      endTail()
-  }
-  onMorphChanged: if (morph < 1 && tailAnim.running) endTail()
-  onRevealChanged: if (reveal < 1 && tailAnim.running) endTail()
-  onStillChanged: if (still && tailAnim.running) tailAnim.pause()
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.endTail() })
   Connections {
     target: Style
     ignoreUnknownSignals: true
@@ -130,7 +94,6 @@ Item {
 
   readonly property var shown: plan && morph < 1
     ? ChartPaint.frame(plan, morph, moving ? width - pad * 2 : 0, moving ? height - pad * 2 : 0)
-    : tailFrom && tailT < 1 && geometry ? tailGeometry(geometry, tailFrom, tailT)
     : geometry
   readonly property var lastPoint: Chart.newestPoint(shown)
   readonly property bool day: !!geometry && geometry.day === true
@@ -154,7 +117,7 @@ Item {
   // What is laid over the ink shows once the ink has drawn past it, and as a
   // chart bends into this one, over the second half (`HeroBand.RangeMarks`).
   readonly property real inkDrawn: curtain.width
-  readonly property real marksShown: Math.max(0, Math.min(1, morph * 2 - 1))
+  readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // Each side's wash adds the lightness the up colour's does at 16%
   // (`Layout.washAlpha`), so a down day's reads as strongly as an up day's.
   readonly property real aboveWash: Layout.washAlpha(aboveColor, upColor, ground, 0.16, 1)
@@ -181,9 +144,9 @@ Item {
     return out.join(",")
   }
   readonly property bool morphing: !!plan && morph < 1
-  // Plain joins and one stroke pass during a morph keep 120 Hz frames under
-  // budget; a resting, live-tail, held or replayed chart always draws exact.
-  readonly property bool moving: !still && morphing
+  // Plain joins and one stroke pass during a switch keep 120 Hz frames under
+  // budget; a resting, refreshing, held or replayed chart always draws exact.
+  readonly property bool moving: !still && morphing && !refreshing
   function repaintBase() {
     if (root.visible) { base.dirty = false; base.requestPaint() }
     else base.dirty = true
@@ -204,40 +167,7 @@ Item {
 
   onShownChanged: repaintInk()
   onMovingChanged: repaintInk()
-  onGeometryChanged: {
-    var prev = prevGeometry
-    var wasStock = prevStock
-    prevGeometry = geometry
-    prevStock = stock
-    if (marks) marks.requestPaint()
-    if (!geometry || !prev || !surfaceOpen || still || !seen || !visible
-      || morph < 1 || reveal < 1 || replayX >= 0
-      || Layout.duration(Style, Layout.SWITCH_MS) <= 0) {
-      endTail()
-      return
-    }
-    if (wasStock !== stock || !prev.day || !geometry.day || prev.start !== geometry.start
-      || (!prev.aside) !== (!geometry.aside)) {
-      endTail()
-      return
-    }
-    var from = (tailAnim.running && lastShown ? Chart.newestPoint(lastShown) : null) || Chart.newestPoint(prev)
-    var to = Chart.newestPoint(geometry)
-    if (!from || !to) {
-      endTail()
-      return
-    }
-    var dx = (to.x - from.x) * (width - pad * 2)
-    var dy = (to.y - from.y) * (height - pad * 2)
-    if (Math.hypot(dx, dy) < 0.5) {
-      endTail()
-      return
-    }
-    tailAnim.stop()
-    tailFrom = { x: from.x, y: from.y }
-    tailT = 0
-    tailAnim.start()
-  }
+  onGeometryChanged: if (marks) marks.requestPaint()
   onBaselineColorChanged: repaintInk()
   onAboveWashChanged: repaintInk()
   onBelowWashChanged: repaintInk()

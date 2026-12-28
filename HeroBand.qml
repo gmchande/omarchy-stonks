@@ -51,6 +51,9 @@ Item {
   property var morphFrom: null
   property real morph: 1
   property real beat: 1
+  property int bendRev: 0
+  property bool refreshing: false
+  property real switchProgress: 1
   // While another stock arrives (`ChartMotion.arrival`), its figures roll
   // no digits (`Hero`).
   property real arrival: 1
@@ -286,7 +289,6 @@ Item {
           objectName: "smoothChart"
           plotInset: 16 * weight
           geometry: root.geometry
-          stock: root.symbol
           up: root.view ? root.view.dayUp : true
           upColor: root.look.upColor
           downColor: root.look.downColor
@@ -298,6 +300,9 @@ Item {
           replayX: root.replayX
           morphFrom: root.morphFrom
           morph: root.morph
+          bendRev: root.bendRev
+          refreshing: root.refreshing
+          switchProgress: root.switchProgress
           live: root.live && !root.look.retro
           newestPrice: root.newestPrice
           initialPlayedFor: root.smoothPlayedFor
@@ -336,6 +341,9 @@ Item {
           replayX: root.replayX
           morphFrom: root.morphFrom
           morph: root.beat
+          bendRev: root.bendRev
+          refreshing: root.refreshing
+          switchProgress: root.switchProgress
         }
       }
 

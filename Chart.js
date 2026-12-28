@@ -165,6 +165,7 @@ function chartGeometry(quote, calendars) {
     out.push({
       x: axisFraction(axis, pts[k].t),
       y: 1 - (pts[k].p - lo) / (hi - lo),
+      t: pts[k].t,
       ext: session !== "reg",
       dim: dim,
       faint: stepped ? dim : session !== "reg",
@@ -205,6 +206,40 @@ function hasBaseline(geometry) {
 function asideAt(geometry, x) {
   var aside = geometry.aside
   return !!aside && x >= aside.from && (x < aside.to || aside.to >= 1)
+}
+
+function sameAside(a, b) {
+  return (!a) === (!b) && (!a || (a.from === b.from && a.to === b.to))
+}
+
+// Whether two geometries share the same axis, vertical range, baseline, and
+// aside bounds, so retro cells can update in place without sweeping a wave.
+function sameScale(a, b) {
+  return !!a && !!b && a.day === b.day && a.start === b.start && a.end === b.end
+    && a.lo === b.lo && a.hi === b.hi && a.baselineY === b.baselineY && sameAside(a.aside, b.aside)
+}
+
+// Whether two geometries draw identically (within optional `eps`), so a quiet
+// refresh or three-decimal spark rounding starts no bend.
+function sameGeometry(a, b, eps) {
+  if (a === b) return true
+  if (!a || !b || a.day !== b.day || !sameAside(a.aside, b.aside)) return false
+  var tol = eps > 0 ? eps : 0
+  if (a.baselineY !== b.baselineY) {
+    if (!(tol > 0 && hasBaseline(a) && hasBaseline(b) && Math.abs(a.baselineY - b.baselineY) <= tol)) return false
+  }
+  var ta = a.ticks || [], tb = b.ticks || []
+  if (ta.length !== tb.length) return false
+  for (var t = 0; t < ta.length; t++) if (Math.abs(ta[t] - tb[t]) > tol) return false
+  var pa = a.points || [], pb = b.points || []
+  if (pa.length !== pb.length) return false
+  for (var i = 0; i < pa.length; i++) {
+    var x = pa[i], y = pb[i]
+    if (Math.abs(x.x - y.x) > tol || Math.abs(x.y - y.y) > tol
+        || !!x.ext !== !!y.ext || !!x.dim !== !!y.dim || !!x.faint !== !!y.faint
+        || !!x.brk !== !!y.brk || !!x.untraded !== !!y.untraded || !!x.rangeStart !== !!y.rangeStart) return false
+  }
+  return true
 }
 
 // Without the drawing: a scrub step asks it of every row. A quote with the
@@ -283,14 +318,19 @@ function stepTime(quote, t, steps, last) {
 function retroGrid(geometry, width, height, pixel, gap) {
   var pitch = pixel + gap
   var columns = Math.max(1, Math.floor(width / pitch))
-  var g = { pitch: pitch, columns: columns, rows: Math.max(1, Math.floor(height / pixel)), baseRow: 0, asideFrom: columns, asideTo: columns, levels: [], above: [], dim: [], faint: [], newest: -1, ownStart: false, based: false }
+  var g = { pitch: pitch, columns: columns, rows: Math.max(1, Math.floor(height / pixel)), baseRow: 0, asideFrom: columns, asideTo: columns, levels: [], above: [], dim: [], faint: [], newest: -1, ownStart: false, based: false, even: false, tickCols: [] }
   if (!geometry || !geometry.points) return g
   g.based = hasBaseline(geometry)
   g.baseRow = g.based ? Math.round(geometry.baselineY * (g.rows - 1)) : g.rows - 1
+  g.even = geometry.day === true && !geometry.aside
   var aside = geometry.aside
   if (aside) {
     g.asideFrom = Math.floor(aside.from * columns)
     g.asideTo = aside.to >= 1 ? columns : Math.floor(aside.to * columns)
+  }
+  if (g.based && geometry.ticks) {
+    for (var ti = 0; ti < geometry.ticks.length; ti++)
+      g.tickCols.push({ col: Math.min(columns - 1, Math.floor(geometry.ticks[ti] * columns)), row: g.baseRow })
   }
   var pts = geometry.points
   g.ownStart = pts.length > 1 && columns > 1 && !!pts[0].rangeStart

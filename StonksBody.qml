@@ -1000,7 +1000,9 @@ Item {
     symbol: root.shownSymbol; view: root.featured; quote: root.featuredQuote
     day: root.featuredDay; latest: motion.latest; geometry: root.featuredGeometry
     scrubX: root.scrubX; reveal: motion.reveal; replayX: motion.replayX
-    morphFrom: motion.morphFrom; morph: motion.morph; beat: motion.beat; arrival: motion.arrival
+    morphFrom: motion.morphFrom; morph: motion.morph; beat: motion.beat
+    bendRev: motion.bendRev; refreshing: motion.refreshBend; switchProgress: motion.switchProgress
+    arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight()); replayRunning: motion.replayRunning
     rangeOptions: root.rangeOptions; range: root.range; volume: root.volume; rangeMarks: root.rangeMarks
     baselineText: root.baselineText; yearLine: root.yearLine; now: root.now

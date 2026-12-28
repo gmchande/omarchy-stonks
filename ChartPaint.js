@@ -429,12 +429,155 @@ function asideAlong(chart, aside, other) {
   return { from: along(s, x.from), to: along(s, x.to), edge: x.to >= 1 }
 }
 
+function timedAside(aside, other) {
+  var x = aside || (other.from <= 0 ? { from: other.from, to: other.from } : { from: other.to, to: other.to })
+  return { from: x.from, to: x.to, edge: x.to >= 1 }
+}
+
+function hasTimes(g) {
+  if (!g || !g.points || g.points.length < 1) return false
+  for (var i = 0; i < g.points.length; i++) {
+    var t = g.points[i].t
+    if (typeof t !== "number" || !isFinite(t)) return false
+    if (i > 0 && t < g.points[i - 1].t) return false
+  }
+  return true
+}
+
+function stretchesTimed(pts, us, key) {
+  var n = pts.length, uMin = us[0], uMax = us[n - 1]
+  var first = -1, last = -1
+  for (var i = 0; i < n; i++) {
+    if (pts[i][key]) continue
+    if (first < 0) first = i
+    last = i
+  }
+  if (first < 0) return { all: true, min: uMin, max: uMax, hasLead: false, lead: uMax, hasTrail: false, trail: uMin, inner: [] }
+  var inner = []
+  for (var k = first + 1; k < last; k++) {
+    if (!pts[k][key]) continue
+    var from = k
+    while (pts[k + 1][key]) k++
+    inner.push([us[from - 1], us[k + 1]])
+  }
+  return {
+    all: false, min: uMin, max: uMax,
+    hasLead: first > 0, lead: first > 0 ? us[first] : uMin,
+    hasTrail: last < n - 1, trail: last < n - 1 ? us[last] : uMax,
+    inner: inner
+  }
+}
+
+function stretchesAtTimed(fa, fb, t) {
+  if (fa.all && fb.all) return { lead: 2, trail: 1, inner: [] }
+  if (fa.all) {
+    var la = fb.hasLead ? Math.max(fa.max, fb.lead) : (fa.max < fb.min ? fb.min : 1.0001)
+    var lb = fb.hasLead ? fb.lead : 0
+    var tb = fb.hasTrail ? fb.trail : 1
+    return { lead: lerp(la, lb, t), trail: lerp(1, tb, t), inner: shrunk(fb.inner, t) }
+  }
+  if (fb.all) {
+    var la2 = fa.hasLead ? fa.lead : 0
+    var lb2 = fa.hasLead ? Math.max(fb.max, fa.lead) : (fb.max < fa.min ? fa.min : 1.0001)
+    var ta2 = fa.hasTrail ? fa.trail : 1
+    return { lead: lerp(la2, lb2, t), trail: lerp(ta2, 1, t), inner: shrunk(fa.inner, 1 - t) }
+  }
+  var lead = !fa.hasLead && !fb.hasLead ? 0
+    : fa.hasLead && fb.hasLead ? lerp(fa.lead, fb.lead, t)
+    : fb.hasLead ? lerp(Math.min(fa.min, fb.lead), fb.lead, t)
+    : lerp(fa.lead, Math.min(fb.min, fa.lead), t)
+  var trail = !fa.hasTrail && !fb.hasTrail ? 1
+    : fa.hasTrail && fb.hasTrail ? lerp(fa.trail, fb.trail, t)
+    : fb.hasTrail ? lerp(Math.max(fa.max, fb.trail), fb.trail, t)
+    : lerp(fa.trail, Math.max(fb.max, fa.trail), t)
+  return { lead: lead, trail: trail, inner: shrunk(fa.inner, 1 - t).concat(shrunk(fb.inner, t)) }
+}
+
+function readTimed(g, uOf) {
+  var pts = g.points
+  var lone = pts.length === 1
+  var us = pts.map(function(p) { return uOf(p.t) })
+  var flags = {}
+  ;["faint", "ext"].forEach(function(key) { flags[key] = stretchesTimed(pts, us, key) })
+  var gaps = [], holds = []
+  for (var i = 1; i < pts.length; i++) {
+    if (pts[i].brk) gaps.push([us[i - 1], us[i]])
+    else if (pts[i].untraded) holds.push([us[i - 1], us[i]])
+  }
+  return { g: g, real: g, lone: lone, us: us, min: us[0], max: us[us.length - 1], flags: flags, gaps: gaps, holds: holds }
+}
+
+function sampleAt(chart, k, u) {
+  var pts = chart.g.points, n = pts.length
+  if (u <= chart.us[0]) return { x: pts[0].x, y: pts[0].y }
+  if (k >= n || u >= chart.us[n - 1]) return { x: pts[n - 1].x, y: pts[n - 1].y }
+  if (chart.us[k] === u) return { x: pts[k].x, y: pts[k].y }
+  var f = (u - chart.us[k - 1]) / (chart.us[k] - chart.us[k - 1])
+  return {
+    x: lerp(pts[k - 1].x, pts[k].x, f),
+    y: pts[k].untraded ? pts[k - 1].y : lerp(pts[k - 1].y, pts[k].y, f)
+  }
+}
+
+function placesTimed(a, b) {
+  var u = [], xa = [], ya = [], xb = [], yb = []
+  var i = 0, j = 0, na = a.us.length, nb = b.us.length
+  var ka = 0, kb = 0
+  while (i < na || j < nb) {
+    var ua = i < na ? a.us[i] : Infinity
+    var ub = j < nb ? b.us[j] : Infinity
+    var cur = ua <= ub ? ua : ub
+    while (i < na && a.us[i] === cur) i++
+    while (j < nb && b.us[j] === cur) j++
+    if (u.length && cur <= u[u.length - 1]) continue
+    while (ka < na && a.us[ka] < cur) ka++
+    while (kb < nb && b.us[kb] < cur) kb++
+    var pa = sampleAt(a, ka, cur)
+    var pb = sampleAt(b, kb, cur)
+    u.push(cur)
+    xa.push(pa.x); ya.push(pa.y)
+    xb.push(pb.x); yb.push(pb.y)
+  }
+  return { u: u, xa: xa, ya: ya, xb: xb, yb: yb }
+}
+
+function timedSpans(list, otherMin, otherMax, share, fn) {
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i]
+    if (s[0] >= otherMax || s[1] <= otherMin) out.push([s[0], s[1]])
+    else {
+      var part = fn([s], share)
+      if (part.length) out.push(part[0])
+    }
+  }
+  return out
+}
+
 // Null when either chart can't bend; `from` and `to` are geometries the
-// smooth painter draws.
-function plan(from, to) {
+// smooth painter draws. When `byTime` is true and both geometries carry
+// timestamps, shared trades match by time so new bars unfold from the tip
+// without shifting earlier trades or folding backwards.
+function plan(from, to, byTime) {
   var sa = span(from)
   var sb = span(to)
   if (!sa || !sb) return null
+  if (byTime && hasTimes(from) && hasTimes(to)) {
+    var pa = from.points, pb = to.points
+    var tMin = Math.min(pa[0].t, pb[0].t), tMax = Math.max(pa[pa.length - 1].t, pb[pb.length - 1].t)
+    if (tMax > tMin) {
+      var uOf = function(sec) { return (sec - tMin) / (tMax - tMin) }
+      var ta = readTimed(from, uOf)
+      var tb = readTimed(to, uOf)
+      var tat = placesTimed(ta, tb)
+      var tAside = from.aside || to.aside
+        ? { a: timedAside(from.aside, to.aside), b: timedAside(to.aside, from.aside) } : null
+      return { timed: true, tMin: tMin, tMax: tMax, a: ta, b: tb, u: tat.u, xa: tat.xa, xb: tat.xb, ya: tat.ya, yb: tat.yb, aside: tAside }
+    }
+    var sameT = plan(from, to, false)
+    if (sameT) { sameT.keepTimes = true; sameT.tMin = tMin; sameT.tMax = tMax }
+    return sameT
+  }
   var a = read(from, sa)
   var b = read(to, sb)
   var at = places(a, b)
@@ -581,11 +724,20 @@ function frame(p, t, plotW, plotH) {
   if (t <= 0) return p.a.real
   if (t >= 1) return p.b.real
   var a = p.a, b = p.b
-  var gaps = joined(shrunk(a.gaps, 1 - t).concat(shrunk(b.gaps, t)))
-  var holds = toEnd(a.holds, 1 - t).concat(toEnd(b.holds, t))
-  var faint = stretchesAt(a.flags.faint, b.flags.faint, t)
-  var ext = stretchesAt(a.flags.ext, b.flags.ext, t)
-  var xAt = function(u) { return lerp(a.s.a + u * (a.s.b - a.s.a), b.s.a + u * (b.s.b - b.s.a), t) }
+  var gaps = p.timed
+    ? joined(timedSpans(a.gaps, b.min, b.max, 1 - t, shrunk).concat(timedSpans(b.gaps, a.min, a.max, t, shrunk)))
+    : joined(shrunk(a.gaps, 1 - t).concat(shrunk(b.gaps, t)))
+  var holds = p.timed
+    ? timedSpans(a.holds, b.min, b.max, 1 - t, toEnd).concat(timedSpans(b.holds, a.min, a.max, t, toEnd))
+    : toEnd(a.holds, 1 - t).concat(toEnd(b.holds, t))
+  var faint = p.timed ? stretchesAtTimed(a.flags.faint, b.flags.faint, t) : stretchesAt(a.flags.faint, b.flags.faint, t)
+  var ext = p.timed ? stretchesAtTimed(a.flags.ext, b.flags.ext, t) : stretchesAt(a.flags.ext, b.flags.ext, t)
+  var xLinear = p.timed ? null : function(u) { return lerp(a.s.a + u * (a.s.b - a.s.a), b.s.a + u * (b.s.b - b.s.a), t) }
+  var xBetween = function(k, u) {
+    if (!p.timed) return xLinear(u)
+    var f = (u - p.u[k - 1]) / (p.u[k] - p.u[k - 1])
+    return lerp(lerp(p.xa[k - 1], p.xa[k], f), lerp(p.xb[k - 1], p.xb[k], f), t)
+  }
   var yAt = function(k, u) {
     // Between places `k - 1` and `k`.
     var f = (u - p.u[k - 1]) / (p.u[k] - p.u[k - 1])
@@ -603,16 +755,19 @@ function frame(p, t, plotW, plotH) {
   gaps.forEach(function(s) { cuts.push(s[0], s[1]) })
   cuts = cuts.filter(function(c) { return c > 0 && c < 1 }).sort(function(x, y) { return x - y })
   var us = []
+  var xs = []
   var ys = []
   var c = 0
   for (var k = 0; k < p.u.length; k++) {
     for (; c < cuts.length && cuts[c] <= p.u[k]; c++) {
       if (cuts[c] < p.u[k] && cuts[c] > us[us.length - 1]) {
         us.push(cuts[c])
+        xs.push(xBetween(k, cuts[c]))
         ys.push(yAt(k, cuts[c]))
       }
     }
     us.push(p.u[k])
+    xs.push(p.timed ? lerp(p.xa[k], p.xb[k], t) : xLinear(p.u[k]))
     ys.push(lerp(p.ya[k], p.yb[k], t))
   }
   // Places inside a break are left out, and the one at its far edge starts
@@ -620,7 +775,9 @@ function frame(p, t, plotW, plotH) {
   var mergedHolds = joinedHolds(holds)
   var faintInner = joinedOpen(faint.inner)
   var extInner = joinedOpen(ext.inner)
+  var stampTime = p.timed || p.keepTimes
   var points = []
+  var aLonePt = null, bLonePt = null
   var g = 0, h = 0, fi = 0, ei = 0
   for (var i = 0; i < us.length; i++) {
     var u = us[i]
@@ -631,14 +788,18 @@ function frame(p, t, plotW, plotH) {
     while (h < mergedHolds.length && mergedHolds[h][1] < u) h++
     while (fi < faintInner.length && faintInner[fi][1] <= u) fi++
     while (ei < extInner.length && extInner[ei][1] <= u) ei++
-    points.push({
-      x: xAt(u),
+    var pt = {
+      x: xs[i],
       y: ys[i],
       brk: brk,
       untraded: !brk && h < mergedHolds.length && u > mergedHolds[h][0] && u <= mergedHolds[h][1],
       faint: u < faint.lead || u > faint.trail || (fi < faintInner.length && u > faintInner[fi][0] && u < faintInner[fi][1]),
       ext: u < ext.lead || u > ext.trail || (ei < extInner.length && u > extInner[ei][0] && u < extInner[ei][1])
-    })
+    }
+    if (stampTime) pt.t = p.tMin + u * (p.tMax - p.tMin)
+    if (p.timed && a.lone && u === a.us[0]) aLonePt = pt
+    if (p.timed && b.lone && u === b.us[0]) bLonePt = pt
+    points.push(pt)
   }
   if (plotW > 0 && plotH > 0) {
     var eps = Math.min(1.0, 1.5 * Math.pow(Math.min(t, 1 - t), 1 / 3))
@@ -649,8 +810,9 @@ function frame(p, t, plotW, plotH) {
     .concat(b.g.ticks.map(function() { return t }))
   var aside = null
   if (p.aside) {
-    var from = xAt(lerp(p.aside.a.from, p.aside.b.from, t))
-    var to = p.aside.a.edge && p.aside.b.edge ? 1 : xAt(lerp(p.aside.a.to, p.aside.b.to, t))
+    var from = p.timed ? lerp(p.aside.a.from, p.aside.b.from, t) : xLinear(lerp(p.aside.a.from, p.aside.b.from, t))
+    var to = p.aside.a.edge && p.aside.b.edge ? 1
+      : (p.timed ? lerp(p.aside.a.to, p.aside.b.to, t) : xLinear(lerp(p.aside.a.to, p.aside.b.to, t)))
     aside = { from: from, to: to }
   }
   // A close line only while both charts have one: a chart with none stays
@@ -658,8 +820,8 @@ function frame(p, t, plotW, plotH) {
   var baselined = isFinite(a.g.baselineY) && a.g.baselineY !== null && isFinite(b.g.baselineY) && b.g.baselineY !== null
   // A one-trade chart's dot, the size it has come to (`share`).
   var lone = []
-  if (a.lone) lone.push({ point: points[0], share: 1 - t })
-  if (b.lone) lone.push({ point: points[points.length - 1], share: t })
+  if (a.lone) lone.push({ point: aLonePt || points[0], share: 1 - t })
+  if (b.lone) lone.push({ point: bLonePt || points[points.length - 1], share: t })
   return {
     points: points,
     baselineY: baselined ? lerp(a.g.baselineY, b.g.baselineY, t) : null,
@@ -677,11 +839,11 @@ function frame(p, t, plotW, plotH) {
 // of it and the old one's from it on (`olds`), each with its own dashed
 // row, or none where its chart has no close (`based`), so every cell stands
 // on the line drawn under it. The old one may be a wave itself, cut short by
-// this one.
-function wave(from, to, front) {
+// this one. During a same-chart refresh (`keepCap`), the newest cap stays lit.
+function wave(from, to, front, keepCap) {
   if (front <= 0) return from
   if (front >= to.columns) return to
-  var g = Object.assign({}, to, { levels: [], above: [], dim: [], faint: [], aside: [], baseRows: [], baseds: [], olds: [] })
+  var g = Object.assign({}, to, { levels: [], above: [], dim: [], faint: [], aside: [], baseRows: [], baseds: [], evens: [], olds: [] })
   for (var c = 0; c < to.columns; c++) {
     var src = c < front ? to : from
     g.levels[c] = src.levels[c]
@@ -691,9 +853,13 @@ function wave(from, to, front) {
     g.aside[c] = src.aside ? src.aside[c] : c >= src.asideFrom && c < src.asideTo
     g.baseRows[c] = src.baseRows ? src.baseRows[c] : src.baseRow
     g.baseds[c] = src.baseds ? src.baseds[c] : src.based
+    g.evens[c] = src.evens ? src.evens[c] : !!src.even
     g.olds[c] = c >= front
   }
-  // The newest trade's cap waits for the wave to pass it.
-  g.newest = to.newest < front ? to.newest : -1
+  g.tickCols = (to.tickCols || []).filter(function(tc) { return tc.col < front })
+    .concat((from.tickCols || []).filter(function(tc) { return tc.col >= front }))
+  // The newest trade's cap waits for a switch wave to pass it, and stays lit
+  // across a same-chart refresh wave.
+  g.newest = to.newest < front ? to.newest : (keepCap && from.newest >= front ? from.newest : -1)
   return g
 }
