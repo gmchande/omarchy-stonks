@@ -5,7 +5,7 @@
   "version": "1.5.1",
   "author": "Gaurav Chande",
   "license": "MIT",
-  "description": "Stocks, crypto, FX & charts: free, no API key. Follow US 24/5 overnight trades, futures, indexes and world markets in each listing's own currency. Scroll or pin a ticker in the bar. Data from Yahoo Finance and Robinhood.",
+  "description": "Stock watchlist and bar ticker. Follow live charts, crypto prices, FX, futures, indexes and US 24/5 overnight trades in each listing's currency. Scroll or pin a stock in the bar. Free, no API key, from Yahoo Finance and Robinhood.",
   "kinds": ["service", "bar-widget"],
   "keepLoaded": true,
   "entryPoints": {
@@ -16,7 +16,7 @@
     "displayName": "Stonks",
     "description": "Today's move for the stock you pin or the last one you looked at.",
     "category": "Info",
-    "aliases": ["stocks", "stonks", "ticker", "watchlist", "crypto", "bitcoin", "fx", "futures"],
+    "aliases": ["stocks", "finance", "markets", "watchlist", "ticker", "crypto", "bitcoin", "futures"],
     "allowMultiple": false,
     "defaultSection": "center",
     "defaults": {
