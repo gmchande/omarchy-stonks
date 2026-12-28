@@ -93,4 +93,6 @@ update. Finite commands run under `timeout` (and shell pipelines under
   `omarchy plugin update`, and `omarchy-shell` / `omarchy restart shell`
   in a floating terminal when you ask to update.
 
+If Stonks stays in your bar, a heart on [Omarchy Plugins](https://plugins.omarchy.org/plugin.html?id=grvc.stonks) helps other people find it.
+
 MIT License.
