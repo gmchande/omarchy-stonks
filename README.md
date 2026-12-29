@@ -55,7 +55,10 @@ and `api.robinhood.com`, and checks for new releases on
 `raw.githubusercontent.com`. Quotes show each listing's currency and
 exchange time without guessing or converting. Stonks updates the market
 cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
-exchange rate when earnings are reported in another currency.
+exchange rate when earnings are reported in another currency. Average
+volume, the 200-day average, yields, fund fees and assets, coin supply,
+and futures' expiry and open interest are Yahoo's own, read once a day
+for the listing on show, and left out where Yahoo has none.
 
 Your watchlists live in `~/.config/omarchy/grvc.stonks.json`, and
 cached prices and synthesized chart sounds live under
