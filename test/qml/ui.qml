@@ -1145,6 +1145,27 @@ Harness {
       harness.check("The window footer eases to a shorter list and follows a resize immediately", easing && follows,
         [longEdge, shortEdge, easing, follows, resized].join(" "))
       var homeY = footer.y
+      // From All, search opens on examples with none open and nothing asked;
+      // the first Down opens the first.
+      service.switchList("")
+      rest(body)
+      quiet()
+      var asked = harness.mockHttp.requests.length
+      body.startAdding()
+      tryVerify(function() { return body.search.full })
+      var examples = body.search.shown.map(function(r) { return r.symbol })
+      wait(60)
+      var asksNothing = body.previewSymbol === "" && body.search.resultIndex === -1 && harness.mockHttp.requests.length === asked
+        && service.previewSymbol === ""
+      body.search.handleKey({ key: Qt.Key_Down, isAutoRepeat: false, accepted: false })
+      harness.check("Search from All opens on four examples not in it, asking for nothing until one is chosen",
+        examples.length === 4 && examples.every(function(s) { return service.allSymbols.indexOf(s) < 0 }) && asksNothing
+          && body.previewSymbol === examples[0], [examples, asksNothing, body.previewSymbol].join(" "))
+      body.cancelAdding()
+      tryVerify(function() { return footer.visible })
+      service.switchList("Tech")
+      rest(body)
+      homeY = footer.y
       body.startAdding()
       var field = harness.find(body.search, "searchField")
       function fieldY() { return field.mapToItem(body, 0, 0).y }

@@ -84,6 +84,8 @@ PickerSheet {
   property string placeholder: ""
   property var members: []
   property var available: []
+  // `available` are examples, none of which opens until you choose it.
+  property bool examples: false
   property var putBack: null
   property bool filling: false
   property var added: []
@@ -149,8 +151,7 @@ PickerSheet {
     if (at >= 0) {
       resultIndex = at
     } else {
-      chosenSymbol = ""
-      choose(0)
+      choose(examples && !putBack ? -1 : 0)
     }
   }
   // What you've added so far tops the list, the newest first, and stays lit

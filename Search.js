@@ -138,19 +138,26 @@ function searchName(q) {
 // Exact words only. Yahoo can return a company called GOLD and no gold
 // future. Keep those results below the benchmark, with no second lookup.
 var BENCHMARKS = [
+  { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },
   { words: ["gold"], symbol: "GC=F", name: "Gold futures", exchange: "COMEX" },
+  { words: ["eur/usd", "eurusd", "euro"], symbol: "EURUSD=X", name: "EUR/USD", exchange: "FX" },
+  { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
   { words: ["oil", "wti", "wti crude", "crude", "crude oil"], symbol: "CL=F", name: "WTI crude oil futures", exchange: "NYMEX" },
   { words: ["brent", "brent crude", "brent oil"], symbol: "BZ=F", name: "Brent crude oil futures", exchange: "NYMEX" },
   { words: ["natural gas", "natgas", "henry hub"], symbol: "NG=F", name: "Henry Hub natural gas futures", exchange: "NYMEX" },
   { words: ["ttf", "dutch ttf"], symbol: "TTF=F", name: "Dutch TTF natural gas futures", exchange: "NYMEX" },
   { words: ["silver"], symbol: "SI=F", name: "Silver futures", exchange: "COMEX" },
-  { words: ["us 10y", "10y", "10y yield", "treasury"], symbol: "^TNX", name: "US 10-year Treasury yield", exchange: "CBOE" },
-  { words: ["s&p", "s&p 500"], symbol: "^GSPC", name: "S&P 500", exchange: "S&P" },
   { words: ["nasdaq 100"], symbol: "^NDX", name: "Nasdaq 100", exchange: "NASDAQ" },
   { words: ["dxy"], symbol: "DX-Y.NYB", name: "US Dollar Index", exchange: "ICE" },
-  { words: ["eur/usd", "eurusd", "euro"], symbol: "EURUSD=X", name: "EUR/USD", exchange: "FX" },
   { words: ["usd/jpy", "usdjpy", "yen"], symbol: "USDJPY=X", name: "USD/JPY", exchange: "FX" }
 ]
+
+// What search from All shows before you type: the first four not in it yet, one
+// each of an index, a commodity, a currency and a yield. Nothing is asked for
+// until you pick one.
+function examples(listed) {
+  return BENCHMARKS.filter(function(b) { return listed.indexOf(b.symbol) < 0 }).slice(0, 4)
+}
 
 function benchmark(query) {
   var words = query.trim().toLowerCase().replace(/\s+/g, " ")

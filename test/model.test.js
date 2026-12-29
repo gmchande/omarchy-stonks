@@ -442,6 +442,15 @@ test("the very symbol typed leads the list's own longer matches, and a benchmark
   expect(rows("gold", [{ symbol: "GC=F" }], [{ symbol: "GOLD" }, { symbol: "GLD" }])).toEqual(["GC=F", "GOLD", "GLD"])
 })
 
+test("search from All offers four examples it doesn't hold yet, and fewer once most are in it", () => {
+  const offered = listed => M.examples(listed).map(b => b.symbol)
+  expect(offered(["AAPL"])).toEqual(["^GSPC", "GC=F", "EURUSD=X", "^TNX"])
+  expect(offered(["AAPL", "GC=F"])).toEqual(["^GSPC", "EURUSD=X", "^TNX", "CL=F"])
+  const all = M.BENCHMARKS.map(b => b.symbol)
+  expect(offered(all.slice(0, 10))).toEqual(all.slice(10))
+  expect(offered(all)).toEqual([])
+})
+
 test("benchmarks lead on their own words, keeping a matching stock and appearing once", () => {
   const words = {
     "GC=F": ["gold"], "SI=F": ["silver"],

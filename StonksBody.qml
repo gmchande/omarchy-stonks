@@ -479,7 +479,10 @@ Item {
     return { symbol: symbol, name: quote ? quote.name : "", exchange: quote ? quote.exchange : "" }
   }) : []
 
-  readonly property var availableFound: (adding || search?.drawn) && listName !== "" && lists.length > 0 ? (function() {
+  // A new watchlist and a named one offer the stocks in All, and All offers
+  // examples of what else there is.
+  readonly property bool offersExamples: !filling && listName === ""
+  readonly property var availableFound: !(adding || search?.drawn) || lists.length === 0 ? [] : offersExamples ? Search.examples(lists[0].symbols) : (function() {
     var notIn = [], inList = [], all = searchSymbols
     for (var i = 0; i < all.length; i++) {
       var symbol = all[i]
@@ -489,7 +492,7 @@ Item {
       else inList.push(item)
     }
     return notIn.concat(inList)
-  })() : []
+  })()
 
   // Remember where the press landed. The card's lower edge can move in
   // the opposite direction while search opens.
@@ -1073,7 +1076,7 @@ Item {
       rest: height - (homeY - searchLoader.y)
       service: root.service; onScreen: root.onScreen; active: root.adding && root.surfaceOpen; look: root.look
       placeholder: root.listName !== "" ? "Symbol or company for " + root.listName + "…" : "Symbol or company…"
-      members: root.members; available: root.availableFound; own: root.ownFound; putBack: root.putBack; filling: root.filling
+      members: root.members; available: root.availableFound; examples: root.offersExamples; own: root.ownFound; putBack: root.putBack; filling: root.filling
       onDrawnChanged: if (!drawn) root.fillOrder = null
       onPicked: function(symbol, pointed) { root.acceptSymbol(symbol, pointed) }
       onChose: function(symbol, result) { root.previewTo(symbol, result) }
