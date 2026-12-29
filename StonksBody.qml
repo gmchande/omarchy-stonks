@@ -11,6 +11,7 @@ import "History.js" as History
 import "Layout.js" as Layout
 import "Market.js" as Market
 import "Overnight.js" as Overnight
+import "Quote.js" as Quote
 import "Search.js" as Search
 import "Settings.js" as Settings
 
@@ -206,7 +207,6 @@ Item {
   readonly property var history: motion.history
   readonly property bool historyFailed: !!chart && chart.failed
   readonly property bool historyShown: historyActive && !!history
-  readonly property var historyStats: historyShown ? History.periodStats(history) : null
   readonly property var historyBar: historyShown && scrubT ? History.historyBarAt(history, History.historyFraction(history, scrubT)) : null
   readonly property int scrubShown: motion.scrubShown
   readonly property int scrubT: motion.scrubT
@@ -249,13 +249,16 @@ Item {
 
   readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now, calendars) : 0
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
-  readonly property var rangeEnds: historyShown ? History.rangeEnds(history, historyStats, featuredQuote, shownTrades) : null
-  readonly property string volume: Figures.dayVolume(featuredQuote, featuredDay)
-  readonly property var yearLine: (chart || waitingQuote) ? Figures.yearLine(featuredQuote, fundamentalsEntry ? fundamentalsEntry.fundamentals : null,
-    historyShown && history.range === "1Y" ? rangeEnds : null, shownTrades, featuredNewest) : null
-  readonly property var rangeMarks: historyShown ? History.rangeMarks(history, rangeEnds, featuredQuote,
-    function(t) { return Market.tradeClock(featuredQuote, t, calendars) })
-    : Figures.dayMarks(featuredDay, featuredQuote, featuredGeometry, calendars)
+  readonly property var newestPrice: featuredQuote ? Quote.restingRead(featuredQuote, featuredNewest).price : null
+  readonly property var fundamentals: fundamentalsEntry ? fundamentalsEntry.fundamentals : null
+  readonly property var chartEnds: featuredGeometry ? featuredGeometry.ends : null
+  readonly property var endMarks: Figures.endMarks(featuredQuote, featuredDay, historyShown ? history : null, chartEnds, newestPrice, calendars)
+  // A range on its way says nothing yet, and a failed one shows the day.
+  readonly property var rangeFigures: chart || range === "1D" ? Figures.rangeFigures({ quote: featuredQuote, day: featuredDay,
+    history: historyShown ? history : null, ends: chartEnds, price: newestPrice, scrubT: scrubShown, fundamentals: fundamentals }) : []
+  readonly property string figuresRange: historyShown ? history.range : chart ? "1D" : range
+  readonly property var listingFigures: Figures.listingFigures(featuredQuote, fundamentals, figuresRange, heroBand.roomy)
+  readonly property var yearRange: figuresRange === "1Y" ? null : Figures.yearRange(featuredQuote, shownTrades, featuredNewest)
   readonly property string baselineText: Figures.stripLabel(historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))
 
@@ -1004,8 +1007,9 @@ Item {
     bendRev: motion.bendRev; refreshing: motion.refreshBend; switchProgress: motion.switchProgress
     arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight()); replayRunning: motion.replayRunning
-    rangeOptions: root.rangeOptions; range: root.range; volume: root.volume; rangeMarks: root.rangeMarks
-    baselineText: root.baselineText; yearLine: root.yearLine; now: root.now
+    rangeOptions: root.rangeOptions; range: root.range; endMarks: root.endMarks
+    rangeFigures: root.rangeFigures; listingFigures: root.listingFigures; year: root.yearRange
+    baselineText: root.baselineText; now: root.now
     changeCycles: !root.historyShown && (!!root.chart || root.range === "1D")
     onChangeClicked: root.cycleChangeMode()
     onScrubRequested: function(fraction) { motion.scrubTo(fraction); root.chime(false) }
@@ -1296,6 +1300,8 @@ Item {
     onScreen: root.seen
     retro: root.retro
     calendars: root.calendars
+    // The window alone has room for the volume under its line.
+    foot: root.minChartHeight > 0 ? Layout.laneShare(heroBand.chartHeight) : 0
     onReplayStarted: function(from, to) {
       if (root.sounds) root.sounds.playReplay(root, { geometry: motion.geometry, grid: root.retro ? heroBand.pixelGridNow() : null,
         from: from, to: to, seconds: motion.replayDuration / 1000 })

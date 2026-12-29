@@ -147,6 +147,53 @@ function fittedHeight(m, open, maxHeight) {
 }
 
 
+// ---- The chart's edges and its figures
+
+// The room around the plot's line, and the height the window keeps at the
+// chart's foot for the volume, in pixels, as the line's and the cells' sizes
+// are.
+var PLOT_INSET = 8
+var VOLUME_LANE = 28
+
+function laneShare(chartHeight) {
+  return Math.min(0.5, VOLUME_LANE / Math.max(1, chartHeight - 2 * PLOT_INSET))
+}
+
+// The baselines of the Ruler's two prices, `high` and `low` down a chart
+// `height` tall: each beside its own end, at least `apart` from each other,
+// and whole inside the chart. `rise` is a price's height over its baseline,
+// and half of it sets the words level with the end.
+function rulerLabels(high, low, height, rise, apart) {
+  var top = high + rise / 2
+  var bottom = low + rise / 2
+  if (bottom - top < apart) {
+    top = (top + bottom - apart) / 2
+    bottom = top + apart
+  }
+  top = Math.max(rise, Math.min(height - 1 - apart, top))
+  return { high: top, low: Math.min(height - 1, Math.max(top + apart, bottom)) }
+}
+
+// Where each of a line's figures starts, `{ width, spare }` each, whole or
+// left out (-1): a spare one goes first, then the last. They run from the
+// left `gap` apart, and with `spread` the last ends the line.
+function fitLine(figures, room, gap, spread) {
+  var kept = figures.map(function(f, i) { return i })
+  var length = function() { return kept.reduce(function(sum, i) { return sum + figures[i].width + gap }, -gap) }
+  while (kept.length && length() > room) {
+    var spare = kept.filter(function(i) { return figures[i].spare })
+    kept.splice(spare.length ? kept.indexOf(spare[spare.length - 1]) : kept.length - 1, 1)
+  }
+  var out = figures.map(function() { return -1 })
+  var x = 0
+  kept.forEach(function(i, n) {
+    out[i] = spread && n > 0 && n === kept.length - 1 ? room - figures[i].width : x
+    x += figures[i].width + gap
+  })
+  return out
+}
+
+
 // ---- Row order & scroll
 
 // A list's rows: the order they are shown in, what the header says of that

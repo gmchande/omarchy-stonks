@@ -71,10 +71,10 @@ Item {
   // A range whose first fetch failed shows the day.
   readonly property var geometry: geometryOf(chart)
   function geometryOf(c) {
-    if (!c) return null
-    if (c.range !== "1D" && c.history) return History.historyGeometry(c.history)
-    return c.day ? Chart.chartGeometry(c.day, calendars) : null
+    return Chart.heroGeometry(c, calendars, foot)
   }
+  // The share of the chart's height the window keeps for the volume.
+  property real foot: 0
   // Scrubbing and replay keep from the first trade to the last: while the day
   // runs, its axis runs past them, through hours with no price to read.
   readonly property int scrubStart: day && day.points.length ? day.points[0].t : 0

@@ -703,7 +703,7 @@ function aheadCharts(rows, range, entries, missed) {
   })
 }
 
-// ---- Cap and P/E
+// ---- Once-a-day figures
 
 function fundamentalsWanted(charted, quotes, previewQuotes) {
   var wanted = []

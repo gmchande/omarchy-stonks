@@ -109,6 +109,7 @@ function parseHistory(json, range, centExchanges) {
     if (!Format.isMoment(timestamps[i])) return null
     var bar = { t: timestamps[i], o: Quote.knownPrice(opens[i]), h: Quote.knownPrice(highs[i]), l: Quote.knownPrice(lows[i]),
       c: closes[i], v: volumes ? volumes[i] : null }
+    keepToScale(bar)
     if (Quote.knownPrice(closes[i]) !== null) bars.push(bar)
     else if (bar.h !== null || bar.l !== null || (Format.isFiniteNumber(bar.v) && bar.v > 0)) unclosed.push(Object.assign(bar, { c: null }))
   }
@@ -161,6 +162,31 @@ function parseHistory(json, range, centExchanges) {
     firstTradeDate: firstTrade,
     droppedTimes: droppedTimes
   }
+}
+
+// Yahoo has sent a low in pounds among a share's bars in pence, Shell's 3.045
+// in November 2019. A low ten times under its own bar's open and close, or a
+// high ten times over them, is another unit, not a trade: a price that fell so
+// far wouldn't be back by the close. The bar keeps its open and close. Any
+// smaller spike stays: it may have traded.
+var OTHER_UNIT = 10
+
+function keepToScale(bar) {
+  var body = [bar.o, Quote.knownPrice(bar.c)].filter(function(p) { return p !== null })
+  if (!body.length) return
+  var low = Math.min.apply(null, body)
+  var high = Math.max.apply(null, body)
+  if (bar.l !== null && bar.l * OTHER_UNIT < low) bar.l = low
+  if (bar.h !== null && bar.h > high * OTHER_UNIT) bar.h = high
+}
+
+// The shares a bar counts, null where Yahoo counts none, as for a yield, whose
+// few volumes on record from 2005 aren't its own. The live moment's are its
+// day's again, which the bar before it already holds, except on daily bars,
+// where it is that day.
+function barVolume(history, bar) {
+  if (!bar || !Quote.traded(bar) || Quote.treasuryYield(history) || (bar.t === history.liveAt && history.interval !== "1d")) return null
+  return bar.v
 }
 
 function historyIntervalSeconds(interval) {
@@ -218,8 +244,9 @@ function periodStats(history) {
 // The line starts at the range's start, where `withStart` adds it, so the
 // move reads from its left end to its right. The log scale (5Y up) shows a
 // decade's growth as a slope, not a flat line and a wall; every price is
-// above zero.
-function historyGeometry(history) {
+// above zero. Given the range's `ends`, the scale runs to them, past the
+// closes the line joins, with only a hair to spare (`Chart.viewEnds`).
+function historyGeometry(history, ends) {
   var bars = drawnBars(history)
   var usable = []
   for (var i = 0; i < bars.length; i++) {
@@ -239,7 +266,11 @@ function historyGeometry(history) {
     if (v < lo) lo = v
     if (v > hi) hi = v
   }
-  var pad = (hi - lo) * 0.08 || 0.5
+  if (ends) {
+    lo = Math.min(lo, scale(ends.low.p))
+    hi = Math.max(hi, scale(ends.high.p))
+  }
+  var pad = (hi - lo) * (ends ? 0.02 : 0.08) || 0.5
   lo -= pad
   hi += pad
   var denominator = Math.max(1, usable.length - 1)
@@ -262,6 +293,7 @@ function historyGeometry(history) {
     ticks: [],
     lo: log ? Math.exp(lo) : lo,
     hi: log ? Math.exp(hi) : hi,
+    log: log,
     start: usable[0].t,
     end: usable[usable.length - 1].t,
     day: false
@@ -342,6 +374,14 @@ function historyDateText(history, t, withYear, interval, clock, weekDays) {
   return Format.MONTHS[date.month] + (last.year !== date.year ? year(date) : "") + "–" + Format.MONTHS[last.month] + year(last)
 }
 
+// Such a date where the whole of it has no room: a day's month, SEP 2025, or
+// a quarter's years, 2025 or 1984–85.
+function shorterDate(date) {
+  if (/^\d+ .* \d{4}$/.test(date)) return date.replace(/^\d+ /, "")
+  var years = date.match(/\d{4}/g) || []
+  return years.length > 1 ? years[0] + "–" + years[1].slice(2) : years[0] || date
+}
+
 // The last trading day of a bar of Yahoo's own stamped `t`, which begins on
 // `first`: a quarter's third month, or the `weekDays`th day from its week's
 // Monday (a new listing's first week can start later). Null for any other
@@ -420,11 +460,11 @@ function ownLast(history) {
 
 // The range's low and high: its bars', the quote's day's, and the trades
 // Stonks shows (`trades`: the 1D chart's, tonight's too, and the newest), as
-// the 52W line takes them in (`Figures.yearLine`), so no range reads
+// the 52 weeks take them in (`Figures.yearRange`), so no range reads
 // under the day. The range is fetched hourly and the quote each minute, so
 // the day can pass every bar: it is dated by its day, and drawn at its last
-// bar on 15-minute and hourly bars; a coin's 24 hours by the bar each end
-// came from. A trade is a moment of its own (`moment`), dated when it traded
+// bar on 15-minute and hourly bars, or at the day's own bar that reached it
+// (`dayHighAt`, `dayLowAt`). A trade is a moment of its own (`moment`), dated when it traded
 // (`rangeMarks`). Nothing before the range's first bar counts, as a quote
 // kept from an older day. Each compares at the listing's decimals, so float
 // noise never moves a mark.
@@ -472,15 +512,17 @@ function baselineLegend(history, quote) {
 // `clockAt(t)`, the exchange's clock then (`Market.tradeClock`), as the
 // newest price is: a range or a quote held from before a change of clocks
 // would read the old one. A week's bar trades Monday to Friday, or to Sunday
-// for a coin, which never closes.
+// for a coin, which never closes. Only the long ranges name the year: a year
+// or less holds each date once.
 function rangeMarks(history, ends, quote, clockAt) {
   if (!ends) return null
-  var years = historySpansYears(history)
+  var years = HISTORY_RANGES[history.range].scale === "log" && historySpansYears(history)
   var drawnTo = history.bars[history.bars.length - 1].t
   var weekDays = quote ? (quote.crypto ? 7 : 5) : null
   var mark = function(point) {
     return {
       x: point.t > drawnTo ? 1 : historyFraction(history, point.t),
+      p: point.p,
       price: Quote.priceText(quote || history, history.range === "1Y" ? Quote.yearPrice(point.p, (quote || history).priceDigits) : point.p),
       date: historyStatsDateText(history, point.t, years, history.interval, point.moment && clockAt ? clockAt(point.t) : null, weekDays)
     }

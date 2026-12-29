@@ -65,9 +65,13 @@ Item {
   property bool replayRunning: false
   property var rangeOptions: []
   property string range: "1D"
-  property string volume: ""
-  property var yearLine: null
-  property var rangeMarks: null
+  // The chart's high and low (`Ruler`), and the two lines under it
+  // (`InfoTable`).
+  property var endMarks: null
+  property var rangeFigures: []
+  property var listingFigures: []
+  property var year: null
+  readonly property bool roomy: infoBlock.roomy
   property string baselineText: ""
   // The clock, by which the hero's overnight trade is old.
   property int now: 0
@@ -79,7 +83,7 @@ Item {
   // A replay's sound and retro wipe read the grid on demand, never eagerly in
   // smooth mode on geometry changes.
   function pixelGridNow() {
-    return retroChart ? retroChart.grid : Chart.retroGrid(root.geometry, heroChart.width, heroChart.height, 5, 1)
+    return retroChart ? retroChart.grid : Chart.retroGrid(root.geometry, plot.width, plot.height, 5, 1)
   }
   // The retro column a place on the chart stands in, which a scrub's chime
   // strikes.
@@ -120,11 +124,11 @@ Item {
   readonly property var incomingChart: root.look && root.look.retro ? root.retroChart : root.smoothChart
   readonly property bool incomingReady: !!incomingChart && incomingChart.inkPainted
   readonly property real wipeX: {
-    if (!lookWiping) return heroChart.width
+    if (!lookWiping) return plot.width
     if (!wipeReady) return 0
     var grid = pixelGridNow()
     // On the seams between retro's columns, which stand in from the edge.
-    return Math.min(heroChart.width, (retroChart ? retroChart.gridX : 0) + Math.round(lookWipe * grid.columns) * grid.pitch)
+    return Math.min(plot.width, (retroChart ? retroChart.gridX : 0) + Math.round(lookWipe * grid.columns) * grid.pitch)
   }
   function beginWipe() {
     wipeFallback.stop()
@@ -248,128 +252,150 @@ Item {
       width: parent.width
       height: root.chartHeight
 
-      // Shared smooth/retro wipe + clip + outgoing-ground slot so both looks
-      // share one chart chrome implementation.
-      component ChartSlot: Item {
-        id: slot
-        property bool active: false
-        property bool outgoing: false
-        property Component chartComponent: null
-        readonly property var chart: slotLoader.item
-        visible: active
-        z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
-        x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
-        y: -rangeMarks.lift
-        width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, heroChart.width - root.wipeX) : root.wipeX) : heroChart.width
-        height: heroChart.height + rangeMarks.lift * 2
-        clip: root.lookWiping && root.wipeReady
+      // The line's part of the chart, short of the Ruler's.
+      Item {
+        id: plot
+        width: parent.width - ruler.width
+        height: parent.height
+        readonly property var chart: (root.lookWiping && !root.wipeReady ? root.settledRetro : root.look.retro) ? root.retroChart : root.smoothChart
 
-        Rectangle {
+        // Shared smooth/retro wipe + clip + outgoing-ground slot so both looks
+        // share one chart chrome implementation.
+        component ChartSlot: Item {
+          id: slot
+          property bool active: false
+          property bool outgoing: false
+          property Component chartComponent: null
+          readonly property var chart: slotLoader.item
+          visible: active
+          z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
+          x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
+          width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, plot.width - root.wipeX) : root.wipeX) : plot.width
+          height: plot.height
+          clip: root.lookWiping && root.wipeReady
+
+          Rectangle {
+            anchors.fill: parent
+            visible: slot.outgoing && !root.wipeReady
+            color: root.look.ground
+          }
+
+          Loader {
+            id: slotLoader
+            active: slot.active
+            x: -slot.x
+            width: plot.width
+            height: plot.height
+            sourceComponent: slot.chartComponent
+          }
+        }
+
+        ChartSlot {
+          id: smoothSlot
+          active: root.keepSmooth
+          outgoing: root.lookWiping && root.look.retro
+          chartComponent: SmoothChart {
+            objectName: "smoothChart"
+            plotInset: Layout.PLOT_INSET * weight
+            geometry: root.geometry
+            up: root.view ? root.view.dayUp : true
+            upColor: root.look.upColor
+            downColor: root.look.downColor
+            baselineColor: root.look.dimmer
+            hairlineColor: root.look.foreground
+            ground: root.look.ground
+            scrubX: root.scrubX
+            reveal: root.reveal
+            replayX: root.replayX
+            morphFrom: root.morphFrom
+            morph: root.morph
+            bendRev: root.bendRev
+            refreshing: root.refreshing
+            switchProgress: root.switchProgress
+            live: root.live && !root.look.retro
+            newestPrice: root.newestPrice
+            initialPlayedFor: root.smoothPlayedFor
+            onPlayed: function(price) { root.smoothPlayedFor = price }
+            surfaceOpen: !root.still
+            seen: root.seen
+            still: root.still || root.held
+          }
+        }
+
+        ChartSlot {
+          id: retroSlot
+          active: root.keepRetro
+          outgoing: root.lookWiping && !root.look.retro
+          chartComponent: RetroChart {
+            objectName: "retroChart"
+            geometry: root.geometry
+            upColor: root.look.upColor
+            downColor: root.look.downColor
+            up: root.view ? root.view.dayUp : true
+            baselineColor: root.look.dimmer
+            glow: true
+            fullSession: true
+            live: root.live && root.look.retro
+            newestPrice: root.newestPrice
+            initialPlayedFor: root.retroPlayedFor
+            onPlayed: function(price) { root.retroPlayedFor = price }
+            surfaceOpen: !root.still
+            seen: root.seen
+            still: root.still || root.held
+            hairlineColor: root.look.foreground
+            ghostColor: root.look.ghost
+            ground: root.look.ground
+            scrubX: root.scrubX
+            reveal: root.reveal
+            replayX: root.replayX
+            morphFrom: root.morphFrom
+            morph: root.beat
+            bendRev: root.bendRev
+            refreshing: root.refreshing
+            switchProgress: root.switchProgress
+          }
+        }
+
+        VolumeLane {
+          objectName: "volumeLane"
           anchors.fill: parent
-          visible: slot.outgoing && !root.wipeReady
-          color: root.look.ground
-        }
-
-        Loader {
-          id: slotLoader
-          active: slot.active
-          x: -slot.x
-          y: rangeMarks.lift
-          width: heroChart.width
-          height: heroChart.height
-          sourceComponent: slot.chartComponent
-        }
-      }
-
-      ChartSlot {
-        id: smoothSlot
-        active: root.keepSmooth
-        outgoing: root.lookWiping && root.look.retro
-        chartComponent: SmoothChart {
-          objectName: "smoothChart"
-          plotInset: 16 * weight
+          chart: plot.chart
           geometry: root.geometry
-          up: root.view ? root.view.dayUp : true
-          upColor: root.look.upColor
-          downColor: root.look.downColor
-          baselineColor: root.look.dimmer
-          hairlineColor: root.look.foreground
-          ground: root.look.ground
-          scrubX: root.scrubX
-          reveal: root.reveal
-          replayX: root.replayX
           morphFrom: root.morphFrom
           morph: root.morph
+          beat: root.beat
           bendRev: root.bendRev
-          refreshing: root.refreshing
-          switchProgress: root.switchProgress
-          live: root.live && !root.look.retro
-          newestPrice: root.newestPrice
-          initialPlayedFor: root.smoothPlayedFor
-          onPlayed: function(price) { root.smoothPlayedFor = price }
-          surfaceOpen: !root.still
-          seen: root.seen
-          still: root.still || root.held
-        }
-      }
-
-      ChartSlot {
-        id: retroSlot
-        active: root.keepRetro
-        outgoing: root.lookWiping && !root.look.retro
-        chartComponent: RetroChart {
-          objectName: "retroChart"
-          geometry: root.geometry
-          upColor: root.look.upColor
-          downColor: root.look.downColor
-          up: root.view ? root.view.dayUp : true
-          baselineColor: root.look.dimmer
-          glow: true
-          fullSession: true
-          live: root.live && root.look.retro
-          newestPrice: root.newestPrice
-          initialPlayedFor: root.retroPlayedFor
-          onPlayed: function(price) { root.retroPlayedFor = price }
-          surfaceOpen: !root.still
-          seen: root.seen
-          still: root.still || root.held
-          hairlineColor: root.look.foreground
-          ghostColor: root.look.ghost
-          ground: root.look.ground
           scrubX: root.scrubX
-          reveal: root.reveal
-          replayX: root.replayX
-          morphFrom: root.morphFrom
-          morph: root.beat
-          bendRev: root.bendRev
-          refreshing: root.refreshing
-          switchProgress: root.switchProgress
+          look: root.look
         }
       }
 
-      RangeMarks {
-        id: rangeMarks
-        parent: rangeMarks.chart ? rangeMarks.chart.underScrub : heroChart
-        anchors.fill: parent
-        marks: root.rangeMarks
-        chart: (root.lookWiping && !root.wipeReady ? root.settledRetro : root.look.retro) ? root.retroChart : root.smoothChart
-        scrubX: root.scrubX
+      Ruler {
+        id: ruler
+        x: plot.width
+        width: Style.space(80)
+        height: parent.height
+        chart: plot.chart
+        geometry: root.geometry
+        morphFrom: root.morphFrom
+        morph: root.morph
+        beat: root.beat
+        bendRev: root.bendRev
+        marks: root.endMarks
+        scrubPrice: root.scrubX >= 0 && root.view ? root.view.price : null
         look: root.look
       }
 
-      // The chart that lands draws in at full ink. The veil reaches as far past
-      // the chart as a mark can lift off it.
+      // The chart that lands draws in at full ink.
       Rectangle {
         anchors.fill: parent
-        anchors.topMargin: -rangeMarks.lift
-        anchors.bottomMargin: -rangeMarks.lift
         visible: root.held && root.dimmed > 0
         color: root.veil
       }
 
       StonksText {
-        anchors.centerIn: parent
-        width: Math.min(implicitWidth, parent.width)
+        anchors.centerIn: plot
+        width: Math.min(implicitWidth, plot.width)
         visible: root.waitingText !== "" && (!root.held || root.dimmed > 0)
         opacity: root.held ? root.dimmed : 1
         text: root.waitingText
@@ -387,9 +413,9 @@ Item {
         objectName: "dayNote"
         readonly property string text: root.geometry && root.geometry.day ? Figures.dayNote(root.day, root.now, root.calendars) : ""
         readonly property real tradeX: root.geometry && root.geometry.points.length === 1 ? root.geometry.points[0].x : -1
-        x: (tradeX < 0 ? parent.width / 2 : tradeX > 0.5 ? parent.width / 4 : parent.width * 3 / 4) - width / 2
+        x: (tradeX < 0 ? plot.width / 2 : tradeX > 0.5 ? plot.width / 4 : plot.width * 3 / 4) - width / 2
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(parent.width / (tradeX < 0 ? 1 : 2), dayNoteText.implicitWidth + Style.space(16))
+        width: Math.min(plot.width / (tradeX < 0 ? 1 : 2), dayNoteText.implicitWidth + Style.space(16))
         height: dayNoteText.implicitHeight
         visible: text !== "" && !(root.held && root.dimmed > 0)
         color: root.look.ground
@@ -407,7 +433,7 @@ Item {
       }
 
       MouseArea {
-        anchors.fill: parent
+        anchors.fill: plot
         hoverEnabled: true
         // Read where the chart is drawn, so the right edge reaches the last
         // trade.
@@ -439,9 +465,10 @@ Item {
       id: infoBlock
       width: parent.width
       height: implicitHeight
-      objectName: "yearLine"
-      volume: root.volume
-      year: root.yearLine
+      objectName: "infoTable"
+      range: root.rangeFigures
+      listing: root.listingFigures
+      year: root.year
       look: root.look
       seen: root.seen
       still: root.still
@@ -594,90 +621,6 @@ Item {
           cursorShape: Qt.PointingHandCursor
           onClicked: selector.selected(String(parent.modelData))
           onWheel: function(event) { selector.wheel(event.angleDelta.y) }
-        }
-      }
-    }
-  }
-
-  component RangeMarks: Item {
-    id: marksItem
-
-    property var marks: null
-    property var chart: null
-    // Where the scrub's line stands, along the chart, below 0 when there's none.
-    property real scrubX: -1
-    property Look look
-    readonly property real lineAt: scrubX >= 0 && chart ? chart.xAt(scrubX) : -1
-    readonly property real clearance: look.retro ? Style.space(2) : 0
-    readonly property real lift: Style.space(4) + clearance
-
-    // A mark shows whole once the chart's ink has drawn past it, never cut,
-    // and as another chart turns into this one, fades in over the turn's
-    // second half (`marksShown`).
-    Item {
-      y: -marksItem.lift
-      width: marksItem.width
-      height: marksItem.height + marksItem.lift * 2
-      visible: opacity > 0
-      opacity: marksItem.chart ? marksItem.chart.marksShown : 0
-
-      Repeater {
-        model: marksItem.marks && marksItem.chart ? [marksItem.marks.high, marksItem.marks.low] : []
-
-        Item {
-          id: mark
-          required property var modelData
-          required property int index
-          readonly property real at: marksItem.chart.xAt(mark.modelData.x)
-          readonly property real gap: Style.space(6)
-          // How far its words' ink would reach into the chart's ink under them.
-          // A price's thousands commas reach below the baseline.
-          readonly property real overlap: Math.max(mark.overlapOf(0, priceText, priceInk), mark.overlapOf(dateText.x, dateText, dateInk), 0)
-          objectName: index === 0 ? "highMark" : "lowMark"
-          visible: mark.overlap <= marksItem.lift && marksItem.chart.inkDrawn >= mark.x + mark.width
-          width: priceText.implicitWidth + mark.gap + dateText.implicitWidth
-          height: Math.max(priceText.implicitHeight, dateText.implicitHeight)
-          x: Math.max(0, Math.min(marksItem.width - mark.width,
-            mark.modelData.x < 0.5 ? mark.at - Style.space(2) : mark.at - mark.width + Style.space(2)))
-          y: marksItem.lift + (mark.index === 0 ? -Math.min(mark.overlap, marksItem.lift)
-            : marksItem.height - mark.height + Math.min(mark.overlap, marksItem.lift))
-
-          // The scrub's line would cut through its words.
-          readonly property bool crossed: marksItem.lineAt >= 0
-            && marksItem.lineAt > mark.x - mark.gap / 2 && marksItem.lineAt < mark.x + mark.width + mark.gap / 2
-          opacity: crossed ? 0 : 1
-          Behavior on opacity { NumberAnimation { duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic } }
-
-          function overlapOf(left, word, ink) {
-            var under = marksItem.chart.inkExtentIn(mark.x + left, mark.x + left + word.implicitWidth)
-            var top = word.baselineOffset + ink.tightBoundingRect.y
-            return mark.index === 0 ? top + ink.tightBoundingRect.height - under.top
-              : under.bottom + marksItem.clearance - (marksItem.height - mark.height + top)
-          }
-
-          TextMetrics { id: priceInk; font: priceText.font; text: priceText.text }
-          TextMetrics { id: dateInk; font: dateText.font; text: dateText.text }
-
-          StonksText {
-            id: priceText
-            objectName: "markPrice"
-            text: mark.modelData.price
-            color: marksItem.look.foreground
-            font.family: marksItem.look.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-          StonksText {
-            id: dateText
-            objectName: "markDate"
-            x: priceText.implicitWidth + mark.gap
-            text: mark.modelData.date
-            color: marksItem.look.dim
-            font.family: marksItem.look.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            font.letterSpacing: 1
-          }
         }
       }
     }

@@ -127,8 +127,9 @@ var NO_ANSWER = { bars: [], from: null, through: null }
 // the one dashed line is the close just gone, which the number beside the
 // chart counts from, so the day before the bell is set aside (`aside`).
 // The scale holds both closes, so nothing moves when one look turns into
-// the other.
-function chartGeometry(quote, calendars) {
+// the other. Given the day's `ends`, it holds them too, past the closes the
+// line joins, with only a hair to spare (`viewEnds`).
+function chartGeometry(quote, calendars, ends) {
   var pts = quote.points
   var axis = chartSpan(quote)
   var reg = quote.session.regular
@@ -153,7 +154,8 @@ function chartGeometry(quote, calendars) {
     if (pts[j].p < lo) lo = pts[j].p
     if (pts[j].p > hi) hi = pts[j].p
   }
-  var pad = (hi - lo) * 0.08 || 0.5
+  if (ends) { lo = Math.min(lo, ends.low.p); hi = Math.max(hi, ends.high.p) }
+  var pad = (hi - lo) * (ends ? 0.02 : 0.08) || 0.5
   lo -= pad; hi += pad
   var lit = quote.litFrom !== undefined && quote.litFrom !== null
   var out = []
@@ -187,6 +189,98 @@ function chartGeometry(quote, calendars) {
     lo: lo, hi: hi, start: axis.start, end: axis.end,
     day: true
   }
+}
+
+// The high and low of the chart on show, each `{ p, t }`, `t` null where no
+// bar says when; null where either isn't known, or one price is both. A
+// range's are its bars' own (`History.rangeEnds`). The day's are its
+// session's, as Yahoo gives them, never the hours around it, whose bars carry
+// stray lows no one traded: a trade out there passes them instead.
+function viewEnds(chart, calendars) {
+  if (!chart || !chart.quote || !chart.day) return null
+  var ends = chart.range !== "1D" && chart.history
+    ? History.rangeEnds(chart.history, null, chart.quote, shownTrades(chart, calendars)) : dayEnds(chart.day)
+  return ends && ends.high.p > ends.low.p ? ends : null
+}
+
+// Every trade the day has, the newest of all among them.
+function shownTrades(chart, calendars) {
+  var newest = Overnight.newestTrade(chart.quote, chart.latest, calendars, chart.day)
+  return (chart.day.trades || chart.day.points).concat(newest ? [newest] : [])
+}
+
+// Yahoo's figures can be the day before's or the coming one's, and then say
+// nothing of the day drawn (`figuresDay`).
+function dayEnds(day) {
+  var reg = day.session.regular
+  if (!reg || !(day.figuresDay >= reg.start && day.figuresDay <= reg.end)) return null
+  if (!Format.isFiniteNumber(day.dayHigh) || !Format.isFiniteNumber(day.dayLow)) return null
+  var at = function(t) { return Format.isFiniteNumber(t) ? t : null }
+  return { high: { p: day.dayHigh, t: at(day.dayHighAt) }, low: { p: day.dayLow, t: at(day.dayLowAt) } }
+}
+
+// The chart on show laid out for the panel: scaled to its high and low, with
+// where they and the newest price stand (`rule`, which the Ruler draws). A
+// `foot`, the share of its height the window keeps for the volume, lifts all
+// of it clear of the bars (`volumes`), where the listing has any; without
+// them the line has the whole height.
+function heroGeometry(chart, calendars, foot) {
+  if (!chart) return null
+  var history = chart.range !== "1D" ? chart.history : null
+  if (!history && !chart.day) return null
+  var ends = viewEnds(chart, calendars)
+  var g = history ? History.historyGeometry(history, ends) : chartGeometry(chart.day, calendars, ends)
+  var volumes = foot > 0 ? volumeBars(chart, history) : []
+  g.foot = volumes.length ? foot : 0
+  g.volumes = volumes
+  if (g.foot) {
+    var lift = 1 - g.foot
+    g.points.forEach(function(p) { p.y *= lift })
+    if (g.baselineY !== null) g.baselineY *= lift
+  }
+  var newest = chart.quote && chart.day ? Overnight.newestTrade(chart.quote, chart.latest, calendars, chart.day) : null
+  var head = chart.quote ? Quote.headlineQuote(chart.quote) : null
+  g.ends = ends
+  g.rule = { high: ends ? heightOf(g, ends.high.p) : null, low: ends ? heightOf(g, ends.low.p) : null,
+    price: heightOf(g, newest ? newest.p : head ? head.price : null), base: hasBaseline(g) ? g.baselineY : null }
+  return g
+}
+
+// Where a price stands on a chart's scale, 0 at its top; null off a chart
+// with none.
+function heightOf(geometry, price) {
+  if (!geometry || !Format.isFiniteNumber(price) || !(geometry.hi > geometry.lo) || (geometry.log && !(price > 0))) return null
+  var scale = geometry.log ? Math.log : function(p) { return p }
+  var lo = scale(geometry.lo)
+  return (1 - (scale(price) - lo) / (scale(geometry.hi) - lo)) * (1 - (geometry.foot || 0))
+}
+
+// The rule part way from one chart's to another's. What either lacks doesn't
+// travel.
+function ruleBetween(from, to, share) {
+  var out = {}
+  for (var name in to) out[name] = from[name] === null || to[name] === null ? to[name] : from[name] + (to[name] - from[name]) * share
+  return out
+}
+
+// Each bar's shares and its place along the chart. An empty list where Yahoo
+// counts none, as for a yield or a currency.
+function volumeBars(chart, history) {
+  var bars = history ? History.drawnBars(history) : chart.day.points
+  return bars.map(function(bar, i) {
+    return history ? { x: i / Math.max(1, bars.length - 1), v: History.barVolume(history, bar) }
+      : { x: fractionAtTime(chart.day, bar.t), v: bar.v > 0 ? bar.v : null }
+  }).filter(function(bar) { return bar.v !== null && bar.x >= 0 })
+}
+
+// Those bars gathered into `columns`, each the share of the fullest, 0 to 1.
+// `columnOf` places one along the chart.
+function volumeColumns(volumes, columns, columnOf) {
+  var out = []
+  for (var c = 0; c < columns; c++) out.push(0)
+  ;(volumes || []).forEach(function(bar) { out[columnOf(bar.x)] += bar.v })
+  var most = Math.max.apply(null, out)
+  return most > 0 ? out.map(function(v) { return v / most }) : out
 }
 
 // One trade draws: the first after midnight is a dot on its day, or a cell.

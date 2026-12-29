@@ -123,10 +123,10 @@ Item {
   readonly property int firstColumn: drawable && geometry && geometry.points && geometry.points.length > 0
     ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
-  // What is laid over the ink draws in with it (`HeroBand.RangeMarks`).
+  // What is laid over the ink draws in with it (`Ruler`).
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : gridX + curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
-  // half (`HeroBand.RangeMarks`).
+  // half (`Ruler`).
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // The stems are retro's wash: each side adds the lightness the up colour's
   // does at 35% (`Layout.washAlpha`), less under a lighter cap. `solid` draws each
@@ -204,17 +204,9 @@ Item {
     return gridX + columnAt(fraction) * grid.pitch + pixel / 2
   }
 
-  // The lit rows of the columns between `x0` and `x1`, and the baselines'.
-  // What is laid over the chart keeps clear of it (`HeroBand.RangeMarks`).
-  function inkExtentIn(x0, x1, curveOnly) {
-    var g = grid
-    var rows = hasBaseline && !curveOnly ? [g.baseRow] : []
-    var last = Math.min(g.columns - 1, Math.floor((x1 - gridX) / g.pitch))
-    for (var c = Math.max(0, Math.floor((x0 - gridX) / g.pitch)); c <= last; c++) {
-      if (g.levels[c] !== undefined) rows.push(g.levels[c])
-    }
-    if (!rows.length) return { top: height, bottom: 0 }
-    return { top: Math.min.apply(null, rows) * pixel, bottom: (Math.max.apply(null, rows) + 1) * pixel }
+  // The middle of the row a height stands in.
+  function yAt(fraction) {
+    return Math.round(fraction * (grid.rows - 1)) * pixel + (pixel - gap) / 2
   }
 
   // One fill, then the seams between the cells cleared: a fill for each
@@ -367,7 +359,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`HeroBand.RangeMarks`).
+  // (`Ruler`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer

@@ -1248,6 +1248,8 @@ var COOKIE_URL = "https://fc.yahoo.com"
 var CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
 var QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency"
+  + ",averageDailyVolume3Month,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets"
+  + ",circulatingSupply,maxSupply,openInterest,expireDate"
 
 // One symbol is asked; a small bound keeps a hostile response list cheap.
 var MOST_FUNDAMENTALS = 8
@@ -1256,16 +1258,19 @@ var MOST_COOKIE_HEADERS = 8
 var MOST_COOKIE_HEADER_BYTES = 16384
 var MOST_COOKIE_BYTES = 2048
 
-// A listing's cap, P/E and sales are kept for a day.
+// A listing's figures are kept for a day.
 var FUNDAMENTALS_FRESH = 24 * 60 * 60
 
 // After fresh auth acquisition fails, wait before trying again unless the
 // reader refreshes or Yahoo answers again.
 var AUTH_COOLDOWN = 5 * 60
 
-// Yahoo sends an ETF, an index or a coin none Stonks shows.
+// The kinds of listing Stonks charts, each with figures of its own
+// (`Figures.listingFigures`).
+var KINDS = ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", "CURRENCY", "FUTURE"]
+
 function hasFundamentals(quote) {
-  return !!quote && quote.instrumentType === "EQUITY"
+  return !!quote && KINDS.indexOf(quote.instrumentType) >= 0
 }
 
 // Printable ASCII token without whitespace, quotes, backslashes, or HTML/JSON
@@ -1337,9 +1342,18 @@ function knownFundamental(value) {
   return Format.isFiniteNumber(value) && value > 0 && value <= MAX_FUNDAMENTAL ? value : null
 }
 
-// Returns null on any error, empty result, non-equity, wrong symbol, or
-// stripped payload with neither cap nor P/E, so previously cached figures are
-// never overwritten by a broken 200 OK.
+// A share of 100, which Yahoo sends as a percent: a fund's fee, a yield. Zero
+// is Yahoo's word for none or unknown. Its trailing yield is never read: for
+// a share priced in pence it divides pounds by pence, a hundred times out.
+function knownPercent(value) {
+  return Format.isFiniteNumber(value) && value > 0 && value <= 100 ? value : null
+}
+
+// Returns null on any error, empty result, unknown kind, wrong symbol, or
+// stripped payload with no figure in it, so previously cached figures are
+// never overwritten by a broken 200 OK. A fund's assets come in the currency
+// it reports in, which Yahoo doesn't name for every fund: without it, no
+// assets. A coin with no cap on its supply has a `maxSupply` of 0.
 function parseFundamentals(json, symbol) {
   var target = String(symbol || "").trim().toUpperCase()
   if (!target || !json || !json.quoteResponse || json.quoteResponse.error) return null
@@ -1353,7 +1367,7 @@ function parseFundamentals(json, symbol) {
       break
     }
   }
-  if (!item || item.quoteType !== "EQUITY") return null
+  if (!item || KINDS.indexOf(item.quoteType) < 0) return null
   var anchorPrice = knownPrice(item.regularMarketPrice)
   if (anchorPrice === null) return null
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
@@ -1373,15 +1387,30 @@ function parseFundamentals(json, symbol) {
   var sales = whole && finCurrency === whole && revVal !== null
     ? { value: revVal, currency: finCurrency }
     : null
-  if (!cap && !pe) return null
-  return { cap: cap, pe: pe, sales: sales }
+  var netAssets = knownFundamental(item.netAssets)
+  var circulating = knownFundamental(item.circulatingSupply)
+  var average = knownPrice(item.twoHundredDayAverage)
+  var figures = {
+    cap: cap,
+    pe: pe,
+    averageVolume: knownFundamental(item.averageDailyVolume3Month),
+    average200: average !== null ? { price: average, quoteCurrency: rawCurrency } : null,
+    dividendYield: knownPercent(item.dividendYield),
+    fee: knownPercent(item.netExpenseRatio),
+    assets: netAssets !== null && finCurrency ? { value: netAssets, currency: finCurrency } : null,
+    supply: circulating !== null ? { value: circulating, most: knownFundamental(item.maxSupply), uncapped: item.maxSupply === 0 } : null,
+    openInterest: knownFundamental(item.openInterest),
+    expires: Format.isMoment(item.expireDate) && item.expireDate > 0 ? item.expireDate : null
+  }
+  if (Object.keys(figures).every(function(name) { return figures[name] === null })) return null
+  return Object.assign(figures, { sales: sales })
 }
 
 function freshFundamentals(entry, now) {
   return entry && entry.status === "ok" && now - entry.checkedAt < FUNDAMENTALS_FRESH ? entry : null
 }
 
-// A listing's cap, P/E and sales are due when missing, when the last ask failed, or
+// A listing's figures are due when missing, when the last ask failed, or
 // when they are a day old.
 function fundamentalsDue(entry, now) {
   return !freshFundamentals(entry, now)

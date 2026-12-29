@@ -115,7 +115,7 @@ Item {
   readonly property real inkLeft: Math.max(0, pad + inkFirst * (width - pad * 2) - 3 * weight)
   readonly property real inkRight: Math.min(width, pad + inkLast * (width - pad * 2) + 4)
   // What is laid over the ink shows once the ink has drawn past it, and as a
-  // chart bends into this one, over the second half (`HeroBand.RangeMarks`).
+  // chart bends into this one, over the second half (`Ruler`).
   readonly property real inkDrawn: curtain.width
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // Each side's wash adds the lightness the up colour's does at 16%
@@ -186,28 +186,8 @@ Item {
     return pad + fraction * (width - pad * 2)
   }
 
-  // The trades between `x0` and `x1` and the nearest either side, which the
-  // line joins to them, each with its half width or a lone trade's dot, and
-  // the baseline. What is laid over the chart keeps clear of it (`HeroBand.RangeMarks`).
-  function inkExtentIn(x0, x1, curveOnly) {
-    var g = geometry
-    var h = height - pad * 2
-    var top = height
-    var bottom = 0
-    var reach = function(y, r) {
-      top = Math.min(top, pad + y * h - r)
-      bottom = Math.max(bottom, pad + y * h + r)
-    }
-    if (!curveOnly && g && typeof g.baselineY === "number" && isFinite(g.baselineY)) reach(g.baselineY, weight)
-    var pts = g && g.points ? g.points : []
-    for (var i = 0; i < pts.length; i++) {
-      var lone = (i === 0 || pts[i].brk) && (i === pts.length - 1 || pts[i + 1].brk)
-      var r = lone ? 3 * weight : weight
-      var before = xAt(pts[Math.max(0, i - 1)].x) - r
-      var after = xAt(pts[Math.min(pts.length - 1, i + 1)].x) + r
-      if (after >= x0 && before <= x1) reach(pts[i].y, r)
-    }
-    return { top: top, bottom: bottom }
+  function yAt(fraction) {
+    return pad + fraction * (height - pad * 2)
   }
 
   // The sizes and inks the painter reads.
@@ -273,7 +253,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`HeroBand.RangeMarks`).
+  // (`Ruler`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer

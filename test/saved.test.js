@@ -184,7 +184,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
     .toMatchObject({ label: "IPO PRICE", price: "" })
   const after = listed("1152", robinhood.ANT)
   expect([after.price, after.dayOpen, after.points.some(p => p.p === 83)]).toEqual([108.24, 111.5, false])
-  expect(M.yearLine(after, null, null, after.points).range).toMatchObject({ lowText: "107.19", highText: "114.99" })
+  expect(M.yearRange(after, after.points)).toMatchObject({ lowText: "107.19", highText: "114.99" })
   expect(lines(after, "11:52")).toMatchObject({ close: { label: "IPO PRICE", price: "83.00" }, caption: { label: "TODAY" }, move: "+30.41%" })
   expect([note(after, "pct"), note(after, "abs")]).toEqual(["From its IPO price, 83.00", "From its IPO price, 83.00"])
   const evening = listed("1314", robinhood.ANT)
@@ -215,7 +215,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
 
   const set = "moments/premarket-2026-10-23-0622/"
   const quote = M.parseChart(fixture(set + "wren.json"), cents)
-  expect(M.yearLine(quote).range).toMatchObject({ lowText: "19.75", highText: "23.88" })
+  expect(M.yearRange(quote)).toMatchObject({ lowText: "19.75", highText: "23.88" })
   for (const [file, range] of [["wren-1w", "1W"], ["wren-1m", "1M"], ["wren-3m", "3M"]]) {
     const history = M.parseHistory(fixture(set + file + ".json"), range, cents)
     const ends = M.rangeEnds(history, M.periodStats(history), quote)
@@ -225,17 +225,29 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   }
 })
 
-test("day marks follow the drawn trades, including their exchange time, and leave a flat line alone", () => {
-  const t = at("2026-09-01", "10:00")
-  const marked = prices => {
-    const day = { ...quote, points: prices.map((p, i) => ({ p, t: t + 300 * i })) }
-    return M.dayMarks(day, quote, M.chartGeometry(day, calendars), calendars)
+test("the day's high and low are its session's, dated by the bar that reached each, and never the hours around it", () => {
+  const marks = q => {
+    const day = M.viewChart(q.symbol, "1D", { [q.symbol]: q }, {}, {}, noNight([q.symbol]), calendars).day
+    return day && M.endMarks(q, day, null, M.viewEnds({ range: "1D", quote: q, day, latest: null, history: null }, calendars), q.price, calendars)
   }
-  for (const prices of [[], [300], [300, 300]]) expect(marked(prices)).toBeNull()
-  const marks = marked([315, 320, 316, 310])
-  expect(marks.high).toMatchObject({ price: "320.00", date: "10:05" })
-  expect(marks.low).toMatchObject({ price: "310.00", date: "10:15" })
-  expect(marks.high.x).toBeLessThan(marks.low.x)
+  const bars = fixture("aapl.json").chart.result[0].indicators.quote[0]
+  const times = fixture("aapl.json").chart.result[0].timestamp
+  const found = marks(quote)
+  const drawn = M.viewChart("AAPL", "1D", { AAPL: quote }, {}, {}, noNight(["AAPL"]), calendars).day
+  expect([found.high.p, found.low.p]).toEqual([quote.dayHigh, quote.dayLow])
+  for (const [end, series] of [[found.high, bars.high], [found.low, bars.low]]) {
+    const t = times[series.findIndex((p, i) => times[i] >= reg.start && times[i] < reg.end && Math.abs(p - end.p) < 0.005)]
+    expect([end.date, end.x]).toEqual([M.tradeTime(quote, t, calendars), M.fractionAtTime(drawn, t)])
+  }
+  // A high no bar reaches keeps its price and says no time.
+  const unseen = fixture("aapl.json")
+  unseen.chart.result[0].meta.regularMarketDayHigh += 1
+  expect(marks(M.parseChart(unseen)).high).toMatchObject({ p: quote.dayHigh + 1, date: "", x: null })
+  // A day with one price, and one whose figures are another day's, have neither.
+  expect([marks({ ...quote, dayLow: quote.dayHigh }), marks({ ...quote, figuresDay: reg.start - DAY })]).toEqual([null, null])
+})
+
+test("a line's words for the closes it counts from keep their names", () => {
   expect(["THU CLOSE", "┄ TUE CLOSE 341.54", "AFTER HOURS", "TODAY", "1W", "YTD", "IPO PRICE", "SINCE IPO"].map(M.stripLabel))
     .toEqual(["Thu close", "┄ Tue close 341.54", "After hours", "Today", "1W", "YTD", "IPO price", "Since IPO"])
 })
@@ -779,13 +791,8 @@ test("a change that rounds to nothing has no sign and no direction", () => {
   expect(view.dayUp).toBe(true)
 })
 
-const said = line => line && [
-  line.title,
-  (line.range.lowText || "?") + (line.range.lowTone === "down" ? "-" : "") + "–"
-    + (line.range.highText || "?") + (line.range.highTone === "up" ? "+" : "")
-    + (line.range.price === null ? "" : " @" + M.money(line.range.price)),
-  ...line.facts.map(f => [f.label, f.value || "_", f.after].filter(Boolean).join(" "))
-].join(" · ")
+const said = range => (range.lowText || "?") + (range.lowTone === "down" ? "-" : "") + "–"
+  + (range.highText || "?") + (range.highTone === "up" ? "+" : "") + (range.price === null ? "" : " @" + M.money(range.price))
 test("a day answer whose trading periods are one list of days has them as its regular session", () => {
   const shel = M.parseChart(fixture("shel-l-2026-10-23-trading.json"))
   const london = calendars.calendars.LSE
@@ -799,181 +806,138 @@ test("a day answer whose trading periods are one list of days has them as its re
   expect(gspc.session.regular).toEqual({ start: M.epochAt(US, "2026-10-22", "09:30"), end: M.epochAt(US, "2026-10-22", "16:00") })
 })
 
+const volumeOf = (q, day = q) => (M.rangeFigures({ quote: q, day, history: null, ends: null, price: 1, scrubT: 0, fundamentals: null })
+  .find(f => f.label === "Volume") || { value: "" }).value
+
 test("Volume shows Yahoo's count for the day and leaves a missing volume blank", () => {
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
   const cvr = M.parseChart(fixture("moments/power-user-2026-10-16/cvr.json"))
   const ftse = M.parseChart(fixture("ftse-day.json"))
-  expect([shop, quote, nest, cvr, ftse, null].map(q => M.dayVolume(q))).toEqual(["353K", "52.4M", "11.2M", "68", "", ""])
+  expect([shop, quote, nest, cvr, ftse].map(volumeOf)).toEqual(["353K", "52.4M", "11.2M", "68", ""])
 })
 
 const quoteFundamentals = (name, symbol) => M.parseFundamentals(fixture(`fundamentals/quote-${name}.json`), symbol)
 
-test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice and ignores non-equities", () => {
+test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice", () => {
   const aapl = quoteFundamentals("aapl", "AAPL")
-  expect(aapl).toEqual({
+  expect(aapl).toMatchObject({
     cap: { value: 4986718126080, price: 343.15, currency: "USD", quoteCurrency: "USD" },
     pe: { ratio: 38.42665, price: 343.15, quoteCurrency: "USD" },
     sales: null
   })
-  expect(quoteFundamentals("googl", "GOOGL")).toEqual({
+  expect(quoteFundamentals("googl", "GOOGL")).toMatchObject({
     cap: { value: 3348393623552, price: 272.36, currency: "USD", quoteCurrency: "USD" },
     pe: { ratio: 14.380147, price: 272.36, quoteCurrency: "USD" },
     sales: null
   })
-  expect(quoteFundamentals("tsm", "TSM")).toEqual({
+  expect(quoteFundamentals("tsm", "TSM")).toMatchObject({
     cap: { value: 1682647416832, price: 324.43, currency: "USD", quoteCurrency: "USD" },
     pe: { ratio: 20.796793, price: 324.43, quoteCurrency: "USD" },
     sales: null
   })
-  expect(quoteFundamentals("shel-l", "SHEL.L")).toEqual({
+  expect(quoteFundamentals("shel-l", "SHEL.L")).toMatchObject({
     cap: { value: 212229849088, price: 3778, currency: "GBP", quoteCurrency: "GBp" },
     pe: { ratio: 8.786046, price: 3778, quoteCurrency: "GBp" },
     sales: null
   })
-  expect(quoteFundamentals("sbk-jo", "SBK.JO")).toEqual({
+  expect(quoteFundamentals("sbk-jo", "SBK.JO")).toMatchObject({
     cap: { value: 462296285184, price: 28549, currency: "ZAR", quoteCurrency: "ZAc" },
     pe: { ratio: 9.068933, price: 28549, quoteCurrency: "ZAc" },
     sales: null
   })
-  expect(quoteFundamentals("lumi-ta", "LUMI.TA")).toEqual({
+  expect(quoteFundamentals("lumi-ta", "LUMI.TA")).toMatchObject({
     cap: { value: 108470198272, price: 7389, currency: "ILS", quoteCurrency: "ILA" },
     pe: { ratio: 10.4217205, price: 7389, quoteCurrency: "ILA" },
     sales: null
   })
-  expect(quoteFundamentals("teva-ta", "TEVA.TA")).toEqual({
+  expect(quoteFundamentals("teva-ta", "TEVA.TA")).toMatchObject({
     cap: { value: 147253542912, price: 12620, currency: "ILS", quoteCurrency: "ILA" },
     pe: { ratio: 94.887215, price: 12620, quoteCurrency: "ILA" },
     sales: null
   })
-  expect(quoteFundamentals("nbk-kw", "NBK.KW")).toEqual({
+  expect(quoteFundamentals("nbk-kw", "NBK.KW")).toMatchObject({
     cap: { value: 8280272384, price: 902, currency: "KWD", quoteCurrency: "KWF" },
     pe: { ratio: 15.033334, price: 902, quoteCurrency: "KWF" },
     sales: null
   })
-  expect(quoteFundamentals("oklo", "OKLO")).toEqual({
+  expect(quoteFundamentals("oklo", "OKLO")).toMatchObject({
     cap: { value: 3594519808, price: 18.4061, currency: "USD", quoteCurrency: "USD" },
     pe: null,
     sales: null
   })
-  expect(quoteFundamentals("nbis", "NBIS")).toEqual({
+  expect(quoteFundamentals("nbis", "NBIS")).toMatchObject({
     cap: { value: 26328995840, price: 89.89, currency: "USD", quoteCurrency: "USD" },
     pe: null,
     sales: null
   })
-  expect(quoteFundamentals("reliance-ns", "RELIANCE.NS")).toEqual({
+  expect(quoteFundamentals("reliance-ns", "RELIANCE.NS")).toMatchObject({
     cap: null,
     pe: { ratio: 21.07449, price: 1278.8, quoteCurrency: "INR" },
     sales: null
   })
-  expect(quoteFundamentals("nbis-ps", "NBIS")).toEqual({
+  expect(quoteFundamentals("nbis-ps", "NBIS")).toMatchObject({
     cap: { value: 26428583936, price: 90.23, currency: "USD", quoteCurrency: "USD" },
     pe: null,
     sales: { value: 2189799940, currency: "USD" }
   })
   expect(quoteFundamentals("nio-ps", "NIO").sales).toBeNull()
   expect(quoteFundamentals("qs-ps", "QS").sales).toBeNull()
-  expect(quoteFundamentals("ocdo-l-ps", "OCDO.L")).toEqual({
+  expect(quoteFundamentals("ocdo-l-ps", "OCDO.L")).toMatchObject({
     cap: { value: 2479997696, price: 296, currency: "GBP", quoteCurrency: "GBp" },
     pe: null,
     sales: { value: 1744700030, currency: "GBP" }
   })
-  expect(quoteFundamentals("spy", "SPY")).toBeNull()
-  expect(quoteFundamentals("btc-usd", "BTC-USD")).toBeNull()
   expect(M.parseFundamentals({ finance: { error: "Too Many Requests" } }, "AAPL")).toBeNull()
   expect(M.parseFundamentals(fixture("fundamentals/quote-aapl.json"), "MSFT")).toBeNull()
-  expect([quote, shop, btc].map(M.hasFundamentals)).toEqual([true, true, false])
-  expect(M.hasFundamentals(M.parseChart(fixture("spy-2026-09-11-day-prepost.json")))).toBe(false)
-  expect(M.hasFundamentals({ ...quote, symbol: "^GSPC", instrumentType: "INDEX" })).toBe(false)
 })
 
-test("the 52-week line scales Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
-  const year = (q, f) => said(M.yearLine(q, f, null))
-  const facts = (q, f) => year(q, f).split(" · ").slice(2).join(" · ")
+test("the listing's line scales Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
+  const facts = (q, f) => M.listingFigures(q, f, "1D").map(f => f.label + " " + f.value).join(" · ")
   const atPrice = (symbol, currency, price) => ({
     symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796928645, points: [], session: {}
   })
-  expect(facts(atPrice("AAPL", "USD", 343.15), quoteFundamentals("aapl", "AAPL"))).toBe("MKT CAP USD 4.99T · P/E 38.4")
-  expect(facts(atPrice("GOOGL", "USD", 272.36), quoteFundamentals("googl", "GOOGL"))).toBe("MKT CAP USD 3.35T · P/E 14.4")
-  expect(facts(atPrice("TSM", "USD", 324.43), quoteFundamentals("tsm", "TSM"))).toBe("MKT CAP USD 1.68T · P/E 20.8")
-  expect(facts(atPrice("7203.T", "JPY", 3373), quoteFundamentals("7203-t", "7203.T"))).toBe("MKT CAP JPY 39.59T · P/E 9.8")
+  expect(facts(atPrice("AAPL", "USD", 343.15), quoteFundamentals("aapl", "AAPL"))).toBe("Cap 4.99T · P/E 38.4")
+  expect(facts(atPrice("GOOGL", "USD", 272.36), quoteFundamentals("googl", "GOOGL"))).toBe("Cap 3.35T · P/E 14.4")
+  expect(facts(atPrice("TSM", "USD", 324.43), quoteFundamentals("tsm", "TSM"))).toBe("Cap 1.68T · P/E 20.8")
+  expect(facts(atPrice("7203.T", "JPY", 3373), quoteFundamentals("7203-t", "7203.T"))).toBe("Cap 39.59T · P/E 9.8")
   const shopF = quoteFundamentals("shop-to", "SHOP.TO")
-  expect(facts(atPrice("SHOP.TO", "CAD", 210.34), shopF)).toBe("MKT CAP CAD 270.6B · P/E 93.1")
-  expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("MKT CAP CAD 303.9B · P/E 105")
+  expect(facts(atPrice("SHOP.TO", "CAD", 210.34), shopF)).toBe("Cap 270.6B · P/E 93.1")
+  expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("Cap 303.9B · P/E 105")
   expect([M.peText(99.94), M.peText(99.96)]).toEqual(["99.9", "100"])
-  expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("MKT CAP GBP 212.2B · P/E 8.8")
-  expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("MKT CAP ZAR 462.3B · P/E 9.1")
-  expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("MKT CAP ILS 108.5B · P/E 10.4")
-  expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("MKT CAP ILS 147.3B · P/E 94.9")
-  expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("MKT CAP KWD 8.3B · P/E 15.0")
-  expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("MKT CAP _ · P/E 21.1")
+  expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("Cap GBP 212.2B · P/E 8.8")
+  expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("Cap ZAR 462.3B · P/E 9.1")
+  expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("Cap ILS 108.5B · P/E 10.4")
+  expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("Cap ILS 147.3B · P/E 94.9")
+  expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("Cap KWD 8.3B · P/E 15.0")
+  expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("P/E 21.1")
   const aaplF = quoteFundamentals("aapl", "AAPL")
-  expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("MKT CAP 4.99T · P/E 38.4")
-  expect(facts(atPrice("AAPL", "USD", 343.15 * 1.1), aaplF)).toBe("MKT CAP USD 5.49T · P/E 42.3")
-  const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
-  expect(facts(atPrice("OKLO", "USD", 18.4061), quoteFundamentals("oklo", "OKLO"))).toBe("MKT CAP USD 3.6B · P/E _")
-  expect(year({ ...nest, price: 89.89 }, quoteFundamentals("nbis", "NBIS"))).toBe("52W · 73.52–299.86 @89.89 · MKT CAP USD 26.3B · P/E _")
+  expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("Cap 4.99T · P/E 38.4")
+  expect(facts(atPrice("AAPL", "USD", 343.15 * 1.1), aaplF)).toBe("Cap 5.49T · P/E 42.3")
+  expect(facts(atPrice("OKLO", "USD", 18.4061), quoteFundamentals("oklo", "OKLO"))).toBe("Cap 3.6B")
   const nbisPs = quoteFundamentals("nbis-ps", "NBIS")
-  expect(facts(atPrice("NBIS", "USD", 90.23), nbisPs)).toBe("MKT CAP USD 26.4B · P/S 12.1")
-  expect(facts(atPrice("NBIS", "USD", 90.23 * 1.1), nbisPs)).toBe("MKT CAP USD 29.1B · P/S 13.3")
-  expect(facts(atPrice("OKLO", "USD", 18.4), quoteFundamentals("oklo-ps", "OKLO"))).toBe("MKT CAP USD 3.6B · P/S 1,170")
-  expect(facts(atPrice("LCID", "USD", 2.97), quoteFundamentals("lcid-ps", "LCID"))).toBe("MKT CAP USD 1.2B · P/S 0.75")
-  expect(facts(atPrice("OCDO.L", "GBp", 296), quoteFundamentals("ocdo-l-ps", "OCDO.L"))).toBe("MKT CAP GBP 2.5B · P/S 1.4")
-  expect(facts(atPrice("NIO", "USD", 2.48), quoteFundamentals("nio-ps", "NIO"))).toBe("MKT CAP USD 6.2B · P/E _")
-  expect(facts(atPrice("QS", "USD", 2.75), quoteFundamentals("qs-ps", "QS"))).toBe("MKT CAP USD 1.7B · P/E _")
-  expect(facts(atPrice("AAPL", "USD", 341.43), quoteFundamentals("aapl-ps", "AAPL"))).toBe("MKT CAP USD 4.96T · P/E 38.2")
-  expect(year(M.parseChart(fixture("spy-2026-09-11-day-prepost.json")), null)).toBe("52W · 629.28–779.37 @764.29")
-  expect(year(btc, null)).toBe("52W · 57,748–126,198 @77,152")
-  expect(M.yearLine(null, aaplF)).toBeNull()
+  expect(facts(atPrice("NBIS", "USD", 90.23), nbisPs)).toBe("Cap 26.4B · P/S 12.1")
+  expect(facts(atPrice("NBIS", "USD", 90.23 * 1.1), nbisPs)).toBe("Cap 29.1B · P/S 13.3")
+  expect(facts(atPrice("OKLO", "USD", 18.4), quoteFundamentals("oklo-ps", "OKLO"))).toBe("Cap 3.6B · P/S 1,170")
+  expect(facts(atPrice("LCID", "USD", 2.97), quoteFundamentals("lcid-ps", "LCID"))).toBe("Cap 1.2B · P/S 0.75")
+  expect(facts(atPrice("OCDO.L", "GBp", 296), quoteFundamentals("ocdo-l-ps", "OCDO.L"))).toBe("Cap GBP 2.5B · P/S 1.4")
+  expect(facts(atPrice("NIO", "USD", 2.48), quoteFundamentals("nio-ps", "NIO"))).toBe("Cap 6.2B")
+  expect(facts(atPrice("QS", "USD", 2.75), quoteFundamentals("qs-ps", "QS"))).toBe("Cap 1.7B")
+  expect(facts(atPrice("AAPL", "USD", 341.43), quoteFundamentals("aapl-ps", "AAPL"))).toBe("Cap 4.96T · P/E 38.2")
+  expect([M.parseChart(fixture("spy-2026-09-11-day-prepost.json")), btc].map(q => said(M.yearRange(q)))).toEqual(["629.28–779.37 @764.29", "57,748–126,198 @77,152"])
+  expect([M.yearRange(null), M.listingFigures(null, aaplF, "1D"), M.listingFigures(atPrice("AAPL", "USD", 343.15), null, "1D")]).toEqual([null, [], []])
 })
 
 test("a day past its 52-week mark widens the 52-week range to it", () => {
   const past = { ...quote, fiftyTwoWeekHigh: quote.dayHigh - 1 }
-  expect(said(M.yearLine(past, null)).split(" · ")[1]).toBe("225.95–327.30+ @325.13")
+  expect(said(M.yearRange(past))).toBe("225.95–327.30+ @325.13")
   const under = { ...quote, fiftyTwoWeekLow: quote.dayLow + 1 }
-  expect(said(M.yearLine(under, null)).split(" · ")[1]).toBe("314.74-–344.57 @325.13")
-  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }])).split(" · ")[1]).toBe("225.95–345.03+ @325.13")
-  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }])).split(" · ")[1]).toBe("225.50-–344.57 @325.13")
-  expect(said(M.yearLine({ ...quote, price: 345.03 }, null, null, [])).split(" · ")[1]).toBe("225.95–345.03+ @345.03")
-  expect(said(M.yearLine(quote, null, null, [{ t: quote.marketTime, p: 344.57 + 1e-9 }])).split(" · ")[1]).toBe("225.95–344.57 @325.13")
-})
-
-test("on 1Y the 52-week line is the range's low and high", () => {
-  const saved = name => {
-    const q = M.parseChart(fixture(`first-day-2026-10-14/${name}-day.json`))
-    const h = M.parseHistory(fixture(`first-day-2026-10-14/${name}-1y.json`), "1Y")
-    return { q, h, ends: M.rangeEnds(h, null, q) }
-  }
-  const ends = line => said(line).split(" · ")[1].replace(/ @.*/, "")
-  const chartEnds = (h, e, q) => {
-    const marks = M.rangeMarks(h, e, q, t => M.tradeClock(q, t, calendars))
-    return marks.low.price + "–" + marks.high.price
-  }
-  const lines = ({ q, h, ends: e }) => [chartEnds(h, e, q), ends(M.yearLine(q, null, e)), ends(M.yearLine(q, null, null))]
-  expect(lines(saved("rgti"))).toEqual(["11.77–58.15", "11.77-–58.15", "11.77-–57.97"])
-  expect(lines(saved("goog"))).toEqual(["241.18–404.47", "241.18–404.47", "244.67–404.47"])
-  expect(lines(saved("eth-usd"))).toEqual(["1,506.51–4,265.11", "1,506.51–4,265.11", "1,506.51–4,250.67"])
-  expect(lines(saved("n225"))).toEqual(["46,544–72,832", "46,544–72,832", "46,911–72,832"])
-  expect(lines(saved("td-to"))).toEqual(["109.56–175.33", "109.56–175.33", "110.17–175.33"])
-  expect(lines(saved("spy"))).toEqual(["629.28–781.62", "629.28–781.62", "629.28–781.62"])
-  const spy = saved("spy")
-  expect(ends(M.yearLine({ ...spy.q, fiftyTwoWeekLow: 600, fiftyTwoWeekHigh: 800 }, null, spy.ends))).toBe("629.28–781.62")
-  const rgti = saved("rgti")
-  expect(ends(M.yearLine({ ...rgti.q, fiftyTwoWeekHigh: rgti.q.dayHigh }, null, rgti.ends))).toBe("11.77-–58.15")
-  const goog = saved("goog")
-  const capped = goog.h.bars.map(b => ({ ...b, h: Math.min(b.h, goog.q.dayHigh) }))
-  capped[capped.length - 1].h = goog.q.dayHigh + 1e-9
-  const googQ = { ...goog.q, fiftyTwoWeekHigh: goog.q.dayHigh }
-  expect(ends(M.yearLine(googQ, null, M.rangeEnds({ ...goog.h, bars: capped }, null, googQ)))).toBe("241.18–355.25+")
-  const night = [{ t: goog.q.marketTime + 4 * 3600, p: 410 }]
-  const nightNewest = { t: goog.q.marketTime + 4 * 3600, p: 410, phase: "overnight", stepped: true }
-  const lifted = M.rangeEnds(goog.h, null, goog.q, night)
-  const hWithNight = M.withNewest(goog.h, nightNewest, M.tradeClock(goog.q, nightNewest.t, calendars))
-  expect([chartEnds(hWithNight, lifted, goog.q), ends(M.yearLine(goog.q, null, lifted, night, nightNewest))])
-    .toEqual(["241.18–410.00", "241.18–410.00+"])
-  expect(M.yearLine(goog.q, null, lifted, night, nightNewest).range.price)
-    .toBe(nightNewest.p)
-  const afterNewest = { t: quote.marketTime + 4 * 3600, p: 345.03, phase: "post", stepped: false }
-  expect(M.yearLine(quote, null, null, [afterNewest], afterNewest).range.price).toBe(345.03)
+  expect(said(M.yearRange(under))).toBe("314.74-–344.57 @325.13")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }]))).toBe("225.95–345.03+ @325.13")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }]))).toBe("225.50-–344.57 @325.13")
+  expect(said(M.yearRange({ ...quote, price: 345.03 }, []))).toBe("225.95–345.03+ @345.03")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime, p: 344.57 + 1e-9 }]))).toBe("225.95–344.57 @325.13")
+  const after = { t: quote.marketTime + 4 * 3600, p: 345.03, phase: "post", stepped: false }
+  expect(M.yearRange(quote, [after], after).price).toBe(345.03)
 })
 
 test("each symbol is asked for on its own market's clock", () => {
@@ -1244,10 +1208,9 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(lines.close.price).toBe("5.010%")
   const absolute = M.rowModel(yieldQuote, 0, "abs")
   expect(M.heroLines(yieldQuote, absolute, null, now, yieldQuote, calendars, "abs", false).move).toBe("+0.001 PTS")
-  const marks = M.dayMarks(yieldQuote, yieldQuote, M.chartGeometry(yieldQuote, calendars), calendars)
-  expect(marks.low.price).toMatch(/^5\.\d{3}%$/)
-  expect(marks.high.price).toMatch(/^5\.\d{3}%$/)
-  expect(M.yearLine(yieldQuote).range.lowText).toBe("3.956%")
+  const marks = M.endMarks(yieldQuote, yieldQuote, null, M.dayEnds(yieldQuote), yieldQuote.price, calendars)
+  expect([marks.low.price, marks.high.price].every(p => /^5\.\d{3}%$/.test(p))).toBe(true)
+  expect(M.yearRange(yieldQuote).lowText).toBe("3.956%")
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
 
@@ -1262,7 +1225,9 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
   ]) {
     const url = saved("quote-" + name)
     const crumb = decodeURIComponent(url.match(/crumb=([^&]+)/)[1])
-    expect(M.quoteUrl(symbol, crumb)).toBe(url)
+    // Saved before the figures of every kind were asked for.
+    expect(M.quoteUrl(symbol, crumb)).toBe(url.replace("financialCurrency&", "financialCurrency,averageDailyVolume3Month,twoHundredDayAverage,"
+      + "dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate&"))
   }
 })
 
@@ -1372,7 +1337,7 @@ test("a range marks its high and low on its chart, over their bars, with their d
     const m = marksOf(h)
     return `HIGH ${m.high.price} ${m.high.date} · LOW ${m.low.price} ${m.low.date}`
   }
-  expect(marks(aapl)).toBe("HIGH 344.57 29 JUL 2026 · LOW 229.02 12 SEP 2025")
+  expect(marks(aapl)).toBe("HIGH 344.57 29 JUL · LOW 229.02 12 SEP")
   expect(marks(week)).toBe("HIGH 254.74 8 SEP · LOW 209.40 4 SEP")
   expect(marks(month)).toBe("HIGH 280.83 17 AUG · LOW 194.80 1 SEP")
   expect(marks(fab)).toBe("HIGH 142.92 1 AUG 2025 · LOW 16.60 30 APR 2026")
@@ -1417,22 +1382,22 @@ test("every range's line and marks take in the quote's day, dated by its day", (
   const rgti = saved("rgti")
   const earlier = { ...rgti.h, bars: rgti.h.bars.map((b, i, all) => (i === all.length - 1 ? { ...b, l: 12.05 } : b)) }
   const low = marksOf(earlier, rgti.q).low
-  expect(`${low.price} ${low.date}`).toBe("11.77 14 OCT 2026")
+  expect(`${low.price} ${low.date}`).toBe("11.77 14 OCT")
   expect(M.historyBarAt(earlier, low.x)).toBe(earlier.bars[earlier.bars.length - 1])
   expect(marksOf(earlier, rgti.q).low.price).toBe("11.77")
   const evening = topsAt("ranges-2026-11-11-1800")
   const quarters = M.viewChart("MSFT", "All", evening.quotes, {},
     { "MSFT|All": { status: "ok", history: M.parseHistory(fixture("history/msft-2026-11-11-1800-max.json"), "All") } }, evening.nights, calendars).history
-  expect(marksOf(quarters, { ...evening.quotes.MSFT, dayHigh: 600 }).high).toEqual({ x: 1, price: "600.00", date: "NOV 2026" })
+  expect(marksOf(quarters, { ...evening.quotes.MSFT, dayHigh: 600 }).high).toMatchObject({ x: 1, price: "600.00", date: "NOV 2026" })
   const weekly = M.parseHistory(fixture("history/aapl-5y.json"), "5Y")
   const weekOf = weekly.bars[weekly.bars.length - 2]
   expect(weekly.bars[weekly.bars.length - 1].t).toBe(weekly.liveAt)
   const thursday = { figuresDay: weekOf.t + 3 * DAY, dayHigh: 400, dayLow: 300, priceDigits: 2 }
   for (const day of [thursday, { ...thursday, figuresDay: weekOf.t + 7 * DAY }])
-    expect(marksOf(weekly, day).high).toEqual({ x: 1, price: "400.00", date: "SEP 2026" })
+    expect(marksOf(weekly, day).high).toMatchObject({ x: 1, price: "400.00", date: "SEP 2026" })
   const n225 = saved("n225")
   for (const h of [{ ...n225.h, unclosed: [] }, n225.h])
-    expect(marksOf(h, { ...n225.q, dayHigh: 80000 }).high).toEqual({ x: 1, price: "80,000", date: "14 OCT 2026" })
+    expect(marksOf(h, { ...n225.q, dayHigh: 80000 }).high).toMatchObject({ x: 1, price: "80,000", date: "14 OCT" })
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
   const lastBar = week.bars.at(-1)
   const open = week.bars.find(b => lastBar.t - b.t < 7 * 3600)
@@ -1441,7 +1406,7 @@ test("every range's line and marks take in the quote's day, dated by its day", (
   const coin = M.parseChart(fixture("moments/coin-2026-10-28-1322/btc-usd.json"), cents)
   const year = M.parseHistory(fixture("history/btc-usd-1y.json"), "1Y")
   const under = { ...year, bars: year.bars.map(b => ({ ...b, h: Math.min(b.h, 80000) })) }
-  expect(marksOf(under, coin).high).toEqual({ x: 1, price: "81,694", date: "28 OCT 2026" })
+  expect(marksOf(under, coin).high).toMatchObject({ x: 1, price: "81,694", date: "28 OCT" })
   const september = M.parseChart(fixture("msft-2026-09-11-day-prepost.json"))
   const november = M.parseHistory(fixture("history/msft-2026-11-11-1800-5d.json"), "1W")
   expect(M.rangeEnds(november, null, september, september.points)).toEqual(M.rangeEnds(november))
@@ -2592,7 +2557,7 @@ test("at the open the chart holds the last session, with the new one's first tra
   const brkDay = M.viewChart("BRK-A", "1D", { "BRK-A": brk }, {}, {}, noNight(["BRK-A"]), calendars, nineThirtyFive).day
   expect([M.twoDays(brk, nineThirtyFive, calendars), sessionDate(brkDay), M.chartSpan(brkDay).start, brkDay.points.at(-1).t >= at("2026-10-26", "09:30"), M.nightBell(brkDay)])
     .toEqual([true, "2026-10-23", at("2026-10-23", "09:30"), true, at("2026-10-23", "16:00")])
-  expect(M.dayVolume(brk, brkDay)).toBe("")
+  expect(volumeOf(brk, brkDay)).toBe("")
   const noonNight = nbisNight("watch-2026-10-26-1200")
   const threeBars = { ...noonNight, bars: noonNight.bars.filter(b => b.t <= at("2026-10-26", "09:40")), through: at("2026-10-26", "09:40") }
   const threeDay = quote => M.viewChart("NBIS", "1D", { NBIS: quote }, {}, {}, { NBIS: threeBars }, calendars, at("2026-10-26", "09:45")).day
@@ -2763,8 +2728,9 @@ test("at the open the chart holds the last session, with the new one's first tra
   expect([sundayMove(2856), sundayMove(2900)]).toEqual(["+0.84%", "\u2014"])
   const echo = answerAt("tokyo", "1915", "2d/7203.t.json")
   const echoDay = M.viewChart("7203.T", "1D", { "7203.T": echo }, {}, {}, {}, {}, calendars).day
-  const marks = M.dayMarks(echoDay, echo, M.chartGeometry(echoDay, calendars), calendars)
-  expect([marks.low.price, marks.high.price]).toEqual(["3,028.00", "3,059.00"])
+  // The day still counts from the session's own figures.
+  const marks = M.endMarks(echo, echoDay, null, M.dayEnds(echoDay), null, calendars)
+  expect([marks.low.price, marks.high.price]).toEqual(["3,019.00", "3,094.00"])
   const after = M.parseChart(fixture("moments/tokyo-2026-10-30-0926/7203.t.json"), cents)
   expect([tokyoDate(tokyoDay(after)), M.rowModel(after, 0, "pct").changeText]).toEqual(["2026-10-29", "+0.71%"])
 })
@@ -2802,12 +2768,16 @@ test("an overnight trade is its own line under the price, measured from the clos
   const reedNight = reed.day.trades.filter(p => p.t < reed.quote.session.regular.start && p.s === "overnight")
   expect([M.money(reed.quote.dayLow), M.money(Math.min(...reedNight.map(p => p.p))), reedNight.some(p => p.t < M.chartSpan(reed.day).start)])
     .toEqual(["21.27", "21.00", true])
-  const reedYear = M.yearLine(reed.quote, null, null, reed.day.trades).range
+  const reedYear = M.yearRange(reed.quote, reed.day.trades)
   expect([M.money(reedYear.low), reedYear.lowTone]).toEqual(["21.00", "down"])
   const nbis = dayAt("watch-2026-10-25-2335", "nbis")
   const sundayNight = nbis.day.points.filter(p => p.t >= nbis.day.tonight)
-  const marks = M.dayMarks(nbis.day, nbis.quote, M.chartGeometry(nbis.day, calendars), calendars)
-  expect([marks.low.price, M.money(Math.min(...sundayNight.map(p => p.p)))]).toEqual(["152.15", "152.15"])
+  // The night's trades never move the day's low, which they passed.
+  const nightLow = Math.min(...sundayNight.map(p => p.p))
+  const since = price => M.rangeFigures({ quote: nbis.quote, day: nbis.day, history: null, ends: M.dayEnds(nbis.day), price, scrubT: 0, fundamentals: null })
+    .map(f => [f.label, f.value, f.note].filter(Boolean).join(" ")).at(-1)
+  expect([nightLow, nbis.quote.dayLow, since(nightLow), M.endMarks(nbis.quote, nbis.day, null, M.dayEnds(nbis.day), nightLow, calendars).low.tone])
+    .toEqual([152.15, 155.858, "2.4% below the low", "down"])
   expect(marketStatus(nestDay, now, at("2026-10-01", "21:30"), calendars)).toBe("At 21:30 · Overnight")
 })
 
@@ -2995,7 +2965,7 @@ test("after midnight the answer is still Friday's: its date, its open, its trade
   const now = at("2026-10-05", "00:36")
   const live = name => M.parseChart(fixture(`moments/live-2026-10-05/${name}.json`))
   const nest = live("nest")
-  expect(M.dayVolume(nest)).toBe("12.3M")
+  expect(volumeOf(nest)).toBe("12.3M")
   for (const name of ["nest", "ez", "toy"]) {
     const quote = live(name)
     expect(M.extendedStack(quote, null, now).label).toBe("AFTER HOURS")
@@ -3004,7 +2974,7 @@ test("after midnight the answer is still Friday's: its date, its open, its trade
     expect(marketStatus(quote, now, 0, calendars)).toBe("Closed · opens Mon 09:30")
   }
   const day = savedDay("day", "nest")
-  expect(M.dayVolume(day)).toBe("9.5M")
+  expect(volumeOf(day)).toBe("9.5M")
   expect(marketStatus(day, at("2026-10-02", "13:40"), 0, calendars)).toBe("Market closes in 2h 20m")
 })
 
@@ -3013,7 +2983,7 @@ test("a quote held past its bars' session takes the phase and the bell from Yaho
   const dawn = at("2026-10-05", "04:30")
   expect(marketStatus(nest, dawn, 0, calendars)).toBe("Pre-market · opens in 5h")
   expect([quoteCadence(nest, dawn, 60, true), quoteCadence(nest, dawn, 60, false)]).toEqual([60, 300])
-  expect(M.dayVolume(nest)).toBe("12.3M")
+  expect(volumeOf(nest)).toBe("12.3M")
   expect(M.extendedStack(nest, null, dawn).label).toBe("AFTER HOURS")
   const london = M.parseChart(fixture("shel-l-day.json"))
   const morning = M.epochAt(calendars.calendars.LSE, "2026-10-02", "08:30")

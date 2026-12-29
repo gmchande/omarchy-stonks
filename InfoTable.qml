@@ -3,115 +3,137 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import "Cells.js" as Cells
+import "Format.js" as Format
 import "Layout.js" as Layout
 
-// The same four columns on every stock and range. Only the rule gives
-// way to wider prices. A missing figure leaves its column empty.
+// Two lines of figures: what the range on show did, and under it what the
+// listing is, with its 52 weeks against the right edge. Both lines keep their
+// height with nothing to say, so the list below never moves.
 Item {
   id: root
+  // Each line's figures (`Figures.rangeFigures`, `Figures.listingFigures`).
+  property var range: []
+  property var listing: []
   property var year: null
-  property string volume: ""
   property Look look
   property bool seen: true
   property bool still: false
-  readonly property var range: year ? year.range : null
-  readonly property var cap: year ? year.facts[0] : null
-  readonly property var ratio: year ? year.facts[1] : null
-  readonly property int gap: Style.space(7)
-  readonly property int yearWidth: Math.round(width * 190 / 448)
-  readonly property int volumeEnd: Math.round(width * 262 / 448)
-  readonly property int capEnd: Math.round(width * 372 / 448)
-  readonly property int valueTop: label.height + Style.space(4)
-  FontMetrics { id: metrics; font: lowPrice.font }
-  implicitHeight: valueTop + Math.ceil(metrics.ascent) + Math.ceil(metrics.descent)
+  // Room for one more figure and a longer rule, as in a wide window.
+  readonly property bool roomy: width >= Style.space(560)
+  readonly property int gap: Style.space(16)
+  FontMetrics { id: caption; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
+  FontMetrics { id: strong; font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
+  readonly property int lineHeight: Math.ceil(strong.ascent) + Math.ceil(strong.descent)
+  readonly property int wordGap: Style.space(5)
+  implicitHeight: Math.ceil(caption.height) + Style.space(4) + lineHeight
 
   function settle() { rule.settle() }
 
   component Caption: StonksText {
     color: root.look.dim
-    font.family: root.look.fontFamily
-    font.pixelSize: Style.font.caption
+    font: caption.font
   }
-  component Value: Caption {
-    y: root.valueTop
+  component Value: StonksText {
     color: root.look.foreground
-    font.bold: true
-    font.pixelSize: Style.font.bodySmall
-    fontSizeMode: Text.HorizontalFit
-    minimumPixelSize: Style.font.caption
+    font: strong.font
+  }
+
+  component Line: Item {
+    id: line
+    property var figures: []
+    property bool spread: true
+    height: root.lineHeight
+    readonly property var places: {
+      var fonts = [caption.font, strong.font]
+      return Layout.fitLine(figures.map(function(f) {
+        var words = [f.label ? caption.advanceWidth(f.label) : 0, f.value ? strong.advanceWidth(f.value) : 0, f.note ? caption.advanceWidth(f.note) : 0]
+          .filter(function(width) { return width > 0 })
+        return { width: Math.ceil(words.reduce(function(a, b) { return a + b + root.wordGap }, -root.wordGap)), spare: f.spare }
+      }), width, root.gap, spread)
+    }
+
+    Repeater {
+      model: 5
+
+      Row {
+        id: word
+        required property int index
+        readonly property var figure: index < line.figures.length ? line.figures[index] : null
+        objectName: "figure"
+        visible: !!figure && line.places[index] >= 0
+        x: visible ? line.places[index] : 0
+        spacing: root.wordGap
+        Caption {
+          visible: text !== ""
+          y: strong.ascent - caption.ascent
+          text: word.figure ? word.figure.label : ""
+        }
+        Value {
+          visible: text !== ""
+          text: !word.figure ? "" : word.figure.tone ? Format.lookSigns(word.figure.value, root.look.retro) : word.figure.value
+          color: word.figure && word.figure.tone ? root.look.toneColor(word.figure.tone) : root.look.foreground
+        }
+        Caption {
+          visible: text !== ""
+          y: strong.ascent - caption.ascent
+          text: word.figure ? word.figure.note : ""
+        }
+      }
+    }
+  }
+
+  Line {
+    objectName: "rangeLine"
+    width: root.width
+    figures: root.range
+  }
+  Line {
+    objectName: "listingLine"
+    y: root.height - height
+    width: yearBlock.visible ? yearBlock.x - root.gap : root.width
+    figures: root.listing
+    spread: !yearBlock.visible
   }
 
   Item {
-    visible: !!root.range && root.range.low !== null && root.range.high !== null
-    width: root.yearWidth
-    height: root.height
-    Caption { id: label; text: "52 weeks" }
+    id: yearBlock
+    objectName: "yearBlock"
+    visible: !!root.year && root.year.low !== null && root.year.high !== null
+    anchors.right: parent.right
+    y: root.height - height
+    width: highPrice.x + highPrice.width
+    height: root.lineHeight
+
+    Caption {
+      id: yearLabel
+      y: strong.ascent - caption.ascent
+      text: "52 weeks"
+    }
     Value {
       id: lowPrice
-      text: root.range ? root.range.lowText : ""
-      color: root.range?.lowTone === "down" ? root.look.downColor : root.look.foreground
-      width: Math.min(implicitWidth, (root.yearWidth - 4 * root.gap) / 2)
+      x: yearLabel.width + Style.space(8)
+      text: root.year ? root.year.lowText : ""
+      color: root.year?.lowTone === "down" ? root.look.downColor : root.look.foreground
     }
     InfoRule {
       id: rule
       objectName: "yearRule"
-      anchors.left: lowPrice.right
-      anchors.right: highPrice.left
-      anchors.margins: root.gap
+      x: lowPrice.x + lowPrice.width + Style.space(7)
+      width: Style.space(root.roomy ? 120 : 52)
       anchors.verticalCenter: lowPrice.verticalCenter
-      low: root.range ? root.range.low : null
-      high: root.range ? root.range.high : null
-      price: root.range ? root.range.price : null
+      low: root.year ? root.year.low : null
+      high: root.year ? root.year.high : null
+      price: root.year ? root.year.price : null
       look: root.look
       seen: root.seen
       still: root.still
     }
     Value {
       id: highPrice
-      anchors.right: parent.right
-      text: root.range ? root.range.highText : ""
-      color: root.range?.highTone === "up" ? root.look.upColor : root.look.foreground
-      width: Math.min(implicitWidth, (root.yearWidth - 4 * root.gap) / 2)
-      horizontalAlignment: Text.AlignRight
+      x: rule.x + rule.width + Style.space(7)
+      text: root.year ? root.year.highText : ""
+      color: root.year?.highTone === "up" ? root.look.upColor : root.look.foreground
     }
-  }
-
-  component Figure: Item {
-    id: figure
-    required property string heading
-    required property string value
-    visible: value !== ""
-    height: root.height
-    Caption {
-      anchors.right: parent.right
-      text: figure.heading
-    }
-    Value {
-      width: parent.width
-      horizontalAlignment: Text.AlignRight
-      text: figure.value
-    }
-  }
-  Figure {
-    objectName: "volume"
-    x: root.yearWidth + root.gap
-    width: root.volumeEnd - x
-    heading: "Volume"
-    value: root.volume
-  }
-  Figure {
-    objectName: "marketCap"
-    x: root.volumeEnd + root.gap
-    width: root.capEnd - x
-    heading: "Market cap"
-    value: root.cap ? root.cap.value : ""
-  }
-  Figure {
-    objectName: "ratio"
-    x: root.capEnd + root.gap
-    width: root.width - x
-    heading: root.ratio ? root.ratio.label : ""
-    value: root.ratio ? root.ratio.value : ""
   }
 
   component InfoRule: Item {

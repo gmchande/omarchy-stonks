@@ -288,7 +288,7 @@ describe("seeded parser and invariant fuzzer", () => {
       }
 
       const h = History.parseHistory(raw, i % 2 === 0 ? "1Y" : "5Y", ["NMS"])
-      const hg = History.historyGeometry(h, q, null, calendars)
+      const hg = History.historyGeometry(h, History.rangeMarks(h))
       if (hg) {
         for (const pt of hg.points) {
           expect(isFinite(pt.x) && pt.x >= 0 && pt.x <= 1).toBe(true)
