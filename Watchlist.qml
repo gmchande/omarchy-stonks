@@ -382,7 +382,9 @@ ListView {
     var row = rowItem(symbol)
     return !listAnimating && (!row || (!row.lifted && !row.moving && Math.abs(row.shift) < 0.5))
   }
-  function spawnFold(sym, oldRow) {
+  // A row that leaves plays out as a ghost of itself: one removed folds shut,
+  // and one a new order takes out of sight fades where it stood.
+  function spawnGhost(sym, oldRow, folds) {
     if (!oldRow || Layout.duration(Style, 120) <= 0) return
     if (foldingRows[sym]) {
       var prev = foldingRows[sym]
@@ -415,6 +417,7 @@ ListView {
       reveal: oldRow.reveal,
       lineSeen: true,
       pinned: oldRow.pinned,
+      featuredRow: !folds && oldRow.featuredRow,
       overnightList: root.overnightList,
       sourceDown: root.sourceDown
     })
@@ -426,7 +429,8 @@ ListView {
         ghost.destroy()
       }
     })
-    ghost.startFold()
+    ghost.opacity = oldRow.opacity
+    ghost.leave(folds)
   }
   function dropFolds() {
     var toDrop = []
@@ -462,21 +466,21 @@ ListView {
         var at = existing.y + existing.shift
         wasViewY[s] = at - oldTop
         wasSeen[s] = at + rowHeight > oldTop && at < oldBottom
-        if (!isSort && !nextSet[s] && existing.inSight && s !== dragCtl.lifted)
-          spawnFold(s, existing)
+        if (s === dragCtl.lifted) continue
+        if (isSort ? wasSeen[s] && next.indexOf(s) * rowPitch >= viewH : !nextSet[s] && existing.inSight)
+          spawnGhost(s, existing, !isSort)
       }
     }
-    var keepScroll = targetScroll !== undefined ? targetScroll : scrollY
-    if (isSort) { highlightSlide.stop(); highlightShift = 0 }
+    // A new order is read from its first row; anything else keeps its place.
+    var keepScroll = isSort ? 0 : targetScroll !== undefined ? targetScroll : scrollY
+    if (isSort) { takeOver(); cursorSymbol = ""; highlightSlide.stop(); highlightShift = 0 }
     displayedSymbols = next.slice()
     if (!anim) {
       dropFolds()
       if (scrollY > 0 && next.length < rowModel.count) contentY = originY
       Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      if (isSort) focusFeatured()
-      else setScrollY(keepScroll)
+      setScrollY(keepScroll)
       forceLayout()
-      if (isSort) forgetGoneCursor()
       listAnimTimer.stop()
       for (var k in liveDelegates) {
         var row = liveDelegates[k]
@@ -484,12 +488,11 @@ ListView {
       }
     } else {
       Layout.syncModelInPlace(rowModel, "symbol", displayedSymbols)
-      if (isSort) focusFeatured()
-      else setScrollY(keepScroll)
+      setScrollY(keepScroll)
       forceLayout()
-      if (isSort) forgetGoneCursor()
       var newTop = contentY
-      var newBottom = newTop + (isSort ? sightHeight : viewH)
+      var newBottom = newTop + viewH
+      if (isSort) for (var g in foldingRows) foldingRows[g].y += newTop - oldTop
       var moved = false
       for (var s2 in liveDelegates) {
         var r2 = liveDelegates[s2]
@@ -500,17 +503,14 @@ ListView {
           r2.join()
           moved = true
         } else if (isSort && !wasSeen[s2] && inViewNow) {
-          var newIdx = displayedSymbols.indexOf(s2)
-          var prevAt = hadBefore ? wasIndex[s2] : newIdx
-          r2.sortArrive(prevAt < newIdx ? -0.4 * rowPitch : 0.4 * rowPitch)
+          r2.arrive(Style.space(8))
           moved = true
-        } else if (inViewNow || wasSeen[s2]) {
+        } else if (inViewNow || (wasSeen[s2] && !isSort)) {
           var prevY = wasViewY[s2] !== undefined ? wasViewY[s2] : (originY + (hadBefore ? wasIndex[s2] : 0) * rowPitch - oldTop)
           var d2 = prevY - (r2.y - newTop)
           if (Math.abs(d2) >= 0.5) {
-            if (isSort) r2.sortGlide(d2)
-            else if (wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
-            else r2.sortArrive(d2 < 0 ? -0.4 * rowPitch : 0.4 * rowPitch)
+            if (isSort || wasSeen[s2] || Math.abs(d2) <= viewH + rowPitch) r2.carry(d2, dur)
+            else r2.arrive(d2 < 0 ? -Style.space(8) : Style.space(8))
             moved = true
           } else {
             r2.settle()
@@ -519,7 +519,7 @@ ListView {
           r2.settle()
         }
       }
-      if (moved || (!isSort && Object.keys(foldingRows).length > 0)) { transitionMs = dur; listAnimTimer.restart() }
+      if (moved || Object.keys(foldingRows).length > 0) { transitionMs = dur; listAnimTimer.restart() }
       else listAnimTimer.stop()
     }
     if (!isSort && glide.running && glideTargetScroll > maxScroll) glideTo(maxScroll)
@@ -612,19 +612,10 @@ ListView {
   function releaseDragInPlace() { dragCtl.cancel() }
 
   function layOut() { display(view.shown.slice(), false); settleRows(); forgetGoneCursor() }
-  function focusFeatured() {
-    cursorSymbol = ""
-    var at = displayedSymbols.indexOf(featuredSymbol)
-    if (at < 0 || sightHeight < rowHeight || wholeInSight(at, scrollY)) return
-    takeOver()
-    setScrollY(restingTopFor(at, scrollY))
-  }
   function reorderRows() {
     var next = view.shown.slice()
-    if (sameList(next, displayedSymbols) || !seen || !visible || Layout.duration(Style, 220) <= 0) {
-      layOut(); focusFeatured(); settleRows(); return
-    }
-    transitionRows(next, true, 220, undefined, true)
+    if (sameList(next, displayedSymbols)) { cursorSymbol = ""; glideTo(0) }
+    else transitionRows(next, true, 220, undefined, true)
   }
 
   onViewChanged: {
@@ -700,7 +691,7 @@ ListView {
     parent: root.contentItem
     readonly property WatchlistRow row: root.featuredItem
     readonly property bool moving: !!row && row.moving
-    visible: !!row && row.visible && row.highlighted
+    visible: !!row && row.visible && row.highlighted && !row.folding
     z: moving ? row.z - 0.25 : -1
     width: row ? row.width : 0
     height: row ? row.height : 0
@@ -714,7 +705,7 @@ ListView {
     Rectangle { z: -1; anchors.fill: parent; radius: parent.radius; visible: highlight.moving; color: root.look.ground }
   }
 
-  // Transient ghost component for 120 ms folding removals underneath gliding
+  // Transient ghost of a row on its way out over 120 ms, underneath gliding
   // rows. Owns `foldAnim` + `Scale` so active delegates pay zero animation cost.
   Component {
     id: foldGhostComponent
@@ -726,9 +717,12 @@ ListView {
       z: -1
       property real folded: 1
       transform: Scale { yScale: foldRow.folded }
-      function startFold() {
-        if (folding) return
+      // The list's sliding highlight stays with the live row.
+      color: fill
+      function leave(folds) {
         folding = true
+        shut.to = folds ? 0 : 1
+        fade.easing.type = folds ? Easing.OutCubic : Easing.Linear
         foldAnim.restart()
       }
       function endFold() {
@@ -743,8 +737,8 @@ ListView {
       }
       ParallelAnimation {
         id: foldAnim
-        NumberAnimation { target: foldRow; property: "folded"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
-        NumberAnimation { target: foldRow; property: "opacity"; to: 0; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+        NumberAnimation { id: shut; target: foldRow; property: "folded"; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+        NumberAnimation { id: fade; target: foldRow; property: "opacity"; to: 0; duration: Layout.duration(Style, 120) }
         onFinished: foldRow.endFold()
       }
     }

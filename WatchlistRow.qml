@@ -46,7 +46,7 @@ Rectangle {
   property var calendars: null
 
   readonly property bool holdingDrag: mouse.dragged
-  readonly property bool moving: lifted || listAnimating || dragShift !== 0 || shiftAnim.running || sortArriveAnim.running || Math.abs(shift) >= 0.5
+  readonly property bool moving: lifted || listAnimating || dragShift !== 0 || shiftAnim.running || arriveAnim.running || Math.abs(shift) >= 0.5
   z: lifted ? 100 : folding ? -1 : moving ? 1 : 0
   function syncLiftedOpacity() {
     if (overlay) { if (!folding) opacity = 1; return }
@@ -61,33 +61,36 @@ Rectangle {
   }
 
   NumberAnimation { id: shiftAnim; target: row; property: "shift"; to: 0; easing.type: Easing.OutCubic }
-  ParallelAnimation {
-    id: sortArriveAnim
-    NumberAnimation { target: row; property: "shift"; to: 0; duration: Layout.duration(Style, 220); easing.type: Easing.OutCubic }
-    NumberAnimation { target: row; property: "opacity"; to: 1; duration: Layout.duration(Style, 220); easing.type: Easing.OutCubic }
+  // As the rows it takes the place of fade.
+  SequentialAnimation {
+    id: arriveAnim
+    PauseAnimation { duration: Layout.duration(Style, 40) }
+    ParallelAnimation {
+      NumberAnimation { target: row; property: "shift"; to: 0; duration: Layout.duration(Style, 180); easing.type: Easing.OutCubic }
+      NumberAnimation { target: row; property: "opacity"; to: 1; duration: Layout.duration(Style, 180); easing.type: Easing.OutCubic }
+    }
   }
   NumberAnimation { id: joinAnim; target: row; property: "opacity"; from: 0; to: 1; duration: Layout.duration(Style, 160); easing.type: Easing.Bezier; easing.bezierCurve: Layout.curve(Style) }
 
   function carry(fromShift, ms) {
     var d = Layout.duration(Style, ms || 160)
-    shiftAnim.stop(); sortArriveAnim.stop()
+    shiftAnim.stop(); arriveAnim.stop()
     if (d <= 0 || Math.abs(fromShift) < 0.5) { shift = 0; return }
     shift = fromShift
     shiftAnim.duration = d
     shiftAnim.restart()
   }
-  function sortGlide(fromShift) { carry(fromShift, 220) }
-  function sortArrive(fromShift) {
+  function arrive(fromShift) {
     var d = Layout.duration(Style, 220)
-    shiftAnim.stop(); sortArriveAnim.stop(); joinAnim.stop()
+    shiftAnim.stop(); arriveAnim.stop(); joinAnim.stop()
     if (d <= 0) { shift = 0; opacity = 1; return }
     shift = fromShift
     opacity = 0
-    sortArriveAnim.restart()
+    arriveAnim.restart()
   }
   function join() {
     var d = Layout.duration(Style, 160)
-    joinAnim.stop(); sortArriveAnim.stop()
+    joinAnim.stop(); arriveAnim.stop()
     if (d <= 0) { opacity = 1; return }
     opacity = 0
     joinAnim.restart()
@@ -112,7 +115,7 @@ Rectangle {
 
   function settle() {
     shiftAnim.stop()
-    sortArriveAnim.stop()
+    arriveAnim.stop()
     joinAnim.stop()
     shift = 0
     if (!lifted || overlay) opacity = 1
@@ -123,7 +126,7 @@ Rectangle {
   }
   function pause() {
     if (shiftAnim.running) shiftAnim.pause()
-    if (sortArriveAnim.running) sortArriveAnim.pause()
+    if (arriveAnim.running) arriveAnim.pause()
     if (joinAnim.running) joinAnim.pause()
     if (drawIn.running) drawIn.pause()
     if (removeFade.running) removeFade.pause()

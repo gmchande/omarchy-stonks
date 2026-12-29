@@ -1590,7 +1590,16 @@ Harness {
       // Scrolled sort glides rows and cancels cleanly on list switch.
       list.setScrollY(2 * list.rowPitch)
       rest(body)
+      var featuredBefore = service.view.featured
       service.setOrder("symbol", false)
+      // The first frame of a new order still shows the old one's rows, over
+      // the top of the new.
+      var leaving = Object.keys(list.foldingRows).map(function(s) { return list.foldingRows[s] })
+      var oldStand = leaving.length > 0 && leaving.every(function(r) {
+        var y = r.mapToItem(list, 0, 0).y
+        return r.opacity === 1 && y > -list.rowPitch && y < list.height
+      })
+      var sortsToTop = list.scrollY === 0 && list.wholeInSight(0, 0)
       wait(30)
       var sortGliding = Object.keys(list.rowItems()).some(function(s) { var r = list.rowItem(s); return !!r && Math.abs(r.shift) > 0.5 })
       service.switchList("Tech")
@@ -1599,6 +1608,17 @@ Harness {
           && Object.keys(list.rowItems()).every(function(s) { var r = list.rowItem(s); return !r || Math.abs(r.shift) < 0.5 })
       })
       service.switchList("")
+      rest(body)
+      // The prices that come after a sort leave the list where you scrolled it.
+      list.setScrollY(4 * list.rowPitch)
+      harness.time += 120
+      service.refresh()
+      quiet()
+      rest(body)
+      var refreshStays = list.scrollY === 4 * list.rowPitch
+      harness.check("A new order is read from its first row, its old rows still there on the first frame, and later prices leave the scroll alone",
+        oldStand && sortsToTop && refreshStays && service.view.featured === featuredBefore,
+        [leaving.length, oldStand, sortsToTop, refreshStays, list.scrollY].join(" "))
       service.setOrder("manual", false)
       list.setScrollY(0)
       rest(body)
