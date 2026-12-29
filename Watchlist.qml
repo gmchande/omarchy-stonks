@@ -106,6 +106,14 @@ ListView {
   onSightHeightChanged: keepCursorInSight()
   readonly property string cursorRow: Layout.cursorRow(displayedSymbols, cursorSymbol, cursorSymbol === dragCtl.lifted, featuredSymbol,
     rowSize(), headedY, sightHeight)
+  // The row drawn lit: one you chose, or the stock on show. With neither in
+  // sight none is, and a key lights the first row whole in sight before
+  // another acts on it.
+  readonly property string litRow: cursorSymbol !== "" || cursorRow === featuredSymbol ? cursorRow : ""
+  function keyRow() {
+    if (litRow === "" && cursorRow !== "") { cursorSymbol = cursorRow; keyChosen = true; return "" }
+    return litRow
+  }
   onHeadedYChanged: letGoUnseen()
   onDisplayedSymbolsChanged: { if (lastSight === 0) Qt.callLater(keepCursorInSight); letGoUnseen() }
   function letGoUnseen() {
@@ -141,6 +149,18 @@ ListView {
   // moving over the rows takes the choice over, and the choice going, or the
   // surface closing, ends the hold.
   property bool keyChosen: false
+  // A row lit by the pointer goes out once the pointer leaves the list, or
+  // once the menu it opened there closes.
+  function letGoOfPointer() {
+    if (!held && !keyChosen && dragCtl.lifted === "") cursorSymbol = ""
+  }
+  // The surface's own hover: under a menu the list's says nothing, and once
+  // it closes nothing until the pointer moves.
+  property HoverHandler pointer: null
+  function pointerOver() {
+    return !!pointer && pointer.hovered && contains(mapFromItem(null, pointer.point.scenePosition))
+  }
+  onHeldChanged: if (!pointerOver()) letGoOfPointer()
   onCursorSymbolChanged: if (cursorSymbol === "") keyChosen = false
   onSurfaceOpenChanged: if (!surfaceOpen) keyChosen = false
   readonly property bool sortHeld: listHover.hovered || dragCtl.lifted !== "" || held || keyChosen
@@ -259,7 +279,7 @@ ListView {
         root.pointerMoved()
       }
     }
-    onHoveredChanged: if (!hovered) pointerGate.reset()
+    onHoveredChanged: if (!hovered) { pointerGate.reset(); root.letGoOfPointer() }
   }
 
   function pointAt(x, y) {
@@ -298,6 +318,8 @@ ListView {
     endClick()
     if (displayedSymbols.length === 0) return
     var current = displayedSymbols.indexOf(cursorRow)
+    // With no row lit, the first step is onto the first in sight.
+    if (litRow === "") delta -= Math.sign(delta)
     var next = Math.max(0, Math.min(displayedSymbols.length - 1, current < 0 ? 0 : current + delta))
     select(displayedSymbols[next])
     keyChosen = cursorSymbol !== ""
@@ -585,7 +607,7 @@ ListView {
     scrollToRow(to)
     cursorSymbol = symbol
   }
-  function moveSelected(delta) { if (cursorRow) moveSymbol(cursorRow, delta) }
+  function moveSelected(delta) { var symbol = keyRow(); if (symbol) moveSymbol(symbol, delta) }
 
   readonly property alias reorder: dragCtl
   DragReorder {
@@ -603,6 +625,7 @@ ListView {
     onSettled: function(symbol) {
       var at = root.displayedSymbols.indexOf(symbol)
       if (at >= 0) root.restAt(at)
+      if (!root.pointerOver()) root.letGoOfPointer()
     }
   }
 
@@ -842,7 +865,7 @@ ListView {
 
     inSight: parent !== null && (lifted || (y + height > root.contentY - root.rowPitch && y < root.contentY + root.sightHeight + root.rowPitch))
     inView: inSight && root.surfaceOpen && root.seen
-    cursor: symbol === root.cursorRow
+    cursor: symbol === root.litRow
     removable: symbol === root.cursorRow && symbol === root.cursorSymbol && symbol !== root.scrolledUnder && dragCtl.lifted === ""
 
     onFeatureRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.featureRequested(symbol) }

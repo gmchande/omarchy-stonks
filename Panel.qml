@@ -175,7 +175,7 @@ Panel {
         if (dy !== 0) root.body.moveCursor(dy)
         if (dx !== 0) root.body.nudgeScrub(dx)
       }
-      onActivateRequested: root.body.featureSymbol(root.body.watchlist.cursorRow)
+      onActivateRequested: root.body.featureSymbol(root.body.watchlist.keyRow())
       onDeleteRequested: root.body.removeSelected()
       onCloseRequested: {
         if (root.body.showingHelp) root.body.closeHelp()

@@ -135,7 +135,7 @@ Rectangle {
   property real removeShown: 0
   onRemovableChanged: {
     var target = removable ? 1 : 0
-    if (Layout.duration(Style, 96) <= 0) {
+    if (Layout.duration(Style, 60) <= 0) {
       removeFade.stop()
       removeShown = target
       return
@@ -143,7 +143,7 @@ Rectangle {
     removeFade.to = target
     removeFade.restart()
   }
-  NumberAnimation { id: removeFade; target: row; property: "removeShown"; duration: Layout.duration(Style, 96); easing.type: Easing.OutCubic }
+  NumberAnimation { id: removeFade; target: row; property: "removeShown"; duration: Layout.duration(Style, 60); easing.type: Easing.OutCubic }
 
   property bool inSight: false
   property bool inView: false
@@ -218,11 +218,13 @@ Rectangle {
     : cursor ? Style.hoverFillFor(look.foreground, Commons.Color.accent) : "transparent"
   readonly property bool highlighted: featuredRow && !lifted
   color: highlighted ? "transparent" : fill
-  border.width: lifted ? 1 : cursor && !highlighted ? Style.hoverBorderWidth : 0
+  readonly property color hoverBorder: Style.hoverBorderFor(look.foreground, Commons.Color.accent)
+  border.width: lifted ? 1 : highlighted ? 0 : Style.hoverBorderWidth
   border.color: lifted ? Style.normalBorderFor(look.foreground, Commons.Color.accent)
-    : Style.hoverBorderFor(look.foreground, Commons.Color.accent)
+    : cursor ? hoverBorder : Util.alpha(hoverBorder, 0)
 
   Behavior on color { enabled: row.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
+  Behavior on border.color { enabled: row.seen; ColorAnimation { duration: Layout.duration(Style, 60) } }
 
   Rectangle {
     z: -1

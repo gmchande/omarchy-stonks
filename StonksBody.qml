@@ -697,11 +697,11 @@ Item {
     else if (key === Qt.Key_End) moveCursorTo(watchlist.displayedSymbols.length - 1)
     else if (key === Qt.Key_Left) nudgeScrub(-1)
     else if (key === Qt.Key_Right) nudgeScrub(1)
-    else if (key === Qt.Key_Return || key === Qt.Key_Enter) { if (!repeat) featureSymbol(watchlist.cursorRow) }
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) { if (!repeat) featureSymbol(watchlist.keyRow()) }
     else if (key === Qt.Key_Delete || key === Qt.Key_Backspace) { if (!repeat) removeSelected() }
     else if (t === "?") { if (!repeat) toggleHelp() }
     else if (t === "a" || t === "/") { if (!repeat) startAdding() }
-    else if (t === "p") { if (!repeat) { if (showingHelp) closeHelp(); else togglePin(watchlist.cursorRow) } }
+    else if (t === "p") { if (!repeat) { if (showingHelp) closeHelp(); else togglePin(watchlist.keyRow()) } }
     else if (t === "r") { if (!repeat) refreshRequested() }
     else if (t === "[") stepRange(-1)
     else if (t === "]") stepRange(1)
@@ -730,7 +730,7 @@ Item {
   function featureSymbol(symbol) { closeHelp(); cancelAdding(); if (service && symbol) service.feature(symbol) }
   function moveCursor(delta) { closeHelp(); watchlist.moveCursor(delta) }
   function moveCursorTo(index) { closeHelp(); watchlist.moveCursorTo(index) }
-  function removeSelected() { if (showingHelp) closeHelp(); else removeRow(watchlist.cursorRow) }
+  function removeSelected() { if (showingHelp) closeHelp(); else removeRow(watchlist.keyRow()) }
   function moveSelected(delta) { closeHelp(); watchlist.moveSelected(delta) }
   function removeRow(symbol) {
     if (!service || !symbol) return
@@ -1036,9 +1036,11 @@ Item {
     onOrderClicked: root.openOrderMenu()
   }
 
+  HoverHandler { id: surfacePointer }
+
   Watchlist {
     id: watchlist
-    service: root.service
+    service: root.service; pointer: surfacePointer
     calendars: root.calendars; x: root.margins; width: root.width - root.margins * 2
     y: listHeader.y + listHeader.height + root.groupGap; height: root.rowsFit.listHeight
     sightHeight: root.rowsFit.sightHeight

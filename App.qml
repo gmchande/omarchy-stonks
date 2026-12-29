@@ -109,7 +109,7 @@ Item {
         if (dy !== 0) root.body.moveCursor(dy)
         if (dx !== 0) root.body.nudgeScrub(dx)
       }
-      onActivateRequested: if (root.body) root.body.featureSymbol(root.body.watchlist.cursorRow)
+      onActivateRequested: if (root.body) root.body.featureSymbol(root.body.watchlist.keyRow())
       onDeleteRequested: if (root.body) root.body.removeSelected()
       onCloseRequested: {
         if (!root.body) return

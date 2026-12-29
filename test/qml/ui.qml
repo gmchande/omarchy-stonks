@@ -1623,6 +1623,60 @@ Harness {
       list.setScrollY(0)
       rest(body)
 
+      // A notch of the wheel glides three rows, a second adds three to where
+      // the list is headed, and a touchpad's rows keep to the fingers.
+      mouseMove(list, 140, 1.5 * list.rowPitch)
+      mouseWheel(list, 140, 1.5 * list.rowPitch, 0, -120)
+      var onTheWay = list.scrollY < 3 * list.rowPitch && list.headedY === 3 * list.rowPitch
+      mouseWheel(list, 140, 1.5 * list.rowPitch, 0, -120)
+      var addsUp = list.headedY === Math.min(6 * list.rowPitch, list.maxScroll)
+      var arrives = within(1000, function() { return !list.settling && list.scrollY === Math.min(6 * list.rowPitch, list.maxScroll) })
+      list.setScrollY(0)
+      list.wheelEvent(Qt.ScrollUpdate, -7, -20)
+      harness.check("The wheel glides three rows a notch and adds up, and a touchpad moves the rows at once",
+        onTheWay && addsUp && arrives && list.scrollY === 7 * list.touchpadFactor,
+        [onTheWay, addsUp, arrives, list.scrollY].join(" "))
+      list.setScrollY(0)
+      rest(body)
+
+      // The pointer's row goes out as it leaves, a key's stays, and with the
+      // stock on show out of sight a key lights a row before it acts on one.
+      mouseMove(list, 130, 2.5 * list.rowPitch)
+      mouseMove(list, 150, 2.5 * list.rowPitch)
+      var pointerLights = list.litRow === list.displayedSymbols[2]
+      mouseMove(body, body.width / 2, list.y - Style.space(60))
+      var letsGo = within(500, function() { return list.cursorSymbol === "" && !list.rowItem(list.displayedSymbols[2]).cursor })
+      body.moveCursorTo(3)
+      mouseMove(body, body.width / 2 + 9, list.y - Style.space(60))
+      wait(30)
+      var keyStays = list.litRow === list.displayedSymbols[3]
+      service.feature(list.displayedSymbols[0])
+      list.setScrollY(5 * list.rowPitch)
+      var noneLit = within(500, function() { return list.litRow === "" })
+      var held = service.allSymbols.length
+      body.removeSelected()
+      var lightsFirst = list.litRow === list.displayedSymbols[5] && service.allSymbols.length === held
+      harness.check("Hover lets go as the pointer leaves, a key's row stays lit, and a key never removes a row that isn't lit",
+        pointerLights && letsGo && keyStays && noneLit && lightsFirst,
+        [pointerLights, letsGo, keyStays, noneLit, lightsFirst, list.litRow].join(" "))
+      list.setScrollY(0)
+      rest(body)
+
+      // The count beside the list's name is the menu's, and a long name gives way to it.
+      var countWords = harness.find(body, "listCount"), nameWords = harness.find(body, "listLabel")
+      var countsAll = countWords.text === String(service.symbols.length)
+      var longName = "A watchlist with a name far too long to stand whole on one line beside the order it is sorted in"
+      service.renameList("Tech", longName)
+      service.switchList(longName)
+      var longFits = within(1000, function() { return nameWords.truncated && countWords.text === String(service.symbols.length) })
+        && !countWords.truncated && countWords.x >= nameWords.x + nameWords.width
+        && countWords.mapToItem(body, countWords.width, 0).x < harness.find(body, "listChevron").mapToItem(body, 0, 0).x
+      harness.check("The list's count stands beside its name, and a long name gives way before it", countsAll && longFits,
+        [countWords.text, service.symbols.length, nameWords.truncated].join(" "))
+      service.renameList(longName, "Tech")
+      service.switchList("")
+      rest(body)
+
       // Scrollbar (`watchScroll`) MUST exist and stay flush right at 16px text size.
       var bar = harness.find(list, "watchScroll")
       var barRightOk = !!bar && bar.visible && Math.abs(bar.x - (list.width - bar.width)) < 0.5
