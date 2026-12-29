@@ -326,59 +326,210 @@ Harness {
           waitForRendering(pillWindow.contentItem)
           var sChart = harness.find(motionBody, "smoothChart")
 
-          // 1) Switch TSLA (20:00 axis) -> NVDA (cached 16:00 axis), let switch settle, then land NVDA 20:00 after-hours refresh.
-          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
-          var switchedInFlight = motionBody.motion.drawingIn && motionBody.motion.stockSwitch && motionBody.motion.crossing < 1
-          within(1000, function() { return !motionBody.motion.drawingIn && motionBody.motion.morph === 1 })
-          waitForRendering(pillWindow.contentItem)
-          var preEndPx = sChart.shown.points[sChart.shown.points.length - 1].x
-
-          motionSvc.surfaceState = Object.assign({}, motionSvc.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPost }) })
-          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
-          var refreshStarted = motionBody.motion.refreshBend && motionBody.motion.morph < 1
-          var refreshKeepsSwitchIdle = !motionBody.motion.drawingIn && motionBody.motion.arrival === 1
-            && motionBody.motion.crossing === 1 && sChart.marksShown === 1
-          var firstRefreshEndX = sChart.shown.points[sChart.shown.points.length - 1].x
-          var noTeleportOnRefresh = Math.abs(firstRefreshEndX - preEndPx) < 0.08
-          var monotonicAllFrames = true
-          while (motionBody.motion.morph < 1) {
-            wait(16)
-            waitForRendering(pillWindow.contentItem)
-            var mPts = sChart.shown.points
-            for (var pi = 1; pi < mPts.length; pi++) {
-              if (mPts[pi].x < mPts[pi - 1].x - 1e-9) monotonicAllFrames = false
-            }
+          // Stepped Smooth & Retro motion invariants: stepping ChartMotion.freeze() at N=16 vs N=32
+          // must roughly halve max frame-to-frame polyline/baseline/endpoint distance with zero start snap,
+          // and Retro waves must advance evenly column-by-column without snapping all columns at beat=0.
+          var settleMotion = function(m) { if (typeof m.endBend === "function") m.endBend(); else m.finish() }
+          var segDistSq = function(px, py, ax, ay, bx, by) {
+            var dx = bx - ax, dy = by - ay
+            var lenSq = dx * dx + dy * dy
+            var t = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0
+            var cx = ax + t * dx - px, cy = ay + t * dy - py
+            return cx * cx + cy * cy
           }
-          var landedPostEndX = sChart.shown.points[sChart.shown.points.length - 1].x
+          var dirCurveDist = function(fromPts, toPts, w, h) {
+            if (!fromPts.length || !toPts.length) return 0
+            var samples = []
+            for (var fi = 0; fi < fromPts.length; fi++) {
+              var fx = fromPts[fi].x * w, fy = fromPts[fi].y * h
+              samples.push([fx, fy])
+              if (fi > 0 && !fromPts[fi].brk) {
+                var px0 = fromPts[fi - 1].x * w, py0 = fromPts[fi - 1].y * h
+                for (var s = 1; s <= 3; s++) samples.push([px0 + (fx - px0) * s / 4, py0 + (fy - py0) * s / 4])
+              }
+            }
+            var worstSq = 0
+            for (var si = 0; si < samples.length; si++) {
+              var sx = samples[si][0], sy = samples[si][1], bestSq = Infinity
+              for (var ti = 0; ti < toPts.length; ti++) {
+                var tx = toPts[ti].x * w, ty = toPts[ti].y * h
+                var dSq = (ti > 0 && !toPts[ti].brk)
+                  ? segDistSq(sx, sy, toPts[ti - 1].x * w, toPts[ti - 1].y * h, tx, ty)
+                  : (sx - tx) * (sx - tx) + (sy - ty) * (sy - ty)
+                if (dSq < bestSq) bestSq = dSq
+              }
+              if (bestSq > worstSq) worstSq = bestSq
+            }
+            return Math.sqrt(worstSq)
+          }
+          var frameDistPx = function(a, b, w, h) {
+            if (!a || !b || !a.points || !b.points || !a.points.length || !b.points.length) return Infinity
+            var a0 = a.points[0], b0 = b.points[0]
+            var aN = a.points[a.points.length - 1], bN = b.points[b.points.length - 1]
+            var ends = Math.max(
+              Math.hypot((a0.x - b0.x) * w, (a0.y - b0.y) * h),
+              Math.hypot((aN.x - bN.x) * w, (aN.y - bN.y) * h))
+            var base = typeof a.baselineY === "number" && typeof b.baselineY === "number"
+              ? Math.abs(a.baselineY - b.baselineY) * h : 0
+            return Math.max(dirCurveDist(a.points, b.points, w, h), dirCurveDist(b.points, a.points, w, h), ends, base)
+          }
+          var measureSmoothSteps = function(body, chart, steps, setupFn, triggerFn) {
+            settleMotion(body.motion)
+            setupFn()
+            if (body.motion.beat >= 1) settleMotion(body.motion)
+            waitForRendering(pillWindow.contentItem)
+            var plotW = Math.max(1, chart.width - chart.pad * 2)
+            var plotH = Math.max(1, chart.height - chart.pad * 2)
+            var prev = chart.shown
+            triggerFn()
+            var hasSwitch = body.motion.switchBeat !== undefined && body.motion.switchBeat < 1
+            body.motion.freeze()
+            body.motion.beat = 0
+            if (hasSwitch) body.motion.switchBeat = 0
+            var startSnap = frameDistPx(prev, chart.shown, plotW, plotH)
+            prev = chart.shown
+            var maxStep = 0, monotonic = true
+            for (var k = 1; k <= steps; k++) {
+              body.motion.beat = k / steps
+              if (hasSwitch) body.motion.switchBeat = k / steps
+              var cur = chart.shown
+              for (var pi = 1; pi < cur.points.length; pi++) {
+                if (cur.points[pi].x < cur.points[pi - 1].x - 1e-9) monotonic = false
+              }
+              var stepD = frameDistPx(prev, cur, plotW, plotH)
+              if (stepD > maxStep) maxStep = stepD
+              prev = cur
+            }
+            settleMotion(body.motion)
+            return { startSnap: startSnap, maxStep: maxStep, monotonic: monotonic, endX: prev.points[prev.points.length - 1].x }
+          }
+          var verifySmoothHalving = function(body, chart, setupFn, triggerFn) {
+            var r16 = measureSmoothSteps(body, chart, 16, setupFn, triggerFn)
+            var r32 = measureSmoothSteps(body, chart, 32, setupFn, triggerFn)
+            var halves = r16.maxStep <= 2.0 || r32.maxStep <= r16.maxStep * 0.62
+            return { ok: r16.startSnap <= 2.0 && r32.startSnap <= 2.0 && r16.monotonic && r32.monotonic && halves && r16.maxStep > 2.0,
+              startSnap: Math.round(r16.startSnap * 100) / 100, step16: Math.round(r16.maxStep * 100) / 100,
+              step32: Math.round(r32.maxStep * 100) / 100, monotonic: r16.monotonic && r32.monotonic, endX: r16.endX }
+          }
 
-          // 2) No-op / 3-decimal rounding refresh starts zero animation frames.
+          // 1) Stock switch (TSLA -> NVDA) stepped at 1/16 vs 1/32 halves frame-to-frame pixel distance with zero start snap.
+          var switchHalving = verifySmoothHalving(motionBody, sChart,
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: false })
+              motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+            },
+            function() {
+              motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+            })
+
+          // 2) Same-chart 16:00 -> 20:00 + lo..hi breakout refresh halves step distance, folds zero points, and keeps switch clock idle.
+          var refreshKeepsSwitchIdle = false
+          var refreshHalving = verifySmoothHalving(motionBody, sChart,
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: false })
+              motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+            },
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPost }), entries: ({}), retro: false })
+              motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
+              refreshKeepsSwitchIdle = !!motionBody.motion.refreshBend && !motionBody.motion.drawingIn
+                && motionBody.motion.arrival === 1 && motionBody.motion.crossing === 1 && sChart.marksShown === 1
+            })
+
+          // 3) No-op / 3-decimal rounding refresh starts zero animation frames.
           var qNvdaRounded = mkDayQuote("NVDA", nvdaPostPts.map(function(pt) {
             return { t: pt.t, p: Math.round(pt.p * 1000) / 1000 }
           }), post1)
           motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaRounded))
-          var noopStaysStill = motionBody.motion.morph === 1
+          var noopStaysStill = motionBody.motion.beat === 1 && motionBody.motion.morph === 1
 
-          // 3) Mid-switch refresh re-anchors bendFrom to lastShown without sending crossing backward.
-          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
-          within(1000, function() { return motionBody.motion.morph === 1 && motionBody.motion.crossing === 1 })
-          waitForRendering(pillWindow.contentItem)
-          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
-          within(400, function() { return motionBody.motion.morph > 0.25 && motionBody.motion.morph < 0.95 && !!sChart.lastShown })
-          var anchorSnap = sChart.lastShown
-          var crossingMid = motionBody.motion.crossing
-          motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
-          var reanchoredToLastShown = sChart.bendFrom === anchorSnap && motionBody.motion.crossing >= crossingMid
-          within(1000, function() { return motionBody.motion.morph === 1 && motionBody.motion.crossing === 1 })
-
+          // 4) Mid-switch refresh re-anchors bendFrom to lastShown without sending crossing backward or snapping.
+          var setupMidSwitch = function() {
+            motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: false })
+            motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+            settleMotion(motionBody.motion)
+            motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+            motionBody.motion.freeze()
+            motionBody.motion.beat = 0.35
+            if (motionBody.motion.switchBeat !== undefined) motionBody.motion.switchBeat = 0.35
+            wait(20)
+            waitForRendering(pillWindow.contentItem)
+          }
+          var reanchoredToLastShown = false
+          var midSwitchHalving = verifySmoothHalving(motionBody, sChart, setupMidSwitch, function() {
+            var anchorSnap = sChart.lastShown
+            var crossingMid = motionBody.motion.crossing
+            motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPost }), entries: ({}), retro: false })
+            motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
+            reanchoredToLastShown = !!anchorSnap && sChart.bendFrom === anchorSnap && motionBody.motion.crossing >= crossingMid
+          })
           motionBody.destroy()
+
+          // 5) RetroChart stepped wave: both stock switches and 16:00 -> 20:00 refreshes advance evenly column-by-column without snapping all columns at beat=0.
+          var gridDiffCols = function(g1, g2) {
+            if (!g1 || !g2 || g1.columns !== g2.columns) return Infinity
+            var diff = 0
+            for (var ci = 0; ci < g1.columns; ci++) {
+              var b1 = g1.baseRows ? g1.baseRows[ci] : g1.baseRow
+              var b2 = g2.baseRows ? g2.baseRows[ci] : g2.baseRow
+              if (g1.levels[ci] !== g2.levels[ci] || g1.above[ci] !== g2.above[ci] || b1 !== b2) diff++
+            }
+            return diff
+          }
+          var checkRetroStepped = function(body, rChart, setupFn, triggerFn) {
+            setupFn()
+            settleMotion(body.motion)
+            waitForRendering(pillWindow.contentItem)
+            var beforeG = rChart.shownGrid
+            triggerFn()
+            body.motion.freeze()
+            body.motion.beat = 0
+            var snap0 = gridDiffCols(beforeG, rChart.shownGrid)
+            var prevG = rChart.shownGrid, maxColsStep = 0, totalAdvance = 0
+            var limitPerStep = Math.ceil(beforeG.columns / 16) + 2
+            for (var rk = 1; rk <= 16; rk++) {
+              body.motion.beat = rk / 16
+              var curG = rChart.shownGrid
+              var dc = gridDiffCols(prevG, curG)
+              if (dc > maxColsStep) maxColsStep = dc
+              totalAdvance += dc
+              prevG = curG
+            }
+            var endDiff = gridDiffCols(rChart.shownGrid, rChart.grid)
+            settleMotion(body.motion)
+            return { ok: snap0 === 0 && maxColsStep > 0 && maxColsStep <= limitPerStep && totalAdvance >= 10 && endDiff === 0,
+              snap0: snap0, maxColsStep: maxColsStep, limitPerStep: limitPerStep, totalAdvance: totalAdvance, endDiff: endDiff }
+          }
+          motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: true })
+          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+          var retroBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
+          waitForRendering(pillWindow.contentItem)
+          var rChart = harness.find(retroBody, "retroChart")
+          var retroSwitch = checkRetroStepped(retroBody, rChart,
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: true })
+              motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+            },
+            function() { motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre)) })
+          var retroRefresh = checkRetroStepped(retroBody, rChart,
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: true })
+              motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
+            },
+            function() {
+              motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPost }), entries: ({}), retro: true })
+              motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPost))
+            })
+          retroBody.destroy()
           motionSvc.destroy()
-          harness.check("same-chart refreshes bend smoothly by time without folding or restarting animal/marks, mid-switch updates re-anchor from lastShown, and rounding noise stays still",
-            switchedInFlight && refreshStarted && refreshKeepsSwitchIdle && noTeleportOnRefresh
-              && monotonicAllFrames && landedPostEndX < 0.8 && noopStaysStill && reanchoredToLastShown,
-            JSON.stringify({ switchedInFlight: switchedInFlight, refreshStarted: refreshStarted,
-              refreshKeepsSwitchIdle: refreshKeepsSwitchIdle, preEndPx: preEndPx, firstRefreshEndX: firstRefreshEndX,
-              noTeleportOnRefresh: noTeleportOnRefresh, monotonicAllFrames: monotonicAllFrames,
-              landedPostEndX: landedPostEndX, noopStaysStill: noopStaysStill, reanchoredToLastShown: reanchoredToLastShown }))
+
+          harness.check("stepped Smooth and Retro chart transitions halve frame deltas without start snaps, keep switch clock idle on refreshes, and re-anchor mid-switch",
+            switchHalving.ok && refreshHalving.ok && refreshHalving.endX < 0.8 && refreshKeepsSwitchIdle
+              && noopStaysStill && midSwitchHalving.ok && reanchoredToLastShown && retroSwitch.ok && retroRefresh.ok,
+            JSON.stringify({ switchHalving: switchHalving, refreshHalving: refreshHalving,
+              refreshKeepsSwitchIdle: refreshKeepsSwitchIdle, noopStaysStill: noopStaysStill,
+              midSwitchHalving: midSwitchHalving, reanchoredToLastShown: reanchoredToLastShown,
+              retroSwitch: retroSwitch, retroRefresh: retroRefresh }))
         }
 
         // Cold boot does not spawn chmodProc on grvc.stonks.json before any edit,
