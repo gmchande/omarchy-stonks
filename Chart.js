@@ -543,7 +543,7 @@ function heldDay(quote, bars, pre) {
     before: null,
     held: true,
     tonight: known ? Quote.periodsStart(quote.session) : null,
-    points: quote.before.points.concat(quote.points.map(function(p) { return { t: p.t, p: p.p, s: Quote.pointSession(quote, p) } })),
+    points: quote.before.points.concat(quote.points.map(function(p) { return Object.assign({}, p, { s: Quote.pointSession(quote, p) }) })),
     prevClose: Format.isFiniteNumber(quote.before.base) ? quote.before.base : null,
     price: close,
     marketTime: known ? quote.before.session.regular.end : null,
@@ -552,6 +552,8 @@ function heldDay(quote, bars, pre) {
     figuresDay: quote.before.session.regular ? quote.before.session.regular.start : null,
     dayLow: Format.isFiniteNumber(quote.before.dayLow) ? quote.before.dayLow : null,
     dayHigh: Format.isFiniteNumber(quote.before.dayHigh) ? quote.before.dayHigh : null,
+    dayLowAt: Format.isFiniteNumber(quote.before.dayLowAt) ? quote.before.dayLowAt : null,
+    dayHighAt: Format.isFiniteNumber(quote.before.dayHighAt) ? quote.before.dayHighAt : null,
     volume: null
   })
 }

@@ -469,7 +469,7 @@ function ownTrades(quote, bars, cal) {
   }
   for (var j = 0; j < quote.points.length; j++) {
     var pt = quote.points[j]
-    out.push({ t: pt.t, p: pt.p, s: Quote.pointSession(quote, pt) })
+    out.push(Object.assign({}, pt, { s: Quote.pointSession(quote, pt) }))
   }
   out.sort(function(a, b) { return a.t - b.t })
   return out

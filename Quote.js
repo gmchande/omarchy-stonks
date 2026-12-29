@@ -434,6 +434,8 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   // isn't.
   var ahead = !evening && !knownPrice(meta.regularMarketDayHigh) && !knownPrice(meta.regularMarketDayLow) && !!current.regular
   var firstRegular = regular && !ahead ? firstRegularBar(kept, regular, meta.gmtoffset) : null
+  var dayHigh = unpriced ? null : knownPrice(meta.regularMarketDayHigh)
+  var dayLow = unpriced ? null : knownPrice(meta.regularMarketDayLow)
   var wholeDay = !!regular && Format.isFiniteNumber(receivedAt) && receivedAt >= (periods.post || periods.regular).end
   var prevClose = answerPrevClose(meta, days, chosen, quoted, regular)
   if (closeMovedOn(meta, unpriced ? null : knownPrice(meta.regularMarketPrice), prevClose, points, wholeDay)) prevClose = null
@@ -459,8 +461,10 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,
     // The session `dayOpen` opened.
     openSession: firstRegular ? regular.start : null,
-    dayHigh: unpriced ? null : knownPrice(meta.regularMarketDayHigh),
-    dayLow: unpriced ? null : knownPrice(meta.regularMarketDayLow),
+    dayHigh: dayHigh,
+    dayLow: dayLow,
+    dayHighAt: reachedAt(bars, regular, "h", dayHigh, tick),
+    dayLowAt: reachedAt(bars, regular, "l", dayLow, tick),
     volume: Format.isFiniteNumber(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : null,
     fiftyTwoWeekHigh: unpriced ? null : knownPrice(meta.fiftyTwoWeekHigh),
     fiftyTwoWeekLow: unpriced ? null : knownPrice(meta.fiftyTwoWeekLow),
@@ -495,6 +499,20 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   return rolled ? Object.assign(out, rolled) : out
 }
 
+// When the session first traded at `price`, its high or low: the bar whose
+// own high (`h`) or low (`l`) is that price. Null where none is, as Tokyo's
+// bars can stop short of its day's low, and in a spark answer, which has
+// closes alone.
+function reachedAt(bars, regular, end, price, tick) {
+  if (!regular || price === null) return null
+  var near = (tick > 0 ? tick / 2 : 0) + price * 1e-7
+  for (var i = 0; i < bars.length; i++) {
+    if (bars[i].t >= regular.start && bars[i].t < regular.end && Format.isFiniteNumber(bars[i][end])
+        && Math.abs(bars[i][end] - price) <= near) return bars[i].t
+  }
+  return null
+}
+
 // Which of an answer's days is the headline's: the last whose session has
 // begun by the quote's time, or without one, by a bar in it.
 function headlineDay(days, quoted, timestamps, closes) {
@@ -520,13 +538,17 @@ function dayBefore(timestamps, series, periods, until, tick, index, night) {
   var session = regular ? kept.filter(function(b) { return b.t >= regular.start && b.t < regular.end }) : []
   var lows = session.map(function(b) { return knownPrice(b.l) }).filter(function(v) { return v !== null })
   var highs = session.map(function(b) { return knownPrice(b.h) }).filter(function(v) { return v !== null })
+  var low = lows.length ? Math.min.apply(null, lows) : null
+  var high = highs.length ? Math.max.apply(null, highs) : null
   return {
     session: { pre: index ? null : periodOf(periods.pre), regular: regular, post: index ? null : periodOf(periods.post) },
     points: dayPoints(kept, null, regular, index),
     dayOpen: firstRegular ? knownPrice(firstRegular.o) : null,
     openSession: firstRegular ? regular.start : null,
-    dayLow: lows.length ? Math.min.apply(null, lows) : null,
-    dayHigh: highs.length ? Math.max.apply(null, highs) : null
+    dayLow: low,
+    dayHigh: high,
+    dayLowAt: reachedAt(session, regular, "l", low, tick),
+    dayHighAt: reachedAt(session, regular, "h", high, tick)
   }
 }
 
@@ -561,7 +583,9 @@ function answerBars(timestamps, series, from, night) {
 }
 
 // The headline day's trades, and the coming day's pre-market as its tail,
-// each tail trade named by its session. Yahoo gives an index pre- and
+// each tail trade named by its session. Each carries its bar's shares (`v`)
+// where Yahoo counts any: never outside the session, in a spark answer, or
+// in its echo of the price off the five-minute grid. Yahoo gives an index pre- and
 // post-market periods and repeats its close through the evening, but an
 // index is worked out only while its exchange trades.
 function dayPoints(kept, next, regular, index) {
@@ -572,7 +596,7 @@ function dayPoints(kept, next, regular, index) {
     if (tailFrom !== null && bar.t >= tailFrom) {
       if (!index) points.push({ t: bar.t, p: bar.c, s: POINT_SESSIONS[sessionAt(next, bar.t)] || "pre" })
     } else if (!index || !regular || (bar.t >= regular.start && bar.t < regular.end)) {
-      points.push({ t: bar.t, p: bar.c })
+      points.push(traded(bar) && bar.t % BAR === 0 ? { t: bar.t, p: bar.c, v: bar.v } : { t: bar.t, p: bar.c })
     }
   }
   return points
@@ -704,7 +728,7 @@ function sameQuote(a, b) {
   var pa = a.points || []
   var pb = b.points || []
   if (pa.length !== pb.length) return false
-  for (var i = 0; i < pa.length; i++) if (pa[i].t !== pb[i].t || pa[i].p !== pb[i].p) return false
+  for (var i = 0; i < pa.length; i++) if (pa[i].t !== pb[i].t || pa[i].p !== pb[i].p || pa[i].v !== pb[i].v) return false
   return sameRecord(a, b, "points")
 }
 
@@ -824,6 +848,7 @@ function isCachedClock(clock) {
 function isCachedPoint(p) {
   return !!p && Format.isMoment(p.t) && knownPrice(p.p) !== null
     && (p.s === undefined || p.s === "pre" || p.s === "reg" || p.s === "post")
+    && (p.v === undefined || (Format.isFiniteNumber(p.v) && p.v > 0))
 }
 
 // An unknown figure can be null or absent, depending on the release.
@@ -842,7 +867,7 @@ function isCachedDay(day) {
   return !!day.session && !!day.session.regular && currentPeriods(day.session)
     && Format.fetchedList(day.points, MOST_BARS) && day.points.every(isCachedPoint)
     && optionalPrice(day.dayOpen) && optionalPrice(day.dayHigh) && optionalPrice(day.dayLow)
-    && optionalMoment(day.openSession)
+    && [day.openSession, day.dayHighAt, day.dayLowAt].every(optionalMoment)
     && (clocks === undefined || (Format.fetchedList(clocks, 3 * MOST_DAYS * MOST_PERIODS) && clocks.every(isCachedClock)))
 }
 
@@ -984,7 +1009,7 @@ function isCachedListing(q) {
     && isOffset(q.gmtoffset) && Number.isInteger(q.priceDigits) && q.priceDigits >= 0 && q.priceDigits <= 20
     && (q.volume === undefined || q.volume === null || Format.isFiniteNumber(q.volume))
     && [q.price, q.prevClose, q.fiftyTwoWeekHigh, q.fiftyTwoWeekLow, q.yearHigh, q.yearLow].every(optionalPrice)
-    && [q.marketTime, q.figuresDay, q.dayHighAt, q.dayLowAt, q.firstTradeDate].every(optionalMoment)
+    && [q.marketTime, q.figuresDay, q.firstTradeDate].every(optionalMoment)
     && [q.crypto, q.rolling, q.untraded, q.nextDayBegun, q.wholeDay, q.settled, q.closesOnly]
       .every(function(v) { return v === undefined || v === null || typeof v === "boolean" })
 }
