@@ -202,14 +202,18 @@ ListView {
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     onWheel: function(event) { event.accepted = root.wheelEvent(event.phase, event.pixelDelta.y, event.angleDelta.y) }
   }
+  // A wheel's notch glides three rows, and another on the way adds three to
+  // where it's headed. A touchpad moves the rows with the fingers.
   function wheelEvent(phase, pixels, angle) {
-    var by = phase === Qt.NoScrollPhase ? -angle / 120 * 3 * rowPitch : -pixels * touchpadFactor
+    var notched = phase === Qt.NoScrollPhase
+    var by = notched ? -angle / 120 * 3 * rowPitch : -pixels * touchpadFactor
     if (by === 0) return false
     endClick()
     var from = headedY
-    takeOver()
-    setScrollY(from + by)
-    pointAtPointer(headedY !== from)
+    var to = clampScroll(from + by)
+    if (!notched) { takeOver(); setScrollY(to) }
+    else if (to !== from) glideTo(to, 140)
+    pointAtPointer(to !== from)
     return true
   }
 
@@ -217,11 +221,10 @@ ListView {
     id: glide
     target: root
     property: "contentY"
-    duration: Layout.duration(Style, 160)
     easing.type: Easing.OutCubic
   }
   function takeOver() { glide.stop() }
-  function glideTo(y) {
+  function glideTo(y, ms) {
     var s = clampScroll(y)
     var target = originY + s
     glide.stop()
@@ -229,6 +232,7 @@ ListView {
     glideTargetScroll = s
     glide.from = contentY
     glide.to = target
+    glide.duration = Layout.duration(Style, ms || 160)
     glide.start()
   }
   function scrollToRow(index) {
