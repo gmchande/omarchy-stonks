@@ -1,6 +1,6 @@
 # Stonks
 
-Stonks is a stock ticker and watchlist for the Omarchy 4 bar. Follow
+Stonks is a stock ticker and watchlist for the Omarchy bar. Follow
 stocks, crypto, ETFs, indexes, currencies and futures, with live charts
 and overnight US prices. It's free, with no account or API key.
 
