@@ -13,6 +13,7 @@ Item {
   property Look look
   property bool seen: true
   property string listLabel: ""
+  property int listCount: 0
   property bool listMenuOpen: false
   property bool orderMenuOpen: false
   property string order: "manual"
@@ -49,7 +50,7 @@ Item {
     id: listButton
     objectName: "listControl"
     height: listHdr.height
-    readonly property int extra: listHdr.pad * 2 + listChevron.width + Style.space(4)
+    readonly property int extra: listHdr.pad * 2 + Style.space(6) + countWords.width + Style.space(4) + listChevron.width
     implicitWidth: listWords.implicitWidth + extra
     width: Math.min(implicitWidth, Math.max(0, listHdr.width - listHdr.orderRoom - listHdr.gap))
     radius: listHdr.round
@@ -69,6 +70,16 @@ Item {
       font.bold: true
       color: listHdr.look.foreground
       elide: Text.ElideRight
+    }
+    StonksText {
+      id: countWords
+      objectName: "listCount"
+      x: listWords.x + listWords.width + Style.space(6)
+      anchors.baseline: listWords.baseline
+      text: listHdr.listCount
+      font.family: listHdr.look.fontFamily
+      font.pixelSize: Style.font.body
+      color: listHdr.look.dim
     }
     StonksText {
       id: listChevron

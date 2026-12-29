@@ -1029,7 +1029,7 @@ Item {
     id: listHeader
     height: root.tight ? Math.max(28, Style.font.body + 10) : implicitHeight
     x: root.margins; y: quoteRule.y + 1 + root.measured.sectionGap; width: header.width
-    visible: root.rowsDrawn; enabled: root.rowsShown; look: root.look; listLabel: root.listLabel
+    visible: root.rowsDrawn; enabled: root.rowsShown; look: root.look; listLabel: root.listLabel; listCount: root.members.length
     listMenuOpen: root.listMenuOpen; orderMenuOpen: root.orderMenuOpen
     order: root.order; reversed: root.reversed; changeMode: root.changeMode; seen: root.seen
     onListClicked: root.openListMenu()
