@@ -1459,6 +1459,15 @@ Harness {
       tryVerify(function() { return !!body.rowMenu && body.rowMenuView.full })
       var menu = body.rowMenuView, menuX = menu.x
       var menuHeightBefore = menu.height, menuWidthBefore = menu.width
+      // Its first close slides shut whole, as every later one does.
+      keyClick(Qt.Key_Escape)
+      wait(60)
+      var shutsWhole = !body.rowMenu && menu.visible && !menu.full && menu.height === menuHeightBefore && menu.x === menuX
+        && harness.findAll(menu, "rowMenuLine").length > 0
+      tryVerify(function() { return !menu.visible })
+      harness.check("A row menu's first close slides shut with its lines", shutsWhole, [menu.height, menuHeightBefore].join(" "))
+      mouseClick(multiRow, 150, multiRow.height / 2, Qt.RightButton)
+      tryVerify(function() { return !!body.rowMenu && menu.full })
       var lines = harness.findAll(menu, "rowMenuLine")
       click(menu, lines[lines.length - 1])
       var askedHere = within(500, function() {

@@ -395,8 +395,8 @@ Item {
   property string previewSymbol: ""
   property string listsSymbol: ""
   property string heldListsSymbol: ""
+  // The row menu's stock, lines and place, which stay for it to close with.
   property var rowMenuData: null
-  property var heldRowMenu: null
   property var loadedOverlays: ({})
 
   function markLoaded(key) {
@@ -416,7 +416,6 @@ Item {
     })
   }
   onListsSymbolChanged: if (listsSymbol !== "") heldListsSymbol = listsSymbol
-  onRowMenuDataChanged: if (rowMenuData !== null) heldRowMenu = rowMenuData
 
   // Derived read-only views over the single canonical enums.
   readonly property bool adding: overlayMode === "search"
@@ -440,11 +439,9 @@ Item {
     overlayMode = ""
     popupMenu = ""
     listsSymbol = ""
-    rowMenuData = null
   }
   function dismissPopup() {
-    if (moreOpen || orderMenuOpen) popupMenu = ""
-    else if (rowMenu !== null) { popupMenu = ""; rowMenuData = null }
+    if (popupMenu !== "") popupMenu = ""
     else if (listMenuOpen) {
       if (listMenu && listMenu.typedName.trim()) createList(listMenu.typedName)
       else closeListMenu()
@@ -622,10 +619,10 @@ Item {
 
   // ---- Row context/remove menu
 
-  onWidthChanged: if (popupMenu === "row") { popupMenu = ""; rowMenuData = null }
+  onWidthChanged: if (popupMenu === "row") popupMenu = ""
   onHeightChanged: {
     if (minChartHeight > 0) Qt.callLater(rememberHeight)
-    if (popupMenu === "row") { popupMenu = ""; rowMenuData = null }
+    if (popupMenu === "row") popupMenu = ""
   }
   function rowMenuGround(symbol) {
     if (view.rows.indexOf(symbol) < 0) return ""
@@ -633,7 +630,7 @@ Item {
   }
   readonly property string rowMenuGroundNow: rowMenu ? rowMenuGround(rowMenu.symbol) : ""
   onRowMenuGroundNowChanged: if (rowMenu && rowMenuGroundNow !== rowMenu.ground) Qt.callLater(function() {
-    if (root.rowMenu && root.rowMenuGround(root.rowMenu.symbol) !== root.rowMenu.ground) { root.popupMenu = ""; root.rowMenuData = null }
+    if (root.rowMenu && root.rowMenuGround(root.rowMenu.symbol) !== root.rowMenu.ground) root.popupMenu = ""
   })
 
   function rowMenuLines(symbol) {
@@ -676,7 +673,7 @@ Item {
       if (pointed) rowMenuView.waitForPointer()
       return
     } else if (line) removeFrom(menu.symbol, line.everywhere)
-    popupMenu = ""; rowMenuData = null
+    popupMenu = ""
   }
 
   // ---- Keys & actions
@@ -954,7 +951,7 @@ Item {
     closeViews()
     freeze()
     settleViews()
-    heldRowMenu = null; heldListsSymbol = ""
+    heldListsSymbol = ""
     motion.reset()
     watchlist.reopen(); watchlist.snapToRow()
     header.settle(); heroBand.settle()
@@ -1204,7 +1201,7 @@ Item {
     anchors.fill: parent; z: 9; visible: root.rowMenu !== null; hoverEnabled: true; acceptedButtons: Qt.AllButtons
     onClicked: function(mouse) {
       var at = mapToItem(null, mouse.x, mouse.y)
-      if (watchlist.clickCounts(at.x, at.y, false)) { root.popupMenu = ""; root.rowMenuData = null }
+      if (watchlist.clickCounts(at.x, at.y, false)) root.popupMenu = ""
     }
     onWheel: function(wheel) { wheel.accepted = true }
   }
@@ -1218,8 +1215,7 @@ Item {
       mode: "row"
       opensUp: menu ? (menu.opensUp ?? menu.below + height > root.edge - root.margins) : false
       open: root.rowMenu !== null; seen: root.seen; still: !root.surfaceOpen; active: root.rowMenu !== null && root.surfaceOpen
-      readonly property var menu: root.rowMenu || root.heldRowMenu
-      onVisibleChanged: if (!visible && root.rowMenu === null) root.heldRowMenu = null
+      readonly property var menu: root.rowMenuData
       maxWidth: root.width - root.margins * 2
       width: menu?.width ?? implicitWidth
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
@@ -1229,7 +1225,7 @@ Item {
       byKey: root.menuByKey
       look: root.look
       onLineTaken: function(index, pointed) { root.takeRowMenu(index, pointed) }
-      onDismissed: { root.popupMenu = ""; root.rowMenuData = null }
+      onDismissed: root.popupMenu = ""
     }
   }
 
