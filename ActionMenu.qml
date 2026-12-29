@@ -42,16 +42,13 @@ FocusScope {
 
   // "row" inputs
   property var lines: []
-  // The line the menu may turn into, which has its width from the start.
-  property string question: ""
   property int maxWidth: 0
 
   signal soundsRequested()
   signal helpRequested()
   signal orderChosen(string order, bool reversed)
   signal unitChosen(string mode)
-  // `pointed`: taken by a click, not a key.
-  signal lineTaken(int index, bool pointed)
+  signal lineTaken(int index)
   signal dismissed()
 
   readonly property int inset: Style.space(4)
@@ -101,24 +98,13 @@ FocusScope {
     return out
   }
   readonly property var items: entries.filter(function(entry) { return entry.kind === "item" })
-  // The menu can lose rows while it's open, as when removing everywhere asks.
-  onItemsChanged: cursor = Math.max(0, Math.min(cursor, items.length - 1))
-  // A question that takes a clicked line's place waits as a menu opened by
-  // mouse does, lit by the pointer's next move or a key, and takes no click
-  // for a double-click's time: the second press isn't its answer.
-  function waitForPointer() {
-    cursorActive = false
-    pointerGate.reset()
-    justAsked.restart()
-  }
-  Timer { id: justAsked; interval: Application.styleHints.mouseDoubleClickInterval }
 
   FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
 
   implicitWidth: {
     var font = rowMetrics.font
     var gap = Style.space(18)
-    var inner = mode === "more" ? markX + fullestFace.implicitWidth : mode === "row" ? pad + Math.max(Style.space(100), rowMetrics.advanceWidth(question)) : 0
+    var inner = mode === "more" ? markX + fullestFace.implicitWidth : mode === "row" ? pad + Style.space(100) : 0
     for (var i = 0; i < items.length; i++) {
       var item = items[i]
       var left = item.ticked !== undefined ? markX : pad
@@ -153,10 +139,6 @@ FocusScope {
   enabled: active
   property alias opensUp: reveal.opensUp
   readonly property alias full: reveal.full
-  Behavior on height {
-    enabled: root.open && reveal.full
-    NumberAnimation { duration: Layout.duration(Style, 160); easing.type: Easing.OutCubic }
-  }
   function settle() { reveal.settle() }
 
   onActiveChanged: {
@@ -177,9 +159,9 @@ FocusScope {
     cursorActive = true
   }
 
-  function activate(index, pointed) {
+  function activate(index) {
     var item = items[index]
-    if (!item || (pointed && justAsked.running)) return
+    if (!item) return
     light(index)
     if (item.sort) orderChosen(item.sort.order, item.sort.reversed)
     else if (item.unit) unitChosen(item.unit)
@@ -187,7 +169,7 @@ FocusScope {
     else if (item.id === "sounds") soundsRequested()
     else if (item.id === "help") helpRequested()
     else if (item.id === "window") { var host = windowHost; dismissed(); if (host) host.open("{}") }
-    else lineTaken(index, !!pointed)
+    else lineTaken(index)
   }
 
   // The first key lights the row it starts from.
@@ -265,7 +247,7 @@ FocusScope {
           detail: slot.entry.detail || ""
           detailColor: slot.entry.detailColor || root.look.dim
           onPointed: function(mouse) { if (root.active && pointerGate.moved(row, mouse)) root.light(slot.entry.at) }
-          onTaken: root.activate(slot.entry.at, true)
+          onTaken: root.activate(slot.entry.at)
 
           Loader {
             id: content

@@ -19,11 +19,15 @@ Item {
   property string detail: ""
   property string label: "+  Find or add a symbol"
   property string undoLabel: ""
+  // What Undo adds where the bar has room for it.
+  property string undoDetail: ""
   property real undoOpacity: 1
   property bool undoHovered: false
   property string updateLabel: ""
   readonly property bool undoing: undoLabel !== ""
-  readonly property string sideLabel: undoing ? undoLabel : updateLabel
+  readonly property string sideLabel: undoing ? undoLabel + (undoFits ? undoDetail : "") : updateLabel
+  TextMetrics { id: wholeUndo; font.family: footerItem.look.fontFamily; font.pixelSize: sideButton.fontSize; text: footerItem.undoLabel + footerItem.undoDetail }
+  readonly property bool undoFits: Math.ceil(wholeUndo.advanceWidth) + sideButton.horizontalPadding * 2 + Style.space(8) + addButton.implicitWidth <= width
   readonly property bool acts: !note && !notice
   readonly property real undoRoom: sideLabel !== "" ? Math.ceil(sideButton.implicitWidth) + Style.space(4) : 0
   property real wordsRoom: 0
@@ -105,6 +109,7 @@ Item {
   // Its words stay centred as Undo or an update takes room beside it. A note
   // or a notice stands in its place, on the left and without a box.
   StonksButton {
+    id: addButton
     objectName: "footerAdd"
     z: 1
     visible: footerItem.acts

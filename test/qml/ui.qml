@@ -177,6 +177,12 @@ Harness {
       keyClick(key, mods || Qt.NoModifier)
     }
 
+    function keyInWindow(key, mods) {
+      app.refocusKeys()
+      tryVerify(function() { return harness.find(app.floatingWindow.contentItem, "bodyKeys").activeFocus }, 2000)
+      keyClick(key, mods || Qt.NoModifier)
+    }
+
     function test_ui() {
       quiet()
       harness.check("the walk's prices come from the saved answers, never a real host", harness.mockHttp.requests.length > 0)
@@ -1458,7 +1464,7 @@ Harness {
       mouseClick(multiRow, 150, multiRow.height / 2, Qt.RightButton)
       tryVerify(function() { return !!body.rowMenu && body.rowMenuView.full })
       var menu = body.rowMenuView, menuX = menu.x
-      var menuHeightBefore = menu.height, menuWidthBefore = menu.width
+      var menuHeightBefore = menu.height
       // Its first close slides shut whole, as every later one does.
       keyClick(Qt.Key_Escape)
       wait(60)
@@ -1470,17 +1476,15 @@ Harness {
       tryVerify(function() { return !!body.rowMenu && menu.full })
       var lines = harness.findAll(menu, "rowMenuLine")
       click(menu, lines[lines.length - 1])
-      var askedHere = within(500, function() {
-        return body.rowMenu && body.rowMenu.asks && menu.x === menuX
-          && menu.width === menuWidthBefore && menu.height < menuHeightBefore
-      })
-      body.closeViews()
-      tryVerify(function() { return !menu.visible })
-      keyClick(Qt.Key_Delete)
-      var atLeft = multiRow.mapToItem(body, Style.space(28), 0).x
-      harness.check("Remove everywhere asks at the click, or at the row's left on Delete",
-        askedHere && body.rowMenu && menu.x === atLeft && menuX !== atLeft, [menuX, menu.x, atLeft, askedHere].join(" "))
-      body.closeViews()
+      var goesAtOnce = service.allSymbols.indexOf(multiSym) < 0 && !body.rowMenu && !!body.undoOffered
+      service.undoRemoval(multiSym)
+      rest(body)
+      body.watchlist.select(multiSym)
+      keyInWindow(Qt.Key_Delete)
+      var keyToo = service.allSymbols.indexOf(multiSym) < 0
+      keyInWindow(Qt.Key_Z, Qt.ControlModifier)
+      harness.check("Remove everywhere and Delete act at once, and Ctrl+Z takes it back",
+        goesAtOnce && keyToo && service.allSymbols.indexOf(multiSym) >= 0, [goesAtOnce, keyToo].join(" "))
 
       var extras = ["Income", "Growth", "Value"]
       extras.forEach(function(name) { service.createList(name) })

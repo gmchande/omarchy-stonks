@@ -634,46 +634,26 @@ Item {
   })
 
   function rowMenuLines(symbol) {
-    var held = listsHolding(symbol)
-    var everywhere = {
-      label: held === 2 ? "Remove from both watchlists" : held > 2 ? "Remove from all " + held + " watchlists" : "Remove from All",
-      everywhere: true
-    }
-    return listName !== "" ? [{ label: "Remove from " + listName, everywhere: false }, everywhere] : [everywhere]
+    return [{ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true }, { label: "Choose watchlists…", lists: true }]
+      .concat(listName !== "" ? { label: "Remove from " + listName } : [],
+        { label: listsHolding(symbol).length > 1 ? "Remove everywhere" : "Remove from All", everywhere: true })
   }
   function openRowMenu(symbol, point) {
-    var row = watchlist.rowItem(symbol)
-    if (!service || !row || watchlist.displayedSymbols.indexOf(symbol) < 0) return
+    if (!service || watchlist.displayedSymbols.indexOf(symbol) < 0) return
     closeViews()
     watchlist.cursorSymbol = symbol
-    var top = row.mapToItem(root, Style.space(28), 0)
-    var at = point ? root.mapFromItem(null, point.x, point.y) : top
-    var removals = rowMenuLines(symbol)
-    var question = removals.pop()
-    var lines = !point ? [question] : [{ label: pinned === symbol ? "Unpin from bar" : "Pin to bar", pin: true }, { label: "Choose watchlists…", lists: true }]
-      .concat(removals, listsHolding(symbol) > 1 ? { label: "Remove everywhere…", everywhere: true } : question)
-    // `asks` once it holds only its question, whose width it keeps from the start.
-    rowMenuData = { symbol: symbol, lines: lines, question: question, ground: rowMenuGround(symbol), asks: !point, x: at.x,
-      below: point ? at.y : top.y + row.height, above: at.y }
-    menuByKey = !point
+    var at = root.mapFromItem(null, point.x, point.y)
+    rowMenuData = { symbol: symbol, lines: rowMenuLines(symbol), ground: rowMenuGround(symbol), x: at.x, y: at.y }
+    menuByKey = false
     popupMenu = "row"
   }
-  function takeRowMenu(index, pointed) {
-    var menu = rowMenu
-    var line = menu && index >= 0 && index < menu.lines.length ? menu.lines[index] : null
-    if (line && line.lists) openSymbolLists(menu.symbol)
-    else if (line && line.pin) togglePin(menu.symbol)
-    else if (line && line.everywhere && !menu.asks && listsHolding(menu.symbol) > 1) {
-      // The question takes the place of the line that asked, the menu's
-      // last: the menu keeps its lower edge, whichever way it opened.
-      rowMenuData = Object.assign({}, menu, {
-        lines: [menu.question], asks: true,
-        x: rowMenuView.x, width: rowMenuView.width, opensUp: true, above: rowMenuView.y + rowMenuView.height
-      })
-      if (pointed) rowMenuView.waitForPointer()
-      return
-    } else if (line) removeFrom(menu.symbol, line.everywhere)
+  function takeRowMenu(index) {
+    var line = rowMenu.lines[index]
+    var symbol = rowMenu.symbol
     popupMenu = ""
+    if (line.lists) openSymbolLists(symbol)
+    else if (line.pin) togglePin(symbol)
+    else removeFrom(symbol, !!line.everywhere)
   }
 
   // ---- Keys & actions
@@ -729,14 +709,10 @@ Item {
   function moveCursorTo(index) { closeHelp(); watchlist.moveCursorTo(index) }
   function removeSelected() { if (showingHelp) closeHelp(); else removeRow(watchlist.keyRow()) }
   function moveSelected(delta) { closeHelp(); watchlist.moveSelected(delta) }
-  function removeRow(symbol) {
-    if (!service || !symbol) return
-    if (listName === "" && listsHolding(symbol) > 1) openRowMenu(symbol, null)
-    else removeFrom(symbol, listName === "")
-  }
-  function listsHolding(symbol) { return lists.filter(function(list) { return list.symbols.indexOf(symbol) >= 0 }).length }
+  function removeRow(symbol) { removeFrom(symbol, listName === "") }
+  function listsHolding(symbol) { return lists.filter(function(list) { return list.symbols.indexOf(symbol) >= 0 }) }
   function removeFrom(symbol, everywhere) {
-    if (!service) return
+    if (!service || !symbol) return
     closeHelp()
     if (everywhere && !Settings.canRemove(lists[0].symbols)) { say("Keep at least one symbol"); return }
     var rows = watchlist.displayedSymbols
@@ -793,6 +769,9 @@ Item {
   onRemovalChanged: if (undoOffered !== null && removal !== undoOffered) endUndo()
   function offerUndo() { undoOffered = removal; undoTime.hold() }
   function endUndo() { undoTime.reset(); undoOffered = null }
+  // How many watchlists Undo puts the stock back in.
+  readonly property int undoLists: !undoOffered ? 0 : view.allSymbols.indexOf(undoOffered.symbol) >= 0 ? 1
+    : Settings.listChoices(undoOffered.before).filter(function(list) { return list.symbols.indexOf(root.undoOffered.symbol) >= 0 }).length
   TimedNote { id: undoTime; lasts: 5000; says: root.undoOffered !== null; hovered: footer.undoHovered; surfaceOpen: root.surfaceOpen; onEnded: root.endUndo() }
 
   // ---- Range, scrub, replay, and screenshots
@@ -1160,6 +1139,7 @@ Item {
     action: root.footerSays.unreadable ? "" : root.saveFailed ? "Try again" : root.footerSays.updatedTo ? "Restart shell" : ""
     label: "+  Find or add a symbol"
     undoLabel: root.undoOffered ? "Undo " + root.undoOffered.symbol : ""
+    undoDetail: root.undoLists > 1 ? " in " + root.undoLists + " lists" : ""
     undoOpacity: undoTime.shown
     onUndoClicked: root.undoRemoval()
     updateLabel: root.footerSays.restartable && root.footerSays.updateOffer !== "" ? "Update to " + root.footerSays.updateOffer : ""
@@ -1213,18 +1193,17 @@ Item {
     sourceComponent: ActionMenu {
       objectName: "rowMenu"
       mode: "row"
-      opensUp: menu ? (menu.opensUp ?? menu.below + height > root.edge - root.margins) : false
+      opensUp: !!menu && menu.y + height > root.edge - root.margins
       open: root.rowMenu !== null; seen: root.seen; still: !root.surfaceOpen; active: root.rowMenu !== null && root.surfaceOpen
       readonly property var menu: root.rowMenuData
       maxWidth: root.width - root.margins * 2
-      width: menu?.width ?? implicitWidth
+      width: implicitWidth
       x: menu ? Math.max(root.margins, Math.min(menu.x, root.width - root.margins - width)) : 0
-      y: !menu ? 0 : opensUp ? Math.max(root.margins, Math.min(menu.above, root.edge - root.margins) - height) : menu.below
+      y: !menu ? 0 : opensUp ? Math.max(root.margins, menu.y - height) : menu.y
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
-      question: menu ? menu.question.label : ""
       byKey: root.menuByKey
       look: root.look
-      onLineTaken: function(index, pointed) { root.takeRowMenu(index, pointed) }
+      onLineTaken: function(index) { root.takeRowMenu(index) }
       onDismissed: root.popupMenu = ""
     }
   }
