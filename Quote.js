@@ -428,7 +428,7 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   var unpriced = untraded(meta)
   var regular = periodOf(periods.regular)
   var index = meta.instrumentType === "INDEX"
-  var points = dayPoints(kept, next, regular, index)
+  var points = dayPoints(kept, next, regular, index, coin)
   // Before a session, Yahoo already sends the coming day's high and low, as 0
   // in London's case: the figures are then that day's, and the bars' open
   // isn't.
@@ -499,16 +499,19 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   return rolled ? Object.assign(out, rolled) : out
 }
 
-// When the session first traded at `price`, its high or low: the bar whose
-// own high (`h`) or low (`l`) is that price. Null where none is, as Tokyo's
-// bars can stop short of its day's low, and in a spark answer, which has
-// closes alone.
+// When the session first traded at `price`, its high or low: the first bar
+// whose own high (`h`) or low (`l`) reached it, give or take a float's last
+// digits. A bar can pass it by a rounding, under half a `tick`; further is a
+// stray. Null where none reached it, as Tokyo's bars can stop short of its
+// day's low, and in a spark answer, which has closes alone.
 function reachedAt(bars, regular, end, price, tick) {
   if (!regular || price === null) return null
-  var near = (tick > 0 ? tick / 2 : 0) + price * 1e-7
+  var same = price * 1e-6
+  var past = Math.max(same, tick > 0 ? tick / 2 : 0)
   for (var i = 0; i < bars.length; i++) {
-    if (bars[i].t >= regular.start && bars[i].t < regular.end && Format.isFiniteNumber(bars[i][end])
-        && Math.abs(bars[i][end] - price) <= near) return bars[i].t
+    if (!(bars[i].t >= regular.start && bars[i].t < regular.end) || !Format.isFiniteNumber(bars[i][end])) continue
+    var by = end === "h" ? bars[i].h - price : price - bars[i].l
+    if (by >= -same && by <= past) return bars[i].t
   }
   return null
 }
@@ -585,10 +588,11 @@ function answerBars(timestamps, series, from, night) {
 // The headline day's trades, and the coming day's pre-market as its tail,
 // each tail trade named by its session. Each carries its bar's shares (`v`)
 // where Yahoo counts any: never outside the session, in a spark answer, or
-// in its echo of the price off the five-minute grid. Yahoo gives an index pre- and
-// post-market periods and repeats its close through the evening, but an
-// index is worked out only while its exchange trades.
-function dayPoints(kept, next, regular, index) {
+// in its echo of the price off the five-minute grid, nor for a coin, whose
+// count comes in steps: nothing for minutes, then an hour's worth. Yahoo
+// gives an index pre- and post-market periods and repeats its close through
+// the evening, but an index is worked out only while its exchange trades.
+function dayPoints(kept, next, regular, index, coin) {
   var tailFrom = next ? periodsStart(next) : null
   var points = []
   for (var j = 0; j < kept.length; j++) {
@@ -596,7 +600,7 @@ function dayPoints(kept, next, regular, index) {
     if (tailFrom !== null && bar.t >= tailFrom) {
       if (!index) points.push({ t: bar.t, p: bar.c, s: POINT_SESSIONS[sessionAt(next, bar.t)] || "pre" })
     } else if (!index || !regular || (bar.t >= regular.start && bar.t < regular.end)) {
-      points.push(traded(bar) && bar.t % BAR === 0 ? { t: bar.t, p: bar.c, v: bar.v } : { t: bar.t, p: bar.c })
+      points.push(!coin && traded(bar) && bar.t % BAR === 0 ? { t: bar.t, p: bar.c, v: bar.v } : { t: bar.t, p: bar.c })
     }
   }
   return points

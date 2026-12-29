@@ -200,7 +200,8 @@ function viewEnds(chart, calendars) {
   if (!chart || !chart.quote || !chart.day) return null
   var ends = chart.range !== "1D" && chart.history
     ? History.rangeEnds(chart.history, null, chart.quote, shownTrades(chart, calendars)) : dayEnds(chart.day)
-  return ends && ends.high.p > ends.low.p ? ends : null
+  var reads = function(end) { return Quote.yearPrice(end.p, chart.quote.priceDigits) }
+  return ends && reads(ends.high) > reads(ends.low) ? ends : null
 }
 
 // Every trade the day has, the newest of all among them.
@@ -264,7 +265,7 @@ function ruleBetween(from, to, share) {
 }
 
 // Each bar's shares and its place along the chart. An empty list where Yahoo
-// counts none, as for a yield or a currency.
+// counts none, as for a yield, a currency, or a coin within a day.
 function volumeBars(chart, history) {
   var bars = history ? History.drawnBars(history) : chart.day.points
   return bars.map(function(bar, i) {

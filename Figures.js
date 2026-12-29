@@ -681,13 +681,16 @@ function plainPercent(value) {
   return abs < 9.95 ? abs.toFixed(1) + "%" : Format.grouped(String(Math.round(abs))) + "%"
 }
 
-// How far `price` is from the high or the low (`end`): in points for a
-// Treasury yield, whose percent of a percent says little.
+// How far `price` is from the high or the low (`end`), as both read on
+// screen, and at it only where they read the same: in points for a Treasury
+// yield, whose percent of a percent says little.
 function fromEnd(quote, price, end, name) {
-  var points = Quote.treasuryYield(quote)
-  var gap = points ? Math.abs(price - end).toFixed(3) : plainPercent((price / end - 1) * 100)
-  if (Number(gap.replace(/[%,]/g, "")) === 0) return figure("At the " + name, "")
-  return figure("", points ? gap + " pts" : gap, (price > end ? "above" : "below") + " the " + name)
+  var from = Quote.yearPrice(end, quote.priceDigits)
+  var gap = Quote.yearPrice(price, quote.priceDigits) - from
+  if (gap === 0) return figure("At the " + name, "")
+  var share = plainPercent(gap / from * 100)
+  return figure("", Quote.treasuryYield(quote) ? Math.abs(gap).toFixed(3) + " pts" : share === "0.0%" ? "<0.1%" : share,
+    (gap > 0 ? "above" : "below") + " the " + name)
 }
 
 // A coin's volume is money, so it names its currency.
@@ -741,7 +744,10 @@ function historyFigures(o) {
   var log = History.HISTORY_RANGES[history.range].scale === "log"
   if (log) {
     var growth = yearlyGrowth(o)
-    if (growth !== null) out.push(figure(growth < 0 ? "Down" : "Up", plainPercent(growth), "a year"))
+    if (growth !== null) {
+      var rate = plainPercent(growth)
+      out.push(figure(rate === "0.0%" ? "" : growth < 0 ? "Down" : "Up", rate, "a year"))
+    }
   } else if (history.interval === "1d" && countsVolume(quote)) {
     // Full days alone: the newest may still be trading.
     var volumes = history.bars.slice(0, History.ownLast(history)).map(function(bar) { return History.barVolume(history, bar) })
@@ -779,10 +785,7 @@ function sinceFigures(o) {
     var move = Quote.change({ prevClose: then }, o.price)
     out.push(figure("Since then", Format.pct(move.pct), "", { tone: Format.changeTone(move, "pct") }))
   }
-  // Yahoo counts a coin's day in steps, so a few minutes of it can read zero
-  // or an hour's worth.
-  var short = !bar || History.historyIntervalSeconds(o.history.interval) < 24 * 60 * 60
-  var volume = quote.crypto && short ? null : bar ? History.barVolume(o.history, bar) : dayBarVolume(o.day, o.scrubT)
+  var volume = bar ? History.barVolume(o.history, bar) : dayBarVolume(o.day, o.scrubT)
   if (volume !== null) out.push(figure("Volume", volumeText(quote, volume), bar ? BAR_SPANS[o.history.interval] : "in 5 min"))
   return out
 }
@@ -797,8 +800,10 @@ function dayBarVolume(day, t) {
 // What the listing is, the same on every range but one: 1Y's chart already
 // is the 52 weeks, so the 200-day average stands where their rule does
 // (`yearRange`). It is also what an index, a yield or a currency has, and
-// where the window has room for one more (`roomy`), what any listing has.
-function listingFigures(quote, fundamentals, range, roomy) {
+// where the window has room for one more (`roomy`), what any listing has. Past
+// a contract's last day by `now`, its future trades the next, whose figures
+// aren't in yet.
+function listingFigures(quote, fundamentals, range, roomy, now) {
   if (!quote || !fundamentals) return []
   var head = Quote.headlineQuote(quote)
   var price = head ? head.price : null
@@ -823,11 +828,12 @@ function listingFigures(quote, fundamentals, range, roomy) {
     out.push(figure("Assets", (assets.currency !== quote.currency ? assets.currency + " " : "") + Format.compactNumber(assets.value), "", { spare: true }))
   }
   if (kind === "CRYPTOCURRENCY" && fundamentals.supply) out.push(supplyFigure(fundamentals.supply))
-  if (kind === "FUTURE" && fundamentals.expires) {
+  var over = fundamentals.expires && now >= fundamentals.expires + 24 * 60 * 60
+  if (kind === "FUTURE" && fundamentals.expires && !over) {
     var day = new Date(fundamentals.expires * 1000)
     out.push(figure("Expires", day.getUTCDate() + " " + Format.sentenceCase(Format.MONTHS[day.getUTCMonth()])))
   }
-  if (kind === "FUTURE" && fundamentals.openInterest > 0)
+  if (kind === "FUTURE" && fundamentals.openInterest > 0 && !over)
     out.push(figure("Open interest", Format.compactNumber(fundamentals.openInterest), "", { spare: true }))
   var average = fundamentals.average200
   // An index's points have no currency to match.
@@ -836,10 +842,10 @@ function listingFigures(quote, fundamentals, range, roomy) {
   return out
 }
 
-// Rounded down, so a coin never reads as all mined before it is.
+// Rounded down, so a coin never reads as all out before it is.
 function supplyFigure(supply) {
   if (supply.most !== null && supply.value <= supply.most)
-    return figure("Mined", (Math.floor(supply.value / supply.most * 1000) / 10).toFixed(1) + "%", "of " + Format.compactNumber(supply.most).replace(".0", ""))
+    return figure("Supply", (Math.floor(supply.value / supply.most * 1000) / 10).toFixed(1) + "%", "of " + Format.compactNumber(supply.most).replace(".0", ""))
   return figure("Supply", Format.compactNumber(supply.value), supply.uncapped ? "no cap" : "")
 }
 

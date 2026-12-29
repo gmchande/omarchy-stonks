@@ -2317,6 +2317,8 @@ test("sub-unit currencies show their whole code on the cap and an accurate P/E",
   expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "VFIAX", quoteType: "MUTUALFUND", currency: "USD", regularMarketPrice: 706, trailingPE: 21.4 }] } }, "VFIAX")).toBeNull()
 })
 
+const HOUR = 3600
+
 // A listing's once-a-day figures as Yahoo sends them, with what the case needs.
 const figuresSent = (symbol, quoteType, sent) => M.parseFundamentals({ quoteResponse: { result: [{
   symbol, quoteType, currency: "USD", regularMarketPrice: 100, ...sent
@@ -2335,7 +2337,7 @@ test("the second line says what each kind of listing is, and closes up over what
   // Assets in a currency Yahoo doesn't name are left out.
   expect(says("SCHD", "ETF", { netExpenseRatio: 0.06, netAssets: 7e10 })).toEqual(["Fee 0.06%"])
   expect(says("VWCE.DE", "ETF", { twoHundredDayAverage: 163.44 })).toEqual(["200-day average 163.44"])
-  expect(says("BTC-USD", "CRYPTOCURRENCY", { marketCap: 2e12, circulatingSupply: 20_999_999, maxSupply: 21e6 })).toEqual(["Cap 2T", "Mined 99.9% of 21M"])
+  expect(says("BTC-USD", "CRYPTOCURRENCY", { marketCap: 2e12, circulatingSupply: 20_999_999, maxSupply: 21e6 })).toEqual(["Cap 2T", "Supply 99.9% of 21M"])
   expect(says("ETH-USD", "CRYPTOCURRENCY", { marketCap: 2e11, circulatingSupply: 122.3e6, maxSupply: 0 })).toEqual(["Cap 200.0B", "Supply 122.3M no cap"])
   expect(says("DOGE-USD", "CRYPTOCURRENCY", { circulatingSupply: 150e9 })).toEqual(["Supply 150.0B"])
   expect(says("GC=F", "FUTURE", { expireDate: 1803427200, openInterest: 262000 })).toEqual(["Expires 24 Feb", "Open interest 262K"])
@@ -2346,7 +2348,14 @@ test("the second line says what each kind of listing is, and closes up over what
   expect(M.listingFigures(listing("KO", "EQUITY"), null, "1D")).toEqual([])
 })
 
-const HOUR = 3600
+test("a future past its contract's last day shows neither that day nor its open interest", () => {
+  const last = Date.UTC(2027, 1, 24) / 1000
+  const gold = figuresSent("GC=F", "FUTURE", { expireDate: last, openInterest: 262000, twoHundredDayAverage: 4254.94 })
+  const on = now => figureText(M.listingFigures(listing("GC=F", "FUTURE"), gold, "1D", false, now))
+  expect(on(last + 20 * HOUR)).toEqual(["Expires 24 Feb", "Open interest 262K"])
+  expect(on(last + 24 * HOUR)).toEqual(["200-day average 4,254.94"])
+})
+
 const rangeSays = o => figureText(M.rangeFigures({ day: null, history: null, ends: null, price: 100, scrubT: 0, fundamentals: null, ...o }))
 
 test("the day's figures are its volume beside its usual, and how far the price is from the high, or past the end it broke", () => {
@@ -2367,6 +2376,17 @@ test("the day's figures are its volume beside its usual, and how far the price i
     .toEqual(["0.012 pts below the high", "0.010 pts above the low"])
 })
 
+test("a price is at the high or low only where the two read the same, however near it stands", () => {
+  const near = (quote, high, low, price) => rangeSays({ quote, ends: { high: { p: high }, low: { p: low } }, price })
+  const euro = listing("EURUSD=X", "CURRENCY", { priceDigits: 4 })
+  expect(near(euro, 1.0707, 1.0703, 1.0705)).toEqual(["<0.1% below the high", "<0.1% above the low"])
+  expect(near(euro, 1.0707, 1.0621, 1.06211)[1]).toBe("At the low")
+  const stock = listing("KO", "EQUITY", { volume: 1e6 })
+  expect(near(stock, 105, 100, 99.96)[1]).toBe("<0.1% below the low")
+  expect(near(stock, 96.479, 90, 96.48)[1]).toBe("At the high")
+  expect(near(listing("^TNX", "INDEX", { priceDigits: 3 }), 5.076, 5.054, 5.075)[0]).toBe("0.001 pts below the high")
+})
+
 const dailyBars = (count, range, bar) => M.parseHistory(historyBody({
   meta: { dataGranularity: range === "5Y" ? "1wk" : "1d", chartPreviousClose: 50 },
   timestamp: Array.from({ length: count }, (_, i) => 1.6e9 + i * (range === "5Y" ? 7 : 1) * DAY),
@@ -2382,6 +2402,8 @@ test("a range says how far off its ends the price is, with a usual day's volume,
   expect(rangeSays({ quote: listing("^VIX", "INDEX"), history: quiet, ends })).toEqual(["20% below the high", "25% above the low"])
   const years = weeks => dailyBars(weeks, "5Y", () => ({}))
   expect(rangeSays({ quote: listing("KO", "EQUITY"), history: years(209), ends })).toEqual(["20% below the high", "Up 19% a year"])
+  // A rate that reads zero goes neither up nor down.
+  expect([50.02, 49.98].map(price => rangeSays({ quote: listing("KO", "EQUITY"), history: years(209), ends, price })[1])).toEqual(["0.0% a year", "0.0% a year"])
   // Under two years a yearly rate would dress up a short move.
   expect(rangeSays({ quote: listing("KO", "EQUITY"), history: years(80), ends })).toEqual(["20% below the high", "25% above the low"])
   // No one holds a volatility index.
@@ -2393,9 +2415,8 @@ test("a scrub says what has happened since, with that bar's volume where Yahoo c
   const day = { ...usStock("KO"), points: [{ t: t - 3 * HOUR, p: 80 }, { t, p: 100, v: 5e5 }, { t: t + 300, p: 104 }] }
   const since = (scrubT, quote = listing("KO", "EQUITY"), price = 110) => rangeSays({ quote, day, price, scrubT })
   expect(since(t)).toEqual(["Since then +10.00%", "Volume 500K in 5 min"])
-  // Before the bell Yahoo counts none, and a coin's few minutes come in steps.
+  // Before the bell Yahoo counts none.
   expect(since(t - 3 * HOUR)).toEqual(["Since then +37.50%"])
-  expect(since(t, listing("BTC-USD", "CRYPTOCURRENCY"))).toEqual(["Since then +10.00%"])
   const tone = M.rangeFigures({ quote: listing("KO", "EQUITY"), day, history: null, ends: null, price: 90, scrubT: t, fundamentals: null })[0].tone
   expect(tone).toBe("down")
   const year = dailyBars(60, "1Y", i => ({ volume: i === 3 ? 0 : 2e6 }))
@@ -2405,9 +2426,30 @@ test("a scrub says what has happened since, with that bar's volume where Yahoo c
 
 test("a low in another unit never sets a range's scale, and a sharp spike that may have traded does", () => {
   const low = l => dailyBars(8, "All", i => i === 4 ? { low: l } : {}).bars[4].l
-  expect([low(0.1), low(60)]).toEqual([100, 60])
-  const high = dailyBars(8, "All", i => i === 4 ? { high: 10100 } : {}).bars[4].h
-  expect(high).toBe(100)
+  expect([low(1), low(5)]).toEqual([null, 5])
+  const pounds = dailyBars(8, "All", i => i === 4 ? { low: 1, high: 10000 } : {})
+  expect([M.periodStats(pounds).low.p, M.periodStats(pounds).high.p]).toEqual([99, 101])
+})
+
+test("a bar not yet over shows no volume, but a stock's day shows its own so far, and a coin's bars within a day none", () => {
+  const start = Date.UTC(2026, 11, 14) / 1000
+  const volumes = (symbol, instrumentType, interval, range, times, liveAt) => {
+    const history = M.parseHistory(historyBody({ meta: { symbol, instrumentType, dataGranularity: interval, regularMarketTime: liveAt }, timestamp: times }), range)
+    return history.bars.map(bar => M.barVolume(history, bar))
+  }
+  const days = [start, start + DAY, start + 2 * DAY]
+  const midday = days[2] + 12 * HOUR
+  expect(volumes("KO", "EQUITY", "1d", "1Y", days, midday)).toEqual([10, 20, 30])
+  // Yahoo stamps a coin's last 24 hours with its UTC day.
+  expect(volumes("BTC-USD", "CRYPTOCURRENCY", "1d", "1Y", days, midday)).toEqual([10, 20, null])
+  // The week's own bar leaves out today, which Yahoo sends as a bar of its own.
+  const weeks = [start - 7 * DAY, start, midday]
+  for (const [symbol, kind] of [["KO", "EQUITY"], ["BTC-USD", "CRYPTOCURRENCY"]])
+    expect(volumes(symbol, kind, "1wk", "5Y", weeks, midday)).toEqual([10, null, null])
+  const quarters = [start, start + 900, start + 1800]
+  expect(volumes("KO", "EQUITY", "15m", "1W", quarters, start + 2000)).toEqual([10, 20, null])
+  expect(volumes("KO", "EQUITY", "15m", "1W", quarters, start + 2700)).toEqual([10, 20, 30])
+  expect(volumes("BTC-USD", "CRYPTOCURRENCY", "15m", "1W", quarters, start + 2700)).toEqual([null, null, null])
 })
 
 test("the day's chart holds the high and low its line falls short of, and its price stands past an end it broke", () => {

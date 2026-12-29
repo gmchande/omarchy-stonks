@@ -257,7 +257,7 @@ Item {
   readonly property var rangeFigures: chart || range === "1D" ? Figures.rangeFigures({ quote: featuredQuote, day: featuredDay,
     history: historyShown ? history : null, ends: chartEnds, price: newestPrice, scrubT: scrubShown, fundamentals: fundamentals }) : []
   readonly property string figuresRange: historyShown ? history.range : chart ? "1D" : range
-  readonly property var listingFigures: Figures.listingFigures(featuredQuote, fundamentals, figuresRange, heroBand.roomy)
+  readonly property var listingFigures: Figures.listingFigures(featuredQuote, fundamentals, figuresRange, heroBand.roomy, minuteNow)
   readonly property var yearRange: figuresRange === "1Y" ? null : Figures.yearRange(featuredQuote, shownTrades, featuredNewest)
   readonly property string baselineText: Figures.stripLabel(historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))

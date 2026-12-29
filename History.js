@@ -150,6 +150,7 @@ function parseHistory(json, range, centExchanges) {
     symbol: Format.validSymbol(rawSymbol) ? rawSymbol : "",
     range: range,
     interval: interval,
+    crypto: meta.instrumentType === "CRYPTOCURRENCY",
     gmtoffset: Quote.isOffset(meta.gmtoffset) ? meta.gmtoffset : 0,
     zoneName: Format.fetchedText(meta.timezone, Format.MOST_CODE),
     // Each intraday day's clock, and the live moment Yahoo appends at the
@@ -165,28 +166,32 @@ function parseHistory(json, range, centExchanges) {
 }
 
 // Yahoo has sent a low in pounds among a share's bars in pence, Shell's 3.045
-// in November 2019. A low ten times under its own bar's open and close, or a
-// high ten times over them, is another unit, not a trade: a price that fell so
-// far wouldn't be back by the close. The bar keeps its open and close. Any
-// smaller spike stays: it may have traded.
-var OTHER_UNIT = 10
+// in November 2019. A low fifty times under its own bar's open and close, or a
+// high fifty times over them, is another unit, a hundredth or a hundred times
+// the price, and isn't known. Any smaller spike stays: it may have traded.
+var OTHER_UNIT = 50
 
 function keepToScale(bar) {
   var body = [bar.o, Quote.knownPrice(bar.c)].filter(function(p) { return p !== null })
   if (!body.length) return
   var low = Math.min.apply(null, body)
   var high = Math.max.apply(null, body)
-  if (bar.l !== null && bar.l * OTHER_UNIT < low) bar.l = low
-  if (bar.h !== null && bar.h > high * OTHER_UNIT) bar.h = high
+  if (bar.l !== null && bar.l * OTHER_UNIT < low) bar.l = null
+  if (bar.h !== null && bar.h > high * OTHER_UNIT) bar.h = null
 }
 
 // The shares a bar counts, null where Yahoo counts none, as for a yield, whose
-// few volumes on record from 2005 aren't its own. The live moment's are its
-// day's again, which the bar before it already holds, except on daily bars,
-// where it is that day.
+// few volumes on record from 2005 aren't its own. A bar not yet over counts
+// short, as Yahoo keeps today's shares out of the week's, except a day's,
+// which counts the day so far. A coin's today is its last 24 hours instead,
+// and its bars within a day count in steps (`Quote.dayPoints`).
 function barVolume(history, bar) {
-  if (!bar || !Quote.traded(bar) || Quote.treasuryYield(history) || (bar.t === history.liveAt && history.interval !== "1d")) return null
-  return bar.v
+  if (!bar || !Quote.traded(bar) || Quote.treasuryYield(history)) return null
+  var span = historyIntervalSeconds(history.interval)
+  var daily = history.interval === "1d"
+  if (history.crypto && span < 24 * 60 * 60) return null
+  var over = bar.t < history.bars[ownLast(history)].t || bar.t + span <= history.liveAt
+  return over || (daily && !history.crypto) ? bar.v : null
 }
 
 function historyIntervalSeconds(interval) {
@@ -402,7 +407,7 @@ function historyStatsDateText(history, t, withYear, interval, clock, weekDays) {
 }
 
 // Yahoo appends the live moment to weekly, monthly and quarterly bars as a
-// bar of its own; the bar before it already holds that day, volume included.
+// bar of its own; the bar before it already holds that day's prices.
 function liveBarAppended(history) {
   var bars = history && history.bars ? history.bars : []
   var coarse = history && (history.interval === "1wk" || history.interval === "1mo" || history.interval === "3mo")

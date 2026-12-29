@@ -225,6 +225,19 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   }
 })
 
+test("the day's high and low are timed by the first bar that reached them, not one that came close", () => {
+  const F = "moments/listings-"
+  const times = (name, folder) => {
+    const q = M.parseChart(fixture(`${F}${folder}/${name}.json`), cents)
+    return [q.dayHigh, q.dayHighAt, q.dayLow, q.dayLowAt].map((v, i) => i % 2 && v !== null ? M.tradeTime(q, v, calendars) : v)
+  }
+  // No bar reached the high; one at 09:40 came half a cent from the low.
+  expect(times("bolt", "2026-10-03-1200")).toEqual([2.0999999046325684, null, 2.0399999618530273, "11:20"])
+  expect(times("spy", "2026-10-08-1054").slice(0, 2)).toEqual([776.555, "10:35"])
+  // A coin's few minutes of volume come in steps, so none is kept.
+  expect(btc.points.some(point => point.v !== undefined)).toBe(false)
+})
+
 test("the day's high and low are its session's, dated by the bar that reached each, and never the hours around it", () => {
   const marks = q => {
     const day = M.viewChart(q.symbol, "1D", { [q.symbol]: q }, {}, {}, noNight([q.symbol]), calendars).day
