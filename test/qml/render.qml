@@ -12,9 +12,9 @@ import "plugin/Quote.js" as Quote
 import "plugin/Search.js" as Search
 import "plugin"
 
-// Offscreen visual renderer for pictures.sh (theme-<look>-<theme>,
-// popup-lists-menu-*, popup-lists-symbol-*, share-of-sweep-*) and core
-// inspection states (popup-order-menu-*, popup-more-*, popup-search-*,
+// Offscreen visual renderer for core states (theme-<look>-<theme>,
+// popup-lists-menu-*, popup-lists-symbol-*, share-of-sweep-*,
+// popup-order-menu-*, popup-more-*, popup-search-*,
 // popup-lists-manage-*, popup-nest-1d-*).
 Harness {
   id: root

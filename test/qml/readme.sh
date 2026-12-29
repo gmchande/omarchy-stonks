@@ -11,7 +11,7 @@
 # `readme.sh --marketplace SCALE DIR` writes the two pictures for the
 # marketplace card into DIR at SCALE. The chart and watchlist both come
 # from popup.png, the smooth panel. The ticker comes from strip.png.
-# The panel's card window is CardWindow.qml, as in keys.sh. HOME and curl
+# The panel's card window is CardWindow.qml, as in ui.sh. HOME and curl
 # are scratch.
 scale=2 keep=""
 if [ "${1:-}" = --marketplace ]; then

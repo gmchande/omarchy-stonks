@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Renders StonksBody and ShareCard offscreen from fixtures for pictures.sh and
-# spot-checking core states.
+# Renders StonksBody and ShareCard offscreen from fixtures to spot-check
+# core states.
 # Usage: test/qml/render.sh [state ...]
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 out="${STONKS_VISUAL_DIR:-$plugin/out/render}"

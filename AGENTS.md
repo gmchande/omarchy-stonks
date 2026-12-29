@@ -1,7 +1,7 @@
 # Stonks
 
 Stonks is a stock watchlist for the Omarchy shell (4.0.6+), in QML.
-`CONTRIBUTING.md` covers running, testing, and releasing it.
+`CONTRIBUTING.md` covers running and testing it.
 
 ## Boundaries
 
