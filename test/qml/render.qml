@@ -210,7 +210,8 @@ Harness {
       Qt.callLater(function() { body.watchlist.cursorSymbol = stub.shown[2] })
       body.openListMenu()
     } else if (stateName.indexOf("popup-lists-symbol-") === 0) {
-      body.openSymbolLists(body.watchlist.cursorRow)
+      var at = body.watchlist.rowItem(body.watchlist.cursorRow)
+      body.openRowMenu(at.symbol, at.mapToItem(null, 80, at.height / 2), "lists")
     } else if (stateName.indexOf("popup-lists-manage-") === 0) {
       body.openManageLists()
     }

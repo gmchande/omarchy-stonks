@@ -48,7 +48,8 @@ FocusScope {
   signal helpRequested()
   signal orderChosen(string order, bool reversed)
   signal unitChosen(string mode)
-  signal lineTaken(int index)
+  // `pointed`: taken by a click, not a key.
+  signal lineTaken(int index, bool pointed)
   signal dismissed()
 
   readonly property int inset: Style.space(4)
@@ -159,7 +160,7 @@ FocusScope {
     cursorActive = true
   }
 
-  function activate(index) {
+  function activate(index, pointed) {
     var item = items[index]
     if (!item) return
     light(index)
@@ -169,7 +170,7 @@ FocusScope {
     else if (item.id === "sounds") soundsRequested()
     else if (item.id === "help") helpRequested()
     else if (item.id === "window") { var host = windowHost; dismissed(); if (host) host.open("{}") }
-    else lineTaken(index)
+    else lineTaken(index, !!pointed)
   }
 
   // The first key lights the row it starts from.
@@ -247,7 +248,7 @@ FocusScope {
           detail: slot.entry.detail || ""
           detailColor: slot.entry.detailColor || root.look.dim
           onPointed: function(mouse) { if (root.active && pointerGate.moved(row, mouse)) root.light(slot.entry.at) }
-          onTaken: root.activate(slot.entry.at)
+          onTaken: root.activate(slot.entry.at, true)
 
           Loader {
             id: content

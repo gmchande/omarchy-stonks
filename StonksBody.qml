@@ -376,26 +376,27 @@ Item {
     return Layout.fittedHeight(fit, {
       help: showingHelp,
       helpHeight: showingHelp && helpSheet ? helpSheet.contentHeight : 0,
-      lists: listViewOpen,
-      listsHeight: managingLists ? (manageLists ? manageLists.contentHeight : 0) : (listsSymbol !== "" && symbolLists ? symbolLists.contentHeight : 0),
+      lists: managingLists,
+      listsHeight: managingLists && manageLists ? manageLists.contentHeight : 0,
       search: adding,
       searchHeight: adding && search ? search.desiredHeight : 0,
-      listHeaderHeight: listHeader.height
+      listHeaderHeight: listHeader.height,
+      // Unticking the list on show can shorten it under the menu.
+      menuBottom: listsOpen && symbolLists ? symbolLists.y + symbolLists.height + margins : 0
     }, maxHeight)
   }
 
   // ---- Single overlayMode + popupMenu enums
 
-  // "" | "search" | "lists" | "manage" | "listMenu" | "help"
+  // "" | "search" | "manage" | "listMenu" | "help"
   property string overlayMode: ""
-  // "" | "order" | "more" | "row"
+  // "" | "order" | "more" | "row" | "lists"
   property string popupMenu: ""
   // A menu opened from the keyboard lights its row at once (`ActionMenu.byKey`).
   property bool menuByKey: false
   property string previewSymbol: ""
-  property string listsSymbol: ""
-  property string heldListsSymbol: ""
-  // The row menu's stock, lines and place, which stay for it to close with.
+  // The stock, lines and place of a row's menus, which stay for them to close
+  // with.
   property var rowMenuData: null
   property var loadedOverlays: ({})
 
@@ -412,24 +413,22 @@ Item {
       if (!root.surfaceOpen || root.popupMenu !== "") return
       if (root.adding && root.search) root.search.forceActiveFocus()
       else if (root.managingLists && root.manageLists) root.manageLists.forceActiveFocus()
-      else if (root.listsSymbol !== "" && root.symbolLists) root.symbolLists.forceActiveFocus()
     })
   }
-  onListsSymbolChanged: if (listsSymbol !== "") heldListsSymbol = listsSymbol
 
   // Derived read-only views over the single canonical enums.
   readonly property bool adding: overlayMode === "search"
   readonly property bool showingHelp: overlayMode === "help"
   readonly property bool listMenuOpen: overlayMode === "listMenu"
   readonly property bool managingLists: overlayMode === "manage"
-  readonly property bool listViewOpen: overlayMode === "manage" || overlayMode === "lists"
   readonly property bool orderMenuOpen: popupMenu === "order"
   readonly property bool moreOpen: popupMenu === "more"
   readonly property var rowMenu: popupMenu === "row" ? rowMenuData : null
+  readonly property bool listsOpen: popupMenu === "lists"
   readonly property bool rowsShown: overlayMode === "" || overlayMode === "listMenu"
-  readonly property bool pageOver: !!(manageLists?.full || symbolLists?.full || helpSheet?.full)
+  readonly property bool pageOver: !!(manageLists?.full || helpSheet?.full)
   readonly property bool rowsDrawn: !pageOver && !search?.full
-  readonly property bool ownsKeys: overlayMode === "search" || overlayMode === "lists" || overlayMode === "manage"
+  readonly property bool ownsKeys: overlayMode === "search" || overlayMode === "manage"
     || overlayMode === "listMenu" || popupMenu !== ""
 
   onOwnsKeysChanged: if (!ownsKeys) Qt.callLater(function() { if (!root.ownsKeys) root.keysReleased() })
@@ -438,10 +437,10 @@ Item {
     previewTo("")
     overlayMode = ""
     popupMenu = ""
-    listsSymbol = ""
   }
   function dismissPopup() {
-    if (popupMenu !== "") popupMenu = ""
+    if (listsOpen && symbolLists.typedName.trim()) nameSymbolList(symbolLists.typedName)
+    else if (popupMenu !== "") popupMenu = ""
     else if (listMenuOpen) {
       if (listMenu && listMenu.typedName.trim()) createList(listMenu.typedName)
       else closeListMenu()
@@ -597,12 +596,11 @@ Item {
     startAdding(true)
   }
   function openManageLists() { closeViews(); overlayMode = "manage" }
-  function openSymbolLists(symbol) { if (!symbol) return; closeViews(); listsSymbol = symbol; overlayMode = "lists" }
-  function closeListViews() { if (listViewOpen) { overlayMode = ""; listsSymbol = "" } }
+  function closeManageLists() { if (managingLists) overlayMode = "" }
 
   onViewChanged: {
     if (!sameRows(stableRows, view.rows)) stableRows = view.rows
-    if (listsSymbol !== "" && view.allSymbols.indexOf(listsSymbol) < 0) closeListViews()
+    if (listsOpen && view.allSymbols.indexOf(rowMenuData.symbol) < 0) popupMenu = ""
   }
 
   function renameList(name, newName) {
@@ -611,18 +609,26 @@ Item {
     if (problem !== "") { if (manageLists) manageLists.problem = problem }
     else if (manageLists) manageLists.stopEditing()
   }
-  function setMembership(name, member) {
-    if (!service) return
-    if (name === "" && !member) removeFrom(listsSymbol, true)
-    else service.setMembership(listsSymbol, name, member, watchlist.displayedSymbols)
+  // Unticking All removes the stock everywhere, with Undo.
+  function toggleMembership(name) {
+    var symbol = rowMenuData.symbol
+    var member = listsHolding(symbol).some(function(list) { return list.name === name })
+    if (name === "") removeFrom(symbol, true)
+    else service.setMembership(symbol, name, !member, watchlist.displayedSymbols)
+  }
+  function nameSymbolList(name) {
+    var problem = service.createList(name, rowMenuData.symbol)
+    if (problem !== "") symbolLists.problem = problem
+    else symbolLists.named()
   }
 
-  // ---- Row context/remove menu
+  // ---- A row's menus
 
-  onWidthChanged: if (popupMenu === "row") popupMenu = ""
+  onWidthChanged: if (popupMenu === "row" || listsOpen) popupMenu = ""
   onHeightChanged: {
     if (minChartHeight > 0) Qt.callLater(rememberHeight)
-    if (popupMenu === "row") popupMenu = ""
+    // The panel's follows its rows, which unticking the list on show changes.
+    if (popupMenu === "row" || (listsOpen && minChartHeight > 0)) popupMenu = ""
   }
   function rowMenuGround(symbol) {
     if (view.rows.indexOf(symbol) < 0) return ""
@@ -638,21 +644,24 @@ Item {
       .concat(listName !== "" ? { label: "Remove from " + listName } : [],
         { label: listsHolding(symbol).length > 1 ? "Remove everywhere" : "Remove from All", everywhere: true })
   }
-  function openRowMenu(symbol, point) {
+  // `kind`: the row's own menu, or its watchlists straight away.
+  function openRowMenu(symbol, point, kind) {
     if (!service || watchlist.displayedSymbols.indexOf(symbol) < 0) return
     closeViews()
     watchlist.cursorSymbol = symbol
     var at = root.mapFromItem(null, point.x, point.y)
-    rowMenuData = { symbol: symbol, lines: rowMenuLines(symbol), ground: rowMenuGround(symbol), x: at.x, y: at.y }
+    rowMenuData = { symbol: symbol, lines: rowMenuLines(symbol), ground: rowMenuGround(symbol), x: at.x, y: at.y,
+      named: lists.length - 1, edge: edge - margins }
     menuByKey = false
-    popupMenu = "row"
+    popupMenu = kind || "row"
   }
-  function takeRowMenu(index) {
+  function takeRowMenu(index, pointed) {
     var line = rowMenu.lines[index]
     var symbol = rowMenu.symbol
-    popupMenu = ""
-    if (line.lists) openSymbolLists(symbol)
-    else if (line.pin) togglePin(symbol)
+    menuByKey = !pointed
+    popupMenu = line.lists ? "lists" : ""
+    if (line.lists) return
+    if (line.pin) togglePin(symbol)
     else removeFrom(symbol, !!line.everywhere)
   }
 
@@ -930,7 +939,6 @@ Item {
     closeViews()
     freeze()
     settleViews()
-    heldListsSymbol = ""
     motion.reset()
     watchlist.reopen(); watchlist.snapToRow()
     header.settle(); heroBand.settle()
@@ -971,7 +979,7 @@ Item {
     bright: root.scrubT !== 0 || root.chartLoading || root.retrying || root.offersRetry || root.listingWarns
     offersRetry: root.offersRetry
     onRetryRequested: root.service.retryHistory(root.chartSymbol)
-    bandGap: root.measured.bandGap; visible: !root.pageOver; enabled: !root.showingHelp && !root.listViewOpen
+    bandGap: root.measured.bandGap; visible: !root.pageOver; enabled: !root.showingHelp && !root.managingLists
     freshness: root.featuredFreshness; look: root.look; changeMode: root.changeMode
     scrubbing: root.scrubT !== 0; live: root.heroLive; still: !root.surfaceOpen; seen: root.seen
     held: root.chartLoading; dimmed: !root.chart && root.waitingQuote ? 0 : motion.dimmed
@@ -1020,7 +1028,7 @@ Item {
     calendars: root.calendars; x: root.margins; width: root.width - root.margins * 2
     y: listHeader.y + listHeader.height + root.groupGap; height: root.rowsFit.listHeight
     sightHeight: root.rowsFit.sightHeight
-    held: root.popupMenu === "row" || root.popupMenu === "order"
+    held: root.popupMenu === "row" || root.popupMenu === "order" || root.listsOpen
     visible: root.rowsDrawn; enabled: root.rowsShown; view: root.view; listKeys: root.listKeys; quotes: root.quotes
     newestTrades: root.newestTrades; nights: root.nights; dayClock: root.dayClock; entries: root.entries
     featuredSymbol: root.featuredSymbol; pinned: root.pinned; scrubShown: root.watchlistScrubShown
@@ -1038,7 +1046,7 @@ Item {
     onMenuRequested: function(symbol, x, y) { root.openRowMenu(symbol, Qt.point(x, y)) }
     onManualOrderRequested: function(symbols) { root.cancelAdding(); if (root.service) root.service.setManualOrder(symbols) }
     onMoveRefused: root.say("Switch to manual order to move rows")
-    onListsRequested: function(symbol) { root.openSymbolLists(symbol) }
+    onListsRequested: function(symbol, x, y) { root.openRowMenu(symbol, Qt.point(x, y), "lists") }
     onPointerMoved: root.landingPointed = false
   }
 
@@ -1088,34 +1096,7 @@ Item {
       onRenameRequested: function(name, newName) { root.renameList(name, newName) }
       onMoveRequested: function(name, delta) { if (root.service) root.service.moveList(name, delta) }
       onDeleteRequested: function(name) { if (root.service) root.service.deleteList(name) }
-      onDismissed: root.closeListViews()
-    }
-  }
-
-  Loader {
-    id: symbolListsLoader
-    active: !!root.loadedOverlays.lists || root.listsSymbol !== ""
-    z: 5
-    anchors.left: parent.left; anchors.right: parent.right; anchors.top: headerRule.bottom; anchors.bottom: parent.bottom
-    anchors.leftMargin: root.margins; anchors.rightMargin: root.margins; anchors.topMargin: root.measured.sectionGap; anchors.bottomMargin: root.margins
-    sourceComponent: SymbolLists {
-      id: symbolListsItem
-      objectName: "symbolLists"
-      topGap: root.measured.sectionGap
-      anchors.fill: parent; open: root.listsSymbol !== ""; seen: root.seen; still: !root.surfaceOpen
-      active: root.listsSymbol !== "" && root.surfaceOpen
-      readonly property string shownSymbol: root.listsSymbol !== "" ? root.listsSymbol : root.heldListsSymbol
-      onVisibleChanged: if (!visible && root.listsSymbol === "") root.heldListsSymbol = ""
-      choices: root.lists; symbol: shownSymbol
-      symbolName: shownSymbol && root.quotes[shownSymbol] ? root.quotes[shownSymbol].name : ""
-      note: root.note; look: root.look
-      onToggled: function(name, member) { root.setMembership(name, member) }
-      onCreateRequested: function(name) {
-        var problem = root.service ? root.service.createList(name, root.listsSymbol) : ""
-        if (problem !== "") symbolListsItem.problem = problem
-        else symbolListsItem.stopNaming()
-      }
-      onDismissed: root.closeListViews()
+      onDismissed: root.closeManageLists()
     }
   }
 
@@ -1171,7 +1152,7 @@ Item {
   }
 
   MouseArea {
-    anchors.fill: parent; z: 9; visible: root.moreOpen || root.listMenuOpen || root.orderMenuOpen
+    anchors.fill: parent; z: 9; visible: root.moreOpen || root.listMenuOpen || root.orderMenuOpen || root.listsOpen
     hoverEnabled: true; acceptedButtons: Qt.AllButtons
     onClicked: root.dismissPopup()
     onWheel: function(wheel) { wheel.accepted = true }
@@ -1203,7 +1184,29 @@ Item {
       lines: menu ? menu.lines.map(function(line) { return line.label }) : []
       byKey: root.menuByKey
       look: root.look
-      onLineTaken: function(index) { root.takeRowMenu(index) }
+      onLineTaken: function(index, pointed) { root.takeRowMenu(index, pointed) }
+      onDismissed: root.popupMenu = ""
+    }
+  }
+
+  // Where the row's menu was, turned upward as it is where there's more room.
+  Loader {
+    id: symbolListsLoader
+    active: !!root.loadedOverlays.lists || root.listsOpen
+    z: 11
+    sourceComponent: ListMenu {
+      objectName: "symbolLists"
+      readonly property var at: root.rowMenuData
+      readonly property real below: at.edge - at.y
+      readonly property real above: at.y - root.margins
+      open: root.listsOpen; seen: root.seen; still: !root.surfaceOpen; active: root.listsOpen && root.surfaceOpen
+      opensUp: heightFor(Math.min(at.named, 4)) > below && above > below
+      x: Math.max(root.margins, Math.min(at.x, root.width - root.margins - width))
+      y: opensUp ? at.y - height : at.y
+      maxHeight: opensUp ? above : below
+      choices: root.lists; symbol: at.symbol; look: root.look; byKey: root.menuByKey
+      onChosen: function(name) { root.toggleMembership(name) }
+      onCreateRequested: function(name) { root.nameSymbolList(name) }
       onDismissed: root.popupMenu = ""
     }
   }
@@ -1217,7 +1220,7 @@ Item {
       open: root.listMenuOpen; seen: root.seen; still: !root.surfaceOpen; active: root.listMenuOpen && root.surfaceOpen
       x: root.margins
       readonly property int aboveRoom: Math.max(0, listHeader.y - root.fit.listMenuGap - heroBand.y)
-      readonly property int enoughBelow: Math.min(contentHeight, leastHeight + 3 * itemHeight)
+      readonly property int enoughBelow: heightFor(Math.min(namedCount, 4))
       // Choosing a shorter list mustn't flip the departing menu to the other side.
       property int belowRoom: 0
       Binding on belowRoom { when: root.listMenuOpen; value: root.rowsFit.listMenuRoom; restoreMode: Binding.RestoreNone }

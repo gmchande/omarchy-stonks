@@ -1294,7 +1294,7 @@ Harness {
       harness.check("HTML-like list name renders strictly PlainText in Field placeholder and strips control/BIDI characters",
         bidiStripped && placeholderPlain, JSON.stringify({ bidiStripped: bidiStripped, placeholderPlain: placeholderPlain }))
 
-      // 7. ListMenu upward flip on short list + ManageLists create/rename/drag/delete + SymbolLists All-untick confirm.
+      // 7. ListMenu upward flip on short list + ManageLists create/rename/drag/delete + a stock's own watchlists.
       // Tech has 2 rows: in Panel (short fitted card), ListMenu flips upward above listHeader without crossing heroBand.y.
       service.switchList("Tech")
       panel.open()
@@ -1407,49 +1407,65 @@ Harness {
       wait(Application.styleHints.mouseDoubleClickInterval + 50)
       ml.pressKey(typed(Qt.Key_Space, " "))
       var deletedCore = within(1500, function() { return !service.lists.some(function(l) { return l.name === "Core" }) })
-      body.closeListViews()
+      body.closeManageLists()
 
-      // SymbolLists: unticking All on a multi-list stock asks for confirmation.
+      // A stock's watchlists open where its row's menu was, tick at once, and stay
+      // open; unticking All removes it everywhere.
       var multiSym = allList[0]
-      body.openSymbolLists(multiSym)
+      service.switchList("")
+      rest(body)
+      tryVerify(function() { return !ml.visible })
+      body.watchlist.setScrollY(0)
+      var listsRow = body.watchlist.rowItem(multiSym)
+      mouseClick(listsRow, 150, listsRow.height / 2, Qt.RightButton)
+      tryVerify(function() { return !!body.rowMenu && body.rowMenuView.full })
+      var menuAt = [body.rowMenuView.x, body.rowMenuView.y].join()
+      click(body.rowMenuView, harness.findAll(body.rowMenuView, "rowMenuLine")[1])
       var sl = null
-      within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active && sl.full })
-      var slShield = harness.find(body, "openingShield")
-      within(2000, function() { return !slShield || !slShield.visible })
-      // j and k move here too, and Space ticks a watchlist as Enter does.
-      sl.cursor = 0
+      var takesPlace = within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active && sl.full })
+        && [sl.x, sl.y].join() === menuAt && sl.width === Style.space(272) && harness.find(body, "heroBand").visible
+      wait(Application.styleHints.mouseDoubleClickInterval + 50)
+      sl.light(0)
       sl.pressKey(typed(Qt.Key_J, "j"))
       var slMoves = sl.cursor === 1
-      var wasMember = sl.member(1)
+      var inList = function(i) { return service.lists[i].symbols.indexOf(multiSym) >= 0 }
+      var wasMember = inList(1)
       sl.pressKey(typed(Qt.Key_Space, " "))
-      var spaceTicks = within(1500, function() { return sl.member(1) !== wasMember })
+      var spaceTicks = within(1500, function() { return inList(1) !== wasMember })
       sl.pressKey(typed(Qt.Key_Space, " "))
-      var spaceUnticks = within(1500, function() { return sl.member(1) === wasMember })
+      var spaceUnticks = within(1500, function() { return inList(1) === wasMember })
       sl.pressKey(typed(Qt.Key_K, "k"))
       slMoves = slMoves && sl.cursor === 0
-      click(sl, harness.findAll(sl, "symbolListRow")[0])
-      var askedAll = within(1500, function() {
-        var box = harness.find(sl, "symbolRemoveConfirm")
-        return !!box && box.visible && service.allSymbols.indexOf(multiSym) >= 0
-          && sl.heldCount === 2 && harness.texts(box).indexOf("Removes it from both watchlists.") >= 0
-          && body.rowMenuLines(multiSym).some(function(l) { return l.label === "Remove from both watchlists" })
+      click(sl, "newListLine")
+      var slField = null
+      within(1500, function() { slField = harness.find(sl, "listNameField"); return !!slField && slField.activeFocus })
+      slField.text = "Kept"
+      keyClick(Qt.Key_Return)
+      var namesHere = within(1500, function() {
+        var last = service.lists.length - 1
+        return service.lists[last].name === "Kept" && inList(last) && !sl.naming && sl.cursor === last && body.listsOpen
       })
-      click(sl, "symbolRemoveCancel")
-      var cancelKept = within(1500, function() { return !sl.confirming && service.allSymbols.indexOf(multiSym) >= 0 })
-      click(sl, harness.findAll(sl, "symbolListRow")[0])
-      within(1500, function() { var ok = harness.find(sl, "symbolRemoveOk"); return !!ok && ok.visible && ok.enabled })
-      click(sl, "symbolRemoveOk")
-      var removedAll = within(1500, function() { return service.allSymbols.indexOf(multiSym) < 0 && body.listsSymbol === "" })
-      service.undoRemoval(multiSym)
+      var heldIn = service.lists.filter(function(l) { return l.symbols.indexOf(multiSym) >= 0 }).map(function(l) { return l.name }).join()
+      click(sl, harness.findAll(sl, "listChoice").filter(function(r) { return r.choiceIndex === 0 })[0])
+      var removedAll = within(1500, function() { return service.allSymbols.indexOf(multiSym) < 0 && !body.listsOpen })
+      var undoWords = harness.find(body, "footerUndo").text
+      click(body, "footerUndo")
+      var undoneAll = within(1500, function() {
+        return service.lists.filter(function(l) { return l.symbols.indexOf(multiSym) >= 0 }).map(function(l) { return l.name }).join() === heldIn
+      })
+      harness.check("A stock's watchlists open in place of its row's menu, tick at once and name a new one there",
+        takesPlace && namesHere, [takesPlace, namesHere, menuAt, sl.x, sl.y].join(" "))
+      harness.check("Unticking All removes a stock everywhere at once, and Undo says how many lists and puts it back in each",
+        removedAll && undoneAll && undoWords === "Undo " + multiSym + " in " + heldIn.split(",").length + " lists", [removedAll, undoneAll, undoWords, heldIn].join(" "))
+      service.deleteList("Kept")
       within(1500, function() { return service.allSymbols.indexOf(multiSym) >= 0 })
       service.switchList("")
       within(1500, function() { return service.listName === "" })
-      harness.check("ListMenu flips upward on short lists, ManageLists create/rename/move/delete, and SymbolLists All-untick confirm work",
-        lmOpen && lmAllFirst && lmFlippedUp && mlOpen && createdGrowth && renamedCore && draggedCore && deletedCore
-          && askedAll && cancelKept && removedAll,
+      harness.check("ListMenu flips upward on short lists, and ManageLists create/rename/move/delete work",
+        lmOpen && lmAllFirst && lmFlippedUp && mlOpen && createdGrowth && renamedCore && draggedCore && deletedCore,
         JSON.stringify({ lmOpen: lmOpen, lmAllFirst: lmAllFirst, lmFlippedUp: lmFlippedUp, createdGrowth: createdGrowth,
-          renamedCore: renamedCore, draggedCore: draggedCore, deletedCore: deletedCore, askedAll: askedAll, cancelKept: cancelKept, removedAll: removedAll }))
-      harness.check("j, k, x and Space work in the Manage and Choose watchlists sheets",
+          renamedCore: renamedCore, draggedCore: draggedCore, deletedCore: deletedCore }))
+      harness.check("j, k, x and Space work in Manage and in a stock's watchlists",
         jMoves && kMoves && xAsks && deletedCore && slMoves && spaceTicks && spaceUnticks,
         [jMoves, kMoves, xAsks, deletedCore, slMoves, spaceTicks, spaceUnticks].join(" "))
 

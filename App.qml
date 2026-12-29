@@ -137,7 +137,7 @@ Item {
 
       MouseArea {
         anchors.fill: parent
-        visible: !!root.body && (root.body.moreOpen || root.body.rowMenu !== null || root.body.listMenuOpen || root.body.orderMenuOpen)
+        visible: !!root.body && (root.body.popupMenu !== "" || root.body.listMenuOpen)
         acceptedButtons: Qt.AllButtons
         onClicked: root.body.dismissPopup()
         onWheel: function(wheel) { wheel.accepted = true }

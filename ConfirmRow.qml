@@ -4,7 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// Inline confirmation card shared by ManageLists and SymbolLists.
+// ManageLists' inline confirmation card.
 CursorSurface {
   id: box
 

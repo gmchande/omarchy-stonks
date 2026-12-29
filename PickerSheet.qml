@@ -5,8 +5,8 @@ import qs.Commons as Commons
 import qs.Ui
 import "Layout.js" as Layout
 
-// Shared overlay & picker base for SymbolSearch, ManageLists, SymbolLists,
-// ListMenu, and HelpSheet. Owns opening and closing, FocusScope focus routing,
+// Shared overlay & picker base for SymbolSearch, ManageLists, ListMenu, and
+// HelpSheet. Owns opening and closing, FocusScope focus routing,
 // optional popup card or page heading chrome, PointerMoveGate hover filtering,
 // native ListView + right-anchored ScrollBar, wheel/touchpad step scrolling
 // (Omarchy 4.0.6+ safe), and smooth scroll glides.

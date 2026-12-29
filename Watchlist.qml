@@ -179,7 +179,7 @@ ListView {
   signal unpinRequested()
   signal removeRequested(string symbol)
   signal menuRequested(string symbol, real x, real y)
-  signal listsRequested(string symbol)
+  signal listsRequested(string symbol, real x, real y)
   signal manualOrderRequested(var symbols)
   signal moveRefused()
   signal arranged()
@@ -881,7 +881,7 @@ ListView {
       root.removeArmed = ""
       if (root.takeClick(symbol, x, y, armed)) root.removeRequested(symbol)
     }
-    onListsRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.listsRequested(symbol) }
+    onListsRequested: function(x, y, second) { if (root.clickRow(symbol, x, y, second)) root.listsRequested(symbol, x, y) }
     onDragStarted: function(y) { root.beginDrag(symbol, y - root.originY) }
     onDragMoved: function(y) { dragCtl.moveTo(y - root.originY) }
     onDragEnded: dragCtl.end()

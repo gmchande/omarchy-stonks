@@ -143,7 +143,7 @@ function fittedHeight(m, open, maxHeight) {
   var desired = open.help ? page + open.helpHeight
     : open.lists ? page + open.listsHeight
     : open.search ? page + m.bandHeight - open.listHeaderHeight + open.searchHeight : 0
-  return Math.max(whole, Math.min(maxHeight, desired))
+  return Math.max(whole, Math.min(maxHeight, Math.max(desired, open.menuBottom || 0)))
 }
 
 

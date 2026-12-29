@@ -14,12 +14,14 @@ Item {
   // A menu whose rows carry a mark, a ✓ or a +, keeps its column on every
   // row, so the labels line up.
   property bool marks: false
+  // A box to tick is wider than a mark.
+  property bool boxed: false
   property string mark: ""
   property string label: ""
   property string detail: ""
   property color detailColor: look.dim
   readonly property int pad: Style.space(10)
-  readonly property int labelX: marks ? Style.space(22) : pad
+  readonly property int labelX: boxed ? Style.space(34) : marks ? Style.space(22) : pad
   // What the row draws in place of a label.
   default property alias content: body.data
 
