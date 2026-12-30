@@ -110,6 +110,7 @@ function parseHistory(json, range, centExchanges) {
     var bar = { t: timestamps[i], o: Quote.knownPrice(opens[i]), h: Quote.knownPrice(highs[i]), l: Quote.knownPrice(lows[i]),
       c: closes[i], v: volumes ? volumes[i] : null }
     keepToScale(bar)
+    if (meta.instrumentType === "CURRENCY") keepUpright(bar)
     if (Quote.knownPrice(closes[i]) !== null) bars.push(bar)
     else if (bar.h !== null || bar.l !== null || (Format.isFiniteNumber(bar.v) && bar.v > 0)) unclosed.push(Object.assign(bar, { c: null }))
   }
@@ -179,6 +180,29 @@ function keepToScale(bar) {
   var high = Math.max.apply(null, body)
   if (bar.l !== null && bar.l * OTHER_UNIT < low) bar.l = null
   if (bar.h !== null && bar.h > high * OTHER_UNIT) bar.h = null
+}
+
+// Yahoo has sent a currency's price upside down, dollars in euros for euros
+// in dollars: EUR/USD's low of 0.76057 in January 2012 is 1 over 1.3148, and
+// December 2023's of 0.91912 is 1 over 1.0880. Such a high or low isn't
+// known. It gives itself away twice, where a real crash wouldn't: far from its
+// own bar, it stands beside it once turned over, on a price quoted to four
+// decimals.
+var UPSIDE_DOWN = 0.05
+
+function keepUpright(bar) {
+  var body = [bar.o, bar.c].map(Quote.knownPrice).filter(function(p) { return p !== null })
+  if (!body.length) return
+  var away = function(p) {
+    return Math.min.apply(null, body.map(function(b) { return Math.abs(Math.log(p / b)) }))
+  }
+  var flipped = function(p) {
+    var turned = p !== null ? 1 / p : 0
+    return turned > 0 && away(p) > UPSIDE_DOWN && away(turned) < away(p) / 10
+      && Math.abs(turned - Number(turned.toFixed(4))) < turned * 2e-7
+  }
+  if (flipped(bar.h)) bar.h = null
+  if (flipped(bar.l)) bar.l = null
 }
 
 // The shares a bar counts, null where Yahoo counts none, as for a yield, whose

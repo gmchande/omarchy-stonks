@@ -3810,6 +3810,26 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
 })
 
+test("a currency's price sent upside down is left out, and a real crash never is", () => {
+  const read = (instrumentType, [open, high, low, close]) => {
+    const bar = M.parseHistory(historyBody({ meta: { symbol: "X", instrumentType, dataGranularity: "1mo" },
+      timestamp: [100], quote: { open: [open], high: [high], low: [low], close: [close], volume: [0] } }), "All").bars[0]
+    return [bar.h, bar.l]
+  }
+  // EUR/USD as Yahoo sends January 2012 and December 2023.
+  expect(read("CURRENCY", [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, null])
+  expect(read("CURRENCY", [1.089206, 1.1139455, 0.91911757, 1.1055832])).toEqual([1.1139455, null])
+  // The other way round, dollars in euros sent as euros in dollars.
+  expect(read("CURRENCY", [0.7716, 1 / 0.7606, 0.7556, 0.7611])).toEqual([null, 0.7556])
+  // The euro's fall against the franc in January 2015, whose reciprocal also
+  // lands inside its bar, and a pair near one, whose own low could be its high.
+  expect(read("CURRENCY", [1.2026, 1.2029, 0.8654, 1.0385])).toEqual([1.2029, 0.8654])
+  expect(read("CURRENCY", [1.0000, 1.0102, 0.9901, 1.0099])).toEqual([1.0102, 0.9901])
+  // Only a currency can be upside down.
+  for (const kind of ["EQUITY", "FUTURE", "CRYPTOCURRENCY", "ETF", "INDEX"])
+    expect(read(kind, [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, 0.76057196])
+})
+
 test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and readLists/publishLists/readSaved/pastedText enforce byte caps, read-only watchlists, mv --exchange conflict rollback, and dotfiles link rules", async () => {
   const C = load("Commands.js")
   const dir = mkdtempSync(join(tmpdir(), "stonks-sec-"))
