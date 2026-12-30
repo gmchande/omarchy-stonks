@@ -666,6 +666,15 @@ Harness {
             })
             mouseMove(chart, chart.width * 0.5, chart.height / 2)
             out.between = body.motion.caught
+            // Caught, then stepped or let go, the pointer's end is forgotten: a step onto the low reads it.
+            var steps = [function() {}, function() { body.motion.clearScrub() }].map(function(leave) {
+              body.motion.scrubTo(0, "high")
+              leave()
+              for (var stepped = 0; stepped < 200 && body.motion.scrubT !== qTsla.lowBar.t; stepped++)
+                body.motion.nudgeScrub(!body.motion.scrubT || body.motion.scrubT > qTsla.lowBar.t ? -1 : 1)
+              return [body.motion.scrubT === qTsla.lowBar.t, body.motion.caught, body.featured.priceText]
+            })
+            out.stepped = steps
             body.motion.clearScrub()
             motionSvc.view = mkView("TSLA", mkChartObj("TSLA", Object.assign({}, qTsla, { highBar: { p: 812855.25, t: reg0 }, dayHigh: 812855.25 })))
             settleMotion(body.motion)
@@ -678,7 +687,7 @@ Harness {
           var caughtSmooth = caughtBy(false), caughtRetro = caughtBy(true)
           var reads = [["high", Quote.priceText(qTsla, qTsla.dayHigh), qTsla.highBar.t], ["low", Quote.priceText(qTsla, qTsla.dayLow), qTsla.lowBar.t]]
           var caughtWell = function(out) {
-            return out.shown && out.long && out.between === "" && out.read.every(function(read, i) {
+            return out.shown && out.long && out.between === "" && out.stepped.every(function(s) { return s[0] && s[1] === "low" && s[2] === reads[1][1] }) && out.read.every(function(read, i) {
               return read[0] === reads[i][0] && read[1] === reads[i][1] && read[2] === reads[i][2] && out.words[i] === read[1] && read[3].indexOf(Market.tradeTime(qTsla, read[2], service.calendars)) >= 0
             })
           }

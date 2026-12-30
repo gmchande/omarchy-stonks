@@ -238,10 +238,10 @@ function holidayName(name) {
 
 // The status, then shorter forms for a narrower header; each keeps the
 // time, its day and its zone. A scrub into a calendar's lunch break says
-// so, as the header at rest does.
-function statusForms(quote, now, scrubT, calendars, overnight) {
+// so, as the header at rest does. `end`: the chart's high or low it stands on.
+function statusForms(quote, now, scrubT, calendars, overnight, end) {
   if (scrubT) {
-    var read = Quote.readingAt(quote, scrubT)
+    var read = Quote.readingAt(quote, scrubT, end)
     var at = "At " + tradeDay(quote, read.t, now, calendars) + tradeTime(quote, read.t, calendars)
     if (weekly(quote)) return [at]
     var lunch = !read.close && Calendar.breakUntil(Calendar.calendarFor(calendars, quote), scrubT)

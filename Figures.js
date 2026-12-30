@@ -187,8 +187,8 @@ function rowNote(quote, view, overnightList, now, calendars) {
 
 function reading(quote, scrubT, newest, end) {
   if (!scrubT) return Quote.restingRead(quote, newest)
-  var read = Quote.readingAt(quote, scrubT)
-  return { price: end ? end.p : read.price, t: read.t, base: scrubbedBase(quote, scrubT, newest) }
+  var read = Quote.readingAt(quote, scrubT, end)
+  return { price: read.price, t: read.t, base: scrubbedBase(quote, scrubT, newest) }
 }
 
 function moveText(quote, change, mode) {
@@ -540,7 +540,7 @@ function moment(o) {
     if (bar) return { t: bar.t, close: false, bar: bar }
   }
   if (!o.history && o.scrubT) {
-    var read = Quote.readingAt(o.day, o.scrubT)
+    var read = Quote.readingAt(o.day, o.scrubT, o.end)
     return { t: read.t, close: read.close, bar: null }
   }
   // At rest, the newest price since the close where it is on top, on the day
@@ -775,7 +775,7 @@ var BAR_VOLUMES = { "15m": "15 min vol", "30m": "30 min vol", "1h": "Hour vol", 
 function sinceFigures(o) {
   if (!Format.isFiniteNumber(o.price)) return []
   var bar = History.scrubbedBar(o.history, o.scrubT, o.end)
-  var then = bar ? bar.c : o.end ? o.end.p : o.day ? Quote.readingAt(o.day, o.scrubT).price : null
+  var then = bar ? bar.c : o.day ? Quote.readingAt(o.day, o.scrubT, o.end).price : null
   var out = []
   if (Format.isFiniteNumber(then) && then > 0) {
     var move = Quote.change({ prevClose: then }, o.price)

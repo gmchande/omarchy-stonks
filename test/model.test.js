@@ -2554,8 +2554,9 @@ test("a peak in the newest bar, or two ends in one bar, keep that bar's close an
 
   const both = laid(barDay([[0, 100, 120, 80], [5, 101, 102, 100], [10, 102, 103, 101]]))
   expect([both.ends.high.t, both.ends.low.t]).toEqual([minute(0), minute(0)])
-  expect(both.points.slice(0, 3).map(p => p.y)).toEqual([both.ends.high.y, both.ends.low.y, both.points[2].y])
-  expect(both.points[2].t).toBe(minute(0))
+  expect(both.points.slice(1, 3).map(p => p.y)).toEqual([both.ends.high.y, both.ends.low.y])
+  // The line still starts at the first bar's close, on the chart.
+  expect([both.points[0].x, both.points[0].t]).toEqual([both.ends.high.x, minute(0)])
   // Never out of order, or a bend would fold back.
   for (const g of [newest, both]) for (let i = 1; i < g.points.length; i++)
     expect(g.points[i].x > g.points[i - 1].x && g.points[i].t > g.points[i - 1].t).toBe(true)
@@ -2572,6 +2573,25 @@ test("a price standing on the line is the one a scrub reads there, with the move
   expect(M.rowModel(day, high.t, "pct", null).priceText).toBe("101.00")
   const columns = M.figureColumns({ quote: day, day, history: null, fundamentals: null, price: 99, scrubT: high.t, end: high, now: high.t })
   expect(columns[0][0]).toMatchObject({ label: "Since then", value: "\u221210.00%" })
+})
+
+test("a high in the session's last bar reads its own price and time, not the close the bar ended on", () => {
+  const { session } = usStock("KO"), bell = session.regular.end, last = 385
+  const closed = high => barDay([[0, 100, 100.5, 99], [5, 101, 101.2, 100.2], [last, 103, high, 101]], { price: 104, marketTime: bell })
+  const said = (day, end) => {
+    const t = minute(last), now = bell + 60
+    const words = M.words({ quote: day, day, history: null, scrubT: t, end, changeMode: "pct", range: "1D", now, calendars })
+    return [M.rowModel(day, t, "pct", null, end).priceText, M.rowModel(day, t, "pct", null, end).asOf,
+      M.statusForms(day, now, t, calendars, null, end)[0], words.when.includes("close"), words.said]
+  }
+  const day = closed(105), high = laid(day).ends.high
+  expect([high.p, high.t]).toEqual([105, minute(last)])
+  expect(said(day, high)).toEqual(["105.00", minute(last), "At 15:55 \u00b7 Closing bell", false, "at 15:55"])
+  // Off the high, the same moment is the close, as it is where the close is the high.
+  const close = ["104.00", bell, "At 16:00 \u00b7 Closing bell", true, "at the close"]
+  expect(said(day, null)).toEqual(close)
+  const top = closed(104)
+  expect(said(top, laid(top).ends.high)).toEqual(close)
 })
 
 test("the day's ends wait for its bars, and count a trade outside the session only where the line goes", () => {

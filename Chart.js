@@ -260,12 +260,13 @@ function heroGeometry(chart, calendars, room) {
 
 // Takes the line through its high and low, and says where each stands on it
 // (`x`, `y`). An end takes its own bar's place (`taken`): the bar traded there
-// too. A close that must stay keeps its point, with the end's just before it:
+// too. A close that must stay keeps its point, with the end's beside it:
 // the newest price, a bar that holds both ends, and the next bar where the
 // end is a trade between two of a range's. That point stands a hundredth of
-// the way back to the bar before, so a bend can tell the two apart. Only a
-// bend reads its `t`: a scrub reads the end's own. An end beside the day's
-// newest price is `live`: it shares the place with the dot.
+// the way back to the bar before, or on from the first bar, so a bend can
+// tell the two apart. Only a bend reads its `t`: a scrub reads the end's own.
+// An end beside the day's newest price is `live`: it shares the place with
+// the dot.
 function throughEnds(g, ends) {
   var bars = g.points
   var last = bars.length - 1
@@ -276,7 +277,7 @@ function throughEnds(g, ends) {
   }
   var at = { high: barOf(ends.high.t), low: barOf(ends.low.t) }
   var placed = {}
-  var before = bars.map(function() { return [] })
+  var beside = bars.map(function() { return [] })
   ;["high", "low"].forEach(function(key) {
     var k = at[key]
     var bar = bars[k]
@@ -284,19 +285,19 @@ function throughEnds(g, ends) {
     var taken = bar.t === ends[key].t && (Math.abs(y - bar.y) < 1e-9 || (k !== last && at.high !== at.low))
     placed[key] = Object.assign({}, ends[key], { x: bar.x, y: y, taken: taken, live: g.day && bar.x > bars[last].x - 0.03 })
     if (taken) bar.y = y
-    else before[k].push(Object.assign({}, bar, { y: y }))
+    else beside[k].push(Object.assign({}, bar, { y: y }))
   })
   g.points = []
   bars.forEach(function(bar, k) {
     var from = bars[k > 0 ? k - 1 : 0]
     var to = bars[k > 0 ? k : 1]
-    before[k].forEach(function(end, i) {
-      var back = 0.01 * (before[k].length - i)
-      end.x -= (to.x - from.x) * back
-      end.t -= (to.t - from.t) * back
+    beside[k].forEach(function(end, i) {
+      var step = 0.01 * (k > 0 ? i - beside[k].length : i + 1)
+      end.x += (to.x - from.x) * step
+      end.t += (to.t - from.t) * step
     })
     // A break or a stretch with no trade ends at the first of them.
-    before[k].concat([bar]).forEach(function(p, i) {
+    ;(k > 0 ? beside[k].concat([bar]) : [bar].concat(beside[k])).forEach(function(p, i) {
       if (i > 0) p.brk = p.untraded = false
       g.points.push(p)
     })

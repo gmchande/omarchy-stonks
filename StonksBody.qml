@@ -318,7 +318,7 @@ Item {
   readonly property string readout: {
     if (scrubT) {
       if (historyShown && historyBar) return History.historyScrubForms(history, historyBar, featuredQuote)[1].toUpperCase()
-      if (featuredDay) return Market.statusForms(featuredDay, now, scrubShown, calendars)[0].toUpperCase()
+      if (featuredDay) return Market.statusForms(featuredDay, now, scrubShown, calendars, null, caughtEnd)[0].toUpperCase()
     }
     if (offersRetry || retrying) {
       var date = listingWarns || !featuredFreshness.asOf ? listingNote

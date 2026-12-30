@@ -221,11 +221,13 @@ Item {
       return
     }
     if (!day || !scrubEnd) return
+    pointed = ""
     scrubT = Math.max(scrubStart, Chart.stepTime(day, scrubT || scrubEnd, steps, scrubEnd))
   }
 
   function clearScrub() {
     stopReplay()
+    pointed = ""
     scrubT = 0
   }
 

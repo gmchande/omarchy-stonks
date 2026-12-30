@@ -1143,7 +1143,15 @@ function extendedTrade(quote, latest) {
 // of the session. `at` is where on the line the price read sits: its
 // trade, or the close's bell where the line runs on past it, else the
 // session's last trade, where the line ends.
-function readingAt(quote, t) {
+//
+// On the chart's high or low (`end`, from `Chart.heroGeometry`) it is that
+// price when it traded, never the close its bar ended on, unless they are one.
+function readingAt(quote, t, end) {
+  var read = lineReading(quote, t)
+  return end && end.p !== read.price ? { price: end.p, t: end.t, close: false, at: end.t } : read
+}
+
+function lineReading(quote, t) {
   var pts = quote.points
   if (!pts.length || t < pts[0].t) return { price: dayBase(quote), t: t, close: false, at: null }
   // Search by halves: walking from the first trade would cost every row a
