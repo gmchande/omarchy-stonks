@@ -208,7 +208,8 @@ Rectangle {
     ? (detail !== "" ? " · " : "") + noteTag : ""
 
   property real scrollWidth: 0
-  readonly property int sparkWidth: Style.space(72)
+  // Half of what a window has past the popup's width: 112 at 560, 192 from 720.
+  readonly property int sparkWidth: Math.max(Style.space(72), Math.min(Style.space(192), Math.round((width - Style.space(304)) / 2)))
   readonly property int priceWidth: Style.space(96)
   readonly property int gap: Style.space(10)
   readonly property int inset: Math.max(0, Math.floor((height - Style.space(32)) / 2))
@@ -235,6 +236,7 @@ Rectangle {
   }
 
   Loader {
+    objectName: "rowLine"
     active: !!row.geometry
     x: row.width - row.gap - row.priceWidth - row.gap - row.sparkWidth
     width: row.sparkWidth

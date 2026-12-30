@@ -1012,6 +1012,24 @@ Harness {
       var appX = within(1000, function() { return service.allSymbols.indexOf(appDelSym) < 0 })
       keyClick(Qt.Key_Z, Qt.ControlModifier)
       var appUndo = within(1500, function() { return service.allSymbols.indexOf(appDelSym) >= 0 })
+      // A row's day line takes the width a window gives it, and never runs into the name.
+      var rowLineAt = function(wide) {
+        appWin.width = Style.space(wide)
+        within(1500, function() { return appWin.width === Style.space(wide) && body.width === Math.min(appWin.width, Style.space(720)) })
+        waitForRendering(body)
+        return harness.findAll(body.watchlist, "watchlistRow").filter(function(r) { return r.symbol !== "" && r.visible && r === body.watchlist.rowItem(r.symbol) })
+          .map(function(r) {
+            var line = harness.find(r, "rowLine"), name = harness.find(r, "rowDetail")
+            return { width: line.width, clear: name.width > 0 && name.x + name.width < line.x }
+          })
+      }
+      var appWideWas = appWin.width
+      var rowLines = { narrow: rowLineAt(560), wide: rowLineAt(720) }
+      appWin.width = appWideWas
+      harness.check("a window's rows draw a longer day line, clear of the names",
+        rowLines.narrow.length > 0 && rowLines.wide.length > 0
+          && rowLines.narrow.every(function(r) { return r.clear && r.width === Style.space(112) })
+          && rowLines.wide.every(function(r) { return r.clear && r.width === Style.space(192) }), JSON.stringify(rowLines))
       // Widen window to expose letterbox backdrop, open ListMenu -> New watchlist, type name, click letterbox backdrop to save.
       var savedAppW = appWin.width
       appWin.width = Style.space(820)
