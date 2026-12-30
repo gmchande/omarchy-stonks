@@ -2470,7 +2470,7 @@ test("the day's chart holds the high and low its line falls short of, and its pr
   const marks = M.endMarks(quote, quote, null, rest.ends, 89, calendars)
   expect([marks.high.price, marks.high.date, marks.low.x, marks.low.date, marks.low.tone]).toEqual(["110.00", "09:30", null, "", "down"])
 
-  // The window's volume lifts the line clear of the bars, and a day with none
+  // The volume lifts the line clear of the bars, and a day with none
   // leaves the line the whole height.
   const lane = laid({}, 0.2)
   expect(lane.volumes.map(bar => bar.v)).toEqual([3, 6])
@@ -2494,6 +2494,11 @@ test("the ruler's two prices never touch or leave the chart, however close its e
     expect(labels.low).toBeLessThanOrEqual(height - 1)
     expect(labels.low - labels.high).toBeGreaterThanOrEqual(apart - 1e-9)
   }
+})
+
+test("the volume bars leave a short chart to its line", () => {
+  // The popup's chart, a short screen's at a large text size, and the least a window draws.
+  expect([172, 101, 136].map(height => M.laneShare(height) > 0)).toEqual([true, false, true])
 })
 
 test("the once-a-day figures wanted are the charted listings', the featured one first, each once its quote is in", () => {

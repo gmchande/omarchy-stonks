@@ -149,14 +149,15 @@ function fittedHeight(m, open, maxHeight) {
 
 // ---- The chart's edges and its figures
 
-// The room around the plot's line, and the height the window keeps at the
-// chart's foot for the volume, in pixels, as the line's and the cells' sizes
-// are.
+// The room around the plot's line, and the height the volume takes at the
+// chart's foot, in pixels, as the line's and the cells' sizes are. A chart
+// under `LANE_LEAST`, as a short screen's, keeps it all for its line.
 var PLOT_INSET = 8
 var VOLUME_LANE = 28
+var LANE_LEAST = 120
 
 function laneShare(chartHeight) {
-  return Math.min(0.5, VOLUME_LANE / Math.max(1, chartHeight - 2 * PLOT_INSET))
+  return chartHeight < LANE_LEAST ? 0 : VOLUME_LANE / (chartHeight - 2 * PLOT_INSET)
 }
 
 // The baselines of the Ruler's two prices, `high` and `low` down a chart

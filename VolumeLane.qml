@@ -1,7 +1,7 @@
 import QtQuick
 import qs.Commons
 import "Chart.js" as Chart
-// The window's volume, along the chart's foot (`Chart.heroGeometry` keeps the
+// The volume, along the chart's foot (`Chart.heroGeometry` keeps the
 // line clear of it): quiet bars in smooth, and in retro the chart's own cells,
 // lit from its lowest row. The bars rise and fall with the line as one chart
 // turns into another, and sink away for a listing with no volume.

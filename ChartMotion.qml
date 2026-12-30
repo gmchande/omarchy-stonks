@@ -73,7 +73,7 @@ Item {
   function geometryOf(c) {
     return Chart.heroGeometry(c, calendars, foot)
   }
-  // The share of the chart's height the window keeps for the volume.
+  // The share of the chart's height kept for the volume.
   property real foot: 0
   // Scrubbing and replay keep from the first trade to the last: while the day
   // runs, its axis runs past them, through hours with no price to read.

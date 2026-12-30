@@ -1287,8 +1287,7 @@ Item {
     onScreen: root.seen
     retro: root.retro
     calendars: root.calendars
-    // The window alone has room for the volume under its line.
-    foot: root.minChartHeight > 0 ? Layout.laneShare(heroBand.chartHeight) : 0
+    foot: Layout.laneShare(heroBand.chartHeight)
     onReplayStarted: function(from, to) {
       if (root.sounds) root.sounds.playReplay(root, { geometry: motion.geometry, grid: root.retro ? heroBand.pixelGridNow() : null,
         from: from, to: to, seconds: motion.replayDuration / 1000 })

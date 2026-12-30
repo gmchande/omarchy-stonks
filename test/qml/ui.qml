@@ -448,7 +448,7 @@ Harness {
 
           // 3) No-op / 3-decimal rounding refresh starts zero animation frames.
           var qNvdaRounded = mkDayQuote("NVDA", nvdaPostPts.map(function(pt) {
-            return { t: pt.t, p: Math.round(pt.p * 1000) / 1000 }
+            return Object.assign({}, pt, { p: Math.round(pt.p * 1000) / 1000 })
           }), post1)
           motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaRounded))
           var noopStaysStill = motionBody.motion.beat === 1 && motionBody.motion.morph === 1
@@ -532,7 +532,7 @@ Harness {
             })
           retroBody.destroy()
 
-          // 6) The ruler's ends and tick, and the window's volume, travel with the line: no jump as a switch
+          // 6) The ruler's ends and tick, and the volume, travel with the line: no jump as a switch
           // or a refresh starts, and twice the frames halve each step. A stock with no volume drops the bars
           // and gives the line their room without moving the list below.
           var rulerAt = function(ruler) { return [ruler.highY, ruler.lowY, ruler.tickY, ruler.baseY] }
@@ -598,8 +598,21 @@ Harness {
               evenly: evenly, withBars: withBars, without: without, restTick: restTick, scrubbedTick: scrubbedTick, since: since, broke: broke }
           }
           var rulerSmooth = windowLook(false), rulerRetro = windowLook(true)
+          // The popup draws the bars too, until a short screen squeezes its chart.
+          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+          var popupBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
+          var popupBars = [0, 500].map(function(room) {
+            popupBody.screenRoom = room
+            settleMotion(popupBody.motion)
+            waitForRendering(pillWindow.contentItem)
+            return { chart: harness.find(popupBody, "heroBand").chartHeight, lane: harness.find(popupBody, "volumeLane").visible, foot: popupBody.motion.geometry.foot }
+          })
+          popupBody.destroy()
+          harness.check("the popup shows volume bars, and a short screen's chart keeps its height for the line",
+            popupBars[0].lane && popupBars[0].foot > 0 && !popupBars[1].lane && popupBars[1].foot === 0 && popupBars[1].chart < popupBars[0].chart,
+            JSON.stringify(popupBars))
           motionSvc.destroy()
-          harness.check("the ruler and the window's volume travel with the line in both looks, the tick follows a scrub and passes a broken low, and a listing with no volume keeps the band's height",
+          harness.check("the ruler and the volume travel with the line in both looks, the tick follows a scrub and passes a broken low, and a listing with no volume keeps the band's height",
             rulerSmooth.ok && rulerRetro.ok, JSON.stringify({ smooth: rulerSmooth, retro: rulerRetro }))
 
           harness.check("stepped Smooth and Retro chart transitions halve frame deltas without start snaps, keep switch clock idle on refreshes, and re-anchor mid-switch",
