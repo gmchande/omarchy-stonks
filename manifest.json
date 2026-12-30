@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "grvc.stonks",
   "name": "Stonks",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "author": "Gaurav Chande",
   "license": "MIT",
   "description": "Stocks and crypto in your menu bar. Free, no API key. A stock ticker that opens into your watchlist and charts. Follow ETFs, indexes like the S&P 500 and Nasdaq, coins like Bitcoin and Ethereum, currencies (FX), and futures like gold and oil. Prices stay in each listing's currency. US stock prices carry on through premarket, after hours and overnight trading. Scroll over the ticker to switch stocks, or pin one. No account needed. Prices come from Yahoo Finance and Robinhood.",
