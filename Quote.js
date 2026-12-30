@@ -1054,11 +1054,9 @@ function keptQuotes(saved) {
     var seen = quote.closeSeen
     if (seen !== undefined && seen !== null && (!Format.isMoment(seen.day)
         || knownPrice(seen.close) === null || knownPrice(seen.before) === null)) continue
-    if (quote.verdict && quote.verdict.times === undefined) {
-      out[symbol] = Object.assign({}, entry, { quote: Object.assign({}, quote, { verdict: unpackVerdict(quote, quote.verdict) }) })
-    } else {
-      out[symbol] = entry
-    }
+    if (quote.verdict && quote.verdict.times === undefined)
+      quote = Object.assign({}, quote, { verdict: unpackVerdict(quote, quote.verdict) })
+    out[symbol] = Object.assign({}, entry, { quote: quote, fundamentals: keptFundamentals(entry.fundamentals) })
   }
   return out
 }
@@ -1271,8 +1269,9 @@ var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTr
   + ",averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets"
   + ",circulatingSupply,maxSupply,openInterest,expireDate"
 
-// One symbol is asked; a small bound keeps a hostile response list cheap.
-var MOST_FUNDAMENTALS = 8
+// The most listings asked for at once, more than a tall window shows, and so
+// the most an answer may hold.
+var MOST_FUNDAMENTALS = 40
 var MOST_CRUMB_BYTES = 128
 var MOST_COOKIE_HEADERS = 8
 var MOST_COOKIE_HEADER_BYTES = 16384
@@ -1336,9 +1335,9 @@ function parseCookie(text) {
   return out.length <= MOST_COOKIE_BYTES ? out : ""
 }
 
-function quoteUrl(symbol, crumb) {
-  if (!Format.validSymbol(symbol) || !parseCrumb(crumb)) return ""
-  return QUOTE_URL + "?symbols=" + encodeURIComponent(symbol)
+function quoteUrl(symbols, crumb) {
+  if (!symbols.length || !symbols.every(function(s) { return Format.validSymbol(s) }) || !parseCrumb(crumb)) return ""
+  return QUOTE_URL + "?symbols=" + symbols.map(encodeURIComponent).join(",")
     + "&fields=" + QUOTE_FIELDS
     + "&crumb=" + encodeURIComponent(crumb)
 }
@@ -1369,27 +1368,39 @@ function knownPercent(value) {
   return Format.isFiniteNumber(value) && value > 0 && value <= 100 ? value : null
 }
 
-// Returns null on any error, empty result, unknown kind, wrong symbol, or
-// stripped payload with no figure in it, so previously cached figures are
-// never overwritten by a broken 200 OK. A fund's assets come in the currency
-// it reports in, which Yahoo doesn't name for every fund: without it, no
-// assets. A coin with no cap on its supply has a `maxSupply` of 0.
-function parseFundamentals(json, symbol) {
-  var target = String(symbol || "").trim().toUpperCase()
-  if (!target || !json || !json.quoteResponse || json.quoteResponse.error) return null
+// An answer's figures for the `symbols` asked, each by its symbol: null where
+// Yahoo has none, as it leaves out a listing it doesn't know. One it sent with
+// no price or no figure is left out, as a broken answer that says nothing,
+// so the figures kept from before stay. An answer that names none of them, or
+// an error, says nothing of any, and is null.
+function parseFundamentals(json, symbols) {
+  if (!json || !json.quoteResponse || json.quoteResponse.error) return null
   var results = Format.fetchedList(json.quoteResponse.result, MOST_FUNDAMENTALS)
   if (!results) return null
-  var item = null
-  for (var i = 0; i < results.length; i++) {
-    var candidate = results[i]
-    if (candidate && typeof candidate.symbol === "string" && candidate.symbol.toUpperCase() === target) {
-      item = candidate
-      break
-    }
-  }
-  if (!item || KINDS.indexOf(item.quoteType) < 0) return null
+  var sent = Object.create(null)
+  results.forEach(function(item) {
+    var name = item && typeof item.symbol === "string" ? item.symbol.toUpperCase() : ""
+    if (name && !sent[name]) sent[name] = item
+  })
+  var named = false
+  var out = Object.create(null)
+  symbols.forEach(function(symbol) {
+    var item = sent[symbol.toUpperCase()]
+    if (item) named = true
+    var figures = item ? listingFundamentals(item) : null
+    if (figures !== undefined) out[symbol] = figures
+  })
+  return named ? out : null
+}
+
+// One listing's figures: null for a kind Stonks doesn't chart, undefined
+// where the answer is broken. A fund's assets come in the currency it reports
+// in, which Yahoo doesn't name for every fund: without it, no assets. A coin
+// with no cap on its supply has a `maxSupply` of 0.
+function listingFundamentals(item) {
+  if (KINDS.indexOf(item.quoteType) < 0) return null
   var anchorPrice = knownPrice(item.regularMarketPrice)
-  if (anchorPrice === null) return null
+  if (anchorPrice === null) return undefined
   var rawCurrency = Format.fetchedText(item.currency, Format.MOST_CODE)
   var whole = wholeCurrency(rawCurrency)
   var capVal = knownFundamental(item.marketCap)
@@ -1426,12 +1437,71 @@ function parseFundamentals(json, symbol) {
     openInterest: knownFundamental(item.openInterest),
     expires: Format.isMoment(item.expireDate) && item.expireDate > 0 ? item.expireDate : null
   }
-  if (Object.keys(figures).every(function(name) { return figures[name] === null })) return null
+  if (Object.keys(figures).every(function(name) { return figures[name] === null })) return undefined
   return Object.assign(figures, { sales: sales })
 }
 
+// What each saved figure must be, or be null where Yahoo had none. Every name
+// must be there, so a file from a release that kept others is asked again.
+var isAmount = function(v) { return knownFundamental(v) !== null }
+var isPrice = function(v) { return knownPrice(v) !== null }
+var isPercent = function(v) { return knownPercent(v) !== null }
+var isCode = function(v) { return typeof v === "string" && Format.fetchedText(v, Format.MOST_CODE) === v }
+var isYesOrNo = function(v) { return typeof v === "boolean" }
+var isDate = function(v) { return Format.isMoment(v) && v > 0 }
+var isMost = function(v) { return v === null || isAmount(v) }
+var SAVED_FIGURES = {
+  cap: { value: isAmount, price: isPrice, currency: isCode, quoteCurrency: isCode },
+  pe: { ratio: isPrice, price: isPrice, quoteCurrency: isCode },
+  averageVolume: isAmount,
+  average50: { price: isPrice, quoteCurrency: isCode },
+  average200: { price: isPrice, quoteCurrency: isCode },
+  dividendYield: isPercent,
+  fee: isPercent,
+  assets: { value: isAmount, currency: isCode },
+  supply: { value: isAmount, most: isMost, uncapped: isYesOrNo },
+  openInterest: isAmount,
+  expires: isDate,
+  sales: { value: isAmount, currency: isCode }
+}
+
+// A listing's figures as the cache holds them, null for none worth keeping.
+function savedFundamentals(entry, now) {
+  return freshFundamentals(entry, now) ? { checkedAt: entry.checkedAt, figures: entry.fundamentals } : null
+}
+
+// The figures in a cache's `saved`, checked as strictly as Yahoo's: one wrong
+// value drops them all, and only what Stonks reads is taken.
+function keptFundamentals(saved) {
+  if (!saved || typeof saved !== "object" || !Format.isMoment(saved.checkedAt)) return null
+  var sent = saved.figures
+  var figures = null
+  if (sent !== null) {
+    if (!sent || typeof sent !== "object") return null
+    figures = {}
+    for (var name in SAVED_FIGURES) {
+      var kept = sent[name] === null ? null : keptFigure(sent[name], SAVED_FIGURES[name])
+      if (kept === undefined) return null
+      figures[name] = kept
+    }
+  }
+  return { status: "ok", fundamentals: figures, checkedAt: saved.checkedAt }
+}
+
+function keptFigure(sent, shape) {
+  if (typeof shape === "function") return shape(sent) ? sent : undefined
+  if (!sent || typeof sent !== "object") return undefined
+  var out = {}
+  for (var part in shape) {
+    if (!shape[part](sent[part])) return undefined
+    out[part] = sent[part]
+  }
+  return out
+}
+
 function freshFundamentals(entry, now) {
-  return entry && entry.status === "ok" && now - entry.checkedAt < FUNDAMENTALS_FRESH ? entry : null
+  var age = entry && entry.status === "ok" ? now - entry.checkedAt : -1
+  return age >= 0 && age < FUNDAMENTALS_FRESH ? entry : null
 }
 
 // A listing's figures are due when missing, when the last ask failed, or

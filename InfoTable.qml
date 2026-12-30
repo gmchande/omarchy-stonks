@@ -6,7 +6,7 @@ import "Format.js" as Format
 
 // The figures under the chart, two to a column (`Figures.figureColumns`):
 // each name on the left and its figure on the right, over and under a
-// hairline. It keeps its height with nothing to say, so the list below never
+// hairline, or a dim "…" while it's on its way. It keeps its height with nothing to say, so the list below never
 // moves.
 Item {
   id: root
@@ -67,7 +67,7 @@ Item {
       width: Math.max(0, parent.width - name.width - Style.space(5))
       horizontalAlignment: Text.AlignRight
       text: !item.figure ? "" : item.figure.tone ? Format.lookSigns(item.figure.value, root.look.retro) : item.figure.value
-      color: item.figure && item.figure.tone ? root.look.toneColor(item.figure.tone) : root.look.foreground
+      color: !item.figure || item.figure.waiting ? root.look.dim : item.figure.tone ? root.look.toneColor(item.figure.tone) : root.look.foreground
       font: strong.font
       fontSizeMode: Text.HorizontalFit
       minimumPixelSize: Math.round(Style.font.bodySmall * 0.6)

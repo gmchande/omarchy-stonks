@@ -144,7 +144,8 @@ describe("seeded parser and invariant fuzzer", () => {
       }
       Quote.sparkResults(payload)
       Quote.sparkQuote(payload, null, ["NMS"], 1792420000)
-      Quote.parseFundamentals(payload, "AAPL")
+      Quote.parseFundamentals(payload, ["AAPL"])
+      Quote.keptFundamentals(payload)
       History.parseHistory(payload, pick(rng, ranges), ["NMS"])
       Search.parseSearch(payload)
       Overnight.overnightResults(payload)

@@ -705,9 +705,11 @@ function aheadCharts(rows, range, entries, missed) {
 
 // ---- Once-a-day figures
 
-function fundamentalsWanted(charted, quotes, previewQuotes) {
+// The listings whose figures are asked for: the ones on show, then the rows
+// in sight, so a click on one finds them there.
+function fundamentalsWanted(charted, rows, quotes, previewQuotes) {
   var wanted = []
-  charted.forEach(function(s) {
+  charted.concat(rows).forEach(function(s) {
     var quote = quotes[s] || previewQuotes[s]
     if (!quote || !Quote.hasFundamentals(quote)) return
     if (wanted.indexOf(s) >= 0) return

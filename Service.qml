@@ -127,7 +127,7 @@ Item {
       mayAsk: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
       mayAskPreview: function(probe) { return root.previewShown && (probe ? root.screensClear() : !root.screensOff) },
       mayAskHistory: function(probe) { return (root.openSurfaces.length > 0 || root.warmHistoryWanted()) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
-      mayAskFundamentals: function(probe) { return (root.openSurfaces.length > 0 || (root.pillInBar && root.fundamentalsWanted.length > 0)) && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
+      mayAskFundamentals: function(probe) { return root.openSurfaces.length > 0 && (!probe || !root.opening) && (probe ? root.screensClear() : !root.screensOff) },
       mayAskRelease: function(probe) { return (root.pillInBar || root.openSurfaces.length > 0) && (probe ? root.screensClear() : !root.screensOff) },
       onChange: function(ch) {
         if (root.tearingDown || !engine) return
@@ -172,7 +172,7 @@ Item {
         if (ch.quotes || ch.entries || ch.previewEntries || ch.nights || ch.histories || ch.overnight) root.engineChartRev++
         if (ch.quotes) { quotesCache.noteQuotesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
         if (ch.entries) { quotesCache.noteEntriesChanged(); root.settleArrivals(); Qt.callLater(quotesCache.flush) }
-        if (ch.listedSettled) { quotesCache.noteListedChanged(); Qt.callLater(quotesCache.flush) }
+        if (ch.listedSettled || ch.fundamentals) { quotesCache.noteUnsaved(); Qt.callLater(quotesCache.flush) }
         if (ch.landing) Qt.callLater(quotesCache.flush)
         if (ch.quotes || ch.overnight || ch.nights) Qt.callLater(root.logVisibleFills)
         if (ch.busy || ch.landing || ch.gates) Qt.callLater(root.releaseOrder)
@@ -614,8 +614,7 @@ Item {
 
   // One-shot cold-boot warm for the panel's initial featured chart when a bar
   // pill is visible, paced behind initial quotes so boot starts with a single
-  // Yahoo quote batch while the first click still opens with chart and
-  // MKT CAP / P/E already drawn.
+  // Yahoo quote batch while the first click still opens with its chart drawn.
   property string bootChartKey: ""
   property string bootFeaturedSymbol: ""
   property bool bootQuotesLanded: false
@@ -623,11 +622,6 @@ Item {
     return engineReady && bootQuotesLanded && openSurfaces.length === 0 && pillInBar
       && bootChartKey !== "" && view.featured + "|" + view.range === bootChartKey
       && view.range !== "1D" && !historyEntries[History.historyKey(view.featured, view.range)]
-  }
-  function warmFundamentalsWanted() {
-    return engineReady && bootQuotesLanded && openSurfaces.length === 0 && pillInBar
-      && bootFeaturedSymbol !== "" && view.featured === bootFeaturedSymbol
-      && !fundamentals[bootFeaturedSymbol]
   }
   function warmOvernightSymbol() {
     return engineReady && openSurfaces.length === 0 && pillInBar
@@ -642,13 +636,12 @@ Item {
 
   function chartedOnShow() { return openSurfaces.length > 0 ? [view.featured].concat(previewShown ? [previewSymbol] : []) : [] }
   readonly property var fundamentalsWanted: {
-    var c = chartedOnShow()
-    if (c.length === 0 && warmFundamentalsWanted()) c = [bootFeaturedSymbol]
-    if (c.length === 0) return []
+    if (openSurfaces.length === 0) return []
     var pqs = previewSymbol && previewQuote ? ({ [previewSymbol]: previewQuote }) : ({})
-    return Asks.fundamentalsWanted(c, quotes, pqs)
+    return Asks.fundamentalsWanted(chartedOnShow(), settledRows, quotes, pqs)
   }
-  onFundamentalsWantedChanged: if (engine) engine.setFundamentalsWanted(fundamentalsWanted)
+  onFundamentalsWantedChanged: wantFundamentals()
+  function wantFundamentals() { if (engine) engine.setFundamentalsWanted(fundamentalsWanted, chartedOnShow()) }
 
   readonly property bool releaseWanted: engineReady && fileSettings.updateCheck && updatable
   onReleaseWantedChanged: if (engine) engine.setReleaseReady(releaseWanted)
@@ -881,9 +874,13 @@ Item {
       engine.setHistoryInUse(chartsInUse)
     }
     if (first || switched) askOvernight()
-    if (next.length > 0) aheadDebounce.restart(); else aheadDebounce.stop()
+    if (next.length > 0) { aheadDebounce.restart(); rowsSettle.restart() } else { aheadDebounce.stop(); rowsSettle.stop() }
   }
   Timer { id: aheadDebounce; interval: 150; onTriggered: { root.askOvernight(); root.fetchAhead() } }
+  // The rows in sight once a scroll stops on them, whose once-a-day figures
+  // are asked for together.
+  property var settledRows: []
+  Timer { id: rowsSettle; interval: 150; onTriggered: root.settledRows = root.rowsInSight() }
   function rowsInSight() { var out = []; sights.forEach(function(s) { out = out.concat(s.symbols) }); return out }
   function aheadRows() { return Asks.aheadRows(openSurfaces.length > 0, view.range, historyCharts(), sights, engine ? engine.historyKeep : 40) }
   readonly property var chartsInUse: {
@@ -922,7 +919,7 @@ Item {
       bootQuotesLanded = true
     }
     syncEngineContext()
-    engine.setFundamentalsWanted(fundamentalsWanted)
+    wantFundamentals()
     askDue()
     engine.setReady(true)
     engine.setReleaseReady(releaseWanted)

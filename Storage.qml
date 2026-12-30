@@ -731,7 +731,7 @@ Item {
       noteEntriesChanged()
     }
 
-    function noteListedChanged() {
+    function noteUnsaved() {
       quotesCache.unsaved = true
     }
 
@@ -802,8 +802,9 @@ Item {
         kept[s] = by[s]
         seen[s] = true
         var listed = Overnight.listDateSettled(listDates[s], now)
+        var figures = Quote.savedFundamentals(snap.fundamentals[s], now)
         return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0)
-          + (listed ? ',"listed":true' : "") + "}"
+          + (listed ? ',"listed":true' : "") + (figures ? ',"fundamentals":' + JSON.stringify(figures) : "") + "}"
       })
       quotesCache.quoteTexts.by = kept
       quotesCache.persisted = seen

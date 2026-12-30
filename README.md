@@ -58,11 +58,11 @@ cap and P/E or P/S as the price moves, and Yahoo's P/E can include its
 exchange rate when earnings are reported in another currency. Average
 volume, the 50- and 200-day averages, yields, fund fees and assets, coin
 supply, and futures' expiry and open interest are Yahoo's own, read once
-a day for the listing on show, and left out where Yahoo has none.
+a day for the listings in view, and left out where Yahoo has none.
 
 Your watchlists live in `~/.config/omarchy/grvc.stonks.json`, and
-cached prices and synthesized chart sounds live under
-`$XDG_CACHE_HOME/grvc.stonks/` (default `~/.cache/grvc.stonks/`).
+cached prices, the once-a-day figures, and synthesized chart sounds live
+under `$XDG_CACHE_HOME/grvc.stonks/` (default `~/.cache/grvc.stonks/`).
 Update with `omarchy plugin update grvc.stonks` followed by
 `omarchy restart shell`.
 

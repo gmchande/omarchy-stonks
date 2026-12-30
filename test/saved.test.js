@@ -824,7 +824,7 @@ test("Volume shows Yahoo's count for the day and leaves a missing volume blank",
   expect([shop, quote, nest, cvr, ftse].map(volumeOf)).toEqual(["353K", "52.4M", "11.2M", "68", ""])
 })
 
-const quoteFundamentals = (name, symbol) => M.parseFundamentals(fixture(`fundamentals/quote-${name}.json`), symbol)
+const quoteFundamentals = (name, symbol) => (M.parseFundamentals(fixture(`fundamentals/quote-${name}.json`), [symbol]) || {})[symbol]
 
 test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice", () => {
   const aapl = quoteFundamentals("aapl", "AAPL")
@@ -895,8 +895,8 @@ test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice", () =>
     pe: null,
     sales: { value: 1744700030, currency: "GBP" }
   })
-  expect(M.parseFundamentals({ finance: { error: "Too Many Requests" } }, "AAPL")).toBeNull()
-  expect(M.parseFundamentals(fixture("fundamentals/quote-aapl.json"), "MSFT")).toBeNull()
+  expect(M.parseFundamentals({ finance: { error: "Too Many Requests" } }, ["AAPL"])).toBeNull()
+  expect(M.parseFundamentals(fixture("fundamentals/quote-aapl.json"), ["MSFT"])).toBeNull()
 })
 
 test("the listing's figures scale Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
@@ -1232,7 +1232,7 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
     const url = saved("quote-" + name)
     const crumb = decodeURIComponent(url.match(/crumb=([^&]+)/)[1])
     // Saved before the figures of every kind were asked for.
-    expect(M.quoteUrl(symbol, crumb)).toBe(url.replace("financialCurrency&", "financialCurrency,averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,"
+    expect(M.quoteUrl([symbol], crumb)).toBe(url.replace("financialCurrency&", "financialCurrency,averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,"
       + "dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate&"))
   }
 })

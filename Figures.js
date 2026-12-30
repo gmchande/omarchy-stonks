@@ -649,6 +649,9 @@ function figure(label, value, tone) {
   return { label: label, value: value, tone: tone || "" }
 }
 
+// One Yahoo hasn't answered for yet, in its place under its own name.
+function awaited(label) { return Object.assign(figure(label, "\u2026"), { waiting: true }) }
+
 // The figures in columns of two, the same on every range: how busy the
 // listing is, what it is, and its 52 weeks. `o`: the `quote`, the `day`
 // drawn, its range's `history` (null on 1D), the once-a-day `fundamentals`
@@ -658,12 +661,13 @@ function figure(label, value, tone) {
 // whether there is room for one more column (`roomy`).
 //
 // The 50- and 200-day averages stand in for what Yahoo doesn't send, and the
-// columns close up over what is still missing. Until Yahoo answers, its
-// figures' places stay empty, so the others don't move when they come. A
-// scrub turns the first column to what has happened since.
+// columns close up over what is still missing. Until Yahoo answers, the ones
+// it usually sends for that kind hold their places, so none moves when they
+// come. A scrub turns the first column to what has happened since.
 function figureColumns(o) {
   if (!o.quote) return []
-  var waiting = o.fundamentals === undefined
+  // Nothing is asked for a kind with no figures of its own.
+  if (o.fundamentals === undefined && !Quote.hasFundamentals(o.quote)) o = Object.assign({}, o, { fundamentals: null })
   var counted = Quote.countsVolume(o.quote)
   var room = counted && o.roomy ? 4 : 2
   var busy = counted ? volumeFigures(o) : []
@@ -673,10 +677,6 @@ function figureColumns(o) {
   if (room - about.length < 2) averages.reverse()
   while (about.length < room && averages.length) about.push(averages.shift())
   if (busy.length === 1 && averages.length) busy.push(averages.shift())
-  if (waiting) {
-    while (counted && busy.length < 2) busy.push(null)
-    while (about.length < room) about.push(null)
-  }
   var year = o.year ? [figure("52W high", o.year.highText, o.year.highTone), figure("52W low", o.year.lowText, o.year.lowTone)] : []
   var columns = pairs(busy).concat(pairs(about), pairs(year))
   var since = o.scrubT ? sinceFigures(o) : []
@@ -702,14 +702,19 @@ function volumeFigures(o) {
   var usual = o.fundamentals ? o.fundamentals.averageVolume : null
   if (volume > 0) out.push(figure(o.quote.crypto ? "24h vol" : "Volume", volumeText(o.quote, volume)))
   if (usual > 0) out.push(figure("Avg vol", volumeText(o.quote, usual)))
+  if (o.fundamentals === undefined) out.push(awaited("Avg vol"))
   return out
 }
+
+var USUAL_FIGURES = { EQUITY: ["Mkt cap", "P/E", "Yield"], ETF: ["Expense", "Yield", "Assets"],
+  CRYPTOCURRENCY: ["Mkt cap", "Supply", "Max supply"], FUTURE: ["Expires", "Open int"] }
 
 // What people look up for each kind of listing, first things first. Past a
 // contract's last day by `now`, its future trades the next, whose figures
 // aren't in yet.
 function listingFigures(quote, fundamentals, now) {
-  if (!quote || !fundamentals) return []
+  if (!quote || fundamentals === null) return []
+  if (fundamentals === undefined) return (USUAL_FIGURES[quote.instrumentType] || []).map(awaited)
   var head = Quote.headlineQuote(quote)
   var price = head ? head.price : null
   var out = []
@@ -756,6 +761,7 @@ function roundedDown(count) {
 }
 
 function averageFigures(quote, fundamentals) {
+  if (fundamentals === undefined) return ["50D avg", "200D avg"].map(awaited)
   if (!fundamentals) return []
   return [["50D avg", fundamentals.average50], ["200D avg", fundamentals.average200]]
     // An index's points have no currency to match.

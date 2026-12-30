@@ -44,7 +44,7 @@ export function requestUrl(raw) {
       if (u.search) throw new Error('unexpected parameters')
     } else if (u.pathname === '/v7/finance/quote') {
       parameters({fields:'symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency,averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate'},
-        {symbols:s=>symbol(s) && !s.includes(','), crumb:s=>!!s && !/[\s"\\<>{}]/.test(s)})
+        {symbols, crumb:s=>!!s && !/[\s"\\<>{}]/.test(s)})
     } else throw new Error('unknown Yahoo route')
   } else throw new Error('unknown host')
   // Preserve the fake's symbol-list separators and symbol encoding.

@@ -57,7 +57,8 @@ Item {
     readonly property var end: root.ends ? root.ends[name] : null
     readonly property var cells: root.retro && end ? Cells.blockCells(end.text) : null
     readonly property real along: end ? root.chart.xAt(end.x) : -1
-    readonly property var place: !end || !root.chart ? null
+    // Retro's grid follows its geometry a moment later.
+    readonly property var place: !end || !root.chart || (root.retro && !root.chart.grid.ends) ? null
       : root.retro ? Layout.retroPrice(name === "high", root.chart.grid.ends[name], cells.columns, root.cell, root.chart)
       : Layout.smoothPrice(name === "high", along, root.chart.yAt(end.y), end.live, words.implicitWidth, root.capital, root.width)
     readonly property color ink: root.scrubbing && root.caught !== name ? root.look.dim : root.look.foreground

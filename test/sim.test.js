@@ -392,7 +392,7 @@ describe("headless 7-day DataEngine simulator", () => {
           }
         } else if (kind === 9) {
           soundsOn = !soundsOn
-          if (surfaceOpen) engine.setFundamentalsWanted([featured])
+          if (surfaceOpen) engine.setFundamentalsWanted([featured], [featured])
         }
       }
 

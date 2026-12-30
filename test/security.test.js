@@ -343,7 +343,7 @@ describe("Real OS, TLS, /proc, and filesystem adversarial security checks", () =
     engine.setSymbols(["AAPL"])
     engine.setWatched(["AAPL"])
     engine.setCharted(["AAPL"])
-    engine.setFundamentalsWanted(["AAPL"])
+    engine.setFundamentalsWanted(["AAPL"], ["AAPL"])
     engine.setReady(true)
     engine.askQuotes(["AAPL"], 1700000100, false)
 

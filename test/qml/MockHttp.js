@@ -90,7 +90,7 @@ function validateUrl(raw) {
       if (u.search !== "") err = "unexpected parameters"
     } else if (u.pathname === "/v7/finance/quote") {
       err = checkParams(q, { fields: QUOTE_FIELDS }, {
-        symbols: function(s) { return validSym(s) && s.indexOf(",") < 0 },
+        symbols: validSyms,
         crumb: function(s) { return !!s && !/[\s"\\<>{}]/.test(s) }
       })
     } else err = "unknown Yahoo route"
@@ -290,22 +290,20 @@ function install(Http, harness) {
       return { status: sRaw !== null ? 200 : 502, body: sRaw || "", delay: 40, kind: "search", name: "search" }
     }
     if (u.pathname === "/v7/finance/quote") {
-      var qSym = u.q.symbols
+      var asked = u.q.symbols.split(",")
       bump("FUNDAMENTALS")
-      bump(qSym + ".fundamentals")
+      asked.forEach(function(s) { bump(s + ".fundamentals") })
       if (!hasCookie || u.q.crumb !== "fake-crumb-1") {
-        return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "fundamentals", name: qSym }
+        return { status: 401, body: '{"finance":{"result":null,"error":{"code":"Unauthorized"}}}', delay: 0, kind: "fundamentals", name: u.q.symbols }
       }
-      var fKey = (qSym === "AAPL" || qSym === "MSFT" || qSym === "SPCX" || /^TALL/.test(qSym)) ? "aapl"
-        : (qSym === "NEST" || /^LONG/.test(qSym)) ? "nbis-ps"
-        : qSym.toLowerCase().replace(/\./g, "-")
-      var fRaw = fixture("fundamentals/quote-" + fKey + ".json")
-      if (fRaw === null) fRaw = fixture("fundamentals/quote-spy.json")
-      return {
-        status: fRaw !== null ? 200 : 502,
-        body: fRaw !== null ? stamp(fRaw, qSym) : "",
-        delay: 0, kind: "fundamentals", name: qSym
-      }
+      var figures = asked.map(function(s) {
+        var fKey = (s === "AAPL" || s === "MSFT" || s === "SPCX" || /^TALL/.test(s)) ? "aapl"
+          : (s === "NEST" || /^LONG/.test(s)) ? "nbis-ps"
+          : s.toLowerCase().replace(/\./g, "-")
+        var raw = fixture("fundamentals/quote-" + fKey + ".json") || fixture("fundamentals/quote-spy.json")
+        return Object.assign(JSON.parse(raw).quoteResponse.result[0], { symbol: s })
+      })
+      return { status: 200, body: JSON.stringify({ quoteResponse: { result: figures, error: null } }), delay: 0, kind: "fundamentals", name: u.q.symbols }
     }
     if (u.pathname === "/v7/finance/spark") {
       var list = u.q.symbols.split(",")

@@ -134,7 +134,7 @@ Harness {
     var figs = {}
     ;[["aapl", "AAPL"], ["nbis-ps", "NBIS"], ["shop-to", "SHOP.TO"]].forEach(function(p) {
       var j = readJson(fixtureDir + "/fundamentals/quote-" + p[0] + ".json")
-      if (j) figs[p[1] === "NBIS" ? "NEST" : p[1]] = Quote.parseFundamentals(j, p[1])
+      if (j) figs[p[1] === "NBIS" ? "NEST" : p[1]] = Quote.parseFundamentals(j, [p[1]])[p[1]]
     })
     root.savedFigures = figs
 

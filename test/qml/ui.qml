@@ -231,17 +231,20 @@ Harness {
           JSON.stringify({ hiddenReady: hiddenReady, hiddenReqs: hiddenReqs, lockedOff: lockedOff, lockReqs: lockReqs, dpmsOffOk: dpmsOffOk, dpmsReqs: dpmsReqs }))
 
         // With a bar pill visible while closed on a non-1D range (and crypto pinned), cold boot warms the panel's
-        // saved chart, fundamentals, and Robinhood nights once so the first click opens with no empty chart box;
+        // saved chart and Robinhood nights once so the first click opens with no empty chart box, and asks for no
+        // once-a-day figures until a surface opens;
         // and if opened mid-fetch before history lands, Hero shows the headline price, currency, 52W, and volume
         // right away without faking 1Y's move from 1D.
         sh('printf \'{"version":1,"featured":"NVDA","pinned":"BTC-USD","range":"1Y","symbols":["NVDA","BTC-USD"],"lists":[]}\\n\' > "$2/test.warm1y.json"')
+        var figuresBefore = harness.mockHttp.counts.FUNDAMENTALS || 0
         var warmSvc = serviceProbe.createObject(restartHost, { pluginId: "test.warm1y", wallClock: function() { return harness.time } })
         warmSvc.pillShown("bar", true, false)
         var warmChartReady = within(5000, function() {
           return warmSvc.ready && warmSvc.seeded && warmSvc.openSurfaces.length === 0
             && !!warmSvc.view.chart && warmSvc.view.chart.symbol === "NVDA" && warmSvc.view.chart.range === "1Y"
-            && !!warmSvc.view.chart.history && !!warmSvc.fundamentals.NVDA && !!warmSvc.overnightEntries.NVDA
+            && !!warmSvc.view.chart.history && !!warmSvc.overnightEntries.NVDA
         })
+        var warmFigures = (harness.mockHttp.counts.FUNDAMENTALS || 0) - figuresBefore
         var reqAfterWarm = harness.mockHttp.requests.length
         warmSvc.feature("BTC-USD")
         waitForRendering(pillWindow.contentItem)
@@ -258,7 +261,7 @@ Harness {
           + ' function surfaceShown(s, o) {} function rowsSeen(s, r) {} function drawingIn(s, d) {} function preview(s, p, r) {}'
           + ' }', restartHost)
         fakeMidSvc.calendars = service.calendars
-        fakeMidSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ NVDA: warmSvc.quotes.NVDA }), entries: ({ NVDA: warmSvc.entries.NVDA }), fundamentals: warmSvc.fundamentals })
+        fakeMidSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ NVDA: warmSvc.quotes.NVDA }), entries: ({ NVDA: warmSvc.entries.NVDA }), fundamentals: ({}) })
         var midBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: fakeMidSvc, surfaceOpen: true, onScreen: true })
         waitForRendering(pillWindow.contentItem)
         var midHero = harness.find(midBody, "hero")
@@ -273,18 +276,71 @@ Harness {
         var midNoteOk = midNoteText === "LOADING 1Y…"
         var midNoFakeMove = midChangeText === ""
         var midFiguresOk = midBody.figureColumns.length > 0 && harness.find(midBody, "figureColumn").visible
-        var warmDiag = { range: warmSvc.view.range, hasChart: !!warmSvc.view.chart,
-          hasFund: !!warmSvc.fundamentals.NVDA, hasOver: !!warmSvc.overnightEntries.NVDA }
+        // The figures on their way hold their places, and take them as they come.
+        var figuresSaid = function() {
+          return harness.findAll(harness.find(midBody, "infoTable"), "figureColumn").filter(function(c) { return c.visible })
+            .map(function(c) { return [c.x, c.width].concat(harness.texts(c)) })
+        }
+        var midWaiting = figuresSaid()
+        var nvda = Quote.parseFundamentals({ quoteResponse: { result: [{ symbol: "NVDA", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 180,
+          marketCap: 4.4e12, trailingPE: 50, averageDailyVolume3Month: 2e8 }] } }, ["NVDA"]).NVDA
+        fakeMidSvc.surfaceState = Object.assign({}, fakeMidSvc.surfaceState, { fundamentals: ({ NVDA: { status: "ok", fundamentals: nvda, checkedAt: 1 } }) })
+        waitForRendering(pillWindow.contentItem)
+        var midCame = figuresSaid()
+        var held = function(columns) { return JSON.stringify(columns.map(function(c) { return [c[0], c[1], c[2], c[4]] })) }
+        var ellipses = function(columns) { return JSON.stringify(columns).split("\u2026").length - 1 }
+        var midPlacesOk = ellipses(midWaiting) === 3 && ellipses(midCame) === 0 && held(midWaiting) === held(midCame)
+        var warmDiag = { range: warmSvc.view.range, hasChart: !!warmSvc.view.chart, hasOver: !!warmSvc.overnightEntries.NVDA,
+          warmFigures: warmFigures, midWaiting: midWaiting, midCame: midCame }
         midBody.destroy()
         fakeMidSvc.destroy()
         warmSvc.destroy()
         sh('rm -f "$2/test.warm1y.json"')
         harness.check("cold boot warms the active panel chart once while closed, and mid-fetch open shows true headline price and figures without a blank hero",
-          warmChartReady && wheelHistoryReqs === 0 && midPriceOk && midMetaOk && midNoteOk && midNoFakeMove && midFiguresOk,
+          warmChartReady && warmFigures === 0 && midPlacesOk && wheelHistoryReqs === 0 && midPriceOk && midMetaOk && midNoteOk && midNoFakeMove && midFiguresOk,
           JSON.stringify({ warmChartReady: warmChartReady, warmDiag: warmDiag, postWarmReqs: postWarmReqs,
             wheelHistoryReqs: wheelHistoryReqs, midPriceOk: midPriceOk,
             midMeta: midMetaText, midNote: midNoteText,
             midChange: midChangeText, midFiguresOk: midFiguresOk }))
+
+        // An open surface asks for its rows' once-a-day figures in one request, and a restart within the day reads them
+        // from the cache and asks for none.
+        sh('printf \'{"version":1,"featured":"NVDA","range":"1D","symbols":["AAPL","NVDA","SPY"],"lists":[]}\\n\' > "$2/test.figures.json"')
+        var figuresTime = harness.time
+        var figuresService = function() {
+          var svc = serviceProbe.createObject(restartHost, { pluginId: "test.figures", wallClock: function() { return figuresTime } })
+          within(3000, function() { return svc.engineReady && svc.seeded })
+          svc.surfaceShown(restartHost, true)
+          svc.rowsSeen(restartHost, ["AAPL", "NVDA", "SPY"])
+          // The screens say they are on before the rows settle.
+          svc.screensAnswered()
+          var all = within(5000, function() {
+            return svc.seeded && ["AAPL", "NVDA", "SPY"].every(function(s) { return !!svc.quotes[s] && !!svc.fundamentals[s] && svc.fundamentals[s].status === "ok" })
+          })
+          return { svc: svc, all: all }
+        }
+        var askedFrom = harness.mockHttp.counts.FUNDAMENTALS || 0
+        var firstRun = figuresService()
+        var askedFirst = (harness.mockHttp.counts.FUNDAMENTALS || 0) - askedFrom
+        figuresTime += 11 * 60
+        firstRun.svc.tick()
+        var figuresSaved = within(3000, function() {
+          try { return !!JSON.parse(harness.readFile(firstRun.svc.files.path)).quotes.SPY.fundamentals } catch (e) { return false }
+        })
+        var capBefore = JSON.stringify(firstRun.svc.fundamentals)
+        firstRun.svc.surfaceShown(restartHost, false)
+        firstRun.svc.destroy()
+        askedFrom = harness.mockHttp.counts.FUNDAMENTALS || 0
+        var secondRun = figuresService()
+        wait(300)
+        var askedAgain = (harness.mockHttp.counts.FUNDAMENTALS || 0) - askedFrom
+        var sameFigures = JSON.stringify(secondRun.svc.fundamentals) === capBefore
+        secondRun.svc.surfaceShown(restartHost, false)
+        secondRun.svc.destroy()
+        sh('rm -f "$2/test.figures.json"')
+        harness.check("an open surface asks for its rows' once-a-day figures together, and a restart within the day reads them from the cache",
+          firstRun.all && askedFirst >= 1 && askedFirst <= 2 && figuresSaved && secondRun.all && askedAgain === 0 && sameFigures,
+          JSON.stringify({ first: firstRun.all, askedFirst: askedFirst, saved: figuresSaved, second: secondRun.all, askedAgain: askedAgain, same: sameFigures }))
 
         // Hero chart motion: post-close 16:00 -> 20:00 refresh bends smoothly by trade time without folding or restarting
         // the header animal/range marks, mid-switch refresh re-anchors from lastShown without snapping, and sub-pixel

@@ -327,7 +327,7 @@ describe("Http.js transport security and bounds", () => {
       host,
       mayAskFundamentals: () => open
     })
-    engine.setFundamentalsWanted(["AAPL"])
+    engine.setFundamentalsWanted(["AAPL"], ["AAPL"])
     expect(pending.length).toBe(1)
     expect(pending[0].url).toBe("https://fc.yahoo.com")
 
@@ -666,18 +666,18 @@ describe("DataEngine.js unified store and runners", () => {
     })
     const host = { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }
     const engine = DataEngine.createEngine({ host })
-    engine.setFundamentalsWanted(["AAPL"])
+    engine.setFundamentalsWanted(["AAPL"], ["AAPL"])
     clock.flush()
     expect(engine.snapshot().fundamentals.AAPL.status).toBe("ok")
     expect(engine.snapshot().fundamentals.AAPL.fundamentals.cap.value).toBe(3e12)
     expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1"])
 
-    engine.setFundamentalsWanted(["NVDA"])
+    engine.setFundamentalsWanted(["NVDA"], ["NVDA"])
     clock.flush()
     expect(engine.snapshot().fundamentals.NVDA.status).toBe("ok")
     expect(log).toEqual(["cookie", "crumb:1", "quote:AAPL:crumb-1", "quote:NVDA:crumb-1"])
 
-    engine.setFundamentalsWanted(["MSFT"])
+    engine.setFundamentalsWanted(["MSFT"], ["MSFT"])
     clock.flush()
     expect(engine.snapshot().fundamentals.MSFT.status).toBe("ok")
     expect(engine.gates.yahoo.state().paused).toBe(false)
@@ -686,6 +686,112 @@ describe("DataEngine.js unified store and runners", () => {
       "quote:NVDA:crumb-1",
       "quote:MSFT:crumb-1", "cookie", "crumb:2", "quote:MSFT:crumb-2"
     ])
+    engine.destroy()
+  })
+
+  // An engine whose once-a-day figures are asked of `answer(symbols)`, with
+  // each request's symbols in `asked`.
+  const figuresEngine = (clock, answer, more = {}) => {
+    const asked = []
+    const batchTransport = makeBatchTransport((xhr, url) => {
+      requestUrl(url)
+      if (url === "https://fc.yahoo.com") xhr.emit(4, { status: 404, responseText: "", headers: { "Set-Cookie": "A3=cookie-1; Path=/" } })
+      else if (url.includes("/v1/test/getcrumb")) xhr.emit(4, { status: 200, responseText: "crumb-1" })
+      else {
+        const symbols = new URL(url).searchParams.get("symbols").split(",")
+        asked.push(symbols)
+        xhr.emit(4, answer(symbols))
+      }
+    })
+    const engine = DataEngine.createEngine({ host: { now: clock.now, nowMs: clock.nowMs, after: clock.after, random: () => 0, batchTransport }, ...more })
+    return { engine, asked, figures: () => engine.snapshot().fundamentals }
+  }
+  const figuresFor = (symbols, more) => ({ status: 200, responseText: JSON.stringify({ quoteResponse: { error: null,
+    result: symbols.map(symbol => ({ symbol, quoteType: "EQUITY", currency: "USD", regularMarketPrice: 200, marketCap: 3e12, trailingPE: 30, ...more })) } }) })
+
+  test("the figures of the rows in sight come in one request, the one on show first, and once a day", () => {
+    const clock = makeClock()
+    const { engine, asked, figures } = figuresEngine(clock, symbols => figuresFor(symbols.filter(s => s !== "GONE")))
+    engine.setFundamentalsWanted(["AAPL", "MSFT", "GONE"], ["AAPL"])
+    clock.flush()
+    expect(asked).toEqual([["AAPL", "MSFT", "GONE"]])
+    expect([figures().AAPL.fundamentals.cap.value, figures().MSFT.status]).toEqual([3e12, "ok"])
+    // One Yahoo leaves out has none, which holds for the day too.
+    expect(figures().GONE).toEqual({ status: "ok", fundamentals: null, checkedAt: clock.now() })
+    engine.setFundamentalsWanted(["MSFT", "AAPL", "GONE"], ["MSFT"])
+    clock.advance(23 * 3600 * 1000)
+    engine.tickFundamentals()
+    engine.setFundamentalsWanted(["MSFT", "AAPL", "GONE", "KO"], ["MSFT"])
+    clock.flush()
+    expect(asked.slice(1)).toEqual([["KO"]])
+    clock.advance(3600 * 1000)
+    engine.tickFundamentals()
+    clock.flush()
+    expect(asked.slice(2)).toEqual([["MSFT", "AAPL", "GONE"]])
+    engine.destroy()
+
+    // More than a screen's worth goes in bounded requests.
+    const many = Array.from({ length: 90 }, (_, i) => "S" + i)
+    const tall = figuresEngine(clock, symbols => figuresFor(symbols))
+    tall.engine.setFundamentalsWanted(many, ["S0"])
+    clock.flush()
+    expect(tall.asked.map(symbols => symbols.length)).toEqual([40, 40, 10])
+    expect(tall.asked.flat()).toEqual(many)
+    tall.engine.destroy()
+  })
+
+  test("a failed batch keeps every figure it had, and a listing it took down is asked for again as it goes on show", () => {
+    const clock = makeClock()
+    let answer = symbols => figuresFor(symbols)
+    const { engine, asked, figures } = figuresEngine(clock, symbols => answer(symbols))
+    engine.setFundamentalsWanted(["AAPL", "MSFT"], ["AAPL"])
+    clock.flush()
+    clock.advance(25 * 3600 * 1000)
+    answer = () => ({ status: 200, responseText: '{"quoteResponse":{"result":[],"error":null}}' })
+    engine.setFundamentalsWanted(["AAPL", "MSFT", "KO"], ["AAPL"])
+    clock.flush()
+    expect(["AAPL", "MSFT", "KO"].map(s => [figures()[s].status, figures()[s].fundamentals?.cap.value])).toEqual([["failed", 3e12], ["failed", 3e12], ["failed", undefined]])
+    // It isn't asked for over and over.
+    const before = asked.length
+    engine.tickFundamentals()
+    clock.flush()
+    expect(asked.length).toBe(before)
+    // Clicked, KO alone is asked for, and waited for meanwhile.
+    const waited = []
+    answer = symbols => { waited.push(figures().KO); return figuresFor(symbols) }
+    engine.setFundamentalsWanted(["KO", "AAPL", "MSFT"], ["KO"])
+    clock.flush()
+    expect([asked.at(-1), waited, figures().KO.status, figures().AAPL.fundamentals.cap.value]).toEqual([["KO"], [undefined], "ok", 3e12])
+    // One listing sent broken leaves the rest of its answer good.
+    clock.advance(25 * 3600 * 1000)
+    answer = symbols => {
+      const sent = JSON.parse(figuresFor(symbols).responseText)
+      sent.quoteResponse.result.find(q => q.symbol === "MSFT").regularMarketPrice = 0
+      return { status: 200, responseText: JSON.stringify(sent) }
+    }
+    engine.setFundamentalsWanted([], [])
+    engine.setFundamentalsWanted(["AAPL", "MSFT"], ["AAPL"])
+    clock.flush()
+    expect([asked.at(-1), figures().AAPL.status, figures().MSFT.status, figures().MSFT.fundamentals.cap.value]).toEqual([["AAPL", "MSFT"], "ok", "failed", 3e12])
+    engine.destroy()
+  })
+
+  test("figures from a cache under a day old spare the request, and nothing is asked for while nothing is open", () => {
+    const clock = makeClock()
+    let open = false
+    const { engine, asked, figures } = figuresEngine(clock, symbols => figuresFor(symbols), { mayAskFundamentals: () => open })
+    const saved = (checkedAt, value) => ({ quote: { symbol: "X", price: 1, points: [] }, receivedAt: clock.now() - 60,
+      fundamentals: { status: "ok", checkedAt, fundamentals: value === null ? null : { cap: { value } } } })
+    engine.setSymbols(["AAPL", "MSFT", "KO"])
+    engine.seed({ AAPL: saved(clock.now() - 3600, 1e12), MSFT: saved(clock.now() - 86400, 2e12), KO: saved(clock.now() - 60, null) })
+    expect([figures().AAPL.fundamentals.cap.value, figures().MSFT, figures().KO.fundamentals]).toEqual([1e12, undefined, null])
+    engine.setFundamentalsWanted(["AAPL", "MSFT", "KO"], ["AAPL"])
+    clock.flush()
+    expect(asked).toEqual([])
+    open = true
+    engine.sendWaiting()
+    clock.flush()
+    expect(asked).toEqual([["MSFT"]])
     engine.destroy()
   })
 
@@ -832,7 +938,7 @@ describe("DataEngine.js unified store and runners", () => {
 
     const e2 = DataEngine.createEngine({ host, yahooCapacity: 1, yahooReserve: 0, yahooPerMinute: 60 })
     expect(e2.gates.yahoo.take(1)).toBe(1)
-    e2.setFundamentalsWanted(["MSFT"])
+    e2.setFundamentalsWanted(["MSFT"], ["MSFT"])
     expect(e2.snapshot().fundWaitingBudget).toBe(true)
     for (let step = 0; step < 3; step++) {
       clock.advance(2000)

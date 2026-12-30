@@ -350,6 +350,7 @@ function createEngine(cfg) {
     historyWaitingScreen: false,
     historyWaitingBudget: false,
     fundWanted: [],
+    fundShown: [],
     fundCookie: "",
     fundCrumb: "",
     fundAuthBlockedUntil: 0,
@@ -1183,16 +1184,15 @@ function createEngine(cfg) {
 
   // ---- Fundamentals runner
 
-  function wantsFund(sym) { return state.fundWanted.indexOf(sym) >= 0 }
-  function dueFund(sym) {
-    if (state.fundFailed.indexOf(sym) >= 0) return false
-    var at = host.now(), l = listings[sym]
-    var hasAuth = !!state.fundCrumb && !!state.fundCookie
-    return (hasAuth || at >= state.fundAuthBlockedUntil) && Quote.fundamentalsDue(l ? l.fundamentals : null, at)
+  // The listings a request would ask for now, the ones on show first.
+  function dueFunds() {
+    var at = host.now(), hasAuth = !!state.fundCrumb && !!state.fundCookie
+    if (!hasAuth && at < state.fundAuthBlockedUntil) return []
+    return state.fundWanted.filter(function(sym) {
+      return state.fundFailed.indexOf(sym) < 0 && Quote.fundamentalsDue(listings[sym] ? listings[sym].fundamentals : null, at)
+    }).slice(0, Quote.MOST_FUNDAMENTALS)
   }
-  function keepFund(sym, entry) {
-    var l = ensureListing(sym, !state.symbolSet[sym])
-    l.fundamentals = entry
+  function syncFunds() {
     if (syncListingMap("fundamentals", "fundamentals")) emit({ fundamentals: true })
   }
   function clearFundAuth(block) {
@@ -1203,11 +1203,26 @@ function createEngine(cfg) {
   function doneFund() {
     state.fundWaitingScreen = false; state.fundWaitingBudget = false; state.fundJob = null; lookFundamentals()
   }
-  function failFund(sym) {
-    if (wantsFund(sym) && state.fundFailed.indexOf(sym) < 0) state.fundFailed = state.fundFailed.concat([sym])
-    var l = listings[sym], prev = l ? l.fundamentals : null
-    keepFund(sym, prev && prev.fundamentals ? Object.assign({}, prev, { status: "failed" }) : { status: "failed", fundamentals: null, checkedAt: 0 })
+  // A listing whose ask failed keeps the figures it had, and isn't asked for
+  // again until it leaves the wanted, goes on show, or the reader refreshes.
+  function noteFundFailed(sym) {
+    if (state.fundWanted.indexOf(sym) >= 0) state.fundFailed = state.fundFailed.concat([sym])
+    var l = ensureListing(sym, !state.symbolSet[sym]), prev = l.fundamentals
+    l.fundamentals = prev && prev.fundamentals ? Object.assign({}, prev, { status: "failed" }) : { status: "failed", fundamentals: null, checkedAt: 0 }
+  }
+  function failFunds(symbols) {
+    symbols.forEach(noteFundFailed)
+    syncFunds()
     doneFund()
+  }
+  // One that failed with no figures is waited for again.
+  function forgetFundFailed(symbols) {
+    symbols.forEach(function(sym) {
+      var l = listings[sym]
+      if (l && l.fundamentals && l.fundamentals.status === "failed" && !l.fundamentals.fundamentals) l.fundamentals = null
+    })
+    state.fundFailed = state.fundFailed.filter(function(sym) { return symbols.indexOf(sym) < 0 })
+    syncFunds()
   }
   function fundMayAsk(probe) {
     return cfg.mayAskFundamentals ? cfg.mayAskFundamentals(!!probe) : (!cfg.mayAsk || cfg.mayAsk(!!probe))
@@ -1220,45 +1235,58 @@ function createEngine(cfg) {
       emit({ busy: true })
       return
     }
-    var answer = got.length ? got[0] : null, step = state.fundJob.step, sym = state.fundJob.symbol
+    var answer = got.length ? got[0] : null, step = state.fundJob.step
     if (step === "cookie" || step === "crumb") {
       var parsedCookie = step === "cookie" && answer ? Quote.parseCookie(answer.body) : ""
       var ok = step === "cookie" ? (!!answer && (answer.kind === "ok" || answer.kind === "missing") && parsedCookie !== "")
         : (!!answer && answer.kind === "ok" && !!Quote.parseCrumb(answer.body))
-      if (!ok) { clearFundAuth(!answer || (answer.kind !== "refused" && answer.kind !== "none")); failFund(sym); return }
+      if (!ok) {
+        var due = dueFunds()
+        clearFundAuth(!answer || (answer.kind !== "refused" && answer.kind !== "none"))
+        failFunds(due)
+        return
+      }
       if (step === "cookie") state.fundCookie = parsedCookie
       else state.fundCrumb = Quote.parseCrumb(answer.body)
-      if (!wantsFund(sym)) { doneFund(); return }
       state.fundJob = Object.assign({}, state.fundJob, { step: step === "cookie" ? "crumb" : "quote" })
       runFundamentals()
       return
     }
+    var asked = state.fundJob.symbols
     if (answer && (answer.status === 401 || answer.status === 403)) {
       clearFundAuth(state.fundJob.refreshedAuth)
-      if (!state.fundJob.refreshedAuth && wantsFund(sym)) { state.fundJob = { symbol: sym, step: "cookie", refreshedAuth: true }; runFundamentals(); return }
-      if (state.fundJob.refreshedAuth) failFund(sym); else doneFund()
+      if (state.fundJob.refreshedAuth) { failFunds(asked); return }
+      state.fundJob = { symbols: [], step: "cookie", refreshedAuth: true }
+      runFundamentals()
       return
     }
-    var read = parseJson(answer, function(j) { return Quote.parseFundamentals(j, sym) })
-    if (!read) { failFund(sym); return }
-    keepFund(sym, { status: "ok", fundamentals: read, checkedAt: host.now() })
+    var read = parseJson(answer, function(j) { return Quote.parseFundamentals(j, asked) })
+    if (!read) { failFunds(asked); return }
+    asked.forEach(function(sym) {
+      if (read[sym] === undefined) noteFundFailed(sym)
+      else ensureListing(sym, !state.symbolSet[sym]).fundamentals = { status: "ok", fundamentals: read[sym], checkedAt: host.now() }
+    })
+    syncFunds()
     doneFund()
   }
   function runFundamentals() {
     if (!state.fundJob) return
-    if (!wantsFund(state.fundJob.symbol)) { doneFund(); return }
+    // Asked for as the request goes, so rows seen while signing in join it.
+    var due = dueFunds()
+    if (!due.length) { doneFund(); return }
     if (!fundMayAsk(true)) { state.fundWaitingScreen = true; state.fundWaitingBudget = false; return }
     state.fundWaitingScreen = false; state.fundWaitingBudget = false
     if (gates.yahoo.take(1) === 0) {
-      if (isYahooPaused()) failFund(state.fundJob.symbol)
+      if (isYahooPaused()) failFunds(due)
       else { state.fundWaitingBudget = true; emit({ busy: true }) }
       return
     }
+    state.fundJob = Object.assign({}, state.fundJob, { symbols: due })
     emit({ busy: true })
     var step = state.fundJob.step
     var url = step === "cookie" ? Quote.COOKIE_URL
       : step === "crumb" ? Quote.CRUMB_URL
-      : Quote.quoteUrl(state.fundJob.symbol, state.fundCrumb)
+      : Quote.quoteUrl(due, state.fundCrumb)
     var reqOpts = {
       cap: Http.FUNDAMENTALS_CAP,
       includeHeaders: step === "cookie",
@@ -1268,20 +1296,29 @@ function createEngine(cfg) {
     fundBatch = sendHttp([url], host, gates.yahoo, reqOpts, { onEnded: receiveFundamentals })
   }
   function lookFundamentals() {
-    var still = state.fundFailed.filter(wantsFund)
+    var still = state.fundFailed.filter(function(sym) { return state.fundWanted.indexOf(sym) >= 0 })
     if (still.length !== state.fundFailed.length) state.fundFailed = still
+    var due = dueFunds()
     if (state.fundJob) {
-      if ((state.fundWaitingScreen || state.fundWaitingBudget) && !wantsFund(state.fundJob.symbol)) doneFund()
+      if ((state.fundWaitingScreen || state.fundWaitingBudget) && !due.length) doneFund()
       return
     }
-    var next = state.fundWanted.filter(dueFund)[0]
-    if (!next) return
+    if (!due.length) return
     var needAuth = !state.fundCrumb || !state.fundCookie
-    state.fundJob = { symbol: next, step: needAuth ? "cookie" : "quote", refreshedAuth: needAuth }
+    state.fundJob = { symbols: [], step: needAuth ? "cookie" : "quote", refreshedAuth: needAuth }
     runFundamentals()
   }
+  // `shown`: the ones on show. One newly there is asked for again if its last
+  // ask, in a batch of rows, failed.
+  function wantFundamentals(wanted, shown) {
+    var fresh = shown.filter(function(sym) { return state.fundShown.indexOf(sym) < 0 })
+    state.fundWanted = wanted
+    state.fundShown = shown
+    if (fresh.length) forgetFundFailed(fresh)
+    lookFundamentals()
+  }
   function retryFundamentals() {
-    if (state.fundFailed.length) state.fundFailed = []
+    forgetFundFailed(state.fundFailed)
     state.fundAuthBlockedUntil = 0
     lookFundamentals()
   }
@@ -1771,6 +1808,7 @@ function createEngine(cfg) {
       for (var sym in saved) {
         if (state.symbolSet[sym] !== true) continue
         var l = ensureListing(sym, false)
+        if (!l.fundamentals) l.fundamentals = Quote.freshFundamentals(saved[sym].fundamentals, host.now())
         if (!Asks.firstAnswer(l.quoteEntry) || l.quote) continue
         l.quote = saved[sym].quote
         l.quoteEntry = { status: "saved", receivedAt: saved[sym].receivedAt, answeredAt: 0 }
@@ -1780,6 +1818,7 @@ function createEngine(cfg) {
         }
         changed = true
       }
+      syncFunds()
       if (ldChanged) syncListingMap("listDate", "listDateEntries")
       if (changed) {
         var projCh = rebuildWatchlistProjections()
@@ -1837,7 +1876,7 @@ function createEngine(cfg) {
     clearHistory: function() { wantHistory(null) },
 
     // Fundamentals API
-    setFundamentalsWanted: function(list) { state.fundWanted = list || []; lookFundamentals() },
+    setFundamentalsWanted: wantFundamentals,
     tickFundamentals: lookFundamentals,
     retryFundamentals: retryFundamentals,
 
