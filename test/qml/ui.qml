@@ -458,11 +458,13 @@ Harness {
               ? Math.abs(a.baselineY - b.baselineY) * h : 0
             return Math.max(dirCurveDist(a.points, b.points, w, h), dirCurveDist(b.points, a.points, w, h), ends, base)
           }
+          // A bend starts from the last frame painted, which a busy machine paints late.
+          var painted = function(chart) { return within(2000, function() { return chart.lastShown === chart.shown }) }
           var measureSmoothSteps = function(body, chart, steps, setupFn, triggerFn) {
             settleMotion(body.motion)
             setupFn()
             if (body.motion.beat >= 1) settleMotion(body.motion)
-            waitForRendering(pillWindow.contentItem)
+            painted(chart)
             var plotW = Math.max(1, chart.width - chart.pad * 2)
             var plotH = Math.max(1, chart.height - chart.pad * 2)
             var prev = chart.shown
@@ -537,8 +539,7 @@ Harness {
             motionBody.motion.freeze()
             motionBody.motion.beat = 0.35
             if (motionBody.motion.switchBeat !== undefined) motionBody.motion.switchBeat = 0.35
-            wait(20)
-            waitForRendering(pillWindow.contentItem)
+            painted(sChart)
           }
           var reanchoredToLastShown = false
           var midSwitchHalving = verifySmoothHalving(motionBody, sChart, setupMidSwitch, function() {
