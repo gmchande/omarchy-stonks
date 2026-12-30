@@ -3774,6 +3774,16 @@ test("a damaged cache entry cannot interrupt the next refresh or the pill's sess
   expect(Object.keys(M.keptQuotes(saved))).toEqual(["good"])
 })
 
+test("keptQuotes bounds entry count and quoteUrl bounds batch size", () => {
+  const quote = M.parseChart(chartAnswer())
+  const many = {}
+  for (let i = 0; i < 1050; i++) many["S" + i] = { quote, receivedAt: T0 }
+  expect(Object.keys(M.keptQuotes(many)).length).toBe(1000)
+  const batch = Array.from({ length: 41 }, (_, i) => "S" + i)
+  expect(M.quoteUrl(batch, "crumb123")).toBe("")
+  expect(M.quoteUrl(batch.slice(0, 40), "crumb123")).not.toBe("")
+})
+
 test("a damaged chart verdict cannot poison the next spark refresh", () => {
   const quote = M.parseChart(chartAnswer())
   const invalid = [

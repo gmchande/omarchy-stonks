@@ -1034,10 +1034,17 @@ function isCachedListing(q) {
       .every(function(v) { return v === undefined || v === null || typeof v === "boolean" })
 }
 
+var MOST_SAVED_QUOTES = 1000
+
 // A saved quote has to be safe to draw and to compare with the next answer.
 function keptQuotes(saved) {
   var out = Object.create(null)
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return out
+  var count = 0
   for (var symbol in saved) {
+    if (!Object.prototype.hasOwnProperty.call(saved, symbol)) continue
+    if (count >= MOST_SAVED_QUOTES) break
+    count++
     if (!Format.validSymbol(symbol)) continue
     var entry = saved[symbol]
     if (!entry || !Format.isMoment(entry.receivedAt)) continue
@@ -1344,7 +1351,8 @@ function parseCookie(text) {
 }
 
 function quoteUrl(symbols, crumb) {
-  if (!symbols.length || !symbols.every(function(s) { return Format.validSymbol(s) }) || !parseCrumb(crumb)) return ""
+  if (!Array.isArray(symbols) || !symbols.length || symbols.length > MOST_FUNDAMENTALS
+      || !symbols.every(function(s) { return Format.validSymbol(s) }) || !parseCrumb(crumb)) return ""
   return QUOTE_URL + "?symbols=" + symbols.map(encodeURIComponent).join(",")
     + "&fields=" + QUOTE_FIELDS
     + "&crumb=" + encodeURIComponent(crumb)
