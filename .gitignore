@@ -15,6 +15,9 @@ GEMINI.md
 .github/copilot-instructions.md
 .agents/
 .codex/
+.opencode/
+opencode.json
+opencode.jsonc
 cubic.yaml
 node_modules/
 .env
