@@ -2654,7 +2654,7 @@ test("the prices keep off the line, the volume and the dot, on every chart heigh
       const chart = { grid, gridX: 2, pixel: 5, gap: 1 }
       const digits = M.blockCells("110.00").columns
       const [over, under] = ["high", "low"].map(key => M.retroPrice(key === "high", grid.ends[key], digits, cell, chart))
-      expect(over.y).toBeGreaterThanOrEqual(0)
+      expect(over.y).toBeGreaterThanOrEqual(5)
       expect(under.y + 5 * cell).toBeLessThanOrEqual((grid.rows - (r.volumes.length ? M.VOLUME_ROWS + 1 : 0)) * 5)
       expect([over.y + 5 * cell <= (grid.ends.high.row) * 5, under.y >= (grid.ends.low.row + 1) * 5]).toEqual([true, true])
       for (const label of [over, under]) {

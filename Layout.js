@@ -185,7 +185,7 @@ function chartRoom(chartHeight, retro, capital, cell) {
   var lane = chartHeight >= LANE_LEAST
   if (retro) {
     var rows = Math.max(1, Math.floor(chartHeight / 5) - 1)
-    return { top: (cell + 1) / rows, foot: (cell + 1) / rows, lane: lane ? (VOLUME_ROWS + 1) / rows : 0, live: 0 }
+    return { top: (cell + 2) / rows, foot: (cell + (lane ? 1 : 2)) / rows, lane: lane ? (VOLUME_ROWS + 1) / rows : 0, live: 0 }
   }
   var plot = Math.max(1, chartHeight - 2 * PLOT_INSET)
   var price = (PRICE_OFF + capital + PRICE_CLEAR - PLOT_INSET) / plot

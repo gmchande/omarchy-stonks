@@ -115,14 +115,18 @@ Item {
   readonly property var since: extended && extended.since ? extended.since : null
   readonly property real coreWidth: [extendedLabel, extendedTime, extendedPrice, extendedMove]
     .reduce(function(sum, text) { return sum + (text.text !== "" ? text.implicitWidth + extendedLine.spacing : 0) }, 0)
+  readonly property bool stackedRight: boxHeight >= Math.ceil(captionMetrics.capitalHeight) + Style.space(8) + Style.font.display * 0.72
+  readonly property int captionStep: Math.ceil(captionMetrics.capitalHeight) + Style.space(8)
   readonly property bool sinceShown: !!since
-    && coreWidth + sinceLabel.implicitWidth + sinceMove.implicitWidth + extendedLine.spacing + Style.space(12) + captionLine.implicitWidth <= width
+    && coreWidth + sinceLabel.implicitWidth + sinceMove.implicitWidth + extendedLine.spacing
+      + (stackedRight ? 0 : Style.space(12) + captionLine.implicitWidth) <= width
   readonly property string priceText: view ? view.priceText
     : (freshness && freshness.state === "failed" ? "—" : "…")
   readonly property var caption: lines.caption
-  // Drawn only clear of the strip's left side, so the two never meet.
-  readonly property real captionRoom: width - Style.space(12)
-    - Math.max(extendedLine.visible ? extendedLine.implicitWidth : 0, baselineLegend.visible ? baselineLegend.implicitWidth : 0)
+  // Drawn only clear of the strip's left side when sharing its row.
+  readonly property real captionRoom: stackedRight ? width
+    : width - Style.space(12)
+      - Math.max(extendedLine.visible ? extendedLine.implicitWidth : 0, baselineLegend.visible ? baselineLegend.implicitWidth : 0)
 
   readonly property int gap: Style.space(28)
   // A whole number of retro cells, so both renderers land on the same rows.
@@ -131,7 +135,8 @@ Item {
   readonly property int boxHeight: naturalCell * 5
   // From the price itself: the hidden look's digits draw nothing.
   readonly property int cells: Cells.blockCells(priceText).columns
-  readonly property real priceRoom: Math.max(1, width - gap - changeText.implicitWidth)
+  readonly property real rightWidth: stackedRight ? Math.max(changeText.implicitWidth, captionLine.implicitWidth) : changeText.implicitWidth
+  readonly property real priceRoom: Math.max(1, width - gap - rightWidth)
   // The largest cell at which each renderer fits the room the change leaves.
   readonly property int fittedCell: Math.max(1, Math.min(naturalCell,
     Math.floor(priceRoom * naturalInk / (5 * Math.max(1, priceInk.advanceWidth))),
@@ -252,7 +257,7 @@ Item {
     id: changeText
     objectName: "changeText"
     anchors.right: parent.right
-    y: root.baselineY - baselineOffset
+    y: (root.stackedRight && captionLine.visible ? root.baselineY - root.captionStep : root.baselineY) - baselineOffset
     text: Format.lookSigns(root.lines.move, root.look.retro)
     onTextChanged: Qt.callLater(root.takePrice)
     // An old night's move dims with its price.
@@ -352,7 +357,7 @@ Item {
     id: captionLine
     visible: (root.caption.label !== "" || root.caption.changeText !== "") && implicitWidth <= root.captionRoom
     anchors.right: parent.right
-    y: root.baselineY + root.captionDrop - captionLabel.baselineOffset
+    y: (root.stackedRight ? root.baselineY : root.baselineY + root.captionDrop) - captionLabel.baselineOffset
     spacing: Style.space(6)
 
     StonksText {
