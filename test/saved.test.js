@@ -1434,11 +1434,11 @@ test("a bar without a close counts its high, low, and volume in the range, and i
   expect(M.periodStats(noVolume).high.p).toBe(3096)
 })
 
-test("the chart labels the extremes and names its start", () => {
+test("the chart labels the extremes and omits the start legend on ordinary ranges", () => {
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
   expect(marksOf(week, nest)).toMatchObject({ low: { price: "209.40" }, high: { price: "254.74" } })
-  expect(M.baselineLegend(week, nest)).toBe("┄ 1W START 210.63")
+  expect(M.baselineLegend(week, nest)).toBe("")
 })
 
 test("a listing younger than its range says SINCE its first day under the change", () => {

@@ -204,6 +204,15 @@ function fidgetMove(n) {
 
 var spriteCache = Object.create(null)
 
+function barSpriteFor(up) {
+  var key = up ? "bu" : "bd"
+  if (spriteCache[key]) return spriteCache[key]
+  // Bar icons never prick their ears/horns, so drop the empty top row and center on true ink.
+  var pixels = spritePixels((up ? BULL_SPRITE : BEAR_SPRITE).slice(1))
+  spriteCache[key] = pixels
+  return pixels
+}
+
 function spriteFor(up, lids, pricked) {
   var lidState = lids === 2 ? 2 : lids === 1 ? 1 : 0
   var key = (up ? "u" : "d") + lidState + (pricked ? "p" : "")

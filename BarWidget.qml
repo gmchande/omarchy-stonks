@@ -349,6 +349,7 @@ BarWidget {
     scale: button.pressScale || 1
     opacity: on ? root.arrived : 1 - root.gone
     anchors.centerIn: parent
+    anchors.alignWhenCentered: false
     anchors.verticalCenterOffset: on ? root.rolled(root.arrived - 1) + root.nudged * 3 * root.rollBy : root.rolled(root.gone)
     width: root.vertical && !root.iconOnly ? parent.width : implicitWidth
     height: implicitHeight

@@ -61,7 +61,7 @@ QtObject {
     property color plainColor
     property int cell: 1
     readonly property int columns: Cells.BULL_SPRITE[0].length
-    readonly property int rows: Cells.BULL_SPRITE.length
+    readonly property int rows: Cells.BULL_SPRITE.length - 1
 
     // Mid-turn, the columns left of `turnedColumns` show `turnKind`, the rest
     // `fromKind`.
@@ -120,7 +120,7 @@ QtObject {
         height: barAnimal.height
         columns: barAnimal.columns
         rows: barAnimal.rows
-        pixels: Cells.spriteFor(barShow.shows !== "bear", 0)
+        pixels: Cells.barSpriteFor(barShow.shows !== "bear")
         color: barAnimal.inkOf(barShow.shows)
       }
     }
@@ -139,7 +139,7 @@ QtObject {
         height: barAnimal.height
         columns: barAnimal.columns
         rows: barAnimal.rows
-        pixels: Cells.spriteFor(barAnimal.fromKind !== "bear", 0)
+        pixels: Cells.barSpriteFor(barAnimal.fromKind !== "bear")
         color: barAnimal.inkOf(barAnimal.fromKind)
       }
     }

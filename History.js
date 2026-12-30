@@ -483,12 +483,11 @@ function rangeEnds(history, stats, quote, trades) {
   return { high: high, low: low }
 }
 
-// What a scrubbed range's move counts from, said under the price by the
-// panel and the screenshot: the range's start, or on a listing's first day
-// its IPO price (`offered`).
+// On a listing's first day, names its IPO price under the big price; other
+// ranges let the dashed line and the range change on the right speak alone.
 function baselineLegend(history, quote) {
-  var price = Quote.priceText(quote || history, history.baseline)
-  return "┄ " + (history.offered ? "IPO PRICE " : String(history.range || "").toUpperCase() + " START ") + price
+  if (!history || !history.offered) return ""
+  return "┄ IPO PRICE " + Quote.priceText(quote || history, history.baseline)
 }
 
 // A range bar's day as its scrub and its screenshot name it, with the clock
