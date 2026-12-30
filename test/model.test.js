@@ -2353,12 +2353,12 @@ test("each kind of listing shows its own six figures, and two more in a wide win
   const company = listing("KO", "EQUITY", { volume: 10.9e6 })
   // The trailing yield divides pounds by pence, so only Yahoo's own is read.
   expect(both(company, { ...AVERAGES, averageDailyVolume3Month: 25e6, marketCap: 3e11, trailingPE: 24, dividendYield: 2.82, trailingAnnualDividendYield: 0.0003 })).toEqual([
-    [["1D vol 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], YEAR_CELLS],
-    [["1D vol 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], ["Yield 2.82%", "200D avg 95.25"], YEAR_CELLS]])
+    [["Volume 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], YEAR_CELLS],
+    [["Volume 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], ["Yield 2.82%", "200D avg 95.25"], YEAR_CELLS]])
   const fund = { ...AVERAGES, averageDailyVolume3Month: 5e7, netExpenseRatio: 0.0945, dividendYield: 1.03, netAssets: 7.8e11, financialCurrency: "USD" }
   expect(both(listing("SPY", "ETF", { volume: 3e7 }), fund)).toEqual([
-    [["1D vol 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], YEAR_CELLS],
-    [["1D vol 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], ["Assets 780.0B", "200D avg 95.25"], YEAR_CELLS]])
+    [["Volume 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], YEAR_CELLS],
+    [["Volume 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], ["Assets 780.0B", "200D avg 95.25"], YEAR_CELLS]])
   // A coin's volume is money, and says whose. One short of its limit never reads as all out.
   const coins = listing("BTC-USD", "CRYPTOCURRENCY", { volume: 19.9e9 })
   expect(both(coins, { ...AVERAGES, averageDailyVolume3Month: 31.1e9, marketCap: 2e12, circulatingSupply: 20_999_999, maxSupply: 21e6 })).toEqual([
@@ -2366,8 +2366,8 @@ test("each kind of listing shows its own six figures, and two more in a wide win
     [["24h vol USD 19.9B", "Avg vol USD 31.1B"], ["Mkt cap 2T", "Supply 20.9M"], ["Max supply 21M", "200D avg 95.25"], YEAR_CELLS]])
   expect(columnsOf(coins, { marketCap: 2e11, circulatingSupply: 122.3e6, maxSupply: 0, ...AVERAGES }, { roomy: true })[2]).toEqual(["Max supply No cap", "200D avg 95.25"])
   expect(both(listing("GC=F", "FUTURE", { volume: 1e5 }), { ...AVERAGES, averageDailyVolume3Month: 158e3, expireDate: 1803427200, openInterest: 262000 })).toEqual([
-    [["1D vol 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], YEAR_CELLS],
-    [["1D vol 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], ["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]])
+    [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], YEAR_CELLS],
+    [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], ["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]])
   // An index's volume is its members', and a yield or a currency has none.
   for (const quote of [listing("^VIX", "INDEX", { currency: "", volume: 1.8e9 }), listing("EURUSD=X", "CURRENCY")])
     expect(both(quote, { ...AVERAGES, averageDailyVolume3Month: 5e9 })).toEqual(Array(2).fill([["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]))
@@ -2380,10 +2380,11 @@ test("the averages stand in for what Yahoo doesn't send, and the columns close u
   expect(columnsOf(company, { ...AVERAGES, ...usual, marketCap: 3e10, dividendYield: 0 })[1]).toEqual(["Mkt cap 30.0B", "200D avg 95.25"])
   expect(columnsOf(listing("SCHD", "ETF"), { ...AVERAGES, ...usual, netExpenseRatio: 0.06, netAssets: 7e10 })[1]).toEqual(["Expense 0.06%", "200D avg 95.25"])
   expect(columnsOf(listing("VWCE.DE", "ETF"), { ...AVERAGES, ...usual })[1]).toEqual(["50D avg 101.50", "200D avg 95.25"])
-  expect(columnsOf(company, { ...AVERAGES, marketCap: 3e10, trailingPE: 24 })[0]).toEqual(["1D vol 10.9M", "200D avg 95.25"])
-  expect(columnsOf(company, usual)).toEqual([["1D vol 10.9M", "Avg vol 25.0M"], YEAR_CELLS])
-  expect(columnsOf(company, null)).toEqual([["1D vol 10.9M"], YEAR_CELLS])
-  expect(columnsOf(company, null, { year: null })).toEqual([["1D vol 10.9M"]])
+  expect(columnsOf(company, { ...AVERAGES, marketCap: 3e10, trailingPE: 24 })[0]).toEqual(["Volume 10.9M", "200D avg 95.25"])
+  expect(columnsOf(company, usual)).toEqual([["Volume 10.9M", "Avg vol 25.0M"], YEAR_CELLS])
+  expect(columnsOf(company, usual, { history: { range: "1Y", bars: [] } })[0]).toEqual(["1D vol 10.9M", "Avg vol 25.0M"])
+  expect(columnsOf(company, null)).toEqual([["Volume 10.9M"], YEAR_CELLS])
+  expect(columnsOf(company, null, { year: null })).toEqual([["Volume 10.9M"]])
   // An average in pence never stands beside a price in pounds.
   expect(columnsOf(listing("SHEL.L", "EQUITY", { currency: "GBP" }), { ...AVERAGES, currency: "GBp" })).toEqual([YEAR_CELLS])
   expect(M.figureColumns({ quote: null })).toEqual([])
@@ -2392,8 +2393,8 @@ test("the averages stand in for what Yahoo doesn't send, and the columns close u
 test("until Yahoo answers, each kind's usual figures hold their places with an ellipsis, and none moves when they come", () => {
   const waits = (quote, roomy) => columnsOf(quote, undefined, { roomy })
   const company = listing("KO", "EQUITY", { volume: 10.9e6 })
-  expect(waits(company, false)).toEqual([["1D vol 10.9M", "Avg vol …"], ["Mkt cap …", "P/E …"], YEAR_CELLS])
-  expect(waits(company, true)).toEqual([["1D vol 10.9M", "Avg vol …"], ["Mkt cap …", "P/E …"], ["Yield …", "200D avg …"], YEAR_CELLS])
+  expect(waits(company, false)).toEqual([["Volume 10.9M", "Avg vol …"], ["Mkt cap …", "P/E …"], YEAR_CELLS])
+  expect(waits(company, true)).toEqual([["Volume 10.9M", "Avg vol …"], ["Mkt cap …", "P/E …"], ["Yield …", "200D avg …"], YEAR_CELLS])
   expect(waits(listing("SPY", "ETF", { volume: 3e7 }), true).slice(1, 3)).toEqual([["Expense …", "Yield …"], ["Assets …", "200D avg …"]])
   expect(waits(listing("BTC-USD", "CRYPTOCURRENCY", { volume: 19.9e9 }), false)).toEqual([["24h vol USD 19.9B", "Avg vol …"], ["Mkt cap …", "Supply …"], YEAR_CELLS])
   expect(waits(listing("GC=F", "FUTURE", { volume: 1e5 }), true).slice(1, 3)).toEqual([["Expires …", "Open int …"], ["50D avg …", "200D avg …"]])
