@@ -69,7 +69,7 @@ Item {
   property string caught: ""
   property var caughtEnd: null
   // The room the chart leaves its two prices and the volume.
-  FontMetrics { id: endMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+  FontMetrics { id: endMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
   readonly property int endCapital: Math.ceil(endMetrics.capitalHeight)
   readonly property int endCell: Layout.priceCell(Style.font.caption)
   readonly property var chartRoom: Layout.chartRoom(chartHeight, look.retro, endCapital, endCell)

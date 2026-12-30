@@ -69,14 +69,12 @@ Item {
       id: words
       visible: !root.retro
       x: price.place ? Math.round(price.place.x) : 0
-      y: price.place ? price.place.y + root.capital - baselineOffset : 0
+      y: price.place ? Math.round(price.place.y + root.capital - baselineOffset) : 0
       text: price.end ? price.end.text : ""
       color: price.ink
       font.family: root.look.fontFamily
-      font.pixelSize: Style.font.caption
+      font.pixelSize: Style.font.bodySmall
       font.bold: true
-      style: Text.Outline
-      styleColor: Util.alpha(root.look.ground, 0.7)
     }
     Rectangle {
       visible: root.retro
