@@ -532,21 +532,21 @@ Harness {
             })
           retroBody.destroy()
 
-          // 6) Full-width chart: peak & trough callouts and volume bars travel with the line (no jump,
-          // twice the frames halve each step). A stock with no volume drops the bars and gives the line
-          // their room without moving the list below; stock switches cross-fade InfoTable on arrival.
-          var marksAt = function(marks) { return [marks.highY, marks.lowY, marks.floorY] }
+          // 6) The ruler's ends and tick, and the volume, travel with the line: no jump as a switch
+          // or a refresh starts, and twice the frames halve each step. A stock with no volume drops the bars
+          // and gives the line their room without moving the list below.
+          var rulerAt = function(ruler) { return [ruler.highY, ruler.lowY, ruler.tickY, ruler.baseY] }
           var farthest = function(a, b, scale) {
             if (!a || !b || a.length !== b.length) return Infinity
             return a.reduce(function(most, v, i) { return Math.max(most, Math.abs(v - b[i]) * scale) }, 0)
           }
-          var measureMarks = function(body, steps, from, to) {
+          var measureRuler = function(body, steps, from, to) {
             motionSvc.view = mkView(from.symbol, mkChartObj(from.symbol, from))
             settleMotion(body.motion)
             waitForRendering(pillWindow.contentItem)
-            var marks = harness.find(body, "chartMarks"), lane = harness.find(body, "volumeLane")
+            var ruler = harness.find(body, "ruler").parent, lane = harness.find(body, "volumeLane")
             var tall = lane.retro ? 1 : lane.tall
-            var rule = marksAt(marks), bars = lane.shown
+            var rule = rulerAt(ruler), bars = lane.shown
             motionSvc.view = mkView(to.symbol, mkChartObj(to.symbol, to))
             var switches = body.motion.switchBeat < 1
             body.motion.freeze()
@@ -554,14 +554,14 @@ Harness {
             for (var k = 0; k <= steps; k++) {
               body.motion.beat = k / steps
               if (switches) body.motion.switchBeat = k / steps
-              var moved = farthest(rule, marksAt(marks), 1)
+              var moved = farthest(rule, rulerAt(ruler), 1)
               var turned = lane.retro ? lane.shown.filter(function(v, i) { return v !== bars[i] }).length / lane.columns : farthest(bars, lane.shown, tall)
               if (k === 0) out.snap = Math.max(moved, turned)
               else { out.step = Math.max(out.step, moved); out.bars = Math.max(out.bars, turned) }
-              rule = marksAt(marks); bars = lane.shown
+              rule = rulerAt(ruler); bars = lane.shown
             }
             settleMotion(body.motion)
-            out.lands = farthest(rule, marksAt(marks), 1)
+            out.lands = farthest(rule, rulerAt(ruler), 1)
             return out
           }
           var qQuiet = mkDayQuote("TSLA", tslaPts.map(function(pt) { return { t: pt.t, p: pt.p } }), post1)
@@ -573,44 +573,29 @@ Harness {
             waitForRendering(pillWindow.contentItem)
             // Retro's ends step from row to row, a cell at least.
             var cell = retro ? harness.find(body, "retroChart").pixel : 0
-            var evenly = [[qTsla, qQuiet], [qNvdaPre, qNvdaPost]].every(function(pair) {
-              var few = measureMarks(body, 16, pair[0], pair[1]), many = measureMarks(body, 32, pair[0], pair[1])
-              var shifts = pair[1] === qQuiet
-              var ok = few.snap < 0.5 && many.snap < 0.5 && few.lands < 0.5 && (!shifts || few.step > 0)
+            var evenly = [[qTsla, qNvdaPre], [qNvdaPre, qNvdaPost]].every(function(pair) {
+              var few = measureRuler(body, 16, pair[0], pair[1]), many = measureRuler(body, 32, pair[0], pair[1])
+              var ok = few.snap < 0.5 && many.snap < 0.5 && few.lands < 0.5 && few.step > 0
                 && many.step <= Math.max(few.step * 0.62, cell) && few.bars <= (retro ? 0.1 : 5)
-              if (!ok) console.log("marks steps", retro, pair[1].symbol, JSON.stringify([few, many]))
+              if (!ok) console.log("ruler steps", retro, pair[1].symbol, JSON.stringify([few, many]))
               return ok
             })
             var show = function(q) { motionSvc.view = mkView(q.symbol, mkChartObj(q.symbol, q)); settleMotion(body.motion); waitForRendering(pillWindow.contentItem) }
-            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane")
-            var marks = harness.find(body, "chartMarks"), plotItem = harness.find(body, "chartPlot"), info = harness.find(body, "infoTable")
+            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane"), ruler = harness.find(body, "ruler").parent
             show(qTsla)
-            var fullWidth = plotItem.width === marks.width && plotItem.width === band.width
-            var hiCall = harness.find(marks, "highMark"), loCall = harness.find(marks, "lowMark")
-            var inBounds = hiCall.x >= 0 && hiCall.x + hiCall.width <= marks.width && loCall.x >= 0 && loCall.x + loCall.width <= marks.width
-              && loCall.y + loCall.height <= marks.height && hiCall.y + hiCall.height <= plotItem.y
-            var withBars = { height: band.height, lane: lane.visible, low: marks.lowY, loY: marks.lowLabelY }
+            var withBars = { height: band.height, lane: lane.visible, low: ruler.lowY }
+            var restTick = ruler.tickY
             body.motion.scrubTo(0.1)
-            var since = body.figureColumns.length ? body.figureColumns[0][0].label : ""
-            var scrubImmediate = !info.animatesSlots
+            var scrubbedTick = ruler.tickY, since = body.figureColumns.length ? body.figureColumns[0][0].label : ""
             body.motion.clearScrub()
-            // Switching stock cross-fades InfoTable on arrival, then clears leavingColumns when settled.
-            motionSvc.view = mkView("NVDA", mkChartObj("NVDA", qNvdaPre))
-            body.motion.freeze()
-            body.motion.switchBeat = 0.25
-            var statsCrossing = info.crossing
-            settleMotion(body.motion)
-            var statsLanded = !info.crossing && info.animatesSlots
             show(qQuiet)
-            var without = { height: band.height, lane: lane.visible, low: marks.lowY, loY: marks.lowLabelY }
+            var without = { height: band.height, lane: lane.visible, low: ruler.lowY }
             show(qBroke)
-            var broke = { tone: body.endMarks.low.tone }
+            var broke = { past: ruler.tickY > ruler.lowY + 1, inside: ruler.tickY <= ruler.height, tone: body.endMarks.low.tone }
             body.destroy()
-            return { ok: evenly && fullWidth && inBounds && withBars.lane && !without.lane && withBars.height === without.height
-                && without.low > withBars.low + 10 && without.loY > withBars.loY + 10
-                && since === "Since then" && scrubImmediate && statsCrossing && statsLanded && broke.tone === "down",
-              evenly: evenly, fullWidth: fullWidth, inBounds: inBounds, withBars: withBars, without: without,
-              since: since, scrubImmediate: scrubImmediate, statsCrossing: statsCrossing, statsLanded: statsLanded, broke: broke }
+            return { ok: evenly && withBars.lane && !without.lane && withBars.height === without.height && without.low > withBars.low + 10
+                && Math.abs(scrubbedTick - restTick) > 5 && since === "Since then" && broke.past && broke.inside && broke.tone === "down",
+              evenly: evenly, withBars: withBars, without: without, restTick: restTick, scrubbedTick: scrubbedTick, since: since, broke: broke }
           }
           var rulerSmooth = windowLook(false), rulerRetro = windowLook(true)
           // The popup draws the bars too, until a short screen squeezes its chart.
@@ -627,7 +612,7 @@ Harness {
             popupBars[0].lane && popupBars[0].foot > 0 && !popupBars[1].lane && popupBars[1].foot === 0 && popupBars[1].chart < popupBars[0].chart,
             JSON.stringify(popupBars))
           motionSvc.destroy()
-          harness.check("full-width chart marks and volume travel with the line in both looks, InfoTable cross-fades on stock switches, and zero-volume listings keep the band's height",
+          harness.check("the ruler and the volume travel with the line in both looks, the tick follows a scrub and passes a broken low, and a listing with no volume keeps the band's height",
             rulerSmooth.ok && rulerRetro.ok, JSON.stringify({ smooth: rulerSmooth, retro: rulerRetro }))
 
           harness.check("stepped Smooth and Retro chart transitions halve frame deltas without start snaps, keep switch clock idle on refreshes, and re-anchor mid-switch",

@@ -162,19 +162,26 @@ function fittedHeight(m, open, maxHeight) {
 // chart's foot, in pixels, as the line's and the cells' sizes are. A chart
 // under `LANE_LEAST`, as a short screen's, keeps it all for its line.
 var PLOT_INSET = 8
-var VOLUME_LANE = 26
+var VOLUME_LANE = 28
 var LANE_LEAST = 120
 
-function laneShare(chartHeight, plotHeight) {
-  var h = plotHeight > 0 ? plotHeight : chartHeight
-  return chartHeight < LANE_LEAST ? 0 : Math.min(0.4, VOLUME_LANE / Math.max(1, h - 2 * PLOT_INSET))
+function laneShare(chartHeight) {
+  return chartHeight < LANE_LEAST ? 0 : VOLUME_LANE / (chartHeight - 2 * PLOT_INSET)
 }
 
-// The share of the plot's inner height kept at its foot for the low mark's
-// label, so the line never runs into it.
-function markShare(plotHeight, bandHeight) {
-  if (!(bandHeight > 0) || plotHeight <= 2 * PLOT_INSET) return 0
-  return Math.min(0.35, (bandHeight + 2) / (plotHeight - 2 * PLOT_INSET))
+// The baselines of the Ruler's two prices, `high` and `low` down a chart
+// `height` tall: each beside its own end, at least `apart` from each other,
+// and whole inside the chart. `rise` is a price's height over its baseline,
+// and half of it sets the words level with the end.
+function rulerLabels(high, low, height, rise, apart) {
+  var top = high + rise / 2
+  var bottom = low + rise / 2
+  if (bottom - top < apart) {
+    top = (top + bottom - apart) / 2
+    bottom = top + apart
+  }
+  top = Math.max(rise, Math.min(height - 1 - apart, top))
+  return { high: top, low: Math.min(height - 1, Math.max(top + apart, bottom)) }
 }
 
 

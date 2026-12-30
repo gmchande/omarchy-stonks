@@ -2525,11 +2525,19 @@ test("a short screen or tiled window tightens gaps and chart so rows never colli
   expect(placedTiled.chromeHeight + rowsTiled.listHeight).toBe(600)
 })
 
-test("the volume bars and low callout keep room below the line, and short charts drop volume bars first", () => {
+test("the ruler's two prices never touch or leave the chart, however close its ends", () => {
+  for (const height of [40, 72, 172, 420]) for (let high = 0; high <= height; high += 7) for (let low = high; low <= height; low += 7) {
+    const apart = height < 64 ? 14 : 40
+    const labels = M.rulerLabels(high, low, height, 8, apart)
+    expect(labels.high).toBeGreaterThanOrEqual(8)
+    expect(labels.low).toBeLessThanOrEqual(height - 1)
+    expect(labels.low - labels.high).toBeGreaterThanOrEqual(apart - 1e-9)
+  }
+})
+
+test("the volume bars leave a short chart to its line", () => {
   // The popup's chart, a short screen's at a large text size, and the least a window draws.
-  expect([172, 101, 136].map(height => M.laneShare(height, height - 15) > 0)).toEqual([true, false, true])
-  expect(M.markShare(157, 15)).toBeGreaterThan(0)
-  expect(M.markShare(157, 0)).toBe(0)
+  expect([172, 101, 136].map(height => M.laneShare(height) > 0)).toEqual([true, false, true])
 })
 
 test("the once-a-day figures wanted are the charted listings', the featured one first, each once its quote is in", () => {

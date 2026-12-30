@@ -217,29 +217,29 @@ function dayEnds(day) {
 }
 
 // The chart on show laid out for the panel: scaled to its high and low, with
-// where those ends and the plot's floor stand (`rule`, which `ChartMarks`
-// draws). `foot` is the share kept for volume bars (where the listing has
-// any) and `lowFoot` the share kept under the line for the low callout.
-function heroGeometry(chart, calendars, foot, lowFoot) {
+// where they and the newest price stand (`rule`, which the Ruler draws). A
+// `foot`, the share of its height the window keeps for the volume, lifts all
+// of it clear of the bars (`volumes`), where the listing has any; without
+// them the line has the whole height.
+function heroGeometry(chart, calendars, foot) {
   if (!chart) return null
   var history = chart.range !== "1D" ? chart.history : null
   if (!history && !chart.day) return null
   var ends = viewEnds(chart, calendars)
   var g = history ? History.historyGeometry(history, ends) : chartGeometry(chart.day, calendars, ends)
   var volumes = foot > 0 ? volumeBars(chart, history) : []
-  var base = lowFoot > 0 ? lowFoot : 0
-  var reserve = Math.min(0.6, base + (volumes.length ? foot : 0))
   g.foot = volumes.length ? foot : 0
-  g.reserve = reserve
   g.volumes = volumes
-  if (reserve > 0) {
-    var lift = 1 - reserve
+  if (g.foot) {
+    var lift = 1 - g.foot
     g.points.forEach(function(p) { p.y *= lift })
     if (g.baselineY !== null) g.baselineY *= lift
   }
+  var newest = chart.quote && chart.day ? Overnight.newestTrade(chart.quote, chart.latest, calendars, chart.day) : null
+  var head = chart.quote ? Quote.headlineQuote(chart.quote) : null
   g.ends = ends
   g.rule = { high: ends ? heightOf(g, ends.high.p) : null, low: ends ? heightOf(g, ends.low.p) : null,
-    floor: 1 - reserve }
+    price: heightOf(g, newest ? newest.p : head ? head.price : null), base: hasBaseline(g) ? g.baselineY : null }
   return g
 }
 
@@ -249,7 +249,7 @@ function heightOf(geometry, price) {
   if (!geometry || !Format.isFiniteNumber(price) || !(geometry.hi > geometry.lo) || (geometry.log && !(price > 0))) return null
   var scale = geometry.log ? Math.log : function(p) { return p }
   var lo = scale(geometry.lo)
-  return (1 - (scale(price) - lo) / (scale(geometry.hi) - lo)) * (1 - (geometry.reserve || geometry.foot || 0))
+  return (1 - (scale(price) - lo) / (scale(geometry.hi) - lo)) * (1 - (geometry.foot || 0))
 }
 
 // The rule part way from one chart's to another's. What either lacks doesn't
