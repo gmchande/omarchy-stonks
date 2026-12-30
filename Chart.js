@@ -216,11 +216,10 @@ function dayEnds(day) {
   return { high: { p: day.dayHigh, t: at(day.dayHighAt) }, low: { p: day.dayLow, t: at(day.dayLowAt) } }
 }
 
-// The chart on show laid out for the panel: scaled to its high and low, with
-// where they and the newest price stand (`rule`, which the Ruler draws). A
-// `foot`, the share of its height the window keeps for the volume, lifts all
-// of it clear of the bars (`volumes`), where the listing has any; without
-// them the line has the whole height.
+// The chart on show laid out for the panel: scaled to its high and low
+// (`ends`, which `HighLow` rings). A `foot`, the share of its height kept for
+// the volume, lifts all of it clear of the bars (`volumes`), where the listing
+// has any; without them the line has the whole height.
 function heroGeometry(chart, calendars, foot) {
   if (!chart) return null
   var history = chart.range !== "1D" ? chart.history : null
@@ -235,11 +234,7 @@ function heroGeometry(chart, calendars, foot) {
     g.points.forEach(function(p) { p.y *= lift })
     if (g.baselineY !== null) g.baselineY *= lift
   }
-  var newest = chart.quote && chart.day ? Overnight.newestTrade(chart.quote, chart.latest, calendars, chart.day) : null
-  var head = chart.quote ? Quote.headlineQuote(chart.quote) : null
   g.ends = ends
-  g.rule = { high: ends ? heightOf(g, ends.high.p) : null, low: ends ? heightOf(g, ends.low.p) : null,
-    price: heightOf(g, newest ? newest.p : head ? head.price : null), base: hasBaseline(g) ? g.baselineY : null }
   return g
 }
 
@@ -250,14 +245,6 @@ function heightOf(geometry, price) {
   var scale = geometry.log ? Math.log : function(p) { return p }
   var lo = scale(geometry.lo)
   return (1 - (scale(price) - lo) / (scale(geometry.hi) - lo)) * (1 - (geometry.foot || 0))
-}
-
-// The rule part way from one chart's to another's. What either lacks doesn't
-// travel.
-function ruleBetween(from, to, share) {
-  var out = {}
-  for (var name in to) out[name] = from[name] === null || to[name] === null ? to[name] : from[name] + (to[name] - from[name]) * share
-  return out
 }
 
 // Each bar's shares and its place along the chart. An empty list where Yahoo

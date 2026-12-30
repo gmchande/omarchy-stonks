@@ -3,6 +3,7 @@ import qs.Commons
 import "Cells.js" as Cells
 import "Figures.js" as Figures
 import "Format.js" as Format
+import "History.js" as History
 import "Layout.js" as Layout
 import qs.Commons as Commons
 // The price in both looks, the change, and the
@@ -142,9 +143,30 @@ Item {
   // it starts on the band's edge, as the retro cells do.
   readonly property real inkLeft: priceInk.tightBoundingRect.x * fittedSize / priceSize
   property string readout: ""
+  // A scrub, a load or a warning, which the reader is after.
   property bool bright: false
   property bool offersRetry: false
   signal retryRequested()
+
+  // The chart's low and high (`Figures.endMarks`), said at rest at the right
+  // of the exchange. What the reader is after takes their place, and a quiet
+  // readout stands beside them. A price is never cut: with no room for the
+  // whole, the dates shorten, then go, and then the two go together.
+  property var endMarks: null
+  readonly property real endsGap: Style.space(14)
+  readonly property real endsRoom: width - meta.implicitWidth - endsGap - (stamp.width > 0 ? stamp.width + endsGap : 0)
+  readonly property int endsForm: !endMarks || bright ? -1
+    : [0, 1, 2].findIndex(function(form) { return endsWidth(form) <= endsRoom })
+  function endDate(mark, form) {
+    return !mark ? "" : form === 0 ? mark.date : form === 1 ? History.shorterDate(mark.date) : ""
+  }
+  function endsWidth(form) {
+    return [["Low", endMarks.low], ["High", endMarks.high]].reduce(function(sum, end) {
+      var date = endDate(end[1], form)
+      return sum + plainMetrics.advanceWidth(end[0]) + Style.space(5) + captionMetrics.advanceWidth(end[1].price)
+        + (date ? Style.space(5) + plainMetrics.advanceWidth(date) : 0)
+    }, endsGap)
+  }
 
   // The price starts below a fixed caption line, even on a live quote
   // with no timestamp. Only the listing yields to a longer readout.
@@ -152,6 +174,7 @@ Item {
   readonly property int baselineY: overlineHeight + boxHeight
 
   StonksText {
+    id: meta
     objectName: "listingMeta"
     anchors.left: parent.left
     width: Math.max(0, stamp.x - Style.space(8))
@@ -171,6 +194,15 @@ Item {
     color: root.bright ? root.look.foreground : root.look.dim
     font: captionMetrics.font
     elide: Text.ElideLeft
+  }
+  Row {
+    objectName: "chartEnds"
+    visible: root.endsForm >= 0
+    anchors.right: stamp.left
+    anchors.rightMargin: stamp.width > 0 ? root.endsGap : 0
+    spacing: root.endsGap
+    End { objectName: "lowEnd"; name: "Low"; mark: root.endMarks ? root.endMarks.low : null; date: root.endDate(mark, root.endsForm); look: root.look }
+    End { objectName: "highEnd"; name: "High"; mark: root.endMarks ? root.endMarks.high : null; date: root.endDate(mark, root.endsForm); look: root.look }
   }
   StonksButton {
     id: retry
@@ -217,6 +249,12 @@ Item {
     font.family: root.look.fontFamily
     font.pixelSize: Style.font.caption
     font.bold: true
+  }
+
+  FontMetrics {
+    id: plainMetrics
+    font.family: root.look.fontFamily
+    font.pixelSize: Style.font.caption
   }
 
   RollingText {
@@ -374,6 +412,36 @@ Item {
       font.bold: true
       roll: root.roll
       up: root.rollUp
+    }
+  }
+
+  // An end the newest price has reached takes its colour.
+  component End: Row {
+    id: end
+    property string name: ""
+    property var mark: null
+    property string date: ""
+    property Look look
+    spacing: Style.space(5)
+    StonksText {
+      text: end.name
+      color: end.look.dim
+      font.family: end.look.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    StonksText {
+      text: end.mark ? end.mark.price : ""
+      color: end.mark && end.mark.tone !== "" ? end.look.toneColor(end.mark.tone) : end.look.foreground
+      font.family: end.look.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+    }
+    StonksText {
+      visible: text !== ""
+      text: end.date
+      color: end.look.dim
+      font.family: end.look.fontFamily
+      font.pixelSize: Style.font.caption
     }
   }
 

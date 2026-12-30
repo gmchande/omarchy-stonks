@@ -2180,7 +2180,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
   }
   {
     // A range's line starts at its first real bar (as 1D does), so no drawn
-    // point sits above the Ruler's high or below its low, while the dashed
+    // point sits above the chart's high or below its low, while the dashed
     // baseline still marks the prior close the return counts from.
     const at = topsAt("ranges-2026-11-11-1800")
     for (const [range, span] of [["1W", "5d"], ["1M", "1mo"], ["3M", "3mo"], ["6M", "6mo"], ["YTD", "ytd"], ["1Y", "1y"], ["5Y", "5y"], ["All", "max"]]) {

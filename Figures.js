@@ -77,7 +77,7 @@ function exchangeDay(quote, t, calendars) {
   return quote && Format.isFiniteNumber(t) ? Math.floor((t + Market.tradeClock(quote, t, calendars).offset) / 86400) : null
 }
 
-// The chart's high and low as the Ruler names them (`Chart.viewEnds`): each
+// The chart's high and low as the hero says them (`Chart.viewEnds`): each
 // one's price, when it was, how far along the chart (`x`, null where no bar
 // says when), and its tone once `price`, the newest, has reached it.
 function endMarks(quote, day, history, ends, price, calendars) {

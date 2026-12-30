@@ -532,72 +532,105 @@ Harness {
             })
           retroBody.destroy()
 
-          // 6) The ruler's ends and tick, and the volume, travel with the line: no jump as a switch
+          // 6) The volume travels with the line: no jump as a switch
           // or a refresh starts, and twice the frames halve each step. A stock with no volume drops the bars
           // and gives the line their room without moving the list below.
-          var rulerAt = function(ruler) { return [ruler.highY, ruler.lowY, ruler.tickY, ruler.baseY] }
           var farthest = function(a, b, scale) {
             if (!a || !b || a.length !== b.length) return Infinity
             return a.reduce(function(most, v, i) { return Math.max(most, Math.abs(v - b[i]) * scale) }, 0)
           }
-          var measureRuler = function(body, steps, from, to) {
+          var measureBars = function(body, steps, from, to) {
             motionSvc.view = mkView(from.symbol, mkChartObj(from.symbol, from))
             settleMotion(body.motion)
             waitForRendering(pillWindow.contentItem)
-            var ruler = harness.find(body, "ruler").parent, lane = harness.find(body, "volumeLane")
+            var lane = harness.find(body, "volumeLane")
             var tall = lane.retro ? 1 : lane.tall
-            var rule = rulerAt(ruler), bars = lane.shown
+            var bars = lane.shown
             motionSvc.view = mkView(to.symbol, mkChartObj(to.symbol, to))
             var switches = body.motion.switchBeat < 1
             body.motion.freeze()
-            var out = { snap: 0, step: 0, bars: 0 }
+            var out = { snap: 0, step: 0 }
             for (var k = 0; k <= steps; k++) {
               body.motion.beat = k / steps
               if (switches) body.motion.switchBeat = k / steps
-              var moved = farthest(rule, rulerAt(ruler), 1)
               var turned = lane.retro ? lane.shown.filter(function(v, i) { return v !== bars[i] }).length / lane.columns : farthest(bars, lane.shown, tall)
-              if (k === 0) out.snap = Math.max(moved, turned)
-              else { out.step = Math.max(out.step, moved); out.bars = Math.max(out.bars, turned) }
-              rule = rulerAt(ruler); bars = lane.shown
+              if (k === 0) out.snap = turned
+              else out.step = Math.max(out.step, turned)
+              bars = lane.shown
             }
             settleMotion(body.motion)
-            out.lands = farthest(rule, rulerAt(ruler), 1)
             return out
           }
           var qQuiet = mkDayQuote("TSLA", tslaPts.map(function(pt) { return { t: pt.t, p: pt.p } }), post1)
-          var qBroke = Object.assign({}, qTsla, { price: qTsla.dayLow, points: qTsla.points.concat([{ t: post1 - 300, p: qTsla.dayLow - 1 }]) })
           var windowLook = function(retro) {
             motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: retro })
             motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
             var body = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, minChartHeight: 136, service: motionSvc, surfaceOpen: true, onScreen: true })
             waitForRendering(pillWindow.contentItem)
-            // Retro's ends step from row to row, a cell at least.
-            var cell = retro ? harness.find(body, "retroChart").pixel : 0
             var evenly = [[qTsla, qNvdaPre], [qNvdaPre, qNvdaPost]].every(function(pair) {
-              var few = measureRuler(body, 16, pair[0], pair[1]), many = measureRuler(body, 32, pair[0], pair[1])
-              var ok = few.snap < 0.5 && many.snap < 0.5 && few.lands < 0.5 && few.step > 0
-                && many.step <= Math.max(few.step * 0.62, cell) && few.bars <= (retro ? 0.1 : 5)
-              if (!ok) console.log("ruler steps", retro, pair[1].symbol, JSON.stringify([few, many]))
+              var few = measureBars(body, 16, pair[0], pair[1]), many = measureBars(body, 32, pair[0], pair[1])
+              var ok = few.snap < 0.5 && many.snap < 0.5 && few.step > 0 && few.step <= (retro ? 0.1 : 5) && many.step <= Math.max(few.step * 0.62, retro ? 0.05 : 0)
+              if (!ok) console.log("bar steps", retro, pair[1].symbol, JSON.stringify([few, many]))
               return ok
             })
             var show = function(q) { motionSvc.view = mkView(q.symbol, mkChartObj(q.symbol, q)); settleMotion(body.motion); waitForRendering(pillWindow.contentItem) }
-            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane"), ruler = harness.find(body, "ruler").parent
+            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane"), rings = harness.find(body, "highLow")
             show(qTsla)
-            var withBars = { height: band.height, lane: lane.visible, low: ruler.lowY }
-            var restTick = ruler.tickY
-            body.motion.scrubTo(0.1)
-            var scrubbedTick = ruler.tickY, since = body.figureColumns.length ? body.figureColumns[0][0].label : ""
-            body.motion.clearScrub()
+            var withBars = { height: band.height, lane: lane.visible, low: rings.lowY }
             show(qQuiet)
-            var without = { height: band.height, lane: lane.visible, low: ruler.lowY }
-            show(qBroke)
-            var broke = { past: ruler.tickY > ruler.lowY + 1, inside: ruler.tickY <= ruler.height, tone: body.endMarks.low.tone }
+            var without = { height: band.height, lane: lane.visible, low: rings.lowY }
             body.destroy()
-            return { ok: evenly && withBars.lane && !without.lane && withBars.height === without.height && without.low > withBars.low + 10
-                && Math.abs(scrubbedTick - restTick) > 5 && since === "Since then" && broke.past && broke.inside && broke.tone === "down",
-              evenly: evenly, withBars: withBars, without: without, restTick: restTick, scrubbedTick: scrubbedTick, since: since, broke: broke }
+            return { ok: evenly && withBars.lane && !without.lane && withBars.height === without.height && without.low > withBars.low + 10,
+              evenly: evenly, withBars: withBars, without: without }
           }
-          var rulerSmooth = windowLook(false), rulerRetro = windowLook(true)
+          var barsSmooth = windowLook(false), barsRetro = windowLook(true)
+
+          // 7) The hero says the low and high beside the exchange, clear of it and of a quiet note. A scrub, a load
+          // or a warning takes their place, and an end nothing timed has a price and no ring.
+          motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}) })
+          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+          var endsBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
+          var wordsOf = function(item) { return item.children.map(function(c) { return c.visible && c.text ? c.text : "" }).filter(function(t) { return t }).join(" ") }
+          var topLine = function() {
+            waitForRendering(pillWindow.contentItem)
+            var hero = harness.find(endsBody, "hero"), ends = harness.find(hero, "chartEnds")
+            var meta = harness.find(hero, "listingMeta"), note = harness.find(hero, "listingNote")
+            var low = harness.find(ends, "lowEnd"), high = harness.find(ends, "highEnd")
+            return { shown: ends.visible, low: wordsOf(low), high: wordsOf(high), whole: !meta.truncated,
+              clear: !ends.visible || (ends.x >= meta.x + meta.implicitWidth + 4 && ends.x + ends.width <= hero.width + 0.5 && (note.text === "" || ends.x + ends.width + 4 <= note.x)) }
+          }
+          var showDay = function(q) { motionSvc.view = mkView(q.symbol, mkChartObj(q.symbol, q)); settleMotion(endsBody.motion) }
+          var ringShown = function(name) { return harness.find(harness.find(endsBody, "highLow"), name).visible }
+          settleMotion(endsBody.motion)
+          endsBody.motion.finish()
+          var atRest = topLine()
+          var ringed = ringShown("highMoment") && ringShown("lowMoment")
+          endsBody.motion.scrubTo(0.1)
+          var scrubbedLine = topLine(), since = endsBody.figureColumns.length ? endsBody.figureColumns[0][0].label : ""
+          endsBody.motion.clearScrub()
+          motionSvc.view = Object.assign(mkView("TSLA", null), { range: "1Y" })
+          var loadingLine = topLine()
+          showDay(Object.assign({}, qTsla, { dayHighAt: null }))
+          var untimedLine = topLine(), untimedRing = ringShown("highMoment")
+          showDay(Object.assign({}, qTsla, { price: qTsla.dayLow, points: qTsla.points.concat([{ t: post1 - 300, p: qTsla.dayLow - 1 }]) }))
+          var brokeTone = endsBody.endMarks.low.tone
+          var longNames = ["COPENHAGEN", "NASDAQ OMX COPENHAGEN GROWTH MARKET"].map(function(name) {
+            showDay(Object.assign({}, qTsla, { exchange: name, dayHigh: 812855.25, dayLow: 234567.75 }))
+            return topLine()
+          })
+          showDay(qTsla)
+          harness.find(endsBody, "hero").readout = "AS OF WED 03:12"
+          var besideNote = topLine()
+          endsBody.destroy()
+          var timed = / \d\d:\d\d$/
+          harness.check("the hero says the chart's low and high at rest, clear of the exchange and a quiet note, and gives way to a scrub or a load",
+            atRest.shown && atRest.clear && ringed && timed.test(atRest.low) && timed.test(atRest.high) && atRest.low.indexOf("Low ") === 0 && atRest.high.indexOf("High ") === 0
+              && !scrubbedLine.shown && since === "Since then" && !loadingLine.shown
+              && untimedLine.shown && !timed.test(untimedLine.high) && timed.test(untimedLine.low) && !untimedRing && brokeTone === "down"
+              && longNames.every(function(line) { return line.shown && line.clear && line.whole && line.high.indexOf("812,855.25") > 0 })
+              && besideNote.shown && besideNote.clear && besideNote.whole,
+            JSON.stringify({ atRest: atRest, ringed: ringed, scrubbed: scrubbedLine, since: since, loading: loadingLine,
+              untimed: untimedLine, untimedRing: untimedRing, brokeTone: brokeTone, longNames: longNames, besideNote: besideNote }))
           // The popup draws the bars too, until a short screen squeezes its chart.
           motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
           var popupBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
@@ -612,8 +645,8 @@ Harness {
             popupBars[0].lane && popupBars[0].foot > 0 && !popupBars[1].lane && popupBars[1].foot === 0 && popupBars[1].chart < popupBars[0].chart,
             JSON.stringify(popupBars))
           motionSvc.destroy()
-          harness.check("the ruler and the volume travel with the line in both looks, the tick follows a scrub and passes a broken low, and a listing with no volume keeps the band's height",
-            rulerSmooth.ok && rulerRetro.ok, JSON.stringify({ smooth: rulerSmooth, retro: rulerRetro }))
+          harness.check("the volume travels with the line in both looks, and a listing with no volume keeps the band's height",
+            barsSmooth.ok && barsRetro.ok, JSON.stringify({ smooth: barsSmooth, retro: barsRetro }))
 
           harness.check("stepped Smooth and Retro chart transitions halve frame deltas without start snaps, keep switch clock idle on refreshes, and re-anchor mid-switch",
             switchHalving.ok && refreshHalving.ok && refreshHalving.endX < 0.8 && refreshKeepsSwitchIdle

@@ -123,10 +123,10 @@ Item {
   readonly property int firstColumn: drawable && geometry && geometry.points && geometry.points.length > 0
     ? Chart.retroColumn(grid, geometry.points[0].x) : 0
   readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
-  // What is laid over the ink draws in with it (`Ruler`).
+  // What is laid over the ink draws in with it (`HighLow`).
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : gridX + curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
-  // half (`Ruler`).
+  // half (`HighLow`).
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // The stems are retro's wash: each side adds the lightness the up colour's
   // does at 35% (`Layout.washAlpha`), less under a lighter cap. `solid` draws each
@@ -355,7 +355,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`Ruler`).
+  // (`HighLow`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer

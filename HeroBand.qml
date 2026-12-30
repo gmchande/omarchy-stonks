@@ -65,8 +65,8 @@ Item {
   property bool replayRunning: false
   property var rangeOptions: []
   property string range: "1D"
-  // The chart's high and low (`Ruler`), and the figures under it
-  // (`InfoTable`).
+  // The chart's high and low, which the hero says (`Hero`) and the chart
+  // rings (`HighLow`), and the figures under it (`InfoTable`).
   property var endMarks: null
   property var figureColumns: []
   readonly property bool roomy: infoBlock.roomy
@@ -81,7 +81,7 @@ Item {
   // A replay's sound and retro wipe read the grid on demand, never eagerly in
   // smooth mode on geometry changes.
   function pixelGridNow() {
-    return chart && chart.grid ? chart.grid : Chart.retroGrid(root.geometry, plot.width, plot.height, 5, 1)
+    return chart && chart.grid ? chart.grid : Chart.retroGrid(root.geometry, heroChart.width, heroChart.height, 5, 1)
   }
   // The retro column a place on the chart stands in, which a scrub's chime
   // strikes.
@@ -133,6 +133,7 @@ Item {
       readout: root.readout
       bright: root.bright
       offersRetry: root.offersRetry
+      endMarks: root.endMarks
       onRetryRequested: root.retryRequested()
       objectName: "hero"
       width: parent.width
@@ -168,104 +169,91 @@ Item {
       width: parent.width
       height: root.chartHeight
 
-      // The line's part of the chart, short of the Ruler's.
-      Item {
-        id: plot
-        width: parent.width - ruler.width
-        height: parent.height
-
-        Loader {
-          id: chartLoader
-          anchors.fill: parent
-          sourceComponent: root.look.retro ? retroChart : smoothChart
-        }
-        Component {
-          id: smoothChart
-          SmoothChart {
-            objectName: "smoothChart"
-            plotInset: Layout.PLOT_INSET * weight
-            geometry: root.geometry
-            up: root.view ? root.view.dayUp : true
-            upColor: root.look.upColor
-            downColor: root.look.downColor
-            baselineColor: root.look.dimmer
-            hairlineColor: root.look.foreground
-            ground: root.look.ground
-            scrubX: root.scrubX
-            reveal: root.reveal
-            replayX: root.replayX
-            morphFrom: root.morphFrom
-            morph: root.morph
-            bendRev: root.bendRev
-            refreshing: root.refreshing
-            switchProgress: root.switchProgress
-            live: root.live
-            newestPrice: root.newestPrice
-            initialPlayedFor: root.playedFor
-            onPlayed: function(price) { root.playedFor = price }
-            surfaceOpen: !root.still
-            seen: root.seen
-            still: root.still || root.held
-          }
-        }
-        Component {
-          id: retroChart
-          RetroChart {
-            objectName: "retroChart"
-            geometry: root.geometry
-            upColor: root.look.upColor
-            downColor: root.look.downColor
-            up: root.view ? root.view.dayUp : true
-            baselineColor: root.look.dimmer
-            glow: true
-            fullSession: true
-            live: root.live
-            newestPrice: root.newestPrice
-            initialPlayedFor: root.playedFor
-            onPlayed: function(price) { root.playedFor = price }
-            surfaceOpen: !root.still
-            seen: root.seen
-            still: root.still || root.held
-            hairlineColor: root.look.foreground
-            ghostColor: root.look.ghost
-            ground: root.look.ground
-            scrubX: root.scrubX
-            reveal: root.reveal
-            replayX: root.replayX
-            morphFrom: root.morphFrom
-            morph: root.beat
-            bendRev: root.bendRev
-            refreshing: root.refreshing
-            switchProgress: root.switchProgress
-          }
-        }
-        VolumeLane {
-          objectName: "volumeLane"
-          anchors.fill: parent
-          chart: root.chart
+      Loader {
+        id: chartLoader
+        anchors.fill: parent
+        sourceComponent: root.look.retro ? retroChart : smoothChart
+      }
+      Component {
+        id: smoothChart
+        SmoothChart {
+          objectName: "smoothChart"
+          plotInset: Layout.PLOT_INSET * weight
           geometry: root.geometry
+          up: root.view ? root.view.dayUp : true
+          upColor: root.look.upColor
+          downColor: root.look.downColor
+          baselineColor: root.look.dimmer
+          hairlineColor: root.look.foreground
+          ground: root.look.ground
+          scrubX: root.scrubX
+          reveal: root.reveal
+          replayX: root.replayX
           morphFrom: root.morphFrom
           morph: root.morph
-          beat: root.beat
           bendRev: root.bendRev
-          scrubX: root.scrubX
-          look: root.look
+          refreshing: root.refreshing
+          switchProgress: root.switchProgress
+          live: root.live
+          newestPrice: root.newestPrice
+          initialPlayedFor: root.playedFor
+          onPlayed: function(price) { root.playedFor = price }
+          surfaceOpen: !root.still
+          seen: root.seen
+          still: root.still || root.held
         }
       }
-
-      Ruler {
-        id: ruler
-        x: plot.width
-        width: Style.space(80)
-        height: parent.height
+      Component {
+        id: retroChart
+        RetroChart {
+          objectName: "retroChart"
+          geometry: root.geometry
+          upColor: root.look.upColor
+          downColor: root.look.downColor
+          up: root.view ? root.view.dayUp : true
+          baselineColor: root.look.dimmer
+          glow: true
+          fullSession: true
+          live: root.live
+          newestPrice: root.newestPrice
+          initialPlayedFor: root.playedFor
+          onPlayed: function(price) { root.playedFor = price }
+          surfaceOpen: !root.still
+          seen: root.seen
+          still: root.still || root.held
+          hairlineColor: root.look.foreground
+          ghostColor: root.look.ghost
+          ground: root.look.ground
+          scrubX: root.scrubX
+          reveal: root.reveal
+          replayX: root.replayX
+          morphFrom: root.morphFrom
+          morph: root.beat
+          bendRev: root.bendRev
+          refreshing: root.refreshing
+          switchProgress: root.switchProgress
+        }
+      }
+      VolumeLane {
+        objectName: "volumeLane"
+        anchors.fill: parent
         chart: root.chart
         geometry: root.geometry
         morphFrom: root.morphFrom
         morph: root.morph
         beat: root.beat
         bendRev: root.bendRev
+        scrubX: root.scrubX
+        look: root.look
+      }
+      // Over the ink, and under the scrub's line and dot.
+      HighLow {
+        objectName: "highLow"
+        parent: root.chart ? root.chart.underScrub : null
+        anchors.fill: parent
+        chart: root.chart
+        geometry: root.geometry
         marks: root.endMarks
-        scrubPrice: root.scrubX >= 0 && root.view ? root.view.price : null
         look: root.look
       }
 
@@ -277,8 +265,8 @@ Item {
       }
 
       StonksText {
-        anchors.centerIn: plot
-        width: Math.min(implicitWidth, plot.width)
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth, parent.width)
         visible: root.waitingText !== "" && (!root.held || root.dimmed > 0)
         opacity: root.held ? root.dimmed : 1
         text: root.waitingText
@@ -296,9 +284,9 @@ Item {
         objectName: "dayNote"
         readonly property string text: root.geometry && root.geometry.day ? Figures.dayNote(root.day, root.now, root.calendars) : ""
         readonly property real tradeX: root.geometry && root.geometry.points.length === 1 ? root.geometry.points[0].x : -1
-        x: (tradeX < 0 ? plot.width / 2 : tradeX > 0.5 ? plot.width / 4 : plot.width * 3 / 4) - width / 2
+        x: (tradeX < 0 ? heroChart.width / 2 : tradeX > 0.5 ? heroChart.width / 4 : heroChart.width * 3 / 4) - width / 2
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(plot.width / (tradeX < 0 ? 1 : 2), dayNoteText.implicitWidth + Style.space(16))
+        width: Math.min(heroChart.width / (tradeX < 0 ? 1 : 2), dayNoteText.implicitWidth + Style.space(16))
         height: dayNoteText.implicitHeight
         visible: text !== "" && !(root.held && root.dimmed > 0)
         color: root.look.ground
@@ -316,7 +304,7 @@ Item {
       }
 
       MouseArea {
-        anchors.fill: plot
+        anchors.fill: parent
         hoverEnabled: true
         // Read where the chart is drawn, so the right edge reaches the last
         // trade.

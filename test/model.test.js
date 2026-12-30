@@ -2456,17 +2456,15 @@ test("a bar not yet over shows no volume, but a stock's day shows its own so far
   expect(volumes("BTC-USD", "CRYPTOCURRENCY", "15m", "1W", quarters, start + 2700)).toEqual([null, null, null])
 })
 
-test("the day's chart holds the high and low its line falls short of, and its price stands past an end it broke", () => {
+test("the day's chart holds the high and low its line falls short of, and names an end its price broke", () => {
   const open = at(WED, "09:30")
   const quote = { ...usStock("KO"), price: 100, marketTime: open + HOUR, prevClose: 100, dayHigh: 110, dayLow: 90, dayHighAt: open, dayLowAt: null, figuresDay: open,
     points: [{ t: open, p: 100, v: 3 }, { t: open + 300, p: 101, v: 6 }, { t: open + HOUR, p: 100 }] }
   const laid = (more, foot) => M.heroGeometry({ symbol: "KO", range: "1D", quote, day: { ...quote, ...more }, latest: null, history: null }, calendars, foot)
   const rest = laid({}, 0)
-  expect(rest.rule.high).toBeGreaterThan(0)
-  expect(rest.rule.low).toBeLessThan(1)
-  expect(rest.rule.high).toBeLessThan(Math.min(...rest.points.map(p => p.y)))
-  expect(M.heightOf(rest, 111)).toBeLessThan(rest.rule.high)
-  expect(M.heightOf(rest, 89)).toBeGreaterThan(rest.rule.low)
+  expect(M.heightOf(rest, rest.ends.high.p)).toBeGreaterThan(0)
+  expect(M.heightOf(rest, rest.ends.low.p)).toBeLessThan(1)
+  expect(M.heightOf(rest, rest.ends.high.p)).toBeLessThan(Math.min(...rest.points.map(p => p.y)))
   // Yahoo's figures for another day say nothing of this one.
   expect(laid({ figuresDay: open - DAY }, 0).ends).toBeNull()
   const marks = M.endMarks(quote, quote, null, rest.ends, 89, calendars)
@@ -2476,9 +2474,9 @@ test("the day's chart holds the high and low its line falls short of, and its pr
   // leaves the line the whole height.
   const lane = laid({}, 0.2)
   expect(lane.volumes.map(bar => bar.v)).toEqual([3, 6])
-  expect(Math.max(lane.rule.low, ...lane.points.map(p => p.y))).toBeLessThan(0.8)
+  expect(Math.max(M.heightOf(lane, lane.ends.low.p), ...lane.points.map(p => p.y))).toBeLessThan(0.8)
   const none = laid({ points: quote.points.map(({ t, p }) => ({ t, p })) }, 0.2)
-  expect([none.volumes, none.rule]).toEqual([[], rest.rule])
+  expect([none.volumes, M.heightOf(none, none.ends.low.p)]).toEqual([[], M.heightOf(rest, rest.ends.low.p)])
   expect(M.volumeColumns([{ x: 0, v: 3 }, { x: 0.1, v: 3 }, { x: 1, v: 12 }], 2, x => x < 0.5 ? 0 : 1)).toEqual([0.5, 1])
 })
 
@@ -2523,16 +2521,6 @@ test("a short screen or tiled window tightens gaps and chart so rows never colli
   const placedTiled = L.place(tallScreen, 600, 246 + 3 * tallScreen.bandGap + chartTiled)
   const rowsTiled = L.rows(placedTiled, 600, 0)
   expect(placedTiled.chromeHeight + rowsTiled.listHeight).toBe(600)
-})
-
-test("the ruler's two prices never touch or leave the chart, however close its ends", () => {
-  for (const height of [40, 72, 172, 420]) for (let high = 0; high <= height; high += 7) for (let low = high; low <= height; low += 7) {
-    const apart = height < 64 ? 14 : 40
-    const labels = M.rulerLabels(high, low, height, 8, apart)
-    expect(labels.high).toBeGreaterThanOrEqual(8)
-    expect(labels.low).toBeLessThanOrEqual(height - 1)
-    expect(labels.low - labels.high).toBeGreaterThanOrEqual(apart - 1e-9)
-  }
 })
 
 test("the volume bars leave a short chart to its line", () => {
