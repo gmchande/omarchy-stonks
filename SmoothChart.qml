@@ -115,7 +115,7 @@ Item {
   readonly property real inkLeft: Math.max(0, pad + inkFirst * (width - pad * 2) - 3 * weight)
   readonly property real inkRight: Math.min(width, pad + inkLast * (width - pad * 2) + 4)
   // What is laid over the ink shows once the ink has drawn past it, and as a
-  // chart bends into this one, over the second half (`Ruler`).
+  // chart bends into this one, over the second half (`ChartMarks`).
   readonly property real inkDrawn: curtain.width
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // Each side's wash adds the lightness the up colour's does at 16%
@@ -253,7 +253,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`Ruler`).
+  // (`ChartMarks`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer

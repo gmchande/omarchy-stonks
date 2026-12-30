@@ -1287,7 +1287,8 @@ Item {
     onScreen: root.seen
     retro: root.retro
     calendars: root.calendars
-    foot: Layout.laneShare(heroBand.chartHeight)
+    foot: Layout.laneShare(heroBand.chartHeight, heroBand.plotHeight)
+    lowFoot: Layout.markShare(heroBand.plotHeight, heroBand.markBand)
     onReplayStarted: function(from, to) {
       if (root.sounds) root.sounds.playReplay(root, { geometry: motion.geometry, grid: root.retro ? heroBand.pixelGridNow() : null,
         from: from, to: to, seconds: motion.replayDuration / 1000 })

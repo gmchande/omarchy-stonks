@@ -21,7 +21,7 @@ Canvas {
   readonly property bool retro: !!chart && !!chart.grid
   // Four of retro's rows stand as tall as smooth's bars.
   readonly property int rows: 4
-  readonly property real tall: retro ? 0 : 22
+  readonly property real tall: retro ? 0 : 20
   readonly property int columns: !chart ? 0 : retro ? chart.grid.columns : Math.max(1, Math.floor((width - chart.pad * 2) / 4))
   function columnOf(x) {
     return retro ? chart.columnAt(x) : Math.max(0, Math.min(columns - 1, Math.floor(x * columns)))

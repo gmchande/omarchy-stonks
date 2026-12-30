@@ -65,11 +65,13 @@ Item {
   property bool replayRunning: false
   property var rangeOptions: []
   property string range: "1D"
-  // The chart's high and low (`Ruler`), and the figures under it
+  // The chart's high and low (`ChartMarks`), and the figures under it
   // (`InfoTable`).
   property var endMarks: null
   property var figureColumns: []
   readonly property bool roomy: infoBlock.roomy
+  readonly property int plotHeight: plot.height
+  readonly property int markBand: chartMarks.topBand
   property string baselineText: ""
   // The clock, by which the hero's overnight trade is old.
   property int now: 0
@@ -99,6 +101,7 @@ Item {
   function settle() {
     heroItem.settle()
     rangeRow.settle()
+    infoBlock.settle()
     if (chart && !chart.grid) chart.settle()
   }
 
@@ -168,11 +171,13 @@ Item {
       width: parent.width
       height: root.chartHeight
 
-      // The line's part of the chart, short of the Ruler's.
+      // Full width: peak and trough callouts sit above and below the curve.
       Item {
         id: plot
-        width: parent.width - ruler.width
-        height: parent.height
+        objectName: "chartPlot"
+        y: chartMarks.topBand
+        width: parent.width
+        height: Math.max(1, parent.height - y)
 
         Loader {
           id: chartLoader
@@ -253,19 +258,18 @@ Item {
         }
       }
 
-      Ruler {
-        id: ruler
-        x: plot.width
-        width: Style.space(80)
-        height: parent.height
+      ChartMarks {
+        id: chartMarks
+        objectName: "chartMarks"
+        anchors.fill: parent
         chart: root.chart
+        plotItem: plot
         geometry: root.geometry
         morphFrom: root.morphFrom
         morph: root.morph
         beat: root.beat
         bendRev: root.bendRev
         marks: root.endMarks
-        scrubPrice: root.scrubX >= 0 && root.view ? root.view.price : null
         look: root.look
       }
 
@@ -346,6 +350,11 @@ Item {
       height: implicitHeight
       objectName: "infoTable"
       columns: root.figureColumns
+      symbol: root.symbol
+      scrubbing: root.scrubbing
+      arrival: root.arrival
+      seen: root.seen
+      still: root.still
       look: root.look
 
       Rectangle {
