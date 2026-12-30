@@ -978,10 +978,12 @@ Item {
   readonly property var hostWindow: QsWindow.window
   readonly property real dpr: hostWindow && hostWindow.devicePixelRatio > 0 ? hostWindow.devicePixelRatio : 1
   readonly property real hairline: Math.max(1, Math.round(dpr)) / dpr
+  // Off half-pixel centres so a whole-device-pixel rule never spans an extra row.
+  readonly property real hairlineNudge: 1 / (32 * dpr)
 
   PanelSeparator {
     id: headerRule
-    x: root.margins; y: header.y + header.height + root.measured.sectionGap; width: header.width
+    x: root.margins; y: header.y + header.height + root.measured.sectionGap + root.hairlineNudge; width: header.width
     height: root.hairline
     foreground: root.foreground; strength: 0.12
   }
@@ -990,7 +992,7 @@ Item {
     id: heroBand
     objectName: "heroBand"
     compact: root.tight; calendars: root.calendars
-    x: root.margins; y: headerRule.y + 1 + root.measured.sectionGap; width: header.width
+    x: root.margins; y: header.y + header.height + root.measured.sectionGap * 2 + 1; width: header.width
     readout: root.readout
     bright: root.scrubT !== 0 || root.chartLoading || root.retrying || root.offersRetry || root.listingWarns
     offersRetry: root.offersRetry
@@ -1021,7 +1023,7 @@ Item {
   PanelSeparator {
     id: quoteRule
     visible: heroBand.visible
-    x: root.margins; y: heroBand.y + heroBand.height + root.measured.sectionGap; width: header.width
+    x: root.margins; y: heroBand.y + heroBand.height + root.measured.sectionGap + root.hairlineNudge; width: header.width
     height: root.hairline
     foreground: root.foreground; strength: 0.12
   }
@@ -1029,7 +1031,7 @@ Item {
   ListHeader {
     id: listHeader
     height: root.tight ? Math.max(28, Style.font.body + 10) : implicitHeight
-    x: root.margins; y: quoteRule.y + 1 + root.measured.sectionGap; width: header.width
+    x: root.margins; y: heroBand.y + heroBand.height + root.measured.sectionGap * 2 + 1; width: header.width
     visible: root.rowsDrawn; enabled: root.rowsShown; look: root.look; listLabel: root.listLabel; listCount: root.members.length
     listMenuOpen: root.listMenuOpen; orderMenuOpen: root.orderMenuOpen
     order: root.order; reversed: root.reversed; changeMode: root.changeMode; seen: root.seen

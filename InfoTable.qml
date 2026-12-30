@@ -41,7 +41,7 @@ Item {
 
       Figure { figure: column.pair[0] }
       Rectangle {
-        y: Math.round((column.height - height) / 2)
+        y: Math.round((column.height - height) / 2) + 1 / (32 * root.dpr)
         width: column.width
         height: root.hairline
         color: Util.alpha(root.look.foreground, 0.1)
