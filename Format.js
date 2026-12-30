@@ -405,22 +405,6 @@ function compactNumber(n) {
   return String(n)
 }
 
-function infoRange(low, high, price, text) {
-  var known = function(v) { return isFiniteNumber(v) ? v : null }
-  low = known(low)
-  high = known(high)
-  price = known(price)
-  return {
-    low: low,
-    high: high,
-    price: price,
-    lowText: low === null ? "" : text(low),
-    highText: high === null ? "" : text(high),
-    lowTone: "",
-    highTone: ""
-  }
-}
-
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v))
 }

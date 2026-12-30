@@ -2,8 +2,6 @@
 // The cell drawings: block digits, the animals and the icons. Knows no data.
 
 var RULE_THICKNESS = 2
-var RULE_PITCH = 3
-var RULE_INK = 0.12
 
 // Row 5, below the baseline, holds only the comma's tail, so "1,096.16"
 // never reads as "1.096.16".

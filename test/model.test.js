@@ -2267,9 +2267,9 @@ test("sub-unit currencies show their whole code on the cap and an accurate P/E",
   const shelParsed = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "SHEL.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 3778, marketCap: 212229849088, trailingPE: 8.786046, epsTrailingTwelveMonths: 4.3
   }] } }, "SHEL.L")
-  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 3778), shelParsed, "1D")).Cap).toBe("GBP 212.2B")
-  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 3778), shelParsed, "1D"))["P/E"]).toBe("8.8")
-  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 4000), shelParsed, "1D"))["P/E"]).toBe("9.3")
+  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 3778), shelParsed))["Mkt cap"]).toBe("GBP 212.2B")
+  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 3778), shelParsed))["P/E"]).toBe("8.8")
+  expect(factMap(M.listingFigures(equity("SHEL.L", "GBp", 4000), shelParsed))["P/E"]).toBe("9.3")
   for (const [sym, sub, whole, price, pe, wantPe] of [
     ["SBK.JO", "ZAc", "ZAR", 28549, 9.068933, "9.1"],
     ["LUMI.TA", "ILA", "ILS", 7389, 10.4217205, "10.4"],
@@ -2279,33 +2279,33 @@ test("sub-unit currencies show their whole code on the cap and an accurate P/E",
     const parsed = M.parseFundamentals({ quoteResponse: { result: [{
       symbol: sym, quoteType: "EQUITY", currency: sub, regularMarketPrice: price, marketCap: 100e9, trailingPE: pe
     }] } }, sym)
-    const facts = factMap(M.listingFigures(equity(sym, sub, price), parsed, "1D"))
-    expect([sym, facts.Cap, facts["P/E"]]).toEqual([sym, whole + " 100.0B", wantPe])
+    const facts = factMap(M.listingFigures(equity(sym, sub, price), parsed))
+    expect([sym, facts["Mkt cap"], facts["P/E"]]).toEqual([sym, whole + " 100.0B", wantPe])
   }
   const loss = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "OKLO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 18.4, marketCap: 3.6e9, epsTrailingTwelveMonths: -0.96, trailingPE: 99,
     revenue: 3071000, financialCurrency: "USD"
   }] } }, "OKLO")
   expect([loss.cap.value, loss.pe, loss.sales]).toEqual([3.6e9, null, { value: 3071000, currency: "USD" }])
-  expect(factMap(M.listingFigures(equity("OKLO", "USD", 18.4), loss, "1D"))["P/S"]).toBe("1,172")
+  expect(factMap(M.listingFigures(equity("OKLO", "USD", 18.4), loss))["P/S"]).toBe("1,172")
   const ocdo = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "OCDO.L", quoteType: "EQUITY", currency: "GBp", regularMarketPrice: 296, marketCap: 2479997696, epsTrailingTwelveMonths: -0.3,
     revenue: 1744700030, financialCurrency: "GBP"
   }] } }, "OCDO.L")
-  expect(factMap(M.listingFigures(equity("OCDO.L", "GBp", 296), ocdo, "1D"))["P/S"]).toBe("1.4")
+  expect(factMap(M.listingFigures(equity("OCDO.L", "GBp", 296), ocdo))["P/S"]).toBe("1.4")
   for (const currency of ["GBP", ""]) {
-    const facts = factMap(M.listingFigures(equity("OCDO.L", currency, 2.96), ocdo, "1D"))
+    const facts = factMap(M.listingFigures(equity("OCDO.L", currency, 2.96), ocdo))
     expect(facts["P/S"]).toBeUndefined()
     expect(facts["P/E"]).toBeUndefined()
-    expect(facts.Cap).toBeUndefined()
+    expect(facts["Mkt cap"]).toBeUndefined()
   }
-  expect(factMap(M.listingFigures(equity("SHEL.L", "", 37.78), shelParsed, "1D"))["P/E"]).toBeUndefined()
+  expect(factMap(M.listingFigures(equity("SHEL.L", "", 37.78), shelParsed))["P/E"]).toBeUndefined()
   const crossLoss = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "NIO", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 2.48, marketCap: 6.21e9, epsTrailingTwelveMonths: -0.05,
     revenue: 1.26e11, financialCurrency: "CNY"
   }] } }, "NIO")
   expect(crossLoss.sales).toBeNull()
-  expect(factMap(M.listingFigures(equity("NIO", "USD", 2.48), crossLoss, "1D"))["P/E"]).toBeUndefined()
+  expect(factMap(M.listingFigures(equity("NIO", "USD", 2.48), crossLoss))["P/E"]).toBeUndefined()
   const zeroRev = M.parseFundamentals({ quoteResponse: { result: [{
     symbol: "QS", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 2.75, marketCap: 1.71e9, epsTrailingTwelveMonths: -0.61,
     revenue: 0, financialCurrency: "USD"
@@ -2317,10 +2317,10 @@ test("sub-unit currencies show their whole code on the cap and an accurate P/E",
     symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 341.43, marketCap: 4.96e12, epsTrailingTwelveMonths: 8.93, trailingPE: 38.234,
     revenue: 4.78e11, financialCurrency: "USD"
   }] } }, "AAPL")
-  expect(factMap(M.listingFigures(equity("AAPL", "USD", 341.43), prof, "1D"))["P/E"]).toBe("38.2")
-  expect(factMap(M.listingFigures(equity("AAPL", "USD", 341.43), prof, "1D"))["P/S"]).toBeUndefined()
-  expect(factMap(M.listingFigures(equity("SHEL.L", "GBP", 37.78), shelParsed, "1D")).Cap).toBeUndefined()
-  expect(factMap(M.listingFigures(equity("SHEL.L", "GBP", 37.78), shelParsed, "1D"))["P/E"]).toBeUndefined()
+  expect(factMap(M.listingFigures(equity("AAPL", "USD", 341.43), prof))["P/E"]).toBe("38.2")
+  expect(factMap(M.listingFigures(equity("AAPL", "USD", 341.43), prof))["P/S"]).toBeUndefined()
+  expect(factMap(M.listingFigures(equity("SHEL.L", "GBP", 37.78), shelParsed))["Mkt cap"]).toBeUndefined()
+  expect(factMap(M.listingFigures(equity("SHEL.L", "GBP", 37.78), shelParsed))["P/E"]).toBeUndefined()
   expect(M.parseFundamentals({ quoteResponse: { result: [], error: null } }, "AAPL")).toBeNull()
   expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "AAPL", quoteType: "EQUITY", currency: "USD", regularMarketPrice: 343, revenue: 1e9, financialCurrency: "USD" }], error: null } }, "AAPL")).toBeNull()
   expect(M.parseFundamentals({ quoteResponse: { result: [{ symbol: "VFIAX", quoteType: "MUTUALFUND", currency: "USD", regularMarketPrice: 706, trailingPE: 21.4 }] } }, "VFIAX")).toBeNull()
@@ -2334,66 +2334,71 @@ const figuresSent = (symbol, quoteType, sent) => M.parseFundamentals({ quoteResp
 }] } }, symbol)
 const listing = (symbol, instrumentType, more = {}) => ({ symbol, instrumentType, exchange: "TEST", currency: "USD", price: 100, priceDigits: 2,
   crypto: instrumentType === "CRYPTOCURRENCY", marketTime: 1796900000, points: [], session: {}, ...more })
-const figureText = figures => figures.map(f => [f.label, f.value, f.note].filter(Boolean).join(" "))
+const figureText = figures => figures.map(f => f.label + " " + f.value)
 
-test("the second line says what each kind of listing is, and closes up over what Yahoo doesn't know", () => {
-  const says = (symbol, kind, sent, range = "1D", more = {}) => figureText(M.listingFigures(listing(symbol, kind, more), figuresSent(symbol, kind, sent), range))
-  expect(says("KO", "EQUITY", { marketCap: 3e11, trailingPE: 24, dividendYield: 2.82 })).toEqual(["Cap 300.0B", "P/E 24.0", "Yield 2.82%"])
-  // Zero is no yield, and the trailing one divides pounds by pence.
-  expect(says("NBIS", "EQUITY", { marketCap: 3e10, dividendYield: 0, trailingAnnualDividendYield: 0.0003 })).toEqual(["Cap 30.0B"])
-  expect(says("SPY", "ETF", { netExpenseRatio: 0.0945, dividendYield: 1.03, netAssets: 7.8e11, financialCurrency: "USD" }))
-    .toEqual(["Fee 0.0945%", "Yield 1.03%", "Assets 780.0B"])
-  // Assets in a currency Yahoo doesn't name are left out.
-  expect(says("SCHD", "ETF", { netExpenseRatio: 0.06, netAssets: 7e10 })).toEqual(["Fee 0.06%"])
-  expect(says("VWCE.DE", "ETF", { twoHundredDayAverage: 163.44 })).toEqual(["200-day average 163.44"])
-  expect(says("BTC-USD", "CRYPTOCURRENCY", { marketCap: 2e12, circulatingSupply: 20_999_999, maxSupply: 21e6 })).toEqual(["Cap 2T", "Supply 99.9% of 21M"])
-  expect(says("ETH-USD", "CRYPTOCURRENCY", { marketCap: 2e11, circulatingSupply: 122.3e6, maxSupply: 0 })).toEqual(["Cap 200.0B", "Supply 122.3M no cap"])
-  expect(says("DOGE-USD", "CRYPTOCURRENCY", { circulatingSupply: 150e9 })).toEqual(["Supply 150.0B"])
-  expect(says("GC=F", "FUTURE", { expireDate: 1803427200, openInterest: 262000 })).toEqual(["Expires 24 Feb", "Open interest 262K"])
-  expect(says("^VIX", "INDEX", { twoHundredDayAverage: 18.62 }, "1D", { currency: "" })).toEqual(["200-day average 18.62"])
-  expect(says("EURUSD=X", "CURRENCY", { twoHundredDayAverage: 1.1392 }, "1D", { priceDigits: 4 })).toEqual(["200-day average 1.1392"])
-  // 1Y's chart is the 52 weeks, so the average stands where their rule does.
-  expect(says("KO", "EQUITY", { marketCap: 3e11, twoHundredDayAverage: 70 }, "1Y")).toEqual(["Cap 300.0B", "200-day average 70.00"])
-  expect(M.listingFigures(listing("KO", "EQUITY"), null, "1D")).toEqual([])
+const cells = columns => columns.map(pair => figureText(pair.filter(f => f)))
+// Every listing below has been between 80 and 120 in its year.
+const YEAR = { highText: "120.00", highTone: "", lowText: "80.00", lowTone: "" }
+const YEAR_CELLS = ["52W high 120.00", "52W low 80.00"]
+const columnsOf = (quote, sent, more = {}) => cells(M.figureColumns({ quote, day: null, history: null, price: 100, scrubT: 0, year: YEAR, now: 0, roomy: false,
+  fundamentals: sent && figuresSent(quote.symbol, quote.instrumentType, sent), ...more }))
+const AVERAGES = { fiftyDayAverage: 101.5, twoHundredDayAverage: 95.25 }
+
+test("each kind of listing shows its own six figures, and two more in a wide window", () => {
+  const both = (quote, sent) => [columnsOf(quote, sent), columnsOf(quote, sent, { roomy: true })]
+  const company = listing("KO", "EQUITY", { volume: 10.9e6 })
+  // The trailing yield divides pounds by pence, so only Yahoo's own is read.
+  expect(both(company, { ...AVERAGES, averageDailyVolume3Month: 25e6, marketCap: 3e11, trailingPE: 24, dividendYield: 2.82, trailingAnnualDividendYield: 0.0003 })).toEqual([
+    [["Volume 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], YEAR_CELLS],
+    [["Volume 10.9M", "Avg vol 25.0M"], ["Mkt cap 300.0B", "P/E 24.0"], ["Yield 2.82%", "200D avg 95.25"], YEAR_CELLS]])
+  const fund = { ...AVERAGES, averageDailyVolume3Month: 5e7, netExpenseRatio: 0.0945, dividendYield: 1.03, netAssets: 7.8e11, financialCurrency: "USD" }
+  expect(both(listing("SPY", "ETF", { volume: 3e7 }), fund)).toEqual([
+    [["Volume 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], YEAR_CELLS],
+    [["Volume 30.0M", "Avg vol 50.0M"], ["Expense 0.0945%", "Yield 1.03%"], ["Assets 780.0B", "200D avg 95.25"], YEAR_CELLS]])
+  // A coin's volume is money, and says whose. One short of its limit never reads as all out.
+  const coins = listing("BTC-USD", "CRYPTOCURRENCY", { volume: 19.9e9 })
+  expect(both(coins, { ...AVERAGES, averageDailyVolume3Month: 31.1e9, marketCap: 2e12, circulatingSupply: 20_999_999, maxSupply: 21e6 })).toEqual([
+    [["24h vol USD 19.9B", "Avg vol USD 31.1B"], ["Mkt cap 2T", "Supply 20.9M"], YEAR_CELLS],
+    [["24h vol USD 19.9B", "Avg vol USD 31.1B"], ["Mkt cap 2T", "Supply 20.9M"], ["Max supply 21M", "200D avg 95.25"], YEAR_CELLS]])
+  expect(columnsOf(coins, { marketCap: 2e11, circulatingSupply: 122.3e6, maxSupply: 0, ...AVERAGES }, { roomy: true })[2]).toEqual(["Max supply No cap", "200D avg 95.25"])
+  expect(both(listing("GC=F", "FUTURE", { volume: 1e5 }), { ...AVERAGES, averageDailyVolume3Month: 158e3, expireDate: 1803427200, openInterest: 262000 })).toEqual([
+    [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], YEAR_CELLS],
+    [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], ["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]])
+  // An index's volume is its members', and a yield or a currency has none.
+  for (const quote of [listing("^VIX", "INDEX", { currency: "", volume: 1.8e9 }), listing("EURUSD=X", "CURRENCY")])
+    expect(both(quote, { ...AVERAGES, averageDailyVolume3Month: 5e9 })).toEqual(Array(2).fill([["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]))
+})
+
+test("the averages stand in for what Yahoo doesn't send, and the columns close up over the rest", () => {
+  const company = listing("KO", "EQUITY", { volume: 10.9e6 })
+  const usual = { averageDailyVolume3Month: 25e6 }
+  // Zero is no yield, and assets in a currency Yahoo doesn't name are left out.
+  expect(columnsOf(company, { ...AVERAGES, ...usual, marketCap: 3e10, dividendYield: 0 })[1]).toEqual(["Mkt cap 30.0B", "200D avg 95.25"])
+  expect(columnsOf(listing("SCHD", "ETF"), { ...AVERAGES, ...usual, netExpenseRatio: 0.06, netAssets: 7e10 })[1]).toEqual(["Expense 0.06%", "200D avg 95.25"])
+  expect(columnsOf(listing("VWCE.DE", "ETF"), { ...AVERAGES, ...usual })[1]).toEqual(["50D avg 101.50", "200D avg 95.25"])
+  expect(columnsOf(company, { ...AVERAGES, marketCap: 3e10, trailingPE: 24 })[0]).toEqual(["Volume 10.9M", "200D avg 95.25"])
+  expect(columnsOf(company, usual)).toEqual([["Volume 10.9M", "Avg vol 25.0M"], YEAR_CELLS])
+  expect(columnsOf(company, null)).toEqual([["Volume 10.9M"], YEAR_CELLS])
+  expect(columnsOf(company, null, { year: null })).toEqual([["Volume 10.9M"]])
+  // An average in pence never stands beside a price in pounds.
+  expect(columnsOf(listing("SHEL.L", "EQUITY", { currency: "GBP" }), { ...AVERAGES, currency: "GBp" })).toEqual([YEAR_CELLS])
+  expect(M.figureColumns({ quote: null })).toEqual([])
+})
+
+test("no figure moves when the once-a-day ones arrive", () => {
+  const sent = { ...AVERAGES, averageDailyVolume3Month: 25e6, marketCap: 3e11, trailingPE: 24, dividendYield: 2.82 }
+  for (const roomy of [false, true]) for (const quote of [listing("KO", "EQUITY", { volume: 10.9e6 }), listing("KO", "EQUITY"), listing("^VIX", "INDEX")]) {
+    const before = columnsOf(quote, undefined, { roomy }), after = columnsOf(quote, sent, { roomy })
+    expect(before.length).toBe(after.length)
+    before.forEach((pair, c) => pair.forEach((text, r) => expect(after[c][r]).toBe(text)))
+  }
 })
 
 test("a future past its contract's last day shows neither that day nor its open interest", () => {
   const last = Date.UTC(2027, 1, 24) / 1000
-  const gold = figuresSent("GC=F", "FUTURE", { expireDate: last, openInterest: 262000, twoHundredDayAverage: 4254.94 })
-  const on = now => figureText(M.listingFigures(listing("GC=F", "FUTURE"), gold, "1D", false, now))
-  expect(on(last + 20 * HOUR)).toEqual(["Expires 24 Feb", "Open interest 262K"])
-  expect(on(last + 24 * HOUR)).toEqual(["200-day average 4,254.94"])
-})
-
-const rangeSays = o => figureText(M.rangeFigures({ day: null, history: null, ends: null, price: 100, scrubT: 0, fundamentals: null, ...o }))
-
-test("the day's figures are its volume beside its usual, and how far the price is from the high, or past the end it broke", () => {
-  const ends = { high: { p: 105, t: null }, low: { p: 95, t: null } }
-  const stock = listing("KO", "EQUITY", { volume: 10.9e6 })
-  const usual = figuresSent("KO", "EQUITY", { averageDailyVolume3Month: 25e6 })
-  expect(rangeSays({ quote: stock, ends, fundamentals: usual })).toEqual(["Volume 10.9M (44% of avg)", "4.8% below the high"])
-  expect(rangeSays({ quote: stock, ends })).toEqual(["Volume 10.9M", "4.8% below the high"])
-  expect(rangeSays({ quote: stock, ends, price: 106 })[1]).toBe("1.0% above the high")
-  expect(rangeSays({ quote: stock, ends, price: 94 })[1]).toBe("1.1% below the low")
-  expect(rangeSays({ quote: stock, ends, price: 105 })[1]).toBe("At the high")
-  // A coin's volume is money, and says whose.
-  const coinUsual = figuresSent("BTC-USD", "CRYPTOCURRENCY", { averageDailyVolume3Month: 31e9 })
-  expect(rangeSays({ quote: listing("BTC-USD", "CRYPTOCURRENCY", { volume: 19.9e9 }), ends, fundamentals: coinUsual })[0]).toBe("Volume USD 19.9B (64% of avg)")
-  // No volume leaves room for both ends.
-  expect(rangeSays({ quote: listing("^VIX", "INDEX", { volume: 0 }), ends })).toEqual(["4.8% below the high", "5.3% above the low"])
-  expect(rangeSays({ quote: listing("^TNX", "INDEX", { priceDigits: 3 }), ends: { high: { p: 5.076 }, low: { p: 5.054 } }, price: 5.064 }))
-    .toEqual(["0.012 pts below the high", "0.010 pts above the low"])
-})
-
-test("a price is at the high or low only where the two read the same, however near it stands", () => {
-  const near = (quote, high, low, price) => rangeSays({ quote, ends: { high: { p: high }, low: { p: low } }, price })
-  const euro = listing("EURUSD=X", "CURRENCY", { priceDigits: 4 })
-  expect(near(euro, 1.0707, 1.0703, 1.0705)).toEqual(["<0.1% below the high", "<0.1% above the low"])
-  expect(near(euro, 1.0707, 1.0621, 1.06211)[1]).toBe("At the low")
-  const stock = listing("KO", "EQUITY", { volume: 1e6 })
-  expect(near(stock, 105, 100, 99.96)[1]).toBe("<0.1% below the low")
-  expect(near(stock, 96.479, 90, 96.48)[1]).toBe("At the high")
-  expect(near(listing("^TNX", "INDEX", { priceDigits: 3 }), 5.076, 5.054, 5.075)[0]).toBe("0.001 pts below the high")
+  const on = now => columnsOf(listing("GC=F", "FUTURE", { volume: 1e5 }), { ...AVERAGES, averageDailyVolume3Month: 158e3, expireDate: last, openInterest: 262000 }, { now })[1]
+  expect(on(last + 20 * HOUR)).toEqual(["Expires 24 Feb", "Open int 262K"])
+  expect(on(last + 24 * HOUR)).toEqual(["50D avg 101.50", "200D avg 95.25"])
 })
 
 const dailyBars = (count, range, bar) => M.parseHistory(historyBody({
@@ -2403,34 +2408,22 @@ const dailyBars = (count, range, bar) => M.parseHistory(historyBody({
     [name, Array.from({ length: count }, (_, i) => ({ open: 100, high: 101, low: 99, close: 100, volume: 2e6, ...bar(i) })[name])]))
 }), range)
 
-test("a range says how far off its ends the price is, with a usual day's volume, or on the long ranges the even yearly move", () => {
-  const ends = { high: { p: 125 }, low: { p: 80 } }
-  const year = dailyBars(60, "1Y", () => ({}))
-  expect(rangeSays({ quote: listing("KO", "EQUITY"), history: year, ends })).toEqual(["20% below the high", "Volume 2.0M a day", "25% above the low"])
-  const quiet = dailyBars(60, "1Y", () => ({ volume: 0 }))
-  expect(rangeSays({ quote: listing("^VIX", "INDEX"), history: quiet, ends })).toEqual(["20% below the high", "25% above the low"])
-  const years = weeks => dailyBars(weeks, "5Y", () => ({}))
-  expect(rangeSays({ quote: listing("KO", "EQUITY"), history: years(209), ends })).toEqual(["20% below the high", "Up 19% a year"])
-  // A rate that reads zero goes neither up nor down.
-  expect([50.02, 49.98].map(price => rangeSays({ quote: listing("KO", "EQUITY"), history: years(209), ends, price })[1])).toEqual(["0.0% a year", "0.0% a year"])
-  // Under two years a yearly rate would dress up a short move.
-  expect(rangeSays({ quote: listing("KO", "EQUITY"), history: years(80), ends })).toEqual(["20% below the high", "25% above the low"])
-  // No one holds a volatility index.
-  expect(rangeSays({ quote: listing("^VIX", "INDEX"), history: years(209), ends })).toEqual(["20% below the high", "25% above the low"])
-})
-
-test("a scrub says what has happened since, with that bar's volume where Yahoo counts it honestly", () => {
+test("a scrub turns the first figures to what has happened since, with that bar's volume where Yahoo counts it honestly, and holds the rest still", () => {
   const t = at(WED, "10:00")
   const day = { ...usStock("KO"), points: [{ t: t - 3 * HOUR, p: 80 }, { t, p: 100, v: 5e5 }, { t: t + 300, p: 104 }] }
-  const since = (scrubT, quote = listing("KO", "EQUITY"), price = 110) => rangeSays({ quote, day, price, scrubT })
-  expect(since(t)).toEqual(["Since then +10.00%", "Volume 500K in 5 min"])
+  const sent = { ...AVERAGES, averageDailyVolume3Month: 25e6, marketCap: 3e11, trailingPE: 24 }
+  const company = listing("KO", "EQUITY", { volume: 10.9e6 })
+  const since = (scrubT, more) => columnsOf(company, sent, { day, price: 110, scrubT, ...more })
+  const rest = since(0)
+  expect(since(t)).toEqual([["Since then +10.00%", "5 min vol 500K"], ...rest.slice(1)])
   // Before the bell Yahoo counts none.
-  expect(since(t - 3 * HOUR)).toEqual(["Since then +37.50%"])
-  const tone = M.rangeFigures({ quote: listing("KO", "EQUITY"), day, history: null, ends: null, price: 90, scrubT: t, fundamentals: null })[0].tone
-  expect(tone).toBe("down")
+  expect(since(t - 3 * HOUR)).toEqual([["Since then +37.50%"], ...rest.slice(1)])
   const year = dailyBars(60, "1Y", i => ({ volume: i === 3 ? 0 : 2e6 }))
-  const on = i => rangeSays({ quote: listing("KO", "EQUITY"), history: year, scrubT: year.bars[i].t, price: 110 })
-  expect([on(2), on(3)]).toEqual([["Since then +10.00%", "Volume 2.0M that day"], ["Since then +10.00%"]])
+  const on = i => since(year.bars[i].t, { history: year })[0]
+  expect([on(2), on(3)]).toEqual([["Since then +10.00%", "Day vol 2.0M"], ["Since then +10.00%"]])
+  expect(columnsOf(listing("^VIX", "INDEX"), sent, { day, price: 90, scrubT: t - 3 * HOUR })).toEqual([["Since then +12.50%"], YEAR_CELLS])
+  const tone = M.figureColumns({ quote: company, day, history: null, price: 90, scrubT: t, fundamentals: null, year: null })[0][0].tone
+  expect(tone).toBe("down")
 })
 
 test("a low in another unit never sets a range's scale, and a sharp spike that may have traded does", () => {
@@ -2501,15 +2494,6 @@ test("the ruler's two prices never touch or leave the chart, however close its e
     expect(labels.low).toBeLessThanOrEqual(height - 1)
     expect(labels.low - labels.high).toBeGreaterThanOrEqual(apart - 1e-9)
   }
-})
-
-test("a line too short for its figures leaves out the spare ones first, then the last, and never cuts one", () => {
-  const figures = [{ width: 40, spare: false }, { width: 30, spare: true }, { width: 50, spare: false }]
-  expect(M.fitLine(figures, 200, 10, false)).toEqual([0, 50, 90])
-  expect(M.fitLine(figures, 200, 10, true)).toEqual([0, 50, 150])
-  expect(M.fitLine(figures, 110, 10, false)).toEqual([0, -1, 50])
-  expect(M.fitLine(figures, 60, 10, false)).toEqual([0, -1, -1])
-  expect(M.fitLine(figures, 20, 10, false)).toEqual([-1, -1, -1])
 })
 
 test("the once-a-day figures wanted are the charted listings', the featured one first, each once its quote is in", () => {
@@ -2738,11 +2722,11 @@ test("a hostile cap and P/E answer leaves the figures it would have fed unknown,
   const figures = {
     cap: { value: 4e12, price: 250, currency: "USD", quoteCurrency: "USD" },
     pe: { ratio: 35, price: 250, quoteCurrency: "USD" },
-    averageVolume: null, average200: null, dividendYield: null, fee: null, assets: null, supply: null, openInterest: null, expires: null,
+    averageVolume: null, average50: null, average200: null, dividendYield: null, fee: null, assets: null, supply: null, openInterest: null, expires: null,
     sales: null
   }
   const posing = Object.fromEntries(["marketCap", "trailingPE", "epsTrailingTwelveMonths", "revenue", "financialCurrency", "averageDailyVolume3Month",
-    "twoHundredDayAverage", "dividendYield", "netExpenseRatio", "netAssets", "circulatingSupply", "maxSupply", "openInterest", "expireDate"].map(f => [f, POSING]))
+    "fiftyDayAverage", "twoHundredDayAverage", "dividendYield", "netExpenseRatio", "netAssets", "circulatingSupply", "maxSupply", "openInterest", "expireDate"].map(f => [f, POSING]))
   const cases = [
     { name: "an answer, as sent", call: read, answer: quoteAnswer(), want: figures },
     { name: "the result list posing", call: read, answer: quoteAnswer(r => { r.result = POSING }) },
@@ -3437,7 +3421,7 @@ test("remote input validation rejects bad volumes, traversal/control symbols, hu
     price: 100, marketTime: null, points: [], session: {}
   }
   const badCap = { cap: { value: 1e12, price: 0, currency: "USD", quoteCurrency: "USD" }, pe: null }
-  expect(M.listingFigures(zeroAnchorQuote, badCap, "1D")).toEqual([])
+  expect(M.listingFigures(zeroAnchorQuote, badCap)).toEqual([])
 
   const edgeTime = "+275760-09-13T00:00:00.000Z"
   const rhHist = O.overnightAnswer([{ symbol: "AAPL", historicals: [{ begins_at: edgeTime, close_price: "100", session: "overnight", interpolated: false }] }], ["AAPL"], 0)

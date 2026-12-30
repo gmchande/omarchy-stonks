@@ -65,12 +65,10 @@ Item {
   property bool replayRunning: false
   property var rangeOptions: []
   property string range: "1D"
-  // The chart's high and low (`Ruler`), and the two lines under it
+  // The chart's high and low (`Ruler`), and the figures under it
   // (`InfoTable`).
   property var endMarks: null
-  property var rangeFigures: []
-  property var listingFigures: []
-  property var year: null
+  property var figureColumns: []
   readonly property bool roomy: infoBlock.roomy
   property string baselineText: ""
   // The clock, by which the hero's overnight trade is old.
@@ -101,7 +99,6 @@ Item {
   function settle() {
     heroItem.settle()
     rangeRow.settle()
-    infoBlock.settle()
     if (chart && !chart.grid) chart.settle()
   }
 
@@ -343,18 +340,13 @@ Item {
       onSelected: function(value) { root.rangeRequested(value) }
     }
 
-    // Always two lines, so the list keeps its place.
     InfoTable {
       id: infoBlock
       width: parent.width
       height: implicitHeight
       objectName: "infoTable"
-      range: root.rangeFigures
-      listing: root.listingFigures
-      year: root.year
+      columns: root.figureColumns
       look: root.look
-      seen: root.seen
-      still: root.still
 
       Rectangle {
         anchors.fill: parent

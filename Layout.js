@@ -174,25 +174,6 @@ function rulerLabels(high, low, height, rise, apart) {
   return { high: top, low: Math.min(height - 1, Math.max(top + apart, bottom)) }
 }
 
-// Where each of a line's figures starts, `{ width, spare }` each, whole or
-// left out (-1): a spare one goes first, then the last. They run from the
-// left `gap` apart, and with `spread` the last ends the line.
-function fitLine(figures, room, gap, spread) {
-  var kept = figures.map(function(f, i) { return i })
-  var length = function() { return kept.reduce(function(sum, i) { return sum + figures[i].width + gap }, -gap) }
-  while (kept.length && length() > room) {
-    var spare = kept.filter(function(i) { return figures[i].spare })
-    kept.splice(spare.length ? kept.indexOf(spare[spare.length - 1]) : kept.length - 1, 1)
-  }
-  var out = figures.map(function() { return -1 })
-  var x = 0
-  kept.forEach(function(i, n) {
-    out[i] = spread && n > 0 && n === kept.length - 1 ? room - figures[i].width : x
-    x += figures[i].width + gap
-  })
-  return out
-}
-
 
 // ---- Row order & scroll
 

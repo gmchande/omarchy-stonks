@@ -253,7 +253,6 @@ Harness {
             var a = root.find(body, "animal"); if (a) a.seen = false
             var sc = root.find(body, "smoothChart"); if (sc) sc.still = true
             var rc = root.find(body, "retroChart"); if (rc) rc.still = true
-            var yr = root.find(body, "yearRule"); if (yr) yr.seen = false
           }
         }
       }

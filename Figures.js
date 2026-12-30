@@ -666,36 +666,52 @@ function fileSymbol(symbol) {
   return String(symbol).toLowerCase().replace(/[^a-z0-9.-]/g, "").slice(0, 32) || "chart"
 }
 
-// ---- The two lines under the chart
+// ---- The figures under the chart
 
-// Each figure is dim words, the figure, and dim words after it: `label`,
-// `value` and `note`, with a `tone` where it is a move. A line too short for
-// all of them leaves out the `spare` ones first (`Layout.fitLine`). What
-// isn't known has no figure.
-function figure(label, value, note, extra) {
-  return Object.assign({ label: label, value: value, note: note || "", tone: "", spare: false }, extra)
+// A figure by its everyday name, with a `tone` where it is a move or a mark
+// just reached. What isn't known has no figure.
+function figure(label, value, tone) {
+  return { label: label, value: value, tone: tone || "" }
 }
 
-function plainPercent(value) {
-  var abs = Math.abs(value)
-  return abs < 9.95 ? abs.toFixed(1) + "%" : Format.grouped(String(Math.round(abs))) + "%"
+// The figures in columns of two, the same on every range: how busy the
+// listing is, what it is, and its 52 weeks. `o`: the `quote`, the `day`
+// drawn, its range's `history` (null on 1D), the once-a-day `fundamentals`
+// (undefined until Yahoo first answers), the newest `price`, the moment
+// scrubbed (`scrubT`, 0 for none), its `year` (`yearRange`), `now`, and
+// whether there is room for one more column (`roomy`).
+//
+// The 50- and 200-day averages stand in for what Yahoo doesn't send, and the
+// columns close up over what is still missing. Until Yahoo answers, its
+// figures' places stay empty, so the others don't move when they come. A
+// scrub turns the first column to what has happened since.
+function figureColumns(o) {
+  if (!o.quote) return []
+  var waiting = o.fundamentals === undefined
+  var counted = countsVolume(o.quote)
+  var room = counted && o.roomy ? 4 : 2
+  var busy = counted ? volumeFigures(o) : []
+  var about = listingFigures(o.quote, o.fundamentals, o.now).slice(0, room)
+  var averages = averageFigures(o.quote, o.fundamentals)
+  // With room for one, the longer says more.
+  if (room - about.length < 2) averages.reverse()
+  while (about.length < room && averages.length) about.push(averages.shift())
+  if (busy.length === 1 && averages.length) busy.push(averages.shift())
+  if (waiting) {
+    while (counted && busy.length < 2) busy.push(null)
+    while (about.length < room) about.push(null)
+  }
+  var year = o.year ? [figure("52W high", o.year.highText, o.year.highTone), figure("52W low", o.year.lowText, o.year.lowTone)] : []
+  var columns = pairs(busy).concat(pairs(about), pairs(year))
+  var since = o.scrubT ? sinceFigures(o) : []
+  if (since.length) columns[0] = pairs(since)[0]
+  return columns
 }
 
-// How far `price` is from the high or the low (`end`), as both read on
-// screen, and at it only where they read the same: in points for a Treasury
-// yield, whose percent of a percent says little.
-function fromEnd(quote, price, end, name) {
-  var from = Quote.yearPrice(end, quote.priceDigits)
-  var gap = Quote.yearPrice(price, quote.priceDigits) - from
-  if (gap === 0) return figure("At the " + name, "")
-  var share = plainPercent(gap / from * 100)
-  return figure("", Quote.treasuryYield(quote) ? Math.abs(gap).toFixed(3) + " pts" : share === "0.0%" ? "<0.1%" : share,
-    (gap > 0 ? "above" : "below") + " the " + name)
-}
-
-// A coin's volume is money, so it names its currency.
-function volumeText(quote, volume) {
-  return (quote.crypto && quote.currency ? quote.currency + " " : "") + Format.compactNumber(volume)
+function pairs(figures) {
+  var out = []
+  for (var i = 0; i < figures.length; i += 2) out.push([figures[i], figures[i + 1] || null])
+  return out
 }
 
 // Yahoo's volume for an index is its members', and a yield or a currency has
@@ -704,89 +720,93 @@ function countsVolume(quote) {
   return ["EQUITY", "ETF", "CRYPTOCURRENCY", "FUTURE"].indexOf(quote.instrumentType) >= 0
 }
 
-// What the range on show did, and under a scrub what has happened since. `o`:
-// the `quote`, the `day` drawn, its range's `history` (null on 1D), the
-// chart's `ends`, the newest `price`, the moment scrubbed (`scrubT`, 0 for
-// none) and the once-a-day `fundamentals`.
-function rangeFigures(o) {
-  if (!o.quote || !Format.isFiniteNumber(o.price)) return []
-  if (o.scrubT) return sinceFigures(o)
-  return o.history ? historyFigures(o) : dayFigures(o)
+// A coin's volume is money, so it names its currency.
+function volumeText(quote, volume) {
+  return (quote.crypto && quote.currency ? quote.currency + " " : "") + Format.compactNumber(volume)
 }
 
-function dayFigures(o) {
-  var quote = o.quote
+function volumeFigures(o) {
   var out = []
   // A day held through the next one's first minutes has no count of its own.
-  var volume = o.day && o.day.held ? o.day.volume : quote.volume
-  if (countsVolume(quote) && volume > 0) {
-    var usual = o.fundamentals ? o.fundamentals.averageVolume : null
-    var share = usual > 0 ? Math.round(volume / usual * 100) : null
-    out.push(figure("Volume", volumeText(quote, volume),
-      share === null ? "" : "(" + (share < 1 ? "<1" : Format.grouped(String(share))) + "% of avg)"))
-  }
-  if (!o.ends) return out
-  var high = fromEnd(quote, o.price, o.ends.high.p, "high")
-  var low = fromEnd(quote, o.price, o.ends.low.p, "low")
-  // Beside the volume there's room for one: the end the price has passed.
-  if (out.length) out.push(o.price < o.ends.low.p ? low : high)
-  else out.push(high, low)
+  var volume = o.day && o.day.held ? o.day.volume : o.quote.volume
+  var usual = o.fundamentals ? o.fundamentals.averageVolume : null
+  if (volume > 0) out.push(figure(o.quote.crypto ? "24h vol" : "Volume", volumeText(o.quote, volume)))
+  if (usual > 0) out.push(figure("Avg vol", volumeText(o.quote, usual)))
   return out
 }
 
-var FULL_DAYS = 5
-var YEAR = 365.25 * 24 * 60 * 60
-
-function historyFigures(o) {
-  var quote = o.quote
-  var history = o.history
-  var out = o.ends ? [fromEnd(quote, o.price, o.ends.high.p, "high")] : []
-  var log = History.HISTORY_RANGES[history.range].scale === "log"
-  if (log) {
-    var growth = yearlyGrowth(o)
-    if (growth !== null) {
-      var rate = plainPercent(growth)
-      out.push(figure(rate === "0.0%" ? "" : growth < 0 ? "Down" : "Up", rate, "a year"))
-    }
-  } else if (history.interval === "1d" && countsVolume(quote)) {
-    // Full days alone: the newest may still be trading.
-    var volumes = history.bars.slice(0, History.ownLast(history)).map(function(bar) { return History.barVolume(history, bar) })
-      .filter(function(volume) { return volume !== null })
-    if (volumes.length >= FULL_DAYS)
-      out.push(figure("Volume", volumeText(quote, volumes.reduce(function(a, b) { return a + b }, 0) / volumes.length), "a day"))
+// What people look up for each kind of listing, first things first. Past a
+// contract's last day by `now`, its future trades the next, whose figures
+// aren't in yet.
+function listingFigures(quote, fundamentals, now) {
+  if (!quote || !fundamentals) return []
+  var head = Quote.headlineQuote(quote)
+  var price = head ? head.price : null
+  var out = []
+  var kind = quote.instrumentType
+  if (kind === "EQUITY" || kind === "CRYPTOCURRENCY") {
+    var cap = Quote.capValue(fundamentals, price, quote.currency)
+    var code = cap !== null ? fundamentals.cap.currency : ""
+    if (cap !== null) out.push(figure("Mkt cap", (code && code !== quote.currency ? code + " " : "") + Format.compactNumber(cap)))
   }
-  // Years on, a price is so far above its low that the gap says nothing.
-  if (o.ends && (!log || (out.length < 2 && o.price < o.ends.low.p * 3)))
-    out.push(fromEnd(quote, o.price, o.ends.low.p, "low"))
+  if (kind === "EQUITY") {
+    var pe = Quote.peRatio(fundamentals, price, quote.currency)
+    var ps = pe === null ? Quote.psRatio(fundamentals, price, quote.currency) : null
+    if (pe !== null) out.push(figure("P/E", Quote.peText(pe)))
+    else if (ps !== null) out.push(figure("P/S", Quote.psText(ps)))
+  }
+  if (kind === "ETF" && fundamentals.fee > 0) out.push(figure("Expense", Number(fundamentals.fee.toFixed(4)) + "%"))
+  if ((kind === "EQUITY" || kind === "ETF") && fundamentals.dividendYield > 0)
+    out.push(figure("Yield", fundamentals.dividendYield.toFixed(2) + "%"))
+  if (kind === "ETF" && fundamentals.assets) {
+    var assets = fundamentals.assets
+    out.push(figure("Assets", (assets.currency !== quote.currency ? assets.currency + " " : "") + Format.compactNumber(assets.value)))
+  }
+  if (kind === "CRYPTOCURRENCY" && fundamentals.supply) {
+    var supply = fundamentals.supply
+    out.push(figure("Supply", roundedDown(supply.value)))
+    if (supply.uncapped) out.push(figure("Max supply", "No cap"))
+    else if (supply.most !== null && supply.value <= supply.most)
+      out.push(figure("Max supply", Format.compactNumber(supply.most).replace(".0", "")))
+  }
+  var over = fundamentals.expires && now >= fundamentals.expires + 24 * 60 * 60
+  if (kind === "FUTURE" && fundamentals.expires && !over) {
+    var day = new Date(fundamentals.expires * 1000)
+    out.push(figure("Expires", day.getUTCDate() + " " + Format.sentenceCase(Format.MONTHS[day.getUTCMonth()])))
+  }
+  if (kind === "FUTURE" && fundamentals.openInterest > 0 && !over)
+    out.push(figure("Open int", Format.compactNumber(fundamentals.openInterest)))
   return out
 }
 
-// The even yearly rate from the range's start to now, for what an owner can
-// hold: an index of shares, which has a volume, but not a volatility index.
-// Null under two years, where a yearly rate would dress up a short move.
-function yearlyGrowth(o) {
-  var kind = o.quote.instrumentType
-  var held = kind === "EQUITY" || kind === "ETF" || kind === "CRYPTOCURRENCY"
-    || (kind === "INDEX" && !!o.fundamentals && o.fundamentals.averageVolume > 0)
-  var bars = History.drawnBars(o.history)
-  if (!held || !bars.length || !(o.history.baseline > 0)) return null
-  var years = (bars[bars.length - 1].t - bars[0].t) / YEAR
-  return years >= 2 ? (Math.pow(o.price / o.history.baseline, 1 / years) - 1) * 100 : null
+// So a coin never reads as all out before it is.
+function roundedDown(count) {
+  var step = count >= 1e12 ? 1e10 : count >= 1e9 ? 1e8 : count >= 1e6 ? 1e5 : count >= 1e3 ? 1e3 : 1
+  return Format.compactNumber(Math.floor(count / step) * step)
 }
 
-var BAR_SPANS = { "15m": "in 15 min", "30m": "in 30 min", "1h": "that hour", "1d": "that day", "1wk": "that week", "1mo": "that month", "3mo": "that quarter" }
+function averageFigures(quote, fundamentals) {
+  if (!fundamentals) return []
+  return [["50D avg", fundamentals.average50], ["200D avg", fundamentals.average200]]
+    // An index's points have no currency to match.
+    .filter(function(named) { return named[1] && (quote.instrumentType === "INDEX" || named[1].quoteCurrency === quote.currency) })
+    .map(function(named) { return figure(named[0], Quote.priceText(quote, Quote.yearPrice(named[1].price, quote.priceDigits))) })
+}
 
+var BAR_VOLUMES = { "15m": "15 min vol", "30m": "30 min vol", "1h": "Hour vol", "1d": "Day vol", "1wk": "Week vol", "1mo": "Month vol", "3mo": "Quarter vol" }
+
+// The move from the moment scrubbed to now, and that bar's volume.
 function sinceFigures(o) {
-  var quote = o.quote
+  if (!Format.isFiniteNumber(o.price)) return []
   var bar = o.history ? History.historyBarAt(o.history, History.historyFraction(o.history, o.scrubT)) : null
   var then = bar ? bar.c : o.day ? Quote.readingAt(o.day, o.scrubT).price : null
   var out = []
   if (Format.isFiniteNumber(then) && then > 0) {
     var move = Quote.change({ prevClose: then }, o.price)
-    out.push(figure("Since then", Format.pct(move.pct), "", { tone: Format.changeTone(move, "pct") }))
+    out.push(figure("Since then", Format.pct(move.pct), Format.changeTone(move, "pct")))
   }
   var volume = bar ? History.barVolume(o.history, bar) : dayBarVolume(o.day, o.scrubT)
-  if (volume !== null) out.push(figure("Volume", volumeText(quote, volume), bar ? BAR_SPANS[o.history.interval] : "in 5 min"))
+  if (volume !== null) out.push(figure(bar ? BAR_VOLUMES[o.history.interval] : "5 min vol", volumeText(o.quote, volume)))
   return out
 }
 
@@ -797,87 +817,27 @@ function dayBarVolume(day, t) {
   return null
 }
 
-// What the listing is, the same on every range but one: 1Y's chart already
-// is the 52 weeks, so the 200-day average stands where their rule does
-// (`yearRange`). It is also what an index, a yield or a currency has, and
-// where the window has room for one more (`roomy`), what any listing has. Past
-// a contract's last day by `now`, its future trades the next, whose figures
-// aren't in yet.
-function listingFigures(quote, fundamentals, range, roomy, now) {
-  if (!quote || !fundamentals) return []
+// The 52-week high and low, null where Yahoo has none. A trade Stonks shows
+// past Yahoo's marks widens them, as the day does: Yahoo's leave out the
+// night and the hours around the session. A longer range never stands in:
+// its ends can be older than a year. Trades compare at the listing's
+// decimals, so float noise never passes a mark.
+function yearRange(quote, trades) {
+  if (!quote || !Format.isFiniteNumber(quote.fiftyTwoWeekLow) || !Format.isFiniteNumber(quote.fiftyTwoWeekHigh)) return null
   var head = Quote.headlineQuote(quote)
-  var price = head ? head.price : null
-  var out = []
-  var kind = quote.instrumentType
-  if (kind === "EQUITY" || kind === "CRYPTOCURRENCY") {
-    var cap = Quote.capValue(fundamentals, price, quote.currency)
-    var code = cap !== null ? fundamentals.cap.currency : ""
-    if (cap !== null) out.push(figure("Cap", (code && code !== quote.currency ? code + " " : "") + Format.compactNumber(cap)))
-  }
-  if (kind === "EQUITY") {
-    var pe = Quote.peRatio(fundamentals, price, quote.currency)
-    var ps = pe === null ? Quote.psRatio(fundamentals, price, quote.currency) : null
-    if (pe !== null) out.push(figure("P/E", Quote.peText(pe)))
-    else if (ps !== null) out.push(figure("P/S", Quote.psText(ps)))
-  }
-  if (kind === "ETF" && fundamentals.fee > 0) out.push(figure("Fee", Number(fundamentals.fee.toFixed(4)) + "%"))
-  if ((kind === "EQUITY" || kind === "ETF") && fundamentals.dividendYield > 0)
-    out.push(figure("Yield", fundamentals.dividendYield.toFixed(2) + "%", "", { spare: kind === "EQUITY" }))
-  if (kind === "ETF" && fundamentals.assets) {
-    var assets = fundamentals.assets
-    out.push(figure("Assets", (assets.currency !== quote.currency ? assets.currency + " " : "") + Format.compactNumber(assets.value), "", { spare: true }))
-  }
-  if (kind === "CRYPTOCURRENCY" && fundamentals.supply) out.push(supplyFigure(fundamentals.supply))
-  var over = fundamentals.expires && now >= fundamentals.expires + 24 * 60 * 60
-  if (kind === "FUTURE" && fundamentals.expires && !over) {
-    var day = new Date(fundamentals.expires * 1000)
-    out.push(figure("Expires", day.getUTCDate() + " " + Format.sentenceCase(Format.MONTHS[day.getUTCMonth()])))
-  }
-  if (kind === "FUTURE" && fundamentals.openInterest > 0 && !over)
-    out.push(figure("Open interest", Format.compactNumber(fundamentals.openInterest), "", { spare: true }))
-  var average = fundamentals.average200
-  // An index's points have no currency to match.
-  if (average && (kind === "INDEX" || average.quoteCurrency === quote.currency) && (range === "1Y" || roomy || !out.length))
-    out.push(figure("200-day average", Quote.priceText(quote, Quote.yearPrice(average.price, quote.priceDigits)), "", { spare: range !== "1Y" && out.length > 0 }))
-  return out
-}
-
-// Rounded down, so a coin never reads as all out before it is.
-function supplyFigure(supply) {
-  if (supply.most !== null && supply.value <= supply.most)
-    return figure("Supply", (Math.floor(supply.value / supply.most * 1000) / 10).toFixed(1) + "%", "of " + Format.compactNumber(supply.most).replace(".0", ""))
-  return figure("Supply", Format.compactNumber(supply.value), supply.uncapped ? "no cap" : "")
-}
-
-// A trade Stonks shows past Yahoo's marks widens the 52 weeks, as the day
-// does: Yahoo's leave out the night and the hours around the session. A
-// longer range never stands in: its ends can be older than a year. Trades
-// compare at the listing's decimals, so float noise never passes a mark.
-function yearRange(quote, trades, newest) {
-  if (!quote) return null
-  var q = quote
-  var head = Quote.headlineQuote(q)
-  var reads = function(v) { return Quote.yearPrice(v, q.priceDigits) }
-  var both = Format.isFiniteNumber(q.fiftyTwoWeekLow) && Format.isFiniteNumber(q.fiftyTwoWeekHigh)
-  var low = null
-  var high = null
+  var reads = function(v) { return Quote.yearPrice(v, quote.priceDigits) }
+  var low = reads(quote.fiftyTwoWeekLow)
+  var high = reads(quote.fiftyTwoWeekHigh)
   var atHigh = false
   var atLow = false
-  if (both) {
-    low = reads(q.fiftyTwoWeekLow)
-    high = reads(q.fiftyTwoWeekHigh)
-    if (Format.isFiniteNumber(q.dayHigh) && reads(q.dayHigh) >= high) { high = reads(q.dayHigh); atHigh = true }
-    if (Format.isFiniteNumber(q.dayLow) && reads(q.dayLow) <= low) { low = reads(q.dayLow); atLow = true }
-    ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
-      if (!trade || !Format.isFiniteNumber(trade.p)) return
-      var price = reads(trade.p)
-      if (price > high) { high = price; atHigh = true }
-      if (price < low) { low = price; atLow = true }
-    })
-  }
-  var current = newest && Format.isFiniteNumber(newest.p) ? newest.p : (head ? head.price : null)
-  var line = Quote.infoRange(q, low, high, current)
-  if (atHigh) line.highTone = "up"
-  if (atLow) line.lowTone = "down"
-  return line
+  if (Format.isFiniteNumber(quote.dayHigh) && reads(quote.dayHigh) >= high) { high = reads(quote.dayHigh); atHigh = true }
+  if (Format.isFiniteNumber(quote.dayLow) && reads(quote.dayLow) <= low) { low = reads(quote.dayLow); atLow = true }
+  ;(head ? [{ p: head.price }] : []).concat(trades || []).forEach(function(trade) {
+    if (!trade || !Format.isFiniteNumber(trade.p)) return
+    var price = reads(trade.p)
+    if (price > high) { high = price; atHigh = true }
+    if (price < low) { low = price; atLow = true }
+  })
+  return { low: low, high: high, lowText: Quote.priceText(quote, low), highText: Quote.priceText(quote, high),
+    lowTone: atLow ? "down" : "", highTone: atHigh ? "up" : "" }
 }

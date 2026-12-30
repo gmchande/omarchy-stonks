@@ -9,7 +9,7 @@ var HISTORY_INTERVALS = {
   "5d": "15m", "1mo": "1h", "3mo": "1d", "6mo": "1d",
   "ytd": "1d", "1y": "1d", "5y": "1wk", "max": "1mo"
 }
-var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency,averageDailyVolume3Month,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate"
+var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency,averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate"
 
 function parseUrl(raw) {
   var m = /^https:\/\/([^/?#:@]+)(\/[^?#]*)?(?:\?([^#]*))?$/.exec(String(raw || ""))

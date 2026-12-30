@@ -250,15 +250,13 @@ Item {
   readonly property int featuredToday: featuredQuote ? Figures.exchangeDay(featuredQuote, now, calendars) : 0
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var newestPrice: featuredQuote ? Quote.restingRead(featuredQuote, featuredNewest).price : null
-  readonly property var fundamentals: fundamentalsEntry ? fundamentalsEntry.fundamentals : null
+  readonly property var fundamentals: fundamentalsEntry ? fundamentalsEntry.fundamentals : undefined
   readonly property var chartEnds: featuredGeometry ? featuredGeometry.ends : null
   readonly property var endMarks: Figures.endMarks(featuredQuote, featuredDay, historyShown ? history : null, chartEnds, newestPrice, calendars)
-  // A range on its way says nothing yet, and a failed one shows the day.
-  readonly property var rangeFigures: chart || range === "1D" ? Figures.rangeFigures({ quote: featuredQuote, day: featuredDay,
-    history: historyShown ? history : null, ends: chartEnds, price: newestPrice, scrubT: scrubShown, fundamentals: fundamentals }) : []
-  readonly property string figuresRange: historyShown ? history.range : chart ? "1D" : range
-  readonly property var listingFigures: Figures.listingFigures(featuredQuote, fundamentals, figuresRange, heroBand.roomy, minuteNow)
-  readonly property var yearRange: figuresRange === "1Y" ? null : Figures.yearRange(featuredQuote, shownTrades, featuredNewest)
+  readonly property var yearRange: Figures.yearRange(featuredQuote, shownTrades)
+  readonly property var figureColumns: Figures.figureColumns({ quote: featuredQuote, day: featuredDay,
+    history: historyShown ? history : null, fundamentals: fundamentals, price: newestPrice, scrubT: scrubShown,
+    year: yearRange, now: minuteNow, roomy: heroBand.roomy })
   readonly property string baselineText: Figures.stripLabel(historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))
 
@@ -1001,7 +999,7 @@ Item {
     arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight()); replayRunning: motion.replayRunning
     rangeOptions: root.rangeOptions; range: root.range; endMarks: root.endMarks
-    rangeFigures: root.rangeFigures; listingFigures: root.listingFigures; year: root.yearRange
+    figureColumns: root.figureColumns
     baselineText: root.baselineText; now: root.now
     changeCycles: !root.historyShown && (!!root.chart || root.range === "1D")
     onChangeClicked: root.cycleChangeMode()

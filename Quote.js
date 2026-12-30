@@ -288,10 +288,6 @@ function priceText(quote, value) {
   return treasuryYield(quote) ? Format.money(value, 3) + "%" : Format.money(value, quote.priceDigits)
 }
 
-function infoRange(quote, low, high, price) {
-  return Format.infoRange(low, high, price, function(value) { return priceText(quote, value) })
-}
-
 // Yahoo's year bars can give a half-cent as a single-precision float
 // (13.8549995 for 13.855). Round a tie as the quote does.
 function yearPrice(value, digits) {
@@ -1244,7 +1240,7 @@ function bucketTimes(times) {
 
 // ---- Fundamentals
 
-// Market cap, P/E and sales from Yahoo's v7/finance/quote, plus the 52-week line.
+// A listing's once-a-day figures, from Yahoo's v7/finance/quote.
 // Market cap and the ratios move with the live price. Sales stay fixed.
 // Knows nothing of sessions or charts.
 
@@ -1252,7 +1248,7 @@ var COOKIE_URL = "https://fc.yahoo.com"
 var CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
 var QUOTE_URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 var QUOTE_FIELDS = "symbol,quoteType,currency,regularMarketPrice,marketCap,epsTrailingTwelveMonths,trailingPE,revenue,financialCurrency"
-  + ",averageDailyVolume3Month,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets"
+  + ",averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,dividendYield,netExpenseRatio,netAssets"
   + ",circulatingSupply,maxSupply,openInterest,expireDate"
 
 // One symbol is asked; a small bound keeps a hostile response list cheap.
@@ -1393,12 +1389,16 @@ function parseFundamentals(json, symbol) {
     : null
   var netAssets = knownFundamental(item.netAssets)
   var circulating = knownFundamental(item.circulatingSupply)
-  var average = knownPrice(item.twoHundredDayAverage)
+  var average = function(sent) {
+    var price = knownPrice(sent)
+    return price !== null ? { price: price, quoteCurrency: rawCurrency } : null
+  }
   var figures = {
     cap: cap,
     pe: pe,
     averageVolume: knownFundamental(item.averageDailyVolume3Month),
-    average200: average !== null ? { price: average, quoteCurrency: rawCurrency } : null,
+    average50: average(item.fiftyDayAverage),
+    average200: average(item.twoHundredDayAverage),
     dividendYield: knownPercent(item.dividendYield),
     fee: knownPercent(item.netExpenseRatio),
     assets: netAssets !== null && finCurrency ? { value: netAssets, currency: finCurrency } : null,

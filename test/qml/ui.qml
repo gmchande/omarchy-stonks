@@ -270,7 +270,7 @@ Harness {
         var midMetaOk = midMetaText.indexOf("USD") >= 0
         var midNoteOk = midNoteText === "LOADING 1Y…"
         var midNoFakeMove = midChangeText === ""
-        var midFiguresOk = midBody.listingFigures.length > 0 && midBody.rangeFigures.length === 0
+        var midFiguresOk = midBody.figureColumns.length > 0 && harness.find(midBody, "figureColumn").visible
         var warmDiag = { range: warmSvc.view.range, hasChart: !!warmSvc.view.chart,
           hasFund: !!warmSvc.fundamentals.NVDA, hasOver: !!warmSvc.overnightEntries.NVDA }
         midBody.destroy()
@@ -586,7 +586,7 @@ Harness {
             var withBars = { height: band.height, lane: lane.visible, low: ruler.lowY }
             var restTick = ruler.tickY
             body.motion.scrubTo(0.1)
-            var scrubbedTick = ruler.tickY, since = body.rangeFigures.length ? body.rangeFigures[0].label : ""
+            var scrubbedTick = ruler.tickY, since = body.figureColumns.length ? body.figureColumns[0][0].label : ""
             body.motion.clearScrub()
             show(qQuiet)
             var without = { height: band.height, lane: lane.visible, low: ruler.lowY }

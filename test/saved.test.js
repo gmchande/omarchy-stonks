@@ -804,8 +804,7 @@ test("a change that rounds to nothing has no sign and no direction", () => {
   expect(view.dayUp).toBe(true)
 })
 
-const said = range => (range.lowText || "?") + (range.lowTone === "down" ? "-" : "") + "–"
-  + (range.highText || "?") + (range.highTone === "up" ? "+" : "") + (range.price === null ? "" : " @" + M.money(range.price))
+const said = range => range.lowText + (range.lowTone === "down" ? "-" : "") + "–" + range.highText + (range.highTone === "up" ? "+" : "")
 test("a day answer whose trading periods are one list of days has them as its regular session", () => {
   const shel = M.parseChart(fixture("shel-l-2026-10-23-trading.json"))
   const london = calendars.calendars.LSE
@@ -819,8 +818,8 @@ test("a day answer whose trading periods are one list of days has them as its re
   expect(gspc.session.regular).toEqual({ start: M.epochAt(US, "2026-10-22", "09:30"), end: M.epochAt(US, "2026-10-22", "16:00") })
 })
 
-const volumeOf = (q, day = q) => (M.rangeFigures({ quote: q, day, history: null, ends: null, price: 1, scrubT: 0, fundamentals: null })
-  .find(f => f.label === "Volume") || { value: "" }).value
+const volumeOf = (q, day = q) => (M.figureColumns({ quote: q, day, history: null, price: 1, scrubT: 0, year: null, fundamentals: null })
+  .flat().find(f => f && f.label === "Volume") || { value: "" }).value
 
 test("Volume shows Yahoo's count for the day and leaves a missing volume blank", () => {
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
@@ -904,53 +903,51 @@ test("Yahoo's v7/finance/quote anchors cap and P/E at regularMarketPrice", () =>
   expect(M.parseFundamentals(fixture("fundamentals/quote-aapl.json"), "MSFT")).toBeNull()
 })
 
-test("the listing's line scales Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
-  const facts = (q, f) => M.listingFigures(q, f, "1D").map(f => f.label + " " + f.value).join(" · ")
+test("the listing's figures scale Yahoo's cap and P/E with the live price across currencies and sub-units", () => {
+  const facts = (q, f) => M.listingFigures(q, f).map(f => f.label + " " + f.value).join(" · ")
   const atPrice = (symbol, currency, price) => ({
     symbol, instrumentType: "EQUITY", exchange: "TEST", currency, price, marketTime: 1796928645, points: [], session: {}
   })
-  expect(facts(atPrice("AAPL", "USD", 343.15), quoteFundamentals("aapl", "AAPL"))).toBe("Cap 4.99T · P/E 38.4")
-  expect(facts(atPrice("GOOGL", "USD", 272.36), quoteFundamentals("googl", "GOOGL"))).toBe("Cap 3.35T · P/E 14.4")
-  expect(facts(atPrice("TSM", "USD", 324.43), quoteFundamentals("tsm", "TSM"))).toBe("Cap 1.68T · P/E 20.8")
-  expect(facts(atPrice("7203.T", "JPY", 3373), quoteFundamentals("7203-t", "7203.T"))).toBe("Cap 39.59T · P/E 9.8")
+  expect(facts(atPrice("AAPL", "USD", 343.15), quoteFundamentals("aapl", "AAPL"))).toBe("Mkt cap 4.99T · P/E 38.4")
+  expect(facts(atPrice("GOOGL", "USD", 272.36), quoteFundamentals("googl", "GOOGL"))).toBe("Mkt cap 3.35T · P/E 14.4")
+  expect(facts(atPrice("TSM", "USD", 324.43), quoteFundamentals("tsm", "TSM"))).toBe("Mkt cap 1.68T · P/E 20.8")
+  expect(facts(atPrice("7203.T", "JPY", 3373), quoteFundamentals("7203-t", "7203.T"))).toBe("Mkt cap 39.59T · P/E 9.8")
   const shopF = quoteFundamentals("shop-to", "SHOP.TO")
-  expect(facts(atPrice("SHOP.TO", "CAD", 210.34), shopF)).toBe("Cap 270.6B · P/E 93.1")
-  expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("Cap 303.9B · P/E 105")
+  expect(facts(atPrice("SHOP.TO", "CAD", 210.34), shopF)).toBe("Mkt cap 270.6B · P/E 93.1")
+  expect(facts(atPrice("SHOP.TO", "CAD", 236.24), shopF)).toBe("Mkt cap 303.9B · P/E 105")
   expect([M.peText(99.94), M.peText(99.96)]).toEqual(["99.9", "100"])
-  expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("Cap GBP 212.2B · P/E 8.8")
-  expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("Cap ZAR 462.3B · P/E 9.1")
-  expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("Cap ILS 108.5B · P/E 10.4")
-  expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("Cap ILS 147.3B · P/E 94.9")
-  expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("Cap KWD 8.3B · P/E 15.0")
+  expect(facts(atPrice("SHEL.L", "GBp", 3778), quoteFundamentals("shel-l", "SHEL.L"))).toBe("Mkt cap GBP 212.2B · P/E 8.8")
+  expect(facts(atPrice("SBK.JO", "ZAc", 28549), quoteFundamentals("sbk-jo", "SBK.JO"))).toBe("Mkt cap ZAR 462.3B · P/E 9.1")
+  expect(facts(atPrice("LUMI.TA", "ILA", 7389), quoteFundamentals("lumi-ta", "LUMI.TA"))).toBe("Mkt cap ILS 108.5B · P/E 10.4")
+  expect(facts(atPrice("TEVA.TA", "ILA", 12620), quoteFundamentals("teva-ta", "TEVA.TA"))).toBe("Mkt cap ILS 147.3B · P/E 94.9")
+  expect(facts(atPrice("NBK.KW", "KWF", 902), quoteFundamentals("nbk-kw", "NBK.KW"))).toBe("Mkt cap KWD 8.3B · P/E 15.0")
   expect(facts(atPrice("RELIANCE.NS", "INR", 1278.8), quoteFundamentals("reliance-ns", "RELIANCE.NS"))).toBe("P/E 21.1")
   const aaplF = quoteFundamentals("aapl", "AAPL")
-  expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("Cap 4.99T · P/E 38.4")
-  expect(facts(atPrice("AAPL", "USD", 343.15 * 1.1), aaplF)).toBe("Cap 5.49T · P/E 42.3")
-  expect(facts(atPrice("OKLO", "USD", 18.4061), quoteFundamentals("oklo", "OKLO"))).toBe("Cap 3.6B")
+  expect(facts(atPrice("AAPL", "USD", 343.15), { ...aaplF, cap: { ...aaplF.cap, currency: "" } })).toBe("Mkt cap 4.99T · P/E 38.4")
+  expect(facts(atPrice("AAPL", "USD", 343.15 * 1.1), aaplF)).toBe("Mkt cap 5.49T · P/E 42.3")
+  expect(facts(atPrice("OKLO", "USD", 18.4061), quoteFundamentals("oklo", "OKLO"))).toBe("Mkt cap 3.6B")
   const nbisPs = quoteFundamentals("nbis-ps", "NBIS")
-  expect(facts(atPrice("NBIS", "USD", 90.23), nbisPs)).toBe("Cap 26.4B · P/S 12.1")
-  expect(facts(atPrice("NBIS", "USD", 90.23 * 1.1), nbisPs)).toBe("Cap 29.1B · P/S 13.3")
-  expect(facts(atPrice("OKLO", "USD", 18.4), quoteFundamentals("oklo-ps", "OKLO"))).toBe("Cap 3.6B · P/S 1,170")
-  expect(facts(atPrice("LCID", "USD", 2.97), quoteFundamentals("lcid-ps", "LCID"))).toBe("Cap 1.2B · P/S 0.75")
-  expect(facts(atPrice("OCDO.L", "GBp", 296), quoteFundamentals("ocdo-l-ps", "OCDO.L"))).toBe("Cap GBP 2.5B · P/S 1.4")
-  expect(facts(atPrice("NIO", "USD", 2.48), quoteFundamentals("nio-ps", "NIO"))).toBe("Cap 6.2B")
-  expect(facts(atPrice("QS", "USD", 2.75), quoteFundamentals("qs-ps", "QS"))).toBe("Cap 1.7B")
-  expect(facts(atPrice("AAPL", "USD", 341.43), quoteFundamentals("aapl-ps", "AAPL"))).toBe("Cap 4.96T · P/E 38.2")
-  expect([M.parseChart(fixture("spy-2026-09-11-day-prepost.json")), btc].map(q => said(M.yearRange(q)))).toEqual(["629.28–779.37 @764.29", "57,748–126,198 @77,152"])
-  expect([M.yearRange(null), M.listingFigures(null, aaplF, "1D"), M.listingFigures(atPrice("AAPL", "USD", 343.15), null, "1D")]).toEqual([null, [], []])
+  expect(facts(atPrice("NBIS", "USD", 90.23), nbisPs)).toBe("Mkt cap 26.4B · P/S 12.1")
+  expect(facts(atPrice("NBIS", "USD", 90.23 * 1.1), nbisPs)).toBe("Mkt cap 29.1B · P/S 13.3")
+  expect(facts(atPrice("OKLO", "USD", 18.4), quoteFundamentals("oklo-ps", "OKLO"))).toBe("Mkt cap 3.6B · P/S 1,170")
+  expect(facts(atPrice("LCID", "USD", 2.97), quoteFundamentals("lcid-ps", "LCID"))).toBe("Mkt cap 1.2B · P/S 0.75")
+  expect(facts(atPrice("OCDO.L", "GBp", 296), quoteFundamentals("ocdo-l-ps", "OCDO.L"))).toBe("Mkt cap GBP 2.5B · P/S 1.4")
+  expect(facts(atPrice("NIO", "USD", 2.48), quoteFundamentals("nio-ps", "NIO"))).toBe("Mkt cap 6.2B")
+  expect(facts(atPrice("QS", "USD", 2.75), quoteFundamentals("qs-ps", "QS"))).toBe("Mkt cap 1.7B")
+  expect(facts(atPrice("AAPL", "USD", 341.43), quoteFundamentals("aapl-ps", "AAPL"))).toBe("Mkt cap 4.96T · P/E 38.2")
+  expect([M.parseChart(fixture("spy-2026-09-11-day-prepost.json")), btc].map(q => said(M.yearRange(q)))).toEqual(["629.28–779.37", "57,748–126,198"])
+  expect([M.yearRange(null), M.listingFigures(null, aaplF), M.listingFigures(atPrice("AAPL", "USD", 343.15), null)]).toEqual([null, [], []])
 })
 
 test("a day past its 52-week mark widens the 52-week range to it", () => {
   const past = { ...quote, fiftyTwoWeekHigh: quote.dayHigh - 1 }
-  expect(said(M.yearRange(past))).toBe("225.95–327.30+ @325.13")
+  expect(said(M.yearRange(past))).toBe("225.95–327.30+")
   const under = { ...quote, fiftyTwoWeekLow: quote.dayLow + 1 }
-  expect(said(M.yearRange(under))).toBe("314.74-–344.57 @325.13")
-  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }]))).toBe("225.95–345.03+ @325.13")
-  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }]))).toBe("225.50-–344.57 @325.13")
-  expect(said(M.yearRange({ ...quote, price: 345.03 }, []))).toBe("225.95–345.03+ @345.03")
-  expect(said(M.yearRange(quote, [{ t: quote.marketTime, p: 344.57 + 1e-9 }]))).toBe("225.95–344.57 @325.13")
-  const after = { t: quote.marketTime + 4 * 3600, p: 345.03, phase: "post", stepped: false }
-  expect(M.yearRange(quote, [after], after).price).toBe(345.03)
+  expect(said(M.yearRange(under))).toBe("314.74-–344.57")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 345.03 }]))).toBe("225.95–345.03+")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime + 4 * 3600, p: 225.5 }]))).toBe("225.50-–344.57")
+  expect(said(M.yearRange({ ...quote, price: 345.03 }, []))).toBe("225.95–345.03+")
+  expect(said(M.yearRange(quote, [{ t: quote.marketTime, p: 344.57 + 1e-9 }]))).toBe("225.95–344.57")
 })
 
 test("each symbol is asked for on its own market's clock", () => {
@@ -1239,7 +1236,7 @@ test("request URLs are the exact strings Yahoo is sent, and history never takes 
     const url = saved("quote-" + name)
     const crumb = decodeURIComponent(url.match(/crumb=([^&]+)/)[1])
     // Saved before the figures of every kind were asked for.
-    expect(M.quoteUrl(symbol, crumb)).toBe(url.replace("financialCurrency&", "financialCurrency,averageDailyVolume3Month,twoHundredDayAverage,"
+    expect(M.quoteUrl(symbol, crumb)).toBe(url.replace("financialCurrency&", "financialCurrency,averageDailyVolume3Month,fiftyDayAverage,twoHundredDayAverage,"
       + "dividendYield,netExpenseRatio,netAssets,circulatingSupply,maxSupply,openInterest,expireDate&"))
   }
 })
@@ -2787,10 +2784,8 @@ test("an overnight trade is its own line under the price, measured from the clos
   const sundayNight = nbis.day.points.filter(p => p.t >= nbis.day.tonight)
   // The night's trades never move the day's low, which they passed.
   const nightLow = Math.min(...sundayNight.map(p => p.p))
-  const since = price => M.rangeFigures({ quote: nbis.quote, day: nbis.day, history: null, ends: M.dayEnds(nbis.day), price, scrubT: 0, fundamentals: null })
-    .map(f => [f.label, f.value, f.note].filter(Boolean).join(" ")).at(-1)
-  expect([nightLow, nbis.quote.dayLow, since(nightLow), M.endMarks(nbis.quote, nbis.day, null, M.dayEnds(nbis.day), nightLow, calendars).low.tone])
-    .toEqual([152.15, 155.858, "2.4% below the low", "down"])
+  expect([nightLow, nbis.quote.dayLow, M.endMarks(nbis.quote, nbis.day, null, M.dayEnds(nbis.day), nightLow, calendars).low.tone])
+    .toEqual([152.15, 155.858, "down"])
   expect(marketStatus(nestDay, now, at("2026-10-01", "21:30"), calendars)).toBe("At 21:30 · Overnight")
 })
 
