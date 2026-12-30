@@ -32,8 +32,15 @@ Item {
   readonly property real hoursAlpha: 0.6
   property color hairlineColor: Commons.Color.foreground
   property var up: true
-  // 0..1 along the axis, or -1 when not scrubbing.
+  // 0..1 along the axis, or -1 when not scrubbing, and the end of the line it
+  // stands on (`ChartMotion.caughtEnd`), whose height its dot takes.
   property real scrubX: -1
+  property var caughtEnd: null
+  // The ground the prices at those ends keep clear (`EndPrices.gaps`), which
+  // the dashed line and the scrub's line go around.
+  property var gaps: ({ high: null, low: null })
+  onGapsChanged: { repaintBase(); if (marks) marks.requestPaint() }
+  onCaughtEndChanged: if (marks) marks.requestPaint()
   // The baseline is always there; the ink draws in from the first trade to
   // the newest.
   property real reveal: 1
@@ -115,7 +122,7 @@ Item {
   readonly property real inkLeft: Math.max(0, pad + inkFirst * (width - pad * 2) - 3 * weight)
   readonly property real inkRight: Math.min(width, pad + inkLast * (width - pad * 2) + 4)
   // What is laid over the ink shows once the ink has drawn past it, and as a
-  // chart bends into this one, over the second half (`HighLow`).
+  // chart bends into this one, over the second half (`EndPrices`).
   readonly property real inkDrawn: curtain.width
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // Each side's wash adds the lightness the up colour's does at 16%
@@ -222,6 +229,9 @@ Item {
       if (!root.hasBaseline) return
       var style = root.paintStyle(root)
       ChartPaint.paintBase(ctx, root.shown, style, root.baseY)
+      ;[root.gaps.high, root.gaps.low].forEach(function(gap) {
+        if (gap) ctx.clearRect(gap.x, gap.y - root.baseY, gap.width, gap.height)
+      })
     }
   }
 
@@ -253,7 +263,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`HighLow`).
+  // (`ShareCard`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer
@@ -289,7 +299,11 @@ Item {
         ctx.moveTo(sx, 0)
         ctx.lineTo(sx, height)
         ctx.stroke()
-        var sy = Chart.yAt(o.geometry.points, o.scrubX)
+        // From the top over a peak's price, so no end of the line stands above
+        // it.
+        if (o.gaps.high) ctx.clearRect(o.gaps.high.x, 0, o.gaps.high.width, o.gaps.high.y + o.gaps.high.height)
+        if (o.gaps.low) ctx.clearRect(o.gaps.low.x, o.gaps.low.y, o.gaps.low.width, o.gaps.low.height)
+        var sy = o.caughtEnd ? o.caughtEnd.y : Chart.yAt(o.geometry.points, o.scrubX)
         if (sy !== null) {
           ctx.fillStyle = o.hairlineColor
           ctx.beginPath()

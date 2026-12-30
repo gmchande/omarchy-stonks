@@ -350,6 +350,16 @@ function historyFraction(history, t) {
   return nearest / (bars.length - 1)
 }
 
+// The bar a scrub reads at `t`: the nearest one, or where it stands on the
+// line's high or low (`end`, from `Chart.heroGeometry`), that price at the
+// moment it traded, which can be a trade between the range's own bars.
+function scrubbedBar(history, t, end) {
+  if (!history || !t) return null
+  if (!end) return historyBarAt(history, historyFraction(history, t))
+  var own = history.bars.concat(history.unclosed || []).find(function(bar) { return bar.t === end.t })
+  return Object.assign({}, own || { t: end.t, v: null, newest: true, clock: end.clock }, { c: end.p })
+}
+
 // Intraday bars take Yahoo's periods. Longer bars have none: Yahoo stamps a
 // week or month at its first day's midnight by that day's offset, an hour
 // off the answer's across a change of clocks. Any other stamp, the live
@@ -384,46 +394,26 @@ function historySpansYears(history) {
   return !!(first && last && first.year !== last.year)
 }
 
-// A quarter of Yahoo's own names its three months, as SEP–NOV 2025, and a
-// week whose trading days cross into a new month, given `weekDays`, both, as
-// NOV–DEC 2025: one month alone would date its high or its close to the
-// wrong one. The live moment Yahoo appends to them, the newest price, the
-// quote's day and a trade (with its `clock`) are moments, each its own month.
-function historyDateText(history, t, withYear, interval, clock, weekDays) {
+// A quarter of Yahoo's own names its three months, as SEP–NOV 2025: one month
+// alone would date its close to the wrong one. The live moment Yahoo appends
+// to them and a trade (with its `clock`) are moments, each its own month.
+function historyDateText(history, t, withYear, interval, clock) {
   var date = historyDateParts(history, t, clock)
   if (!date) return "—"
   var year = function(d) { return withYear ? " " + d.year : "" }
   if (interval !== "1mo" && interval !== "3mo") return date.day + " " + Format.MONTHS[date.month] + year(date)
-  var last = clock ? null : spanEnd(history, t, date, weekDays)
+  var last = clock ? null : quarterEnd(history, t, date)
   if (!last || (last.month === date.month && last.year === date.year)) return Format.MONTHS[date.month] + year(date)
   return Format.MONTHS[date.month] + (last.year !== date.year ? year(date) : "") + "–" + Format.MONTHS[last.month] + year(last)
 }
 
-// Such a date where the whole of it has no room: a day's month, SEP 2025, or
-// a quarter's years, 2025 or 1984–85.
-function shorterDate(date) {
-  if (/^\d+ .* \d{4}$/.test(date)) return date.replace(/^\d+ /, "")
-  var years = date.match(/\d{4}/g) || []
-  return years.length > 1 ? years[0] + "–" + years[1].slice(2) : years[0] || date
-}
-
-// The last trading day of a bar of Yahoo's own stamped `t`, which begins on
-// `first`: a quarter's third month, or the `weekDays`th day from its week's
-// Monday (a new listing's first week can start later). Null for any other
-// moment.
-function spanEnd(history, t, first, weekDays) {
-  var week = history.interval === "1wk" && !!weekDays
-  if ((history.interval !== "3mo" && !week) || t === history.liveAt) return null
+// The third month of a quarter of Yahoo's own stamped `t`, which begins on
+// `first`. Null for any other moment.
+function quarterEnd(history, t, first) {
+  if (history.interval !== "3mo" || t === history.liveAt) return null
   if (!history.bars.concat(history.unclosed || []).some(function(bar) { return bar.t === t && !bar.newest })) return null
-  var sinceMonday = (new Date(Date.UTC(first.year, first.month, first.day)).getUTCDay() + 6) % 7
-  var end = week ? new Date(Date.UTC(first.year, first.month, first.day - sinceMonday + weekDays - 1))
-    : new Date(Date.UTC(first.year, first.month + 2, 1))
+  var end = new Date(Date.UTC(first.year, first.month + 2, 1))
   return { month: end.getUTCMonth(), year: end.getUTCFullYear() }
-}
-
-function historyStatsDateText(history, t, withYear, interval, clock, weekDays) {
-  var coarse = interval === "1wk" || interval === "1mo" || interval === "3mo"
-  return historyDateText(history, t, coarse || withYear, coarse ? "1mo" : "1d", clock, weekDays)
 }
 
 // Yahoo appends the live moment to weekly, monthly and quarterly bars as a
@@ -460,16 +450,13 @@ function ownLast(history) {
   return history.bars.length - (liveBarAppended(history) || newestBar(history) ? 2 : 1)
 }
 
-// The range's low and high: its bars', the quote's day's, and the trades
-// Stonks shows (`trades`: the 1D chart's, tonight's too, and the newest), as
-// the 52 weeks take them in (`Figures.yearRange`), so no range reads
-// under the day. The range is fetched hourly and the quote each minute, so
-// the day can pass every bar: it is dated by its day, and drawn at its last
-// bar on 15-minute and hourly bars, or at the day's own bar that reached it
-// (`dayHighAt`, `dayLowAt`). A trade is a moment of its own (`moment`), dated when it traded
-// (`rangeMarks`). Nothing before the range's first bar counts, as a quote
+// The range's low and high, each `{ p, t }`: its bars', the furthest bars of
+// the quote's day (`Quote.reached`), and the trades Stonks shows (`trades`:
+// the 1D chart's, tonight's too, and the newest). The range is fetched hourly
+// and the quote each minute, so the day can pass every bar of it, and keeps
+// its own bar's time. Nothing before the range's first bar counts, as a quote
 // kept from an older day. Each compares at the listing's decimals, so float
-// noise never moves a mark.
+// noise never moves an end.
 function rangeEnds(history, stats, quote, trades) {
   stats = stats || periodStats(history)
   if (!stats.high || !stats.low) return null
@@ -486,18 +473,10 @@ function rangeEnds(history, stats, quote, trades) {
   var take = function(p, t) {
     if (!Format.isFiniteNumber(p) || t < from) return
     var read = reads(p)
-    if (read > highRead) { high = { p: p, t: t, moment: true }; highRead = read }
-    if (read < lowRead) { low = { p: p, t: t, moment: true }; lowRead = read }
+    if (read > highRead) { high = { p: p, t: t }; highRead = read }
+    if (read < lowRead) { low = { p: p, t: t }; lowRead = read }
   }
-  if (quote && Format.isFiniteNumber(quote.figuresDay)) {
-    var at = quote.figuresDay
-    var last = history.bars[ownLast(history)]
-    var day = historyDateParts(history, at)
-    var lastDay = historyDateParts(history, last.t)
-    if (last.t > at && lastDay.day === day.day && lastDay.month === day.month && lastDay.year === day.year) at = last.t
-    take(quote.dayHigh, Format.isFiniteNumber(quote.dayHighAt) ? quote.dayHighAt : at)
-    take(quote.dayLow, Format.isFiniteNumber(quote.dayLowAt) ? quote.dayLowAt : at)
-  }
+  if (quote) [Quote.reached(quote, true), Quote.reached(quote, false)].forEach(function(bar) { if (bar) take(bar.p, bar.t) })
   ;(trades || []).forEach(function(trade) { take(trade.p, trade.t) })
   return { high: high, low: low }
 }
@@ -510,34 +489,12 @@ function baselineLegend(history, quote) {
   return "┄ " + (history.offered ? "IPO PRICE " : String(history.range || "").toUpperCase() + " START ") + price
 }
 
-// A moment that isn't one of the range's bars (`rangeEnds`) is dated by
-// `clockAt(t)`, the exchange's clock then (`Market.tradeClock`), as the
-// newest price is: a range or a quote held from before a change of clocks
-// would read the old one. A week's bar trades Monday to Friday, or to Sunday
-// for a coin, which never closes. Only the long ranges name the year: a year
-// or less holds each date once.
-function rangeMarks(history, ends, quote, clockAt) {
-  if (!ends) return null
-  var years = HISTORY_RANGES[history.range].scale === "log" && historySpansYears(history)
-  var drawnTo = history.bars[history.bars.length - 1].t
-  var weekDays = quote ? (quote.crypto ? 7 : 5) : null
-  var mark = function(point) {
-    return {
-      x: point.t > drawnTo ? 1 : historyFraction(history, point.t),
-      p: point.p,
-      price: Quote.priceText(quote || history, history.range === "1Y" ? Quote.yearPrice(point.p, (quote || history).priceDigits) : point.p),
-      date: historyStatsDateText(history, point.t, years, history.interval, point.moment && clockAt ? clockAt(point.t) : null, weekDays)
-    }
-  }
-  return { high: mark(ends.high), low: mark(ends.low) }
-}
-
 // A range bar's day as its scrub and its screenshot name it, with the clock
 // of a bar that has a time: `{ date, clock }`, `clock` null for a day's bar.
 function barDay(history, bar, fullDate) {
   var years = fullDate || historySpansYears(history)
   var timed = !!bar.newest || history.interval === "15m" || history.interval === "30m" || history.interval === "1h"
-  var date = historyDateText(history, bar.t, years, bar.newest ? "1d" : history.interval)
+  var date = historyDateText(history, bar.t, years, bar.newest ? "1d" : history.interval, bar.newest ? bar.clock : null)
   if (history.interval === "1wk" && !bar.newest) date = "WEEK OF " + date
   return { date: date, clock: timed ? barClock(history, bar) : null }
 }
@@ -550,10 +507,11 @@ function historyScrubForms(history, bar, quote) {
   return [date + " · " + Quote.priceText(quote || history, bar.c), date]
 }
 
-function historyRowModel(history, quote, scrubT) {
+// `end` is the high or low a scrub stands on (`scrubbedBar`).
+function historyRowModel(history, quote, scrubT, end) {
   if (!history) return null
   var stats = periodStats(history)
-  var bar = scrubT ? historyBarAt(history, historyFraction(history, scrubT)) : null
+  var bar = scrubbedBar(history, scrubT, end)
   var tail = bar ? null : newestBar(history)
   var head = !bar && !tail && quote ? Quote.headlineQuote(quote) : null
   var price = bar && Format.isFiniteNumber(bar.c) ? bar.c
@@ -580,7 +538,7 @@ function historyRowModel(history, quote, scrubT) {
     // Said under the change, as the day's move names its day
     // (`Figures.heroLines`).
     periodLabel: untraded ? "" : history.offered ? "SINCE IPO"
-      : stats.coverage.short && history.range !== "All" ? "SINCE " + historyStatsDateText(history, history.firstTradeDate, true, "1d")
+      : stats.coverage.short && history.range !== "All" ? "SINCE " + historyDateText(history, history.firstTradeDate, true, "1d")
       : String(history.range || "").toUpperCase(),
     newest: tail ? { t: tail.t, p: tail.c, phase: tail.newest, closed: tail.closed } : null
   }

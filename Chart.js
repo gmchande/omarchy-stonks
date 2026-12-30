@@ -187,17 +187,23 @@ function chartGeometry(quote, calendars, ends) {
   }
 }
 
-// The high and low of the chart on show, each `{ p, t }`, `t` null where no
-// bar says when; null where either isn't known, or one price is both. A
-// range's are its bars' own (`History.rangeEnds`). The day's are its
-// session's, as Yahoo gives them, never the hours around it, whose bars carry
-// stray lows no one traded: a trade out there passes them instead.
+// The high and low of the line on show, each its price, when it traded, the
+// exchange's clock then, and what the chart says beside it (`text`). Null
+// where either isn't known yet, or one price is both. A range's are
+// `History.rangeEnds`; its year reads as the 52 weeks beside it do.
 function viewEnds(chart, calendars) {
   if (!chart || !chart.quote || !chart.day) return null
+  var quote = chart.quote
+  var year = chart.range === "1Y" && !!chart.history
   var ends = chart.range !== "1D" && chart.history
-    ? History.rangeEnds(chart.history, null, chart.quote, shownTrades(chart, calendars)) : dayEnds(chart.day)
-  var reads = function(end) { return Quote.yearPrice(end.p, chart.quote.priceDigits) }
-  return ends && reads(ends.high) > reads(ends.low) ? ends : null
+    ? History.rangeEnds(chart.history, null, quote, shownTrades(chart, calendars)) : dayEnds(chart.day)
+  var reads = function(end) { return Quote.yearPrice(end.p, quote.priceDigits) }
+  if (!ends || !(reads(ends.high) > reads(ends.low))) return null
+  var said = function(end) {
+    var p = year ? reads(end) : end.p
+    return { p: p, t: end.t, clock: Market.tradeClock(quote, end.t, calendars), text: Quote.priceText(quote, p) }
+  }
+  return { high: said(ends.high), low: said(ends.low) }
 }
 
 // Every trade the day has, the newest of all among them.
@@ -206,45 +212,103 @@ function shownTrades(chart, calendars) {
   return (chart.day.trades || chart.day.points).concat(newest ? [newest] : [])
 }
 
-// Yahoo's figures can be the day before's or the coming one's, and then say
-// nothing of the day drawn (`figuresDay`).
+// The day's: the furthest its session's bars went (`Quote.reached`), or a
+// trade drawn that went further. Around the session only the trades drawn
+// count, as its bars carry stray highs and lows no one traded. Null before a
+// second trade, and while a price-only answer (`closesOnly`) can't say how
+// far the day's bars went past its closes.
 function dayEnds(day) {
+  var pts = day.points
+  if (pts.length < 2) return null
+  var reads = function(p) { return Quote.yearPrice(p, day.priceDigits) }
   var reg = day.session.regular
-  if (!reg || !(day.figuresDay >= reg.start && day.figuresDay <= reg.end)) return null
-  if (!Format.isFiniteNumber(day.dayHigh) || !Format.isFiniteNumber(day.dayLow)) return null
-  var at = function(t) { return Format.isFiniteNumber(t) ? t : null }
-  return { high: { p: day.dayHigh, t: at(day.dayHighAt) }, low: { p: day.dayLow, t: at(day.dayLowAt) } }
+  var own = !!reg && day.figuresDay >= reg.start && day.figuresDay <= reg.end
+  var furthest = function(way, bar, price) {
+    var end = pts.reduce(function(a, b) { return way * (b.p - a.p) > 0 ? b : a })
+    if (own && bar && way * (reads(bar.p) - reads(end.p)) >= 0) return { p: bar.p, t: bar.t }
+    return own && !bar && Format.isFiniteNumber(price) && way * (reads(price) - reads(end.p)) > 0 ? null : { p: end.p, t: end.t }
+  }
+  var high = furthest(1, Quote.reached(day, true), day.dayHigh)
+  var low = furthest(-1, Quote.reached(day, false), day.dayLow)
+  return high && low ? { high: high, low: low } : null
 }
 
-// The chart on show laid out for the panel: scaled to its high and low
-// (`ends`, which `HighLow` rings). A `foot`, the share of its height kept for
-// the volume, lifts all of it clear of the bars (`volumes`), where the listing
-// has any; without them the line has the whole height.
-function heroGeometry(chart, calendars, foot) {
+// The chart on show laid out for the panel, its line drawn through its high
+// and low (`g.ends`). `room` (`Layout.chartRoom`) is the share of its height
+// kept clear at the top and the foot for their prices, and for the volume
+// under them (`g.volumes`), where the listing has any. None for a picture,
+// which names neither.
+function heroGeometry(chart, calendars, room) {
   if (!chart) return null
   var history = chart.range !== "1D" ? chart.history : null
   if (!history && !chart.day) return null
   var ends = viewEnds(chart, calendars)
   var g = history ? History.historyGeometry(history, ends) : chartGeometry(chart.day, calendars, ends)
-  var volumes = foot > 0 ? volumeBars(chart, history) : []
-  g.foot = volumes.length ? foot : 0
-  g.volumes = volumes
-  if (g.foot) {
-    var lift = 1 - g.foot
-    g.points.forEach(function(p) { p.y *= lift })
-    if (g.baselineY !== null) g.baselineY *= lift
-  }
-  g.ends = ends
+  g.ends = throughEnds(g, ends)
+  g.volumes = room && room.lane > 0 ? volumeBars(chart, history) : []
+  if (!room) return g
+  // The live dot's halo takes a little more.
+  var beside = function(end) { return end && end.live ? room.live : 0 }
+  var top = room.top + beside(g.ends && g.ends.high)
+  var foot = room.foot + beside(g.ends && g.ends.low) + (g.volumes.length ? room.lane : 0)
+  var into = function(y) { return top + y * (1 - top - foot) }
+  g.points.forEach(function(p) { p.y = into(p.y) })
+  if (g.ends) [g.ends.high, g.ends.low].forEach(function(end) { end.y = into(end.y) })
+  if (g.baselineY !== null) g.baselineY = into(g.baselineY)
   return g
 }
 
-// Where a price stands on a chart's scale, 0 at its top; null off a chart
-// with none.
-function heightOf(geometry, price) {
-  if (!geometry || !Format.isFiniteNumber(price) || !(geometry.hi > geometry.lo) || (geometry.log && !(price > 0))) return null
-  var scale = geometry.log ? Math.log : function(p) { return p }
-  var lo = scale(geometry.lo)
-  return (1 - (scale(price) - lo) / (scale(geometry.hi) - lo)) * (1 - (geometry.foot || 0))
+// Takes the line through its high and low, and says where each stands on it
+// (`x`, `y`). An end takes its own bar's place (`taken`): the bar traded there
+// too. A close that must stay keeps its point, with the end's just before it:
+// the newest price, a bar that holds both ends, and the next bar where the
+// end is a trade between two of a range's. That point stands a hundredth of
+// the way back to the bar before, so a bend can tell the two apart. Only a
+// bend reads its `t`: a scrub reads the end's own. An end beside the day's
+// newest price is `live`: it shares the place with the dot.
+function throughEnds(g, ends) {
+  var bars = g.points
+  var last = bars.length - 1
+  if (!ends || last < 1) return null
+  var barOf = function(t) {
+    var k = bars.findIndex(function(p) { return p.t >= t })
+    return k < 0 ? last : k
+  }
+  var at = { high: barOf(ends.high.t), low: barOf(ends.low.t) }
+  var placed = {}
+  var before = bars.map(function() { return [] })
+  ;["high", "low"].forEach(function(key) {
+    var k = at[key]
+    var bar = bars[k]
+    var y = heightOf(g, ends[key].p)
+    var taken = bar.t === ends[key].t && (Math.abs(y - bar.y) < 1e-9 || (k !== last && at.high !== at.low))
+    placed[key] = Object.assign({}, ends[key], { x: bar.x, y: y, taken: taken, live: g.day && bar.x > bars[last].x - 0.03 })
+    if (taken) bar.y = y
+    else before[k].push(Object.assign({}, bar, { y: y }))
+  })
+  g.points = []
+  bars.forEach(function(bar, k) {
+    var from = bars[k > 0 ? k - 1 : 0]
+    var to = bars[k > 0 ? k : 1]
+    before[k].forEach(function(end, i) {
+      var back = 0.01 * (before[k].length - i)
+      end.x -= (to.x - from.x) * back
+      end.t -= (to.t - from.t) * back
+    })
+    // A break or a stretch with no trade ends at the first of them.
+    before[k].concat([bar]).forEach(function(p, i) {
+      if (i > 0) p.brk = p.untraded = false
+      g.points.push(p)
+    })
+  })
+  return placed
+}
+
+// Where a price stands on a chart's own scale, 0 at its top.
+function heightOf(g, price) {
+  var scale = g.log ? Math.log : function(p) { return p }
+  var lo = scale(g.lo)
+  return 1 - (scale(price) - lo) / (scale(g.hi) - lo)
 }
 
 // Each bar's shares and its place along the chart. An empty list where Yahoo
@@ -391,7 +455,10 @@ function stepTime(quote, t, steps, last) {
 // false), the columns stand on the floor. A column's side is its own
 // price's against the close, unrounded, as smooth's line is: a price a hair
 // under the close, on the close's row, is below; one at the close is above,
-// as smooth's line there is up.
+// as smooth's line there is up. The chart's high and low each light the row
+// they reached (`g.ends`, as `{ col, row }`), whatever its column's last trade
+// was, but never over the newest trade's column or each other's: an end that
+// finds its column taken stands in the one before.
 function retroGrid(geometry, width, height, pixel, gap) {
   var pitch = pixel + gap
   var columns = Math.max(1, Math.floor(width / pitch))
@@ -426,6 +493,27 @@ function retroGrid(geometry, width, height, pixel, gap) {
     last = col
   }
   g.newest = last
+  var ends = geometry.ends
+  if (ends) {
+    g.ends = {}
+    var full = [last]
+    ;["high", "low"].forEach(function(key) {
+      var end = ends[key]
+      var col = retroColumn(g, end.x)
+      while (full.indexOf(col) >= 0 && col > 0) col--
+      while (full.indexOf(col) >= 0 && col < last) col++
+      var row = Math.round(end.y * (g.rows - 1))
+      g.ends[key] = { col: col, row: row }
+      if (full.indexOf(col) >= 0) return
+      full.push(col)
+      if (g.levels[col] === undefined) {
+        g.dim[col] = g.dim[last]
+        g.faint[col] = g.faint[last]
+      }
+      g.levels[col] = row
+      g.above[col] = end.y <= (g.based ? geometry.baselineY : 1)
+    })
+  }
   return g
 }
 
@@ -622,8 +710,8 @@ function heldDay(quote, bars, pre) {
     figuresDay: quote.before.session.regular ? quote.before.session.regular.start : null,
     dayLow: Format.isFiniteNumber(quote.before.dayLow) ? quote.before.dayLow : null,
     dayHigh: Format.isFiniteNumber(quote.before.dayHigh) ? quote.before.dayHigh : null,
-    dayLowAt: Format.isFiniteNumber(quote.before.dayLowAt) ? quote.before.dayLowAt : null,
-    dayHighAt: Format.isFiniteNumber(quote.before.dayHighAt) ? quote.before.dayHighAt : null,
+    lowBar: Quote.reached(quote.before, false),
+    highBar: Quote.reached(quote.before, true),
     volume: null
   })
 }

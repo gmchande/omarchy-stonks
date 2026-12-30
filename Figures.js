@@ -77,28 +77,6 @@ function exchangeDay(quote, t, calendars) {
   return quote && Format.isFiniteNumber(t) ? Math.floor((t + Market.tradeClock(quote, t, calendars).offset) / 86400) : null
 }
 
-// The chart's high and low as the hero says them (`Chart.viewEnds`): each
-// one's price, when it was, how far along the chart (`x`, null where no bar
-// says when), and its tone once `price`, the newest, has reached it.
-function endMarks(quote, day, history, ends, price, calendars) {
-  if (!ends || !quote || !day) return null
-  var marks = history ? History.rangeMarks(history, ends, quote, function(t) { return Market.tradeClock(quote, t, calendars) })
-    : dayMarks(day, quote, ends, calendars)
-  var reads = function(v) { return Quote.yearPrice(v, quote.priceDigits) }
-  var known = Format.isFiniteNumber(price)
-  marks.high.tone = known && reads(price) >= reads(ends.high.p) ? "up" : ""
-  marks.low.tone = known && reads(price) <= reads(ends.low.p) ? "down" : ""
-  return marks
-}
-
-function dayMarks(day, quote, ends, calendars) {
-  var mark = function(end) {
-    var x = Format.isFiniteNumber(end.t) ? Chart.fractionAtTime(day, end.t) : -1
-    return { x: x < 0 ? null : x, p: end.p, price: Quote.priceText(quote, end.p), date: x < 0 ? "" : Market.tradeTime(day, end.t, calendars) }
-  }
-  return { high: mark(ends.high), low: mark(ends.low) }
-}
-
 function pastDayName(quote, t, today, calendars) {
   var day = exchangeDay(quote, t, calendars)
   return day !== null && today - day > 0 ? dayName(quote, t, today, calendars) : ""
@@ -207,10 +185,10 @@ function rowNote(quote, view, overnightList, now, calendars) {
   return today === null ? "" : Format.sentenceCase(moveDay(quote, t, today, calendars))
 }
 
-function reading(quote, scrubT, newest) {
+function reading(quote, scrubT, newest, end) {
   if (!scrubT) return Quote.restingRead(quote, newest)
   var read = Quote.readingAt(quote, scrubT)
-  return { price: read.price, t: read.t, base: scrubbedBase(quote, scrubT, newest) }
+  return { price: end ? end.p : read.price, t: read.t, base: scrubbedBase(quote, scrubT, newest) }
 }
 
 function moveText(quote, change, mode) {
@@ -223,9 +201,11 @@ function moveText(quote, change, mode) {
 // `dayUp` counts from the close whatever the mode, so the chart's fill
 // doesn't flip with it. A listing yet to trade shows its IPO price, named
 // as such (`heroLines`), with no move: `price` stays null, as no trade is.
-function rowModel(quote, scrubT, mode, newest) {
+// Where a scrub stands on the chart's high or low (`end`, from
+// `Chart.heroGeometry`), it reads that price, as the line does there.
+function rowModel(quote, scrubT, mode, newest, end) {
   var since = !scrubT && newest ? newest : null
-  var read = reading(quote, scrubT, newest || null)
+  var read = reading(quote, scrubT, newest || null, end)
   var chg = Quote.change(read.base, read.price, quote.priceDigits)
   var move = moveText(quote, chg, mode)
   return {
@@ -556,7 +536,7 @@ function headlineIsClose(quote) {
 // whose close the range then shows.
 function moment(o) {
   if (o.history && o.scrubT) {
-    var bar = History.historyBarAt(o.history, History.historyFraction(o.history, o.scrubT))
+    var bar = History.scrubbedBar(o.history, o.scrubT, o.end)
     if (bar) return { t: bar.t, close: false, bar: bar }
   }
   if (!o.history && o.scrubT) {
@@ -673,7 +653,8 @@ function figure(label, value, tone) {
 // listing is, what it is, and its 52 weeks. `o`: the `quote`, the `day`
 // drawn, its range's `history` (null on 1D), the once-a-day `fundamentals`
 // (undefined until Yahoo first answers), the newest `price`, the moment
-// scrubbed (`scrubT`, 0 for none), its `year` (`yearRange`), `now`, and
+// scrubbed (`scrubT`, 0 for none, and `end` on the high or low), its `year`
+// (`yearRange`), `now`, and
 // whether there is room for one more column (`roomy`).
 //
 // The 50- and 200-day averages stand in for what Yahoo doesn't send, and the
@@ -787,8 +768,8 @@ var BAR_VOLUMES = { "15m": "15 min vol", "30m": "30 min vol", "1h": "Hour vol", 
 // The move from the moment scrubbed to now, and that bar's volume.
 function sinceFigures(o) {
   if (!Format.isFiniteNumber(o.price)) return []
-  var bar = o.history ? History.historyBarAt(o.history, History.historyFraction(o.history, o.scrubT)) : null
-  var then = bar ? bar.c : o.day ? Quote.readingAt(o.day, o.scrubT).price : null
+  var bar = History.scrubbedBar(o.history, o.scrubT, o.end)
+  var then = bar ? bar.c : o.end ? o.end.p : o.day ? Quote.readingAt(o.day, o.scrubT).price : null
   var out = []
   if (Format.isFiniteNumber(then) && then > 0) {
     var move = Quote.change({ prevClose: then }, o.price)

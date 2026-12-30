@@ -2250,10 +2250,11 @@ test("crumb parsing keeps only valid safe tokens", () => {
 
 test("the 52-week prices agree with the year chart at a half-cent", () => {
   const q = { symbol: "FIG", price: 20, priceDigits: 2, fiftyTwoWeekLow: 13.855, fiftyTwoWeekHigh: 23.855 }
-  const ends = { low: { t: 100, p: 13.8549995 }, high: { t: 200, p: 23.8549995 } }
   expect(M.yearRange(q)).toMatchObject({ lowText: "13.86", highText: "23.86" })
-  const year = M.parseHistory(historyBody({}), "1Y")
-  expect(M.rangeMarks(year, ends, q)).toMatchObject({ low: { price: "13.86" }, high: { price: "23.86" } })
+  const history = M.parseHistory(historyBody({ quote: { open: [20, 20, 20], close: [20, 20, 20], high: [21, 23.8549995, 21], low: [13.8549995, 19, 19] } }), "1Y")
+  const day = { ...usStock("FIG"), ...q }
+  const ends = M.viewEnds({ range: "1Y", quote: day, day, latest: null, history }, calendars)
+  expect([ends.low.text, ends.high.text]).toEqual(["13.86", "23.86"])
 })
 
 test("sub-unit currencies show their whole code on the cap and an accurate P/E", () => {
@@ -2456,27 +2457,166 @@ test("a bar not yet over shows no volume, but a stock's day shows its own so far
   expect(volumes("BTC-USD", "CRYPTOCURRENCY", "15m", "1W", quarters, start + 2700)).toEqual([null, null, null])
 })
 
-test("the day's chart holds the high and low its line falls short of, and names an end its price broke", () => {
+// A day of `bars` ([minutes past the open, close, high, low]), its figures
+// the furthest they went unless `more` says otherwise.
+const barDay = (bars, more) => {
   const open = at(WED, "09:30")
-  const quote = { ...usStock("KO"), price: 100, marketTime: open + HOUR, prevClose: 100, dayHigh: 110, dayLow: 90, dayHighAt: open, dayLowAt: null, figuresDay: open,
-    points: [{ t: open, p: 100, v: 3 }, { t: open + 300, p: 101, v: 6 }, { t: open + HOUR, p: 100 }] }
-  const laid = (more, foot) => M.heroGeometry({ symbol: "KO", range: "1D", quote, day: { ...quote, ...more }, latest: null, history: null }, calendars, foot)
-  const rest = laid({}, 0)
-  expect(M.heightOf(rest, rest.ends.high.p)).toBeGreaterThan(0)
-  expect(M.heightOf(rest, rest.ends.low.p)).toBeLessThan(1)
-  expect(M.heightOf(rest, rest.ends.high.p)).toBeLessThan(Math.min(...rest.points.map(p => p.y)))
-  // Yahoo's figures for another day say nothing of this one.
-  expect(laid({ figuresDay: open - DAY }, 0).ends).toBeNull()
-  const marks = M.endMarks(quote, quote, null, rest.ends, 89, calendars)
-  expect([marks.high.price, marks.high.date, marks.low.x, marks.low.date, marks.low.tone]).toEqual(["110.00", "09:30", null, "", "down"])
+  const points = bars.map(([min, p]) => ({ t: open + min * 60, p, v: 5 }))
+  const far = (i, pick) => pick(...bars.map(bar => bar[i]))
+  const barAt = (i, p) => ({ p, t: open + bars.find(bar => bar[i] === p)[0] * 60 })
+  const high = far(2, Math.max), low = far(3, Math.min)
+  return { ...usStock("KO"), price: points.at(-1).p, priceDigits: 2, marketTime: points.at(-1).t, prevClose: 100, figuresDay: open, points,
+    dayHigh: high, dayLow: low, highBar: barAt(2, high), lowBar: barAt(3, low), ...more }
+}
+const laid = (day, room) => M.heroGeometry({ symbol: day.symbol, range: "1D", quote: day, day, latest: null, history: null }, calendars, room || null)
+const minute = min => at(WED, "09:30") + min * 60
 
-  // The volume lifts the line clear of the bars, and a day with none
-  // leaves the line the whole height.
-  const lane = laid({}, 0.2)
-  expect(lane.volumes.map(bar => bar.v)).toEqual([3, 6])
-  expect(Math.max(M.heightOf(lane, lane.ends.low.p), ...lane.points.map(p => p.y))).toBeLessThan(0.8)
-  const none = laid({ points: quote.points.map(({ t, p }) => ({ t, p })) }, 0.2)
-  expect([none.volumes, M.heightOf(none, none.ends.low.p)]).toEqual([[], M.heightOf(rest, rest.ends.low.p)])
+test("the day's line runs through its highest and lowest trades, each at its own bar", () => {
+  const g = laid(barDay([[0, 100, 100.5, 99.5], [5, 101, 110, 100.2], [10, 99, 100, 90], [15, 100, 100.4, 99.8]]))
+  expect([g.ends.high, g.ends.low].map(end => [end.text, end.t, end.taken])).toEqual([["110.00", minute(5), true], ["90.00", minute(10), true]])
+  expect(g.points.length).toBe(4)
+  for (const [i, end] of [[1, g.ends.high], [2, g.ends.low]]) expect([g.points[i].x, g.points[i].y]).toEqual([end.x, end.y])
+  // Nothing on the line is past either.
+  for (const p of g.points) expect(p.y >= g.ends.high.y && p.y <= g.ends.low.y).toBe(true)
+})
+
+test("a peak in the newest bar, or two ends in one bar, keep that bar's close and its real time", () => {
+  const newest = laid(barDay([[0, 100, 100.5, 99], [5, 101, 101.2, 100.2], [10, 102, 105, 101]]))
+  expect([newest.ends.high.t, newest.ends.high.text, newest.ends.high.taken, newest.ends.high.live]).toEqual([minute(10), "105.00", false, true])
+  expect([newest.points.length, newest.points.at(-2).y, newest.points.at(-1).t]).toEqual([4, newest.ends.high.y, minute(10)])
+  expect(newest.points.at(-1).y).toBeGreaterThan(newest.ends.high.y)
+
+  const both = laid(barDay([[0, 100, 120, 80], [5, 101, 102, 100], [10, 102, 103, 101]]))
+  expect([both.ends.high.t, both.ends.low.t]).toEqual([minute(0), minute(0)])
+  expect(both.points.slice(0, 3).map(p => p.y)).toEqual([both.ends.high.y, both.ends.low.y, both.points[2].y])
+  expect(both.points[2].t).toBe(minute(0))
+  // Never out of order, or a bend would fold back.
+  for (const g of [newest, both]) for (let i = 1; i < g.points.length; i++)
+    expect(g.points[i].x > g.points[i - 1].x && g.points[i].t > g.points[i - 1].t).toBe(true)
+
+  // The newest price at the day's high needs no second point.
+  const top = laid(barDay([[0, 100, 100.5, 99], [5, 101, 101.2, 100.2], [10, 105, 105, 101]]))
+  expect([top.points.length, top.ends.high.taken, top.ends.high.t]).toEqual([3, true, minute(10)])
+})
+
+test("a price standing on the line is the one a scrub reads there, with the move from it", () => {
+  const day = barDay([[0, 100, 100.5, 99.5], [5, 101, 110, 100.2], [10, 99, 100, 90], [15, 100, 100.4, 99.8]])
+  const high = laid(day).ends.high
+  expect(M.rowModel(day, high.t, "pct", null, high)).toMatchObject({ priceText: "110.00", changeText: "+10.00%" })
+  expect(M.rowModel(day, high.t, "pct", null).priceText).toBe("101.00")
+  const columns = M.figureColumns({ quote: day, day, history: null, fundamentals: null, price: 99, scrubT: high.t, end: high, now: high.t })
+  expect(columns[0][0]).toMatchObject({ label: "Since then", value: "\u221210.00%" })
+})
+
+test("the day's ends wait for its bars, and count a trade outside the session only where the line goes", () => {
+  const bars = [[0, 100, 100.5, 99.5], [5, 101, 110, 100.2], [10, 99, 100, 90], [15, 100, 100.4, 99.8]]
+  // A price-only answer can't say where the day's high was.
+  expect(laid(barDay(bars, { highBar: null, closesOnly: true })).ends).toBeNull()
+  // One that has it as 1.5.1 saved it can.
+  expect(laid(barDay(bars, { highBar: undefined, dayHighAt: minute(5) })).ends.high).toMatchObject({ p: 110, t: minute(5) })
+  // Another day's figures say nothing of this one: its own trades do.
+  expect(laid(barDay(bars, { figuresDay: minute(0) - DAY })).ends).toMatchObject({ high: { p: 101 }, low: { p: 99 } })
+  const early = barDay(bars)
+  early.points.unshift({ t: minute(-30), p: 112 })
+  expect(laid(early).ends.high).toMatchObject({ p: 112, t: minute(-30) })
+  expect(laid(barDay([[0, 100, 101, 99]])).ends).toBeNull()
+})
+
+test("the prices keep off the line, the volume and the dot, on every chart height", () => {
+  const day = barDay([[0, 100, 100.5, 99.5], [5, 101, 110, 100.2], [10, 99, 100, 90], [15, 100, 100.4, 99.8]])
+  const live = barDay([[0, 100, 100.5, 99.5], [5, 101, 102, 90], [10, 104, 110, 100]])
+  const width = 448
+  // A short screen's, the popup's and the window's.
+  for (const height of [101, 172, 220]) for (const quote of [day, live]) {
+    const capital = 8, words = 40
+    const g = laid(quote, M.chartRoom(height, false, capital, 2))
+    const yOf = y => M.PLOT_INSET + y * (height - 2 * M.PLOT_INSET), xOf = x => M.PLOT_INSET + x * (width - 2 * M.PLOT_INSET)
+    const [high, low] = ["high", "low"].map(key => M.smoothPrice(key === "high", xOf(g.ends[key].x), yOf(g.ends[key].y), g.ends[key].live, words, capital, width))
+    const floor = height - (g.volumes.length ? M.VOLUME_BARS : 0)
+    expect([height, high.y >= 0, low.y + capital <= floor]).toEqual([height, true, true])
+    expect([high.y + capital < yOf(g.ends.high.y), low.y > yOf(g.ends.low.y)]).toEqual([true, true])
+    // The halo reaches 7 px from the dot.
+    if (g.ends.high.live) expect(yOf(g.ends.high.y) - high.y - capital).toBeGreaterThan(7)
+    for (const label of [high, low]) expect(label.x >= 0 && label.x + words <= width).toBe(true)
+
+    for (const cell of [2, 3]) {
+      const r = laid(quote, M.chartRoom(height, true, capital, cell))
+      const grid = M.retroGrid(r, width, height, 5, 1)
+      const chart = { grid, gridX: 2, pixel: 5, gap: 1 }
+      const digits = M.blockCells("110.00").columns
+      const [over, under] = ["high", "low"].map(key => M.retroPrice(key === "high", grid.ends[key], digits, cell, chart))
+      expect(over.y).toBeGreaterThanOrEqual(0)
+      expect(under.y + 5 * cell).toBeLessThanOrEqual((grid.rows - (r.volumes.length ? M.VOLUME_ROWS + 1 : 0)) * 5)
+      expect([over.y + 5 * cell <= (grid.ends.high.row) * 5, under.y >= (grid.ends.low.row + 1) * 5]).toEqual([true, true])
+      for (const label of [over, under]) {
+        // Its ground covers whole cells, seams included.
+        expect([(label.gap.x + 1 - 2) % 6, (label.gap.y + 1) % 5]).toEqual([0, 0])
+        expect(label.x >= label.gap.x && label.x + digits * cell <= label.gap.x + label.gap.width).toBe(true)
+      }
+    }
+  }
+  expect(laid(day, M.chartRoom(101, false, 8, 2)).volumes).toEqual([])
+  expect(laid(day, M.chartRoom(172, false, 8, 2)).volumes.length).toBe(4)
+})
+
+test("retro lights the high's and the low's rows, and never moves the newest price's", () => {
+  const gridOf = bars => M.retroGrid(laid(barDay(bars), M.chartRoom(172, true, 8, 2)), 448, 172, 5, 1)
+  const apart = gridOf([[0, 100, 120, 80], [100, 101, 102, 100], [390, 102, 103, 101]])
+  expect(apart.ends.high.col).not.toBe(apart.ends.low.col)
+  for (const end of [apart.ends.high, apart.ends.low]) expect(apart.levels[end.col]).toBe(end.row)
+  expect(Math.min(...apart.levels.filter(row => row !== undefined))).toBe(apart.ends.high.row)
+  const now = gridOf([[0, 100, 100.5, 99], [100, 101, 101.2, 100.2], [390, 102, 120, 101]])
+  expect(now.ends.high.col).toBe(now.newest - 1)
+  expect(now.levels[now.newest]).toBeGreaterThan(now.ends.high.row)
+})
+
+test("a range's peak since its last bar is read at its own trade, never at a bar's time", () => {
+  const open = at(WED, "09:30")
+  const history = { symbol: "KO", range: "1W", interval: "15m", baseline: 100, liveAt: null, gmtoffset: -14400, clocks: [],
+    bars: [0, 15, 30, 45].map(min => ({ t: open + min * 60, o: 100, h: 101, l: 99, c: 100 + min / 100, v: 1 })).concat({ t: open + 70 * 60, o: 103, h: 103, l: 103, c: 103, v: null, newest: "reg", clock: { offset: -14400, zone: "EDT" } }) }
+  const day = barDay([[0, 100, 100.5, 99.5], [65, 102, 108, 101], [70, 103, 103, 102]])
+  const g = M.heroGeometry({ symbol: "KO", range: "1W", quote: day, day, latest: null, history }, calendars, null)
+  expect([g.ends.high.text, g.ends.high.t, g.ends.high.taken]).toEqual(["108.00", minute(65), false])
+  expect([g.points.length, g.points.at(-2).y, g.points.at(-1).t]).toEqual([6, g.ends.high.y, minute(70)])
+  const bar = M.scrubbedBar(history, g.ends.high.t, g.ends.high)
+  expect(M.historyScrubForms(history, bar, day)).toEqual([M.historyDateText(history, bar.t, false, "1d") + " 10:35 \u00b7 108.00", M.historyDateText(history, bar.t, false, "1d") + " 10:35"])
+  expect(M.historyRowModel(history, day, bar.t, g.ends.high).priceText).toBe("108.00")
+})
+
+test("a day's furthest bar is found where Yahoo rounds the day's own figure, and a stray past it is not", () => {
+  const start = at(WED, "09:30"), regular = { start, end: at(WED, "16:00") }
+  const bars = [[96.1, 95], [96.47860, 95.2], [96.2, 90.37]].map(([h, l], i) => ({ t: start + i * 300, o: 96, c: 96, h, l }))
+  // NBIS, 29 December 2026.
+  expect(M.furthestBar(bars, regular, "h", 96.479, 0.01)).toEqual({ p: 96.4786, t: start + 300 })
+  expect(M.furthestBar(bars, regular, "l", 90.37, 0.01)).toEqual({ p: 90.37, t: start + 600 })
+  const stray = bars.concat({ t: start + 900, o: 96, c: 96, h: 99, l: 80 })
+  expect([M.furthestBar(stray, regular, "h", 96.479, 0.01).p, M.furthestBar(stray, regular, "l", 90.37, 0.01).p]).toEqual([96.4786, 90.37])
+  // Tokyo's bars stop short of its day's low.
+  expect(M.furthestBar(bars, regular, "l", 90, 0.01)).toEqual({ p: 90.37, t: start + 600 })
+  expect(M.furthestBar(bars.map(bar => ({ ...bar, h: null })), regular, "h", 96.479, 0.01)).toBeNull()
+})
+
+test("a currency's price sent upside down is left out, and a real crash never is", () => {
+  const read = (instrumentType, [open, high, low, close]) => {
+    const bar = M.parseHistory(historyBody({ meta: { symbol: "X", instrumentType, dataGranularity: "1mo" },
+      timestamp: [100], quote: { open: [open], high: [high], low: [low], close: [close], volume: [0] } }), "All").bars[0]
+    return [bar.h, bar.l]
+  }
+  // EUR/USD as Yahoo sends January 2012 and December 2023.
+  expect(read("CURRENCY", [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, null])
+  expect(read("CURRENCY", [1.089206, 1.1139455, 0.91911757, 1.1055832])).toEqual([1.1139455, null])
+  // The other way round, dollars in euros sent as euros in dollars.
+  expect(read("CURRENCY", [0.7716, 1 / 0.7606, 0.7556, 0.7611])).toEqual([null, 0.7556])
+  // The euro's fall against the franc in January 2015, whose reciprocal also
+  // lands inside its bar, and a pair near one, whose own low could be its high.
+  expect(read("CURRENCY", [1.2026, 1.2029, 0.8654, 1.0385])).toEqual([1.2029, 0.8654])
+  expect(read("CURRENCY", [1.0000, 1.0102, 0.9901, 1.0099])).toEqual([1.0102, 0.9901])
+  // Only a currency can be upside down.
+  for (const kind of ["EQUITY", "FUTURE", "CRYPTOCURRENCY", "ETF", "INDEX"])
+    expect(read(kind, [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, 0.76057196])
+})
+
+test("each stretch of the volume shows its share of the fullest", () => {
   expect(M.volumeColumns([{ x: 0, v: 3 }, { x: 0.1, v: 3 }, { x: 1, v: 12 }], 2, x => x < 0.5 ? 0 : 1)).toEqual([0.5, 1])
 })
 
@@ -2489,9 +2629,9 @@ test("a yield or index counts no volume, whatever Yahoo has on record", () => {
   const open = at(WED, "09:30")
   const indexQuote = { ...usStock("^GSPC"), instrumentType: "INDEX", price: 5000, marketTime: open + HOUR, prevClose: 5000,
     points: [{ t: open, p: 5000, v: 4e8 }, { t: open + 300, p: 5010, v: 5e8 }] }
-  const g1d = M.heroGeometry({ symbol: "^GSPC", range: "1D", quote: indexQuote, day: indexQuote, latest: null, history: null }, calendars, 0.2)
-  const g1y = M.heroGeometry({ symbol: "^GSPC", range: "1Y", quote: indexQuote, day: indexQuote, latest: null, history: sp }, calendars, 0.2)
-  expect([g1d.volumes, g1d.foot, g1y.volumes, g1y.foot]).toEqual([[], 0, [], 0])
+  const g1d = M.heroGeometry({ symbol: "^GSPC", range: "1D", quote: indexQuote, day: indexQuote, latest: null, history: null }, calendars, M.chartRoom(172, false, 8, 2))
+  const g1y = M.heroGeometry({ symbol: "^GSPC", range: "1Y", quote: indexQuote, day: indexQuote, latest: null, history: sp }, calendars, M.chartRoom(172, false, 8, 2))
+  expect([g1d.volumes, g1y.volumes]).toEqual([[], []])
 })
 
 test("a short screen or tiled window tightens gaps and chart so rows never collide with the footer", () => {
@@ -2521,11 +2661,6 @@ test("a short screen or tiled window tightens gaps and chart so rows never colli
   const placedTiled = L.place(tallScreen, 600, 246 + 3 * tallScreen.bandGap + chartTiled)
   const rowsTiled = L.rows(placedTiled, 600, 0)
   expect(placedTiled.chromeHeight + rowsTiled.listHeight).toBe(600)
-})
-
-test("the volume bars leave a short chart to its line", () => {
-  // The popup's chart, a short screen's at a large text size, and the least a window draws.
-  expect([172, 101, 136].map(height => M.laneShare(height) > 0)).toEqual([true, false, true])
 })
 
 test("the once-a-day figures wanted are the charted listings', the featured one first, each once its quote is in", () => {
@@ -3808,26 +3943,6 @@ test("UTF-8 validation, compact verdict cache round-trip, holiday overnight prun
   const winterQ = { symbol: "AAPL", exchange: "NASDAQ", gmtoffset: -18000, zoneName: "EST", clocks: [] }
   const afterSpring = Date.UTC(2026, 2, 9, 4, 30) / 1000 // 00:30 EDT on Mon Mar 9, 2026 (23:30 EST on Sun Mar 8)
   expect(M.exchangeDay(winterQ, afterSpring, calendars) - M.exchangeDay(winterQ, afterSpring)).toBe(1)
-})
-
-test("a currency's price sent upside down is left out, and a real crash never is", () => {
-  const read = (instrumentType, [open, high, low, close]) => {
-    const bar = M.parseHistory(historyBody({ meta: { symbol: "X", instrumentType, dataGranularity: "1mo" },
-      timestamp: [100], quote: { open: [open], high: [high], low: [low], close: [close], volume: [0] } }), "All").bars[0]
-    return [bar.h, bar.l]
-  }
-  // EUR/USD as Yahoo sends January 2012 and December 2023.
-  expect(read("CURRENCY", [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, null])
-  expect(read("CURRENCY", [1.089206, 1.1139455, 0.91911757, 1.1055832])).toEqual([1.1139455, null])
-  // The other way round, dollars in euros sent as euros in dollars.
-  expect(read("CURRENCY", [0.7716, 1 / 0.7606, 0.7556, 0.7611])).toEqual([null, 0.7556])
-  // The euro's fall against the franc in January 2015, whose reciprocal also
-  // lands inside its bar, and a pair near one, whose own low could be its high.
-  expect(read("CURRENCY", [1.2026, 1.2029, 0.8654, 1.0385])).toEqual([1.2029, 0.8654])
-  expect(read("CURRENCY", [1.0000, 1.0102, 0.9901, 1.0099])).toEqual([1.0102, 0.9901])
-  // Only a currency can be upside down.
-  for (const kind of ["EQUITY", "FUTURE", "CRYPTOCURRENCY", "ETF", "INDEX"])
-    expect(read(kind, [1.2960923, 1.3233989, 0.76057196, 1.3139569])).toEqual([1.3233989, 0.76057196])
 })
 
 test("Commands.screenshotCommit never diverts into a directory symlink, allows symlinked screenshot dirs and /usr/bin/satty, and readLists/publishLists/readSaved/pastedText enforce byte caps, read-only watchlists, mv --exchange conflict rollback, and dotfiles link rules", async () => {

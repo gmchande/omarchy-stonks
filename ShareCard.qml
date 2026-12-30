@@ -24,6 +24,8 @@ Rectangle {
   property var latest: null
   property var view: null
   property int scrubT: 0
+  // The high or low that scrub stands on (`ChartMotion.caught`).
+  property string caught: ""
   property string changeMode: "pct"
   property string range: "1D"
   property int now: 0
@@ -51,13 +53,14 @@ Rectangle {
   readonly property real px: 1 / dpr
   readonly property real margin: 64 * u
   readonly property var words: quote && day ? Figures.words({ quote: quote, day: day, history: history,
-    newest: view ? view.newest : null, scrubT: scrubT, calendars: calendars }) : null
+    newest: view ? view.newest : null, scrubT: scrubT, end: end, calendars: calendars }) : null
   readonly property var lines: Figures.heroLines(quote, view, latest, now, day, calendars, changeMode, scrubT !== 0)
   // A scrub's legend, as the panel says it (`StonksBody.baselineText`).
   property string legend: ""
   readonly property var shownDay: Figures.pictureDay(day)
-  readonly property var geometry: history ? History.historyGeometry(history) : shownDay ? Chart.chartGeometry(shownDay, calendars) : null
-  readonly property real scrubX: !scrubT ? -1 : history ? History.historyFraction(history, scrubT)
+  readonly property var geometry: Chart.heroGeometry({ range: range, quote: quote, day: shownDay, history: history, latest: latest }, calendars, null)
+  readonly property var end: caught && geometry && geometry.ends ? geometry.ends[caught] : null
+  readonly property real scrubX: !scrubT ? -1 : end ? end.x : history ? History.historyFraction(history, scrubT)
     : shownDay ? Chart.fractionAtTime(shownDay, scrubT) : -1
 
   readonly property real tiny: 22 * u
@@ -220,6 +223,7 @@ Rectangle {
         hairlineColor: root.foreground
         ground: root.ground
         scrubX: root.scrubX
+        caughtEnd: root.end
         surfaceOpen: false
         still: true
       }
@@ -241,6 +245,7 @@ Rectangle {
         glow: true
         fullSession: true
         scrubX: root.scrubX
+        caught: root.end ? root.caught : ""
         surfaceOpen: false
         still: true
       }

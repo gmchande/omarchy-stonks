@@ -67,8 +67,13 @@ Item {
   // picture on a screen of any scale (`ShareCard`).
   property real pixel: 5
   property real gap: 1
-  // 0..1 along the axis, or -1 when not scrubbing.
+  // 0..1 along the axis, or -1 when not scrubbing, and which end of the chart
+  // it stands on (`ChartMotion.caught`), whose column it takes.
   property real scrubX: -1
+  property string caught: ""
+  // The ground the prices at those ends keep clear (`EndPrices.gaps`). They
+  // stand on it over the scrub's column, which starts under a peak's.
+  property var gaps: ({ high: null, low: null })
   // The grid and the baseline are always there; the columns fill in from the
   // left to the newest trade's.
   property real reveal: 1
@@ -122,11 +127,11 @@ Item {
   // The first trade's column, where the draw-in starts.
   readonly property int firstColumn: drawable && geometry && geometry.points && geometry.points.length > 0
     ? Chart.retroColumn(grid, geometry.points[0].x) : 0
-  readonly property int scrubColumn: scrubX >= 0 ? Chart.retroColumn(grid, scrubX) : -1
-  // What is laid over the ink draws in with it (`HighLow`).
+  readonly property int scrubColumn: scrubX < 0 ? -1 : caught && grid.ends ? grid.ends[caught].col : Chart.retroColumn(grid, scrubX)
+  // What is laid over the ink draws in with it (`EndPrices`).
   readonly property real inkDrawn: replayX < 0 && reveal >= 1 ? width : gridX + curtain.width
   // What is laid over the ink shows as a chart takes over, over the second
-  // half (`HighLow`).
+  // half (`EndPrices`).
   readonly property real marksShown: Math.max(0, Math.min(1, switchProgress * 2 - 1))
   // The stems are retro's wash: each side adds the lightness the up colour's
   // does at 35% (`Layout.washAlpha`), less under a lighter cap. `solid` draws each
@@ -355,7 +360,7 @@ Item {
   }
 
   // What is laid over the ink but under the scrub's line and dot
-  // (`HighLow`).
+  // (`ShareCard`).
   readonly property Item underScrub: underScrubLayer
   Item {
     id: underScrubLayer
@@ -363,10 +368,12 @@ Item {
   }
 
   Rectangle {
+    readonly property var peak: root.gaps.high
     visible: root.drawable && root.scrubColumn >= 0
     x: root.gridX + root.scrubColumn * root.grid.pitch
+    y: peak && x + width > peak.x && x < peak.x + peak.width ? peak.y + peak.height : 0
     width: root.pixel
-    height: root.height
+    height: root.height - y
     color: Util.alpha(root.hairlineColor, 0.3)
   }
 

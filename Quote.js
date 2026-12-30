@@ -465,8 +465,8 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
     openSession: firstRegular ? regular.start : null,
     dayHigh: dayHigh,
     dayLow: dayLow,
-    dayHighAt: reachedAt(bars, regular, "h", dayHigh, tick),
-    dayLowAt: reachedAt(bars, regular, "l", dayLow, tick),
+    highBar: furthestBar(kept, regular, "h", dayHigh, tick),
+    lowBar: furthestBar(kept, regular, "l", dayLow, tick),
     volume: Format.isFiniteNumber(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : null,
     fiftyTwoWeekHigh: unpriced ? null : knownPrice(meta.fiftyTwoWeekHigh),
     fiftyTwoWeekLow: unpriced ? null : knownPrice(meta.fiftyTwoWeekLow),
@@ -501,21 +501,34 @@ function parseChart(json, centExchanges, receivedAt, nightOf, expectedSymbol) {
   return rolled ? Object.assign(out, rolled) : out
 }
 
-// When the session first traded at `price`, its high or low: the first bar
-// whose own high (`h`) or low (`l`) reached it, give or take a float's last
-// digits. A bar can pass it by a rounding, under half a `tick`; further is a
-// stray. Null where none reached it, as Tokyo's bars can stop short of its
-// day's low, and in a spark answer, which has closes alone.
-function reachedAt(bars, regular, end, price, tick) {
+// The session's bar that went furthest toward `price`, the day's high (`end`
+// "h") or low ("l"): its time, and its own price (`p`), which the chart's line
+// goes through. The first, where two went as far. Yahoo rounds the two apart,
+// NBIS's 96.479 over a bar at 96.4786, and Tokyo's bars can stop short of its
+// day's low. A bar past the day's own by half a `tick` or more is a stray.
+// Null in a spark answer, which has closes alone.
+function furthestBar(bars, regular, end, price, tick) {
   if (!regular || price === null) return null
+  var way = end === "h" ? 1 : -1
   var same = price * 1e-6
   var past = Math.max(same, tick > 0 ? tick / 2 : 0)
+  var best = null
   for (var i = 0; i < bars.length; i++) {
-    if (!(bars[i].t >= regular.start && bars[i].t < regular.end) || !Format.isFiniteNumber(bars[i][end])) continue
-    var by = end === "h" ? bars[i].h - price : price - bars[i].l
-    if (by >= -same && by <= past) return bars[i].t
+    var went = bars[i][end]
+    if (!(bars[i].t >= regular.start && bars[i].t < regular.end) || knownPrice(went) === null || way * (went - price) > past) continue
+    if (!best || way * (went - best.p) > same) best = { p: went, t: bars[i].t }
   }
-  return null
+  return best
+}
+
+// That bar of a quote's day (`highBar`, `lowBar`), or its moment as 1.5.1 and
+// before saved it (`dayHighAt`, `dayLowAt`), only where a bar reached the
+// day's own price.
+function reached(day, high) {
+  var bar = high ? day.highBar : day.lowBar
+  var price = high ? day.dayHigh : day.dayLow
+  var t = high ? day.dayHighAt : day.dayLowAt
+  return bar || (Format.isFiniteNumber(price) && Format.isFiniteNumber(t) ? { p: price, t: t } : null)
 }
 
 // Which of an answer's days is the headline's: the last whose session has
@@ -552,8 +565,8 @@ function dayBefore(timestamps, series, periods, until, tick, index, night) {
     openSession: firstRegular ? regular.start : null,
     dayLow: low,
     dayHigh: high,
-    dayLowAt: reachedAt(session, regular, "l", low, tick),
-    dayHighAt: reachedAt(session, regular, "h", high, tick)
+    lowBar: furthestBar(session, regular, "l", low, tick),
+    highBar: furthestBar(session, regular, "h", high, tick)
   }
 }
 
@@ -683,7 +696,7 @@ function chartVerdict(bars, opens, filtered, offered, firstRegular, regular) {
 // A coin never closes, so its day is its last 24 hours, from the trade 24
 // hours before the newest: the move, the chart and the figures all read them.
 // Its low and high come from its bars, which a close can miss, with the bar
-// each came from (`dayHighAt`, `dayLowAt`): the 24 hours cross midnight.
+// each came from (`highBar`, `lowBar`): the 24 hours cross midnight.
 // Yahoo's `regularMarketVolume` already covers 24 hours for a coin. Null for
 // an answer that doesn't reach back that far, whose quote stays Yahoo's UTC
 // day.
@@ -706,8 +719,8 @@ function coinDay(points, bars) {
     openSession: null,
     dayHigh: high ? high.h : null,
     dayLow: low ? low.l : null,
-    dayHighAt: high ? high.t : null,
-    dayLowAt: low ? low.t : null,
+    highBar: high ? { p: high.h, t: high.t } : null,
+    lowBar: low ? { p: low.l, t: low.t } : null,
     figuresDay: day[0].t,
     session: { pre: null, regular: { start: day[0].t, end: newest.t }, post: null }
   }
@@ -874,6 +887,7 @@ function isCachedDay(day) {
     && Format.fetchedList(day.points, MOST_BARS) && day.points.every(isCachedPoint)
     && optionalPrice(day.dayOpen) && optionalPrice(day.dayHigh) && optionalPrice(day.dayLow)
     && [day.openSession, day.dayHighAt, day.dayLowAt].every(optionalMoment)
+    && [day.highBar, day.lowBar].every(function(bar) { return bar === undefined || bar === null || isCachedPoint(bar) })
     && (clocks === undefined || (Format.fetchedList(clocks, 3 * MOST_DAYS * MOST_PERIODS) && clocks.every(isCachedClock)))
 }
 

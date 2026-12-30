@@ -7,6 +7,8 @@ import qs.Commons as Commons
 import qs.Ui
 import "plugin" as Stonks
 import "plugin/Cells.js" as Cells
+import "plugin/Market.js" as Market
+import "plugin/Quote.js" as Quote
 import "plugin/Settings.js" as Settings
 
 // Unified real-UI integration walk driving Plugin, Panel (CardWindow), App,
@@ -305,7 +307,7 @@ Harness {
             var peak = inSession.reduce(function(a, b) { return b.p > a.p ? b : a })
             var trough = inSession.reduce(function(a, b) { return b.p < a.p ? b : a })
             return Object.assign({}, baseQuote, {
-              dayHigh: peak.p + 0.4, dayHighAt: peak.t, dayLow: trough.p - 0.4, dayLowAt: trough.t, figuresDay: reg0,
+              dayHigh: peak.p + 0.4, highBar: { p: peak.p + 0.4, t: peak.t }, dayLow: trough.p - 0.4, lowBar: { p: trough.p - 0.4, t: trough.t }, figuresDay: reg0,
               symbol: sym, name: sym + " Corp", prevClose: pts[0].p, price: pts[pts.length - 1].p,
               marketTime: pts[pts.length - 1].t, points: pts,
               axis: { start: reg0, end: axisEnd, ticks: [reg0, reg1] }
@@ -574,63 +576,58 @@ Harness {
               return ok
             })
             var show = function(q) { motionSvc.view = mkView(q.symbol, mkChartObj(q.symbol, q)); settleMotion(body.motion); waitForRendering(pillWindow.contentItem) }
-            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane"), rings = harness.find(body, "highLow")
+            var band = harness.find(body, "heroBand"), lane = harness.find(body, "volumeLane"), lowPrice = harness.find(body, "lowPrice")
             show(qTsla)
-            var withBars = { height: band.height, lane: lane.visible, low: rings.lowY }
+            var withBars = { height: band.height, lane: lane.visible, low: lowPrice.place.y }
             show(qQuiet)
-            var without = { height: band.height, lane: lane.visible, low: rings.lowY }
+            var without = { height: band.height, lane: lane.visible, low: lowPrice.place.y }
             body.destroy()
             return { ok: evenly && withBars.lane && !without.lane && withBars.height === without.height && without.low > withBars.low + 10,
               evenly: evenly, withBars: withBars, without: without }
           }
           var barsSmooth = windowLook(false), barsRetro = windowLook(true)
 
-          // 7) The hero says the low and high beside the exchange, clear of it and of a quiet note. A scrub, a load
-          // or a warning takes their place, and an end nothing timed has a price and no ring.
-          motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}) })
-          motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
-          var endsBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
-          var wordsOf = function(item) { return item.children.map(function(c) { return c.visible && c.text ? c.text : "" }).filter(function(t) { return t }).join(" ") }
-          var topLine = function() {
+          // 7) The chart's high stands over its peak and its low under its dip. The pointer catches either: the hero
+          // reads that price and the moment it traded.
+          var caughtBy = function(retro) {
+            motionSvc.surfaceState = Object.assign({}, service.surfaceState, { quotes: ({ TSLA: qTsla, NVDA: qNvdaPre }), entries: ({}), retro: retro })
+            motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
+            var body = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
+            settleMotion(body.motion)
+            body.motion.finish()
             waitForRendering(pillWindow.contentItem)
-            var hero = harness.find(endsBody, "hero"), ends = harness.find(hero, "chartEnds")
-            var meta = harness.find(hero, "listingMeta"), note = harness.find(hero, "listingNote")
-            var low = harness.find(ends, "lowEnd"), high = harness.find(ends, "highEnd")
-            return { shown: ends.visible, low: wordsOf(low), high: wordsOf(high), whole: !meta.truncated,
-              clear: !ends.visible || (ends.x >= meta.x + meta.implicitWidth + 4 && ends.x + ends.width <= hero.width + 0.5 && (note.text === "" || ends.x + ends.width + 4 <= note.x)) }
+            var chart = harness.find(body, "heroChart"), prices = harness.find(body, "endPrices")
+            var high = harness.find(body, "highPrice"), low = harness.find(body, "lowPrice")
+            var inside = function(price) {
+              var gap = price.place.gap
+              return price.visible && gap.x >= -4 && gap.y >= -4 && gap.x + gap.width <= chart.width + 4 && gap.y + gap.height <= chart.height + 4
+            }
+            var out = { shown: prices.visible && inside(high) && inside(low), words: [high.end.text, low.end.text], read: [] }
+            ;[high, low].forEach(function(price) {
+              mouseMove(chart, price.along, price.place.y + 2)
+              waitForRendering(pillWindow.contentItem)
+              out.read.push([body.motion.caught, body.featured.priceText, body.motion.scrubT, harness.find(body, "listingNote").text])
+            })
+            mouseMove(chart, chart.width * 0.5, chart.height / 2)
+            out.between = body.motion.caught
+            body.motion.clearScrub()
+            motionSvc.view = mkView("TSLA", mkChartObj("TSLA", Object.assign({}, qTsla, { highBar: { p: 812855.25, t: reg0 }, dayHigh: 812855.25 })))
+            settleMotion(body.motion)
+            body.motion.finish()
+            waitForRendering(pillWindow.contentItem)
+            out.long = inside(high) && high.end.text === "812,855.25"
+            body.destroy()
+            return out
           }
-          var showDay = function(q) { motionSvc.view = mkView(q.symbol, mkChartObj(q.symbol, q)); settleMotion(endsBody.motion) }
-          var ringShown = function(name) { return harness.find(harness.find(endsBody, "highLow"), name).visible }
-          settleMotion(endsBody.motion)
-          endsBody.motion.finish()
-          var atRest = topLine()
-          var ringed = ringShown("highMoment") && ringShown("lowMoment")
-          endsBody.motion.scrubTo(0.1)
-          var scrubbedLine = topLine(), since = endsBody.figureColumns.length ? endsBody.figureColumns[0][0].label : ""
-          endsBody.motion.clearScrub()
-          motionSvc.view = Object.assign(mkView("TSLA", null), { range: "1Y" })
-          var loadingLine = topLine()
-          showDay(Object.assign({}, qTsla, { dayHighAt: null }))
-          var untimedLine = topLine(), untimedRing = ringShown("highMoment")
-          showDay(Object.assign({}, qTsla, { price: qTsla.dayLow, points: qTsla.points.concat([{ t: post1 - 300, p: qTsla.dayLow - 1 }]) }))
-          var brokeTone = endsBody.endMarks.low.tone
-          var longNames = ["COPENHAGEN", "NASDAQ OMX COPENHAGEN GROWTH MARKET"].map(function(name) {
-            showDay(Object.assign({}, qTsla, { exchange: name, dayHigh: 812855.25, dayLow: 234567.75 }))
-            return topLine()
-          })
-          showDay(qTsla)
-          harness.find(endsBody, "hero").readout = "AS OF WED 03:12"
-          var besideNote = topLine()
-          endsBody.destroy()
-          var timed = / \d\d:\d\d$/
-          harness.check("the hero says the chart's low and high at rest, clear of the exchange and a quiet note, and gives way to a scrub or a load",
-            atRest.shown && atRest.clear && ringed && timed.test(atRest.low) && timed.test(atRest.high) && atRest.low.indexOf("Low ") === 0 && atRest.high.indexOf("High ") === 0
-              && !scrubbedLine.shown && since === "Since then" && !loadingLine.shown
-              && untimedLine.shown && !timed.test(untimedLine.high) && timed.test(untimedLine.low) && !untimedRing && brokeTone === "down"
-              && longNames.every(function(line) { return line.shown && line.clear && line.whole && line.high.indexOf("812,855.25") > 0 })
-              && besideNote.shown && besideNote.clear && besideNote.whole,
-            JSON.stringify({ atRest: atRest, ringed: ringed, scrubbed: scrubbedLine, since: since, loading: loadingLine,
-              untimed: untimedLine, untimedRing: untimedRing, brokeTone: brokeTone, longNames: longNames, besideNote: besideNote }))
+          var caughtSmooth = caughtBy(false), caughtRetro = caughtBy(true)
+          var reads = [["high", Quote.priceText(qTsla, qTsla.dayHigh), qTsla.highBar.t], ["low", Quote.priceText(qTsla, qTsla.dayLow), qTsla.lowBar.t]]
+          var caughtWell = function(out) {
+            return out.shown && out.long && out.between === "" && out.read.every(function(read, i) {
+              return read[0] === reads[i][0] && read[1] === reads[i][1] && read[2] === reads[i][2] && out.words[i] === read[1] && read[3].indexOf(Market.tradeTime(qTsla, read[2], service.calendars)) >= 0
+            })
+          }
+          harness.check("the chart says its high over its peak and its low under its dip, and the pointer on either reads that price and its own time",
+            caughtWell(caughtSmooth) && caughtWell(caughtRetro), JSON.stringify([caughtSmooth, caughtRetro, reads]))
           // The popup draws the bars too, until a short screen squeezes its chart.
           motionSvc.view = mkView("TSLA", mkChartObj("TSLA", qTsla))
           var popupBody = bodyProbe.createObject(pillWindow.contentItem, { width: 448, height: 620, service: motionSvc, surfaceOpen: true, onScreen: true })
@@ -638,11 +635,11 @@ Harness {
             popupBody.screenRoom = room
             settleMotion(popupBody.motion)
             waitForRendering(pillWindow.contentItem)
-            return { chart: harness.find(popupBody, "heroBand").chartHeight, lane: harness.find(popupBody, "volumeLane").visible, foot: popupBody.motion.geometry.foot }
+            return { chart: harness.find(popupBody, "heroBand").chartHeight, lane: harness.find(popupBody, "volumeLane").visible, bars: popupBody.motion.geometry.volumes.length }
           })
           popupBody.destroy()
           harness.check("the popup shows volume bars, and a short screen's chart keeps its height for the line",
-            popupBars[0].lane && popupBars[0].foot > 0 && !popupBars[1].lane && popupBars[1].foot === 0 && popupBars[1].chart < popupBars[0].chart,
+            popupBars[0].lane && popupBars[0].bars > 0 && !popupBars[1].lane && popupBars[1].bars === 0 && popupBars[1].chart < popupBars[0].chart,
             JSON.stringify(popupBars))
           motionSvc.destroy()
           harness.check("the volume travels with the line in both looks, and a listing with no volume keeps the band's height",

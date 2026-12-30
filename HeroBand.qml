@@ -65,9 +65,15 @@ Item {
   property bool replayRunning: false
   property var rangeOptions: []
   property string range: "1D"
-  // The chart's high and low, which the hero says (`Hero`) and the chart
-  // rings (`HighLow`), and the figures under it (`InfoTable`).
-  property var endMarks: null
+  // The end of the chart's line a scrub stands on (`ChartMotion`).
+  property string caught: ""
+  property var caughtEnd: null
+  // The room the chart leaves its two prices and the volume.
+  FontMetrics { id: endMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption; font.bold: true }
+  readonly property int endCapital: Math.ceil(endMetrics.capitalHeight)
+  readonly property int endCell: Layout.priceCell(Style.font.caption)
+  readonly property var chartRoom: Layout.chartRoom(chartHeight, look.retro, endCapital, endCell)
+  // The figures under it (`InfoTable`).
   property var figureColumns: []
   readonly property bool roomy: infoBlock.roomy
   property string baselineText: ""
@@ -91,7 +97,7 @@ Item {
 
   // The hero's change or the rows' unit, clicked: the unit steps.
   signal changeClicked()
-  signal scrubRequested(real fraction)
+  signal scrubRequested(real fraction, string end)
   signal scrubCleared()
   signal snapToNow()
   signal rangeRequested(string range)
@@ -133,7 +139,6 @@ Item {
       readout: root.readout
       bright: root.bright
       offersRetry: root.offersRetry
-      endMarks: root.endMarks
       onRetryRequested: root.retryRequested()
       objectName: "hero"
       width: parent.width
@@ -187,6 +192,8 @@ Item {
           hairlineColor: root.look.foreground
           ground: root.look.ground
           scrubX: root.scrubX
+          caughtEnd: root.caughtEnd
+          gaps: endPrices.gaps
           reveal: root.reveal
           replayX: root.replayX
           morphFrom: root.morphFrom
@@ -225,6 +232,8 @@ Item {
           ghostColor: root.look.ghost
           ground: root.look.ground
           scrubX: root.scrubX
+          caught: root.caught
+          gaps: endPrices.gaps
           reveal: root.reveal
           replayX: root.replayX
           morphFrom: root.morphFrom
@@ -246,15 +255,17 @@ Item {
         scrubX: root.scrubX
         look: root.look
       }
-      // Over the ink, and under the scrub's line and dot.
-      HighLow {
-        objectName: "highLow"
-        parent: root.chart ? root.chart.underScrub : null
+      EndPrices {
+        id: endPrices
+        objectName: "endPrices"
         anchors.fill: parent
         chart: root.chart
         geometry: root.geometry
-        marks: root.endMarks
+        scrubbing: root.scrubX >= 0
+        caught: root.caught
         look: root.look
+        capital: root.endCapital
+        cell: root.endCell
       }
 
       // The chart that lands draws in at full ink.
@@ -309,7 +320,7 @@ Item {
         // Read where the chart is drawn, so the right edge reaches the last
         // trade.
         onPositionChanged: function(mouse) {
-          if (!root.replayRunning && root.chart) root.scrubRequested(root.chart.fractionAt(mouse.x))
+          if (!root.replayRunning && root.chart) root.scrubRequested(root.chart.fractionAt(mouse.x), endPrices.endAt(mouse.x, mouse.y))
         }
         onExited: if (!root.replayRunning) root.scrubCleared()
         onClicked: root.snapToNow()

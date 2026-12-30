@@ -218,46 +218,42 @@ test("a young listing shows only what traded: on its first day the IPO price, na
   expect(M.yearRange(quote)).toMatchObject({ lowText: "19.75", highText: "23.88" })
   for (const [file, range] of [["wren-1w", "1W"], ["wren-1m", "1M"], ["wren-3m", "3M"]]) {
     const history = M.parseHistory(fixture(set + file + ".json"), range, cents)
-    const ends = M.rangeEnds(history, M.periodStats(history), quote)
-    expect(M.rangeMarks(history, ends, quote)).toMatchObject({ low: { price: "19.75" }, high: { price: "23.88" } })
+    expect(marksOf(history, quote)).toMatchObject({ low: { price: "19.75" }, high: { price: "23.88" } })
     expect([range, history.droppedTimes, history.bars.some(b => b.l === 18)]).toEqual([range, [], false])
     expect([range, M.historyRowModel(history, quote, 0).periodLabel]).toEqual([range, "SINCE 16 OCT 2026"])
   }
 })
 
-test("the day's high and low are timed by the first bar that reached them, not one that came close", () => {
+test("the day's high and low are timed by the first bar that went furthest, not one that came close", () => {
   const F = "moments/listings-"
   const times = (name, folder) => {
     const q = M.parseChart(fixture(`${F}${folder}/${name}.json`), cents)
-    return [q.dayHigh, q.dayHighAt, q.dayLow, q.dayLowAt].map((v, i) => i % 2 && v !== null ? M.tradeTime(q, v, calendars) : v)
+    return [q.dayHigh, q.highBar, q.dayLow, q.lowBar].map(v => v.t ? M.priceText(q, v.p) + " " + M.tradeTime(q, v.t, calendars) : M.priceText(q, v))
   }
   // No bar reached the high; one at 09:40 came half a cent from the low.
-  expect(times("bolt", "2026-10-03-1200")).toEqual([2.0999999046325684, null, 2.0399999618530273, "11:20"])
-  expect(times("spy", "2026-10-08-1054").slice(0, 2)).toEqual([776.555, "10:35"])
+  expect(times("bolt", "2026-10-03-1200")).toEqual(["2.10", "2.10 10:40", "2.04", "2.04 11:20"])
+  expect(times("spy", "2026-10-08-1054").slice(0, 2)).toEqual(["776.56", "776.55 10:35"])
   // A coin's few minutes of volume come in steps, so none is kept.
   expect(btc.points.some(point => point.v !== undefined)).toBe(false)
 })
 
-test("the day's high and low are its session's, dated by the bar that reached each, and never the hours around it", () => {
-  const marks = q => {
-    const day = M.viewChart(q.symbol, "1D", { [q.symbol]: q }, {}, {}, noNight([q.symbol]), calendars).day
-    return day && M.endMarks(q, day, null, M.viewEnds({ range: "1D", quote: q, day, latest: null, history: null }, calendars), q.price, calendars)
+test("the day's line reaches its session's high and low at the bars that traded them", () => {
+  const drawn = q => {
+    const chart = M.viewChart(q.symbol, "1D", { [q.symbol]: q }, {}, {}, noNight([q.symbol]), calendars)
+    return M.heroGeometry(chart, calendars, null)
   }
-  const bars = fixture("aapl.json").chart.result[0].indicators.quote[0]
-  const times = fixture("aapl.json").chart.result[0].timestamp
-  const found = marks(quote)
-  const drawn = M.viewChart("AAPL", "1D", { AAPL: quote }, {}, {}, noNight(["AAPL"]), calendars).day
-  expect([found.high.p, found.low.p]).toEqual([quote.dayHigh, quote.dayLow])
-  for (const [end, series] of [[found.high, bars.high], [found.low, bars.low]]) {
-    const t = times[series.findIndex((p, i) => times[i] >= reg.start && times[i] < reg.end && Math.abs(p - end.p) < 0.005)]
-    expect([end.date, end.x]).toEqual([M.tradeTime(quote, t, calendars), M.fractionAtTime(drawn, t)])
-  }
-  // A high no bar reaches keeps its price and says no time.
+  const { t: times, bars } = { t: fixture("aapl.json").chart.result[0].timestamp, bars: fixture("aapl.json").chart.result[0].indicators.quote[0] }
+  const { high, low } = drawn(quote).ends
+  expect([high.p, low.p]).toEqual([quote.dayHigh, quote.dayLow].map(p => expect.closeTo(p, 3)))
+  for (const [end, series] of [[high, bars.high], [low, bars.low]])
+    expect(end.t).toBe(times[series.findIndex((p, i) => times[i] >= reg.start && times[i] < reg.end && Math.abs(p - end.p) < 1e-9)])
+  // A high no bar reached is Yahoo's alone: the line keeps to its bars, and
+  // the 52 weeks to Yahoo's.
   const unseen = fixture("aapl.json")
   unseen.chart.result[0].meta.regularMarketDayHigh += 1
-  expect(marks(M.parseChart(unseen)).high).toMatchObject({ p: quote.dayHigh + 1, date: "", x: null })
-  // A day with one price, and one whose figures are another day's, have neither.
-  expect([marks({ ...quote, dayLow: quote.dayHigh }), marks({ ...quote, figuresDay: reg.start - DAY })]).toEqual([null, null])
+  const past = M.parseChart(unseen)
+  expect(drawn(past).ends.high).toMatchObject({ p: high.p, t: high.t })
+  expect(M.yearRange({ ...past, fiftyTwoWeekHigh: past.dayHigh - 0.5 }).highText).toBe(M.priceText(past, past.dayHigh))
 })
 
 test("a line's words for the closes it counts from keep their names", () => {
@@ -1218,8 +1214,8 @@ test("Globex opens at the evening bar, FX stays open through midnight and the yi
   expect(lines.close.price).toBe("5.010%")
   const absolute = M.rowModel(yieldQuote, 0, "abs")
   expect(M.heroLines(yieldQuote, absolute, null, now, yieldQuote, calendars, "abs", false).move).toBe("+0.001 PTS")
-  const marks = M.endMarks(yieldQuote, yieldQuote, null, M.dayEnds(yieldQuote), yieldQuote.price, calendars)
-  expect([marks.low.price, marks.high.price].every(p => /^5\.\d{3}%$/.test(p))).toBe(true)
+  const ends = M.viewEnds({ range: "1D", quote: yieldQuote, day: yieldQuote, latest: null, history: null }, calendars)
+  expect([ends.low.text, ends.high.text].every(p => /^5\.\d{3}%$/.test(p))).toBe(true)
   expect(M.yearRange(yieldQuote).lowText).toBe("3.956%")
   expect(M.tradeTime(yieldQuote, yieldQuote.marketTime, calendars)).toBe("13:59 CST")
 })
@@ -1334,9 +1330,18 @@ test("history scrub lookup snaps to a bar and maps its timestamp back", () => {
   expect(M.historyFraction(history, history.bars[history.bars.length - 1].t + 1)).toBe(-1)
 })
 
-const marksOf = (h, q) => M.rangeMarks(h, M.rangeEnds(h, null, q), q)
+// A range's high and low as its chart says them, and the date the hero gives
+// each as the pointer catches it.
+const marksOf = (h, q, trades) => {
+  const ends = M.rangeEnds(h, null, q, trades)
+  const mark = end => ({
+    price: M.priceText(q || h, h.range === "1Y" ? M.yearPrice(end.p, (q || h).priceDigits) : end.p),
+    date: M.historyScrubForms(h, M.scrubbedBar(h, end.t, { ...end, clock: q ? M.tradeClock(q, end.t, calendars) : load("Quote.js").clockAt(h, end.t) }), q)[1]
+  })
+  return ends && { high: mark(ends.high), low: mark(ends.low) }
+}
 
-test("a range marks its high and low on its chart, over their bars, with their dates", () => {
+test("a range's high and low are its bars' furthest, each read at its own bar", () => {
   const aapl = M.parseHistory(fixture("history/aapl-1y.json"), "1Y")
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
   const month = M.parseHistory(fixture("history/nest-1mo.json"), "1M")
@@ -1347,18 +1352,18 @@ test("a range marks its high and low on its chart, over their bars, with their d
     const m = marksOf(h)
     return `HIGH ${m.high.price} ${m.high.date} · LOW ${m.low.price} ${m.low.date}`
   }
-  expect(marks(aapl)).toBe("HIGH 344.57 29 JUL · LOW 229.02 12 SEP")
-  expect(marks(week)).toBe("HIGH 254.74 8 SEP · LOW 209.40 4 SEP")
-  expect(marks(month)).toBe("HIGH 280.83 17 AUG · LOW 194.80 1 SEP")
+  expect(marks(aapl)).toBe("HIGH 344.57 29 JUL 2026 · LOW 229.02 12 SEP 2025")
+  expect(marks(week)).toBe("HIGH 254.74 8 SEP 12:45 · LOW 209.40 4 SEP 09:30")
+  expect(marks(month)).toBe("HIGH 280.83 17 AUG 12:30 · LOW 194.80 1 SEP 09:30")
   expect(marks(fab)).toBe("HIGH 142.92 1 AUG 2025 · LOW 16.60 30 APR 2026")
-  expect(marks(weekly)).toBe("HIGH 344.57 JUL 2026 · LOW 124.17 JAN 2023")
+  expect(marks(weekly)).toBe("HIGH 344.57 WEEK OF 27 JUL 2026 · LOW 124.17 WEEK OF 2 JAN 2023")
   expect(marks(quarters)).toBe("HIGH 559.15 SEP–NOV 2026 · LOW 0.09 JUN–AUG 1986")
   for (const h of [aapl, week, month, fab, weekly, quarters]) {
-    const m = marksOf(h)
     const highs = h.bars.map(b => b.h).filter(Number.isFinite)
     const lows = h.bars.map(b => b.l).filter(Number.isFinite)
-    expect(M.historyBarAt(h, m.high.x).h).toBe(Math.max(...highs))
-    expect(M.historyBarAt(h, m.low.x).l).toBe(Math.min(...lows))
+    const ends = M.rangeEnds(h)
+    expect([ends.high.p, ends.low.p]).toEqual([Math.max(...highs), Math.min(...lows)])
+    expect(h.bars.some(b => b.t === ends.high.t && b.h === ends.high.p) && h.bars.some(b => b.t === ends.low.t && b.l === ends.low.p)).toBe(true)
   }
   expect(marksOf({ ...week, bars: [] })).toBeNull()
   const oneYear = {
@@ -1366,7 +1371,6 @@ test("a range marks its high and low on its chart, over their bars, with their d
     bars: weekly.bars.filter(bar => bar.t >= 1767225600 && bar.t < 1798761600)
   }
   expect(M.historySpansYears(oneYear)).toBe(false)
-  expect(marks(oneYear)).toMatch(/^HIGH [\d.]+ [A-Z]{3} 2026 · LOW [\d.]+ [A-Z]{3} 2026$/)
   expect(M.historyScrubForms(aapl, aapl.bars[0])[0]).toBe("12 SEP 2025 · 234.07")
   expect(M.historyScrubForms(week, week.bars[0])[0]).toBe("4 SEP 09:30 · 213.58")
   expect(M.historyScrubForms({ ...week, interval: "30m" }, week.bars[0])[0]).toBe("4 SEP 09:30 · 213.58")
@@ -1375,16 +1379,9 @@ test("a range marks its high and low on its chart, over their bars, with their d
   expect(M.historyScrubForms({ ...aapl, interval: "1mo" }, aapl.bars[0])[0]).toBe("SEP 2025 · 234.07")
   const december = quarters.bars.filter(b => new Date(b.t * 1000).getUTCMonth() === 11).at(-1)
   expect([december, quarters.bars.at(-1)].map(b => M.historyScrubForms(quarters, b)[0])).toEqual(["DEC 2025–FEB 2026 · 392.74", "NOV 2026 · 521.13"])
-  const weekOf = date => weekly.bars.find(b => M.historyScrubForms(weekly, b)[1] === `WEEK OF ${date}`)
-  const highOf = (bar, quote) => marksOf({ ...weekly, bars: weekly.bars.map(b => (b === bar ? { ...b, h: 1000 } : b)) }, quote).high.date
-  const stock = { priceDigits: 2 }
-  const coin = { priceDigits: 2, crypto: true }
-  expect([stock, coin].map(q => highOf(weekOf("27 OCT 2025"), q))).toEqual(["OCT 2025", "OCT–NOV 2025"])
-  expect([stock, coin].map(q => highOf(weekOf("29 DEC 2025"), q))).toEqual(["DEC 2025–JAN 2026", "DEC 2025–JAN 2026"])
-  expect([stock, coin].map(q => highOf(weekOf("5 JAN 2026"), q))).toEqual(["JAN 2026", "JAN 2026"])
 })
 
-test("every range's line and marks take in the quote's day, dated by its day", () => {
+test("every range's high and low take in the quote's day, at the moment it traded", () => {
   const saved = name => ({
     q: M.parseChart(fixture(`first-day-2026-10-14/${name}-day.json`)),
     h: M.parseHistory(fixture(`first-day-2026-10-14/${name}-1y.json`), "1Y")
@@ -1392,31 +1389,27 @@ test("every range's line and marks take in the quote's day, dated by its day", (
   const rgti = saved("rgti")
   const earlier = { ...rgti.h, bars: rgti.h.bars.map((b, i, all) => (i === all.length - 1 ? { ...b, l: 12.05 } : b)) }
   const low = marksOf(earlier, rgti.q).low
-  expect(`${low.price} ${low.date}`).toBe("11.77 14 OCT")
-  expect(M.historyBarAt(earlier, low.x)).toBe(earlier.bars[earlier.bars.length - 1])
-  expect(marksOf(earlier, rgti.q).low.price).toBe("11.77")
+  expect(`${low.price} ${low.date}`).toBe("11.77 14 OCT 2026 12:30")
   const evening = topsAt("ranges-2026-11-11-1800")
   const quarters = M.viewChart("MSFT", "All", evening.quotes, {},
     { "MSFT|All": { status: "ok", history: M.parseHistory(fixture("history/msft-2026-11-11-1800-max.json"), "All") } }, evening.nights, calendars).history
-  expect(marksOf(quarters, { ...evening.quotes.MSFT, dayHigh: 600 }).high).toMatchObject({ x: 1, price: "600.00", date: "NOV 2026" })
+  const reached = (q, p) => ({ ...q, dayHigh: p, highBar: { p, t: M.reached(q, true).t } })
+  expect(marksOf(quarters, reached(evening.quotes.MSFT, 600)).high.price).toBe("600.00")
   const weekly = M.parseHistory(fixture("history/aapl-5y.json"), "5Y")
   const weekOf = weekly.bars[weekly.bars.length - 2]
   expect(weekly.bars[weekly.bars.length - 1].t).toBe(weekly.liveAt)
-  const thursday = { figuresDay: weekOf.t + 3 * DAY, dayHigh: 400, dayLow: 300, priceDigits: 2 }
-  for (const day of [thursday, { ...thursday, figuresDay: weekOf.t + 7 * DAY }])
-    expect(marksOf(weekly, day).high).toMatchObject({ x: 1, price: "400.00", date: "SEP 2026" })
+  const thursday = weekOf.t + 3 * DAY
+  expect(M.rangeEnds(weekly, null, reached({ priceDigits: 2, highBar: { p: 0, t: thursday } }, 400)).high).toEqual({ p: 400, t: thursday })
   const n225 = saved("n225")
   for (const h of [{ ...n225.h, unclosed: [] }, n225.h])
-    expect(marksOf(h, { ...n225.q, dayHigh: 80000 }).high).toMatchObject({ x: 1, price: "80,000", date: "14 OCT" })
+    expect(marksOf(h, reached(n225.q, 80000)).high.price).toBe("80,000")
   const week = M.parseHistory(fixture("history/nest-5d.json"), "1W")
-  const lastBar = week.bars.at(-1)
-  const open = week.bars.find(b => lastBar.t - b.t < 7 * 3600)
-  const high = marksOf(week, { figuresDay: open.t, dayHigh: 999, dayLow: 1, priceDigits: 2 }).high
-  expect([M.historyBarAt(week, high.x), high.price, high.date]).toEqual([lastBar, "999.00", "11 SEP"])
+  const open = week.bars.find(b => week.bars.at(-1).t - b.t < 7 * 3600)
+  expect(M.rangeEnds(week, null, { priceDigits: 2, highBar: { p: 999, t: open.t }, lowBar: { p: 1, t: open.t } })).toEqual({ high: { p: 999, t: open.t }, low: { p: 1, t: open.t } })
   const coin = M.parseChart(fixture("moments/coin-2026-10-28-1322/btc-usd.json"), cents)
   const year = M.parseHistory(fixture("history/btc-usd-1y.json"), "1Y")
   const under = { ...year, bars: year.bars.map(b => ({ ...b, h: Math.min(b.h, 80000) })) }
-  expect(marksOf(under, coin).high).toMatchObject({ x: 1, price: "81,694", date: "28 OCT" })
+  expect(marksOf(under, coin).high).toEqual({ price: "81,694", date: "28 OCT 2026 08:35 UTC" })
   const september = M.parseChart(fixture("msft-2026-09-11-day-prepost.json"))
   const november = M.parseHistory(fixture("history/msft-2026-11-11-1800-5d.json"), "1W")
   expect(M.rangeEnds(november, null, september, september.points)).toEqual(M.rangeEnds(november))
@@ -1436,7 +1429,7 @@ test("a bar without a close counts its high, low, and volume in the range, and i
   expect(days.bars.length).toBe(2)
   expect(M.periodStats(days).high).toEqual({ p: 3096, t: Date.UTC(2026, 9, 16) / 1000 })
   const high = marksOf(days, null).high
-  expect([high.x, high.price, high.date]).toEqual([1, "3,096.00", "16 OCT"])
+  expect(high).toEqual({ price: "3,096.00", date: "16 OCT" })
   const noVolume = { ...days, unclosed: days.unclosed.map(bar => ({ ...bar, v: null })) }
   expect(M.periodStats(noVolume).high.p).toBe(3096)
 })
@@ -2189,7 +2182,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
       const geometry = M.heroGeometry(chart, calendars, 0)
       const bar = M.historyBarAt(chart.history, 0)
       expect([range, bar.t, bar.c, geometry.points[0].p]).toEqual([range, raw.bars[0].t, raw.bars[0].c, raw.bars[0].c])
-      expect(geometry.points.every(p => p.p <= geometry.ends.high.p + 1e-6 && p.p >= geometry.ends.low.p - 1e-6)).toBe(true)
+      expect(geometry.points.every(p => p.y >= geometry.ends.high.y - 1e-9 && p.y <= geometry.ends.low.y + 1e-9)).toBe(true)
       expect(M.heightOf(geometry, raw.baseline)).toBeCloseTo(geometry.baselineY, 10)
     }
   }
@@ -2213,8 +2206,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
     const peak = (Math.ceil(M.periodStats(raw).high.p * 100) + 100) / 100
     const night = [{ t: at("2026-11-01", "23:30"), p: peak, s: "overnight" }]
     for (const quote of [gap.quotes.NBIS, topsAt("watch-2026-10-26-2005").quotes.NBIS]) {
-      const ends = M.rangeEnds(history, null, quote, night)
-      expect(M.rangeMarks(history, ends, quote, t => M.tradeClock(quote, t, calendars)).high.date).toBe("1 NOV")
+      expect(marksOf(history, quote, night).high.date).toBe("1 NOV 23:30")
     }
   }
   const sundayWeek = M.viewChart("NBIS", "1W", sunday.quotes, {},
@@ -2222,8 +2214,8 @@ test("in every phase, a stock that has traded since its close shows that newest 
   const week = sundayWeek.history
   expect(M.rangeEnds(week).low).toEqual({ p: 152.51, t: sunday.newest.NBIS.t })
   const shown = sundayWeek.day.trades.concat([sunday.newest.NBIS])
-  const ends = M.rangeEnds(week, null, sunday.quotes.NBIS, shown)
-  expect([ends.low, M.rangeMarks(week, ends, sunday.quotes.NBIS).low.date]).toMatchObject([{ p: 152.15, t: at("2026-10-25", "22:50") }, "25 OCT"])
+  expect(M.rangeEnds(week, null, sunday.quotes.NBIS, shown).low).toEqual({ p: 152.15, t: at("2026-10-25", "22:50") })
+  expect(marksOf(week, sunday.quotes.NBIS, shown).low).toEqual({ price: "152.15", date: "25 OCT 22:50" })
   {
     const at = topsAt("watch-2026-10-26-1800")
     const raw = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
@@ -2732,8 +2724,8 @@ test("at the open the chart holds the last session, with the new one's first tra
   const echo = answerAt("tokyo", "1915", "2d/7203.t.json")
   const echoDay = M.viewChart("7203.T", "1D", { "7203.T": echo }, {}, {}, {}, {}, calendars).day
   // The day still counts from the session's own figures.
-  const marks = M.endMarks(echo, echoDay, null, M.dayEnds(echoDay), null, calendars)
-  expect([marks.low.price, marks.high.price]).toEqual(["3,019.00", "3,094.00"])
+  const echoEnds = M.dayEnds(echoDay)
+  expect([echoEnds.low.p, echoEnds.high.p]).toEqual([3019, 3094])
   const after = M.parseChart(fixture("moments/tokyo-2026-10-30-0926/7203.t.json"), cents)
   expect([tokyoDate(tokyoDay(after)), M.rowModel(after, 0, "pct").changeText]).toEqual(["2026-10-29", "+0.71%"])
 })
@@ -2775,10 +2767,9 @@ test("an overnight trade is its own line under the price, measured from the clos
   expect([M.money(reedYear.low), reedYear.lowTone]).toEqual(["21.00", "down"])
   const nbis = dayAt("watch-2026-10-25-2335", "nbis")
   const sundayNight = nbis.day.points.filter(p => p.t >= nbis.day.tonight)
-  // The night's trades never move the day's low, which they passed.
-  const nightLow = Math.min(...sundayNight.map(p => p.p))
-  expect([nightLow, nbis.quote.dayLow, M.endMarks(nbis.quote, nbis.day, null, M.dayEnds(nbis.day), nightLow, calendars).low.tone])
-    .toEqual([152.15, 155.858, "down"])
+  // The line's low is the night's, which went under the day's.
+  const nightLow = sundayNight.reduce((a, b) => b.p < a.p ? b : a)
+  expect([nightLow.p, nbis.quote.dayLow, M.dayEnds(nbis.day).low]).toEqual([152.15, 155.858, { p: 152.15, t: nightLow.t }])
   expect(marketStatus(nestDay, now, at("2026-10-01", "21:30"), calendars)).toBe("At 21:30 · Overnight")
 })
 

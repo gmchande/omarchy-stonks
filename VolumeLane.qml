@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import "Chart.js" as Chart
+import "Layout.js" as Layout
 // The volume, along the chart's foot (`Chart.heroGeometry` keeps the
 // line clear of it): quiet bars in smooth, and in retro the chart's own cells,
 // lit from its lowest row. The bars rise and fall with the line as one chart
@@ -20,8 +21,8 @@ Canvas {
   // The chart's own look, which a change of look reaches a moment later.
   readonly property bool retro: !!chart && !!chart.grid
   // Four of retro's rows stand as tall as smooth's bars.
-  readonly property int rows: 4
-  readonly property real tall: retro ? 0 : 22
+  readonly property int rows: Layout.VOLUME_ROWS
+  readonly property real tall: retro ? 0 : Layout.VOLUME_BARS
   readonly property int columns: !chart ? 0 : retro ? chart.grid.columns : Math.max(1, Math.floor((width - chart.pad * 2) / 4))
   function columnOf(x) {
     return retro ? chart.columnAt(x) : Math.max(0, Math.min(columns - 1, Math.floor(x * columns)))

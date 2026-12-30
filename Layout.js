@@ -156,17 +156,65 @@ function fittedHeight(m, open, maxHeight) {
 }
 
 
-// ---- The chart's edges and its figures
+// ---- The chart's edges, and the prices over its peak and under its dip
 
-// The room around the plot's line, and the height the volume takes at the
-// chart's foot, in pixels, as the line's and the cells' sizes are. A chart
-// under `LANE_LEAST`, as a short screen's, keeps it all for its line.
+// In pixels, as the line's and the cells' sizes are: the room around the
+// plot's line, the height of the volume's bars at the chart's foot, a price's
+// distance from the line, and from the live dot, whose halo it clears, and
+// the ground kept clear around it. Retro's volume is as tall in its own rows,
+// with one over it.
+// A chart under `LANE_LEAST`, as a short screen's, leaves the volume out.
 var PLOT_INSET = 8
-var VOLUME_LANE = 28
+var VOLUME_BARS = 22
+var VOLUME_ROWS = 4
 var LANE_LEAST = 120
+var PRICE_OFF = 7
+var PRICE_OFF_DOT = 10
+var PRICE_CLEAR = 2
 
-function laneShare(chartHeight) {
-  return chartHeight < LANE_LEAST ? 0 : VOLUME_LANE / (chartHeight - 2 * PLOT_INSET)
+// Retro's price stands five of its cells tall, in whole rows of the chart's,
+// and one row off the line.
+function priceCell(textSize) {
+  return Math.max(2, Math.round(textSize / 5))
+}
+
+// The shares of the plot the line leaves clear for those prices, `capital`
+// high in smooth and `cell` in retro, and for the volume
+// (`Chart.heroGeometry`). Smooth's plot already stands `PLOT_INSET` in.
+function chartRoom(chartHeight, retro, capital, cell) {
+  var lane = chartHeight >= LANE_LEAST
+  if (retro) {
+    var rows = Math.max(1, Math.floor(chartHeight / 5) - 1)
+    return { top: (cell + 1) / rows, foot: (cell + 1) / rows, lane: lane ? (VOLUME_ROWS + 1) / rows : 0, live: 0 }
+  }
+  var plot = Math.max(1, chartHeight - 2 * PLOT_INSET)
+  var price = (PRICE_OFF + capital + PRICE_CLEAR - PLOT_INSET) / plot
+  return { top: price, foot: price, lane: lane ? VOLUME_BARS / plot : 0, live: (PRICE_OFF_DOT - PRICE_OFF) / plot }
+}
+
+// Where smooth's price goes, for the end of the line at `x`, `y`: over a peak
+// (`high`) or under a dip, centred on it and kept within the plot. `gap` is
+// the ground around it that the dashed line and the scrub's keep off.
+function smoothPrice(high, x, y, live, width, capital, plotWidth) {
+  var off = live ? PRICE_OFF_DOT : PRICE_OFF
+  var left = Math.max(PLOT_INSET, Math.min(plotWidth - PLOT_INSET - width, x - width / 2))
+  var top = high ? y - off - capital : y + off
+  return { x: left, y: top, gap: { x: left - 4, y: top - PRICE_CLEAR, width: width + 8, height: capital + 2 * PRICE_CLEAR } }
+}
+
+// Retro's, `columns` of its own cells wide at `cell` pixels each, for the end
+// in `end`'s column and row of the `chart`'s grid. Its ground is a patch of
+// whole columns and rows, seams included.
+function retroPrice(high, end, columns, cell, chart) {
+  var grid = chart.grid
+  var pixel = chart.pixel
+  var width = columns * cell
+  var across = Math.min(grid.columns, Math.ceil((width + 3) / grid.pitch))
+  var first = Math.max(0, Math.min(grid.columns - across, end.col - Math.floor(across / 2)))
+  var top = (high ? end.row - 1 - cell : end.row + 2) * pixel
+  var left = chart.gridX + first * grid.pitch
+  return { x: left + Math.floor((across * grid.pitch - chart.gap - width) / 2), y: top,
+    gap: { x: left - chart.gap, y: top - chart.gap, width: across * grid.pitch + chart.gap, height: cell * pixel + chart.gap } }
 }
 
 

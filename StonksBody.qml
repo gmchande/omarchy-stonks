@@ -207,7 +207,8 @@ Item {
   readonly property var history: motion.history
   readonly property bool historyFailed: !!chart && chart.failed
   readonly property bool historyShown: historyActive && !!history
-  readonly property var historyBar: historyShown && scrubT ? History.historyBarAt(history, History.historyFraction(history, scrubT)) : null
+  readonly property var caughtEnd: motion.caughtEnd
+  readonly property var historyBar: historyShown ? History.scrubbedBar(history, scrubT, caughtEnd) : null
   readonly property int scrubShown: motion.scrubShown
   readonly property int scrubT: motion.scrubT
   readonly property real scrubX: motion.scrubX
@@ -238,12 +239,12 @@ Item {
   readonly property var barDay: barOnShow && featuredDay ? featuredDay : barLine ? barLine.day : null
   readonly property var barNewest: barOnShow ? featuredNewest : newestTrades[barSymbol] || null
   readonly property var dailyFeatured: featuredQuote
-    ? Figures.rowModel(dayScrubbed ? featuredDay : featuredQuote, dayScrubbed ? scrubShown : 0, changeMode, featuredNewest) : null
+    ? Figures.rowModel(dayScrubbed ? featuredDay : featuredQuote, dayScrubbed ? scrubShown : 0, changeMode, featuredNewest, caughtEnd) : null
   readonly property var waitingFeatured: waitingQuote && dailyFeatured
     ? (range === "1D" ? dailyFeatured
       : Object.assign({}, dailyFeatured, { pct: null, abs: null, close: null, changeText: "", changeLine: "", tone: "flat", periodLabel: range }))
     : null
-  readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown)
+  readonly property var featured: historyShown ? History.historyRowModel(history, featuredQuote, scrubShown, caughtEnd)
     : (chart ? dailyFeatured : waitingFeatured)
   readonly property bool heroLive: (!historyActive || historyFailed) && (!!chart || range === "1D") && !scrubT && featuredFreshness.live
 
@@ -251,11 +252,9 @@ Item {
   readonly property var shownTrades: (featuredDay ? featuredDay.trades || featuredDay.points : []).concat(featuredNewest ? [featuredNewest] : [])
   readonly property var newestPrice: featuredQuote ? Quote.restingRead(featuredQuote, featuredNewest).price : null
   readonly property var fundamentals: fundamentalsEntry ? fundamentalsEntry.fundamentals : undefined
-  readonly property var chartEnds: featuredGeometry ? featuredGeometry.ends : null
-  readonly property var endMarks: Figures.endMarks(featuredQuote, featuredDay, historyShown ? history : null, chartEnds, newestPrice, calendars)
   readonly property var yearRange: Figures.yearRange(featuredQuote, shownTrades)
   readonly property var figureColumns: Figures.figureColumns({ quote: featuredQuote, day: featuredDay,
-    history: historyShown ? history : null, fundamentals: fundamentals, price: newestPrice, scrubT: scrubShown,
+    history: historyShown ? history : null, fundamentals: fundamentals, price: newestPrice, scrubT: scrubShown, end: caughtEnd,
     year: yearRange, now: minuteNow, roomy: heroBand.roomy })
   readonly property string baselineText: Figures.stripLabel(historyShown ? History.baselineLegend(history, featuredQuote)
     : (!historyActive && featuredDay ? Figures.scrubLegend(featuredDay, scrubShown, featuredToday, calendars) : ""))
@@ -829,7 +828,7 @@ Item {
     shareLoader.setSource("ShareCard.qml", {
       symbol: chartSymbol || featuredSymbol, quote: featuredQuote, day: featuredDay,
       history: historyShown ? history : null, latest: motion.latest,
-      view: featured, scrubT: scrubShown, legend: scrubShown ? baselineText : "",
+      view: featured, scrubT: scrubShown, caught: motion.caught, legend: scrubShown ? baselineText : "",
       changeMode: changeMode, range: historyShown ? chartRange : "1D", now: now,
       calendars: calendars, retro: retro, foreground: foreground, ground: ground,
       upColor: upColor, downColor: downColor, fontFamily: fontFamily
@@ -998,12 +997,12 @@ Item {
     bendRev: motion.bendRev; refreshing: motion.refreshBend; switchProgress: motion.switchProgress
     arrival: motion.arrival
     chartHeight: Layout.chartHeight(root.measured, root.windowHeight()); replayRunning: motion.replayRunning
-    rangeOptions: root.rangeOptions; range: root.range; endMarks: root.endMarks
+    rangeOptions: root.rangeOptions; range: root.range; caught: motion.caught; caughtEnd: root.caughtEnd
     figureColumns: root.figureColumns
     baselineText: root.baselineText; now: root.now
     changeCycles: !root.historyShown && (!!root.chart || root.range === "1D")
     onChangeClicked: root.cycleChangeMode()
-    onScrubRequested: function(fraction) { motion.scrubTo(fraction); root.chime(false) }
+    onScrubRequested: function(fraction, end) { motion.scrubTo(fraction, end); root.chime(false) }
     onScrubCleared: if (root.surfaceOpen) motion.clearScrub()
     onSnapToNow: motion.clearScrub()
     onRangeRequested: function(value) { root.selectRange(value) }
@@ -1287,7 +1286,7 @@ Item {
     onScreen: root.seen
     retro: root.retro
     calendars: root.calendars
-    foot: Layout.laneShare(heroBand.chartHeight)
+    room: heroBand.chartRoom
     onReplayStarted: function(from, to) {
       if (root.sounds) root.sounds.playReplay(root, { geometry: motion.geometry, grid: root.retro ? heroBand.pixelGridNow() : null,
         from: from, to: to, seconds: motion.replayDuration / 1000 })

@@ -71,10 +71,11 @@ Item {
   // A range whose first fetch failed shows the day.
   readonly property var geometry: geometryOf(chart)
   function geometryOf(c) {
-    return Chart.heroGeometry(c, calendars, foot)
+    return Chart.heroGeometry(c, calendars, room)
   }
-  // The share of the chart's height kept for the volume.
-  property real foot: 0
+  // The shares of the chart's height kept clear of its line
+  // (`Layout.chartRoom`).
+  property var room: null
   // Scrubbing and replay keep from the first trade to the last: while the day
   // runs, its axis runs past them, through hours with no price to read.
   readonly property int scrubStart: day && day.points.length ? day.points[0].t : 0
@@ -82,11 +83,21 @@ Item {
 
   // 0 for now.
   property int scrubT: 0
+  // The chart's high or low while a scrub stands on it ("high", "low"): by the
+  // pointer, or as a step reaches a bar whose place it takes.
+  property string pointed: ""
+  readonly property string caught: {
+    var ends = scrubT && geometry && geometry.ends || null
+    if (!ends) return ""
+    var on = function(end) { return ends[end].t === scrubT && (end === pointed || (!pointed && ends[end].taken)) }
+    return on("high") ? "high" : on("low") ? "low" : ""
+  }
+  readonly property var caughtEnd: caught ? geometry.ends[caught] : null
   // Retro's day moves in five minutes, but a scrub held at either end reads
   // that trade, so a lone trade or the newest isn't swapped for the one before.
-  readonly property int scrubShown: historyActive || !retro || !scrubT || scrubT === scrubStart || scrubT === scrubEnd ? scrubT
+  readonly property int scrubShown: historyActive || !retro || !scrubT || caught || scrubT === scrubStart || scrubT === scrubEnd ? scrubT
     : Math.max(scrubStart, Math.min(scrubEnd, Math.round(scrubT / 300) * 300))
-  readonly property real scrubX: historyShown && scrubShown ? History.historyFraction(history, scrubShown)
+  readonly property real scrubX: caughtEnd ? caughtEnd.x : historyShown && scrubShown ? History.historyFraction(history, scrubShown)
     : (!historyActive && day && scrubShown ? Chart.fractionAtTime(day, scrubShown) : -1)
   // The painters sweep the draw-in from the first trade to the newest, so a
   // day partly gone takes its whole time too.
@@ -176,11 +187,16 @@ Item {
   }
 
   // A chart held while the next loads takes no scrub and no replay; a closing
-  // surface takes no scrub.
-  function scrubTo(fraction) {
+  // surface takes no scrub. `end` is the high or low the pointer is on.
+  function scrubTo(fraction, end) {
     if (loading || !surfaceOpen) return
     // A scrub reads the chart it lands on.
     if (morphAnim.running || switchAnim.running) endBend()
+    pointed = end && geometry && geometry.ends ? end : ""
+    if (pointed) {
+      scrubT = geometry.ends[pointed].t
+      return
+    }
     if (historyActive) {
       if (!historyShown) return
       var bar = History.historyBarAt(history, fraction)
