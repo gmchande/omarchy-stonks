@@ -519,6 +519,7 @@ Item {
     property var savedAnswer: null
     property bool seeded: false
     property var persisted: Object.create(null)
+    property var persistedFundamentals: Object.create(null)
     property int cacheReadCode: -1
     property bool readingCache: false
 
@@ -568,8 +569,13 @@ Item {
       quotesCache.savedAnswer = null
       var saved = quotesCache.parseSaved(text)
       var seen = Object.create(null)
-      for (var s in saved) seen[s] = true
+      var seenFunds = Object.create(null)
+      for (var s in saved) {
+        seen[s] = true
+        if (saved[s].fundamentals) seenFunds[s] = saved[s].fundamentals.checkedAt
+      }
       quotesCache.persisted = seen
+      quotesCache.persistedFundamentals = seenFunds
       quotesCache.engine.seed(saved)
       quotesCache.unsaved = false
       quotesCache.seeded = true
@@ -745,9 +751,13 @@ Item {
 
     onOpeningChanged: if (quotesCache.opening) quotesCache.waitsFor = null
 
+    function clockNow() {
+      return quotesCache.clock ? (typeof quotesCache.clock.wallSecond === "function" ? quotesCache.clock.wallSecond() : quotesCache.clock.now) : 0
+    }
+
     function flush() {
       var eng = quotesCache.engine
-      var now = quotesCache.clock ? quotesCache.clock.now : 0
+      var now = quotesCache.clockNow()
       if (!eng || !quotesCache.unsaved) return
       var snap = eng.snapshot()
       var hasUnpersisted = false
@@ -755,6 +765,11 @@ Item {
         var sym = snap.symbols[i]
         var entry = snap.entries[sym]
         if (snap.quotes[sym] && entry && entry.status === "ok" && quotesCache.persisted[sym] !== true) {
+          hasUnpersisted = true
+          break
+        }
+        var fund = Quote.savedFundamentals(snap.fundamentals[sym], now)
+        if (snap.quotes[sym] && fund && quotesCache.persistedFundamentals[sym] !== fund.checkedAt) {
           hasUnpersisted = true
           break
         }
@@ -785,7 +800,7 @@ Item {
       var quotes = snap.quotes
       var entries = snap.entries
       var listDates = snap.listDateEntries
-      var now = quotesCache.clock ? quotesCache.clock.now : 0
+      var now = quotesCache.clockNow()
       var held = snap.symbols.filter(function(s) { return !!quotes[s] })
       var stale = held.filter(function(s) { return !by[s] || by[s].quote !== quotes[s] })
       if (stale.length > 0) {
@@ -798,16 +813,19 @@ Item {
       }
       var kept = Object.create(null)
       var seen = Object.create(null)
+      var seenFunds = Object.create(null)
       var saved = held.map(function(s) {
         kept[s] = by[s]
         seen[s] = true
         var listed = Overnight.listDateSettled(listDates[s], now)
         var figures = Quote.savedFundamentals(snap.fundamentals[s], now)
+        if (figures) seenFunds[s] = figures.checkedAt
         return JSON.stringify(s) + ':{"quote":' + by[s].text + ',"receivedAt":' + JSON.stringify((entries[s] || {}).receivedAt || 0)
           + (listed ? ',"listed":true' : "") + (figures ? ',"fundamentals":' + JSON.stringify(figures) : "") + "}"
       })
       quotesCache.quoteTexts.by = kept
       quotesCache.persisted = seen
+      quotesCache.persistedFundamentals = seenFunds
       quotesCache.writeAsync(quotesCache.path, '{"version":1,"quotes":{' + saved.join(",") + "}}\n")
     }
   }

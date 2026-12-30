@@ -68,7 +68,7 @@ PickerSheet {
     return Math.min(Style.space(272), best + inset * 2)
   }
 
-  width: naturalWidth
+  width: naming ? Style.space(272) : naturalWidth
   height: pinnedHeight + listHeight + nameRow.problemHeight
 
   keysTo: naming ? null : root

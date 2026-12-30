@@ -18,6 +18,7 @@ QtObject {
     property real pixelRatio: 1
 
     property bool dirty: false
+    property bool painted: false
     function repaint() {
       if (visible) { dirty = false; requestPaint() }
       else dirty = true
@@ -26,7 +27,10 @@ QtObject {
     implicitWidth: width
     implicitHeight: height
 
-    onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
+    onVisibleChanged: {
+      if (!visible) painted = false
+      else if (dirty) { dirty = false; requestPaint() }
+    }
     onPixelsChanged: repaint()
     onColorChanged: repaint()
     onWidthChanged: repaint()
@@ -44,6 +48,7 @@ QtObject {
       for (var i = 0; i < pixels.length; i++) {
         ctx.fillRect(ox + pixels[i].x * size, oy + pixels[i].y * size, size, size)
       }
+      painted = true
     }
 
   }
@@ -333,6 +338,8 @@ QtObject {
       comingColor = to.color
     }
     readonly property bool crossShown: crossing < 1 && (crossLeaving.length > 0 || crossComing.length > 0)
+    property bool crossReady: false
+    onCrossShownChanged: if (!crossShown) crossReady = false
     onStillChanged: if (still) {
       if (turn.running) turn.pause()
       if (shutting.running) shutting.pause()
@@ -346,7 +353,7 @@ QtObject {
     // One layer each, so smooth's turn crossfades between them.
     Item {
       anchors.fill: parent
-      visible: !headerAnimal.crossShown
+      visible: !(headerAnimal.crossShown && headerAnimal.crossReady)
       Sprite {
         id: bull
         anchors.fill: parent
@@ -375,8 +382,12 @@ QtObject {
       sourceComponent: Item {
         id: crossLayer
         property var owner: null
+        readonly property bool ready: crossStay.painted && crossLeave.painted && crossCome.painted
+        onReadyChanged: if (owner) owner.crossReady = ready
+        onOwnerChanged: if (owner) owner.crossReady = ready
         anchors.fill: parent
         Sprite {
+          id: crossStay
           anchors.fill: parent
           pixels: crossLayer.owner ? crossLayer.owner.crossStaying : []
           color: crossLayer.owner ? crossLayer.owner.comingColor : Commons.Color.foreground
@@ -387,6 +398,7 @@ QtObject {
           height: parent.height
           clip: true
           Sprite {
+            id: crossLeave
             x: -parent.x
             width: crossLayer.owner ? crossLayer.owner.width : 0
             height: crossLayer.owner ? crossLayer.owner.height : 0
@@ -400,6 +412,7 @@ QtObject {
           height: parent.height
           clip: true
           Sprite {
+            id: crossCome
             width: crossLayer.owner ? crossLayer.owner.width : 0
             height: crossLayer.owner ? crossLayer.owner.height : 0
             opacity: !crossLayer.owner ? 0 : crossLayer.owner.look.retro ? 1 : crossLayer.owner.crossing

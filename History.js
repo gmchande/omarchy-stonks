@@ -183,26 +183,28 @@ function keepToScale(bar) {
 }
 
 // Yahoo has sent a currency's price upside down, dollars in euros for euros
-// in dollars: EUR/USD's low of 0.76057 in January 2012 is 1 over 1.3148, and
-// December 2023's of 0.91912 is 1 over 1.0880. Such a high or low isn't
-// known. It gives itself away twice, where a real crash wouldn't: far from its
-// own bar, it stands beside it once turned over, on a price quoted to four
-// decimals.
+// in dollars (EUR/USD's low of 0.76057 in January 2012 is 1 over 1.3148, and
+// December 2023's of 0.91912 is 1 over 1.0880), or a corrupt wick over twice
+// off a quiet bar (USD/CNY's June 2014 low of 2.2015 between 6.194 and 6.161).
+// Such a high or low isn't known, while a real currency move stays.
 var UPSIDE_DOWN = 0.05
 
 function keepUpright(bar) {
   var body = [bar.o, bar.c].map(Quote.knownPrice).filter(function(p) { return p !== null })
   if (!body.length) return
+  var quiet = body.length === 2 && Math.abs(Math.log(body[0] / body[1])) < 0.1
   var away = function(p) {
     return Math.min.apply(null, body.map(function(b) { return Math.abs(Math.log(p / b)) }))
   }
-  var flipped = function(p) {
-    var turned = p !== null ? 1 / p : 0
-    return turned > 0 && away(p) > UPSIDE_DOWN && away(turned) < away(p) / 10
+  var bad = function(p) {
+    if (p === null) return false
+    var turned = 1 / p
+    var flipped = turned > 0 && away(p) > UPSIDE_DOWN && away(turned) < away(p) / 10
       && Math.abs(turned - Number(turned.toFixed(4))) < turned * 2e-7
+    return flipped || (quiet && away(p) > Math.LN2)
   }
-  if (flipped(bar.h)) bar.h = null
-  if (flipped(bar.l)) bar.l = null
+  if (bad(bar.h)) bar.h = null
+  if (bad(bar.l)) bar.l = null
 }
 
 // The shares a bar counts, null where Yahoo counts none, as for a yield, whose

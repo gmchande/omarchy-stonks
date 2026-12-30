@@ -27,6 +27,7 @@ ListView {
   property string featuredSymbol: ""
   property string pinned: ""
   property int scrubShown: 0
+  property var caughtEnd: null
   property string changeMode: "pct"
   property int now: 0
   property int minuteNow: 0
@@ -793,7 +794,7 @@ ListView {
     isAsking: live && !!root.asking[symbol]
     isNightFailed: live && !!root.nightFailed[symbol]
     line: live ? root.lineForRow(symbol, quote, night) : null
-    view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade, sightScrub ? day : null, sightScrub) : null
+    view: live && quote ? Figures.listRow(quote, root.changeMode, newestTrade, sightScrub ? day : null, sightScrub, featuredRow ? root.caughtEnd : null) : null
     newestOld: live ? Figures.newestStale(view ? view.newest : null, root.now) : false
     overnightList: root.overnightList
     minuteNow: inSight && root.overnightList ? root.minuteNow : 0

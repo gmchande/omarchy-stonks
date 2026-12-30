@@ -158,7 +158,7 @@ function headerLine(s) {
 // A row, matching what the panel shows on 1D: at rest its newest trade,
 // overnight included; scrubbed at `scrubT`, its own line (`Chart.lineDay`),
 // never a later price before that line begins.
-function listRow(quote, mode, newest, line, scrubT) {
+function listRow(quote, mode, newest, line, scrubT, end) {
   if (!scrubT || !line || !line.points.length) return rowModel(quote, 0, mode, newest)
   if (scrubT < line.points[0].t) {
     // The whole line still shows its colours. Only the figures go blank.
@@ -167,7 +167,7 @@ function listRow(quote, mode, newest, line, scrubT) {
     return { symbol: quote.symbol, name: quote.name, price: null, priceText: "—", changeLine: "", tone: "flat",
       dayUp: direction.pct === null ? null : direction.up, beforeFirst: true }
   }
-  return rowModel(line, scrubT, mode, newest)
+  return rowModel(line, scrubT, mode, newest, end)
 }
 
 // A row's note after its name: while any row trades overnight
@@ -267,7 +267,8 @@ function scrubBaselineText(day, t, today, calendars) {
 function scrubLegend(day, t, today, calendars) {
   var bell = Chart.nightBell(day)
   var close = bell === null || t < bell ? Quote.dayBase(day) : Quote.regularClose(day)
-  return Format.isFiniteNumber(close) ? "┄ " + scrubBaselineText(day, t, today, calendars) : ""
+  var dashed = bell === null || t >= bell || close === Quote.regularClose(day)
+  return Format.isFiniteNumber(close) ? (dashed ? "┄ " : "") + scrubBaselineText(day, t, today, calendars) : ""
 }
 
 // The headline's close, named by its day once that day is past. Where Yahoo
@@ -699,7 +700,9 @@ function volumeFigures(o) {
   var out = []
   // A day held through the next one's first minutes has no count of its own.
   var volume = o.day && o.day.held ? o.day.volume : o.quote.volume
-  var usual = o.fundamentals ? o.fundamentals.averageVolume : null
+  var avg = o.fundamentals ? o.fundamentals.averageVolume : null
+  var usual = avg && avg.value > 0 && (!o.quote.crypto || (avg.quoteCurrency && (!o.quote.currency || avg.quoteCurrency === o.quote.currency)))
+    ? avg.value : null
   if (volume > 0) out.push(figure(o.quote.crypto ? "24h vol" : o.history ? "1D vol" : "Volume", volumeText(o.quote, volume)))
   if (usual > 0) out.push(figure("Avg vol", volumeText(o.quote, usual)))
   if (o.fundamentals === undefined) out.push(awaited("Avg vol"))
@@ -742,7 +745,7 @@ function listingFigures(quote, fundamentals, now) {
     out.push(figure("Supply", roundedDown(supply.value)))
     if (supply.uncapped) out.push(figure("Max supply", "No cap"))
     else if (supply.most !== null && supply.value <= supply.most)
-      out.push(figure("Max supply", Format.compactNumber(supply.most).replace(".0", "")))
+      out.push(figure("Max supply", Format.compactNumber(supply.most).replace(/\.0([KMBT]?)$/, "$1")))
   }
   var over = fundamentals.expires && now >= fundamentals.expires + 24 * 60 * 60
   if (kind === "FUTURE" && fundamentals.expires && !over) {

@@ -211,7 +211,7 @@ function retroPrice(high, end, columns, cell, chart) {
   var width = columns * cell
   var across = Math.min(grid.columns, Math.ceil((width + 3) / grid.pitch))
   var first = Math.max(0, Math.min(grid.columns - across, end.col - Math.floor(across / 2)))
-  var top = (high ? end.row - 1 - cell : end.row + 2) * pixel
+  var top = Math.max(0, Math.min(grid.rows * pixel - cell * pixel, (high ? end.row - 1 - cell : end.row + 2) * pixel))
   var left = chart.gridX + first * grid.pitch
   return { x: left + Math.floor((across * grid.pitch - chart.gap - width) / 2), y: top,
     gap: { x: left - chart.gap, y: top - chart.gap, width: across * grid.pitch + chart.gap, height: cell * pixel + chart.gap } }

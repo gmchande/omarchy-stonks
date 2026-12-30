@@ -1038,6 +1038,7 @@ Item {
     visible: root.rowsDrawn; enabled: root.rowsShown; view: root.view; listKeys: root.listKeys; quotes: root.quotes
     newestTrades: root.newestTrades; nights: root.nights; dayClock: root.dayClock; entries: root.entries
     featuredSymbol: root.featuredSymbol; pinned: root.pinned; scrubShown: root.watchlistScrubShown
+    caughtEnd: root.historyActive ? null : root.caughtEnd
     changeMode: root.changeMode; now: root.now; minuteNow: root.minuteNow
     overnightList: Figures.rowsOvernight(root.nightStart, root.watchlistScrubShown)
     owed: root.owed; asking: root.asking; nightFailed: root.nightFailed
@@ -1250,7 +1251,7 @@ Item {
       mode: "sort"; opensUp: y < listHeader.y; seen: root.seen; still: !root.surfaceOpen
       x: root.width - root.margins - width
       y: root.fit.listMenuTop + height <= root.edge - root.margins
-        ? root.fit.listMenuTop : listHeader.y - height - root.fit.listMenuGap
+        ? root.fit.listMenuTop : Math.max(root.margins, listHeader.y - height - root.fit.listMenuGap)
       look: root.look; byKey: root.menuByKey; open: root.orderMenuOpen; active: root.orderMenuOpen && root.surfaceOpen
       order: root.order; reversed: root.reversed; changeMode: root.changeMode
       quote: root.featuredQuote; newest: root.featuredNewest

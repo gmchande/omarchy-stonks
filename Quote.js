@@ -1434,10 +1434,11 @@ function listingFundamentals(item) {
     var price = knownPrice(sent)
     return price !== null ? { price: price, quoteCurrency: rawCurrency } : null
   }
+  var avgVol = knownFundamental(item.averageDailyVolume3Month)
   var figures = {
     cap: cap,
     pe: pe,
-    averageVolume: knownFundamental(item.averageDailyVolume3Month),
+    averageVolume: avgVol !== null ? { value: avgVol, quoteCurrency: rawCurrency } : null,
     average50: average(item.fiftyDayAverage),
     average200: average(item.twoHundredDayAverage),
     dividendYield: knownPercent(item.dividendYield),
@@ -1466,7 +1467,7 @@ var isMost = function(v) { return v === null || isAmount(v) }
 var SAVED_FIGURES = {
   cap: { value: isAmount, price: isPrice, currency: isWhole, quoteCurrency: isCode },
   pe: { ratio: isPrice, price: isPrice, quoteCurrency: isCode },
-  averageVolume: isAmount,
+  averageVolume: { value: isAmount, quoteCurrency: isCode },
   average50: { price: isPrice, quoteCurrency: isCode },
   average200: { price: isPrice, quoteCurrency: isCode },
   dividendYield: isPercent,

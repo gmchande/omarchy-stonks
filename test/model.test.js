@@ -2365,6 +2365,11 @@ test("each kind of listing shows its own six figures, and two more in a wide win
     [["24h vol USD 19.9B", "Avg vol USD 31.1B"], ["Mkt cap 2T", "Supply 20.9M"], YEAR_CELLS],
     [["24h vol USD 19.9B", "Avg vol USD 31.1B"], ["Mkt cap 2T", "Supply 20.9M"], ["Max supply 21M", "200D avg 95.25"], YEAR_CELLS]])
   expect(columnsOf(coins, { marketCap: 2e11, circulatingSupply: 122.3e6, maxSupply: 0, ...AVERAGES }, { roomy: true })[2]).toEqual(["Max supply No cap", "200D avg 95.25"])
+  // Max supply strips only a trailing .0 before its suffix (10.01T stays 10.01T, not 101T).
+  expect(columnsOf(coins, { marketCap: 2e11, circulatingSupply: 9e12, maxSupply: 10.01e12, ...AVERAGES }, { roomy: true })[2][0]).toBe("Max supply 10.01T")
+  // Crypto average volume in a different currency than the chart is left out, never relabeled.
+  const cadCoin = listing("BTC-CAD", "CRYPTOCURRENCY", { currency: "CAD", volume: 19.9e9 })
+  expect(columnsOf(cadCoin, { averageDailyVolume3Month: 123e6, currency: "USD", ...AVERAGES })[0]).toEqual(["24h vol CAD 19.9B"])
   expect(both(listing("GC=F", "FUTURE", { volume: 1e5 }), { ...AVERAGES, averageDailyVolume3Month: 158e3, expireDate: 1803427200, openInterest: 262000 })).toEqual([
     [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], YEAR_CELLS],
     [["Volume 100K", "Avg vol 158K"], ["Expires 24 Feb", "Open int 262K"], ["50D avg 101.50", "200D avg 95.25"], YEAR_CELLS]])
@@ -2510,6 +2515,14 @@ test("a low in another unit never sets a range's scale, and a sharp spike that m
   expect([low(1), low(5)]).toEqual([null, 5])
   const pounds = dailyBars(8, "All", i => i === 4 ? { low: 1, high: 10000 } : {})
   expect([M.periodStats(pounds).low.p, M.periodStats(pounds).high.p]).toEqual([99, 101])
+  // A corrupt FX wick more than 2x off a quiet bar (USD/CNY June 2014: 6.194/6.161 with low 2.2015) is dropped,
+  // while a genuine move where close falls too stays.
+  const fxBar = (o, h, l, c) => M.parseHistory(historyBody({
+    meta: { symbol: "CNY=X", instrumentType: "CURRENCY", dataGranularity: "1mo" },
+    timestamp: [1.4e9], quote: { open: [o], high: [h], low: [l], close: [c], volume: [0] }
+  }), "All").bars[0]
+  expect(fxBar(6.194, 6.26, 2.2015, 6.161).l).toBeNull()
+  expect(fxBar(6.194, 6.26, 2.5, 3.0).l).toBe(2.5)
 })
 
 test("a bar not yet over shows no volume, but a stock's day shows its own so far, and a coin's bars within a day none", () => {
