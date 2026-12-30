@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import qs.Commons
-import qs.Ui
 import "Cells.js" as Cells
 import "Figures.js" as Figures
 import "Format.js" as Format
@@ -28,10 +27,8 @@ Item {
   // An old night's price and move dim, as on the panel and rows (`Hero.newestOld`).
   property bool old: false
   property bool warns: false
-  // A side bar's, where a "!" goes under the animal.
+  // A side bar's, where a "!" goes under what it's about.
   property bool onSide: false
-  // A stacked line's height.
-  property int lineSlot: Style.bar.iconSlot
   // Out of sight, so no chart is kept.
   property bool hidden: false
   // The width to keep to: a long symbol gives way first, then the type gets
@@ -216,12 +213,10 @@ Item {
     : stock.unit === "abs" ? Format.stackedMoney(stock.abs, quote.priceDigits)
     : stock.pct === null ? { lines: ["—", ""], sign: 0 } : Format.stackedPct(stock.pct)
   readonly property var stackedLines: form !== "stacked" ? [] : Format.stackedSymbol(symbol)
-    .map(function(t) { return { text: t, move: false, warning: false } })
-    .concat(stock ? [{ text: warns ? "!" : "", move: false, warning: true }]
-      : warns ? [{ text: "!", move: false, warning: false }] : [])
-    .concat(stackedMove.lines.map(function(t) { return { text: t, move: true, warning: false } }))
-    .concat(stock && stock.unit === "abs" && stock.abs !== null && Quote.treasuryYield(quote)
-      ? [{ text: "PTS", move: true, warning: false }] : [])
+    .map(function(t) { return { text: t, move: false } })
+    .concat(stackedMove.lines.map(function(t) { return { text: t, move: true } }))
+    .concat(stock && stock.unit === "abs" && stock.abs !== null && Quote.treasuryYield(quote) ? [{ text: "PTS", move: true }] : [])
+    .concat(warns ? [{ text: "!", move: false }] : [])
   Loader {
     id: stackedLoader
     active: face.form === "stacked"
@@ -229,28 +224,28 @@ Item {
     width: face.width
     anchors.verticalCenter: parent.verticalCenter
     sourceComponent: Column {
-      id: stackedCol
-      readonly property int stackedWarningHeight: Math.ceil(stackedMetrics.tightBoundingRect("!").height) + 2 * 2
-      readonly property int stackedHeight: face.stackedLines.reduce(function(sum, line) {
-        return sum + (line.warning ? stackedWarningHeight : face.lineSlot)
-      }, 0)
-      FontMetrics {
-        id: stackedMetrics
-        font.family: face.look.fontFamily
-        font.pixelSize: Math.max(1, face.fontSize)
-      }
+      readonly property int stackedHeight: face.stackedLines.length * Style.space(16)
       Repeater {
         model: face.stackedLines
 
-        OpticalGlyph {
+        Item {
           required property var modelData
           width: face.width
-          height: modelData.warning ? stackedCol.stackedWarningHeight : face.lineSlot
-          text: modelData.move ? Format.lookSigns(modelData.text, face.look.retro) : modelData.text
-          fontFamily: face.look.fontFamily
-          fontSize: modelData.text.length > 3 ? face.fontSize * 0.9 : face.fontSize
-          color: !modelData.move ? face.look.foreground : face.old ? face.look.dim
-            : face.look.toneColor(face.stackedMove.sign > 0 ? "up" : face.stackedMove.sign < 0 ? "down" : "")
+          height: Style.space(16)
+
+          // Centred by its ink, which a letter as thin as an I needs.
+          StonksText {
+            id: word
+            x: Math.round((parent.width - ink.tightBoundingRect.width) / 2 - ink.tightBoundingRect.x)
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.modelData.move ? Format.lookSigns(parent.modelData.text, face.look.retro) : parent.modelData.text
+            color: !parent.modelData.move ? face.look.foreground : face.old ? face.look.dim
+              : face.look.toneColor(face.stackedMove.sign > 0 ? "up" : face.stackedMove.sign < 0 ? "down" : "")
+            font.family: face.look.fontFamily
+            font.pixelSize: Math.max(1, Math.round(parent.modelData.text.length > 3 ? face.fontSize * 0.9 : face.fontSize))
+            font.bold: !parent.modelData.move
+          }
+          TextMetrics { id: ink; font: word.font; text: word.text }
         }
       }
     }

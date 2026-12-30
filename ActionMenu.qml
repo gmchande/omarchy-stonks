@@ -262,7 +262,6 @@ FocusScope {
                 width: form === "stacked" ? implicitWidth : parent.width
                 height: parent.height
                 room: parent.width
-                lineSlot: Style.space(16)
                 form: slot.entry.form || ""
                 look: root.look
                 symbol: root.symbol
