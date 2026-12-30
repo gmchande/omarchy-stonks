@@ -322,6 +322,23 @@ Harness {
         var askedFrom = harness.mockHttp.counts.FUNDAMENTALS || 0
         var firstRun = figuresService()
         var askedFirst = (harness.mockHttp.counts.FUNDAMENTALS || 0) - askedFrom
+        // A day on, an open asks for its chart and rows in one request, and for no row a closed surface showed.
+        firstRun.svc.surfaceShown(restartHost, false)
+        figuresTime += 25 * 3600
+        firstRun.svc.tick()
+        wait(200)
+        askedFrom = harness.mockHttp.counts.FUNDAMENTALS || 0
+        firstRun.svc.surfaceShown(restartHost, true)
+        var wantedAtOpen = firstRun.svc.fundamentalsWanted.slice()
+        firstRun.svc.rowsSeen(restartHost, ["AAPL", "NVDA"])
+        var reopened = within(5000, function() {
+          return ["AAPL", "NVDA"].every(function(s) { var f = firstRun.svc.fundamentals[s]; return f.status === "ok" && f.checkedAt >= figuresTime })
+        })
+        wait(300)
+        var askedReopened = (harness.mockHttp.counts.FUNDAMENTALS || 0) - askedFrom
+        var closedRowKept = firstRun.svc.fundamentals.SPY.checkedAt < figuresTime
+        firstRun.svc.rowsSeen(restartHost, ["AAPL", "NVDA", "SPY"])
+        within(3000, function() { return firstRun.svc.fundamentals.SPY.checkedAt >= figuresTime })
         figuresTime += 11 * 60
         firstRun.svc.tick()
         var figuresSaved = within(3000, function() {
@@ -338,9 +355,9 @@ Harness {
         secondRun.svc.surfaceShown(restartHost, false)
         secondRun.svc.destroy()
         sh('rm -f "$2/test.figures.json"')
-        harness.check("an open surface asks for its rows' once-a-day figures together, and a restart within the day reads them from the cache",
-          firstRun.all && askedFirst >= 1 && askedFirst <= 2 && figuresSaved && secondRun.all && askedAgain === 0 && sameFigures,
-          JSON.stringify({ first: firstRun.all, askedFirst: askedFirst, saved: figuresSaved, second: secondRun.all, askedAgain: askedAgain, same: sameFigures }))
+        harness.check("an open surface asks for its rows' once-a-day figures together, on a later open too, and a restart within the day reads them from the cache",
+          firstRun.all && askedFirst === 1 && reopened && askedReopened === 1 && closedRowKept && JSON.stringify(wantedAtOpen) === '["NVDA"]' && figuresSaved && secondRun.all && askedAgain === 0 && sameFigures,
+          JSON.stringify({ first: firstRun.all, askedFirst: askedFirst, reopened: reopened, askedReopened: askedReopened, wantedAtOpen: wantedAtOpen, closedRowKept: closedRowKept, saved: figuresSaved, second: secondRun.all, askedAgain: askedAgain, same: sameFigures }))
 
         // Hero chart motion: post-close 16:00 -> 20:00 refresh bends smoothly by trade time without folding or restarting
         // the header animal/range marks, mid-switch refresh re-anchors from lastShown without snapping, and sub-pixel

@@ -2419,6 +2419,9 @@ test("one answer holds every listing's figures: null for one Yahoo leaves out, a
   // A price or every figure missing says nothing, so what was kept stays.
   const broken = read([sent("AAPL"), sent("MSFT", { regularMarketPrice: 0 }), sent("KO", { marketCap: null })], ["AAPL", "MSFT", "KO"])
   expect(Object.keys(broken)).toEqual(["AAPL"])
+  // So does one that names no kind; a kind Stonks doesn't chart has none.
+  const kinds = read([sent("AAPL", { quoteType: undefined }), sent("MSFT", { quoteType: 5 }), sent("KO", { quoteType: "" }), sent("OPT", { quoteType: "OPTION" })], ["AAPL", "MSFT", "KO", "OPT"])
+  expect(kinds).toEqual({ OPT: null })
   expect([read([], ["AAPL"]), read([sent("EVIL")], ["AAPL", "MSFT"]), read({ length: 1 }, ["AAPL"])]).toEqual([null, null, null])
   expect(M.quoteUrl(["^GSPC", "EURUSD=X", "BRK-B"], "c/1")).toContain("?symbols=%5EGSPC,EURUSD%3DX,BRK-B&fields=")
   expect([M.quoteUrl([], "c"), M.quoteUrl(["AAPL", "A/B"], "c"), M.quoteUrl(["AAPL"], "")]).toEqual(["", "", ""])
@@ -2447,6 +2450,12 @@ test("the once-a-day figures come back from the cache as they were, a day at mos
   for (const [part, bad] of [["value", 1e30], ["price", null], ["currency", 5], ["quoteCurrency", "U".repeat(65)], ["currency", "US\u202eD"]])
     wrong.push({ ...whole, figures: { ...whole.figures, cap: { ...whole.figures.cap, [part]: bad } } })
   wrong.push({ ...whole, figures: { ...whole.figures, supply: { value: 1, most: "all", uncapped: false } } })
+  // A cap in another currency than its price's, or an amount in none.
+  for (const cap of [{ currency: "GBP" }, { quoteCurrency: "GBp" }, { currency: "GBp", quoteCurrency: "GBp" }])
+    wrong.push({ ...whole, figures: { ...whole.figures, cap: { ...whole.figures.cap, ...cap } } })
+  for (const name of ["assets", "sales"]) wrong.push({ ...whole, figures: { ...whole.figures, [name]: { value: 1e9, currency: "" } } })
+  const pence = { ...whole, figures: { ...whole.figures, cap: { ...whole.figures.cap, currency: "GBP", quoteCurrency: "GBp" } } }
+  expect(kept(pence).fundamentals.cap).toEqual(pence.figures.cap)
   for (const saved of wrong) expect(M.keptFundamentals(saved), JSON.stringify(saved)).toBeNull()
   // Only what Stonks reads is taken.
   const extra = kept({ ...whole, more: 1, figures: { ...whole.figures, note: "x", cap: { ...whole.figures.cap, note: "x" } } })

@@ -1402,10 +1402,12 @@ function parseFundamentals(json, symbols) {
 }
 
 // One listing's figures: null for a kind Stonks doesn't chart, undefined
-// where the answer is broken. A fund's assets come in the currency it reports
-// in, which Yahoo doesn't name for every fund: without it, no assets. A coin
-// with no cap on its supply has a `maxSupply` of 0.
+// where the answer is broken, as one that names no kind is. A fund's assets
+// come in the currency it reports in, which Yahoo doesn't name for every
+// fund: without it, no assets. A coin with no cap on its supply has a
+// `maxSupply` of 0.
 function listingFundamentals(item) {
+  if (typeof item.quoteType !== "string" || !item.quoteType) return undefined
   if (KINDS.indexOf(item.quoteType) < 0) return null
   var anchorPrice = knownPrice(item.regularMarketPrice)
   if (anchorPrice === null) return undefined
@@ -1455,22 +1457,25 @@ var isAmount = function(v) { return knownFundamental(v) !== null }
 var isPrice = function(v) { return knownPrice(v) !== null }
 var isPercent = function(v) { return knownPercent(v) !== null }
 var isCode = function(v) { return typeof v === "string" && Format.fetchedText(v, Format.MOST_CODE) === v }
+var isNamed = function(v) { return isCode(v) && v !== "" }
+// A cap in pence would read a hundred times over.
+var isWhole = function(v, cap) { return isCode(v) && isCode(cap.quoteCurrency) && v === wholeCurrency(cap.quoteCurrency) }
 var isYesOrNo = function(v) { return typeof v === "boolean" }
 var isDate = function(v) { return Format.isMoment(v) && v > 0 }
 var isMost = function(v) { return v === null || isAmount(v) }
 var SAVED_FIGURES = {
-  cap: { value: isAmount, price: isPrice, currency: isCode, quoteCurrency: isCode },
+  cap: { value: isAmount, price: isPrice, currency: isWhole, quoteCurrency: isCode },
   pe: { ratio: isPrice, price: isPrice, quoteCurrency: isCode },
   averageVolume: isAmount,
   average50: { price: isPrice, quoteCurrency: isCode },
   average200: { price: isPrice, quoteCurrency: isCode },
   dividendYield: isPercent,
   fee: isPercent,
-  assets: { value: isAmount, currency: isCode },
+  assets: { value: isAmount, currency: isNamed },
   supply: { value: isAmount, most: isMost, uncapped: isYesOrNo },
   openInterest: isAmount,
   expires: isDate,
-  sales: { value: isAmount, currency: isCode }
+  sales: { value: isAmount, currency: isNamed }
 }
 
 // A listing's figures as the cache holds them, null for none worth keeping.
@@ -1501,7 +1506,7 @@ function keptFigure(sent, shape) {
   if (!sent || typeof sent !== "object") return undefined
   var out = {}
   for (var part in shape) {
-    if (!shape[part](sent[part])) return undefined
+    if (!shape[part](sent[part], sent)) return undefined
     out[part] = sent[part]
   }
   return out

@@ -638,9 +638,10 @@ Item {
   readonly property var fundamentalsWanted: {
     if (openSurfaces.length === 0) return []
     var pqs = previewSymbol && previewQuote ? ({ [previewSymbol]: previewQuote }) : ({})
-    return Asks.fundamentalsWanted(chartedOnShow(), settledRows, quotes, pqs)
+    return Asks.fundamentalsWanted(chartedOnShow(), rowsInSight().filter(function(s) { return settledRows.indexOf(s) >= 0 }), quotes, pqs)
   }
-  onFundamentalsWantedChanged: wantFundamentals()
+  // Once the turn is over, so an open asks for its chart and rows together.
+  onFundamentalsWantedChanged: Qt.callLater(wantFundamentals)
   function wantFundamentals() { if (engine) engine.setFundamentalsWanted(fundamentalsWanted, chartedOnShow()) }
 
   readonly property bool releaseWanted: engineReady && fileSettings.updateCheck && updatable
@@ -874,13 +875,15 @@ Item {
       engine.setHistoryInUse(chartsInUse)
     }
     if (first || switched) askOvernight()
-    if (next.length > 0) { aheadDebounce.restart(); rowsSettle.restart() } else { aheadDebounce.stop(); rowsSettle.stop() }
+    if (next.length > 0) aheadDebounce.restart(); else aheadDebounce.stop()
+    if (first || next.length === 0) settleRows(); else rowsSettle.restart()
   }
   Timer { id: aheadDebounce; interval: 150; onTriggered: { root.askOvernight(); root.fetchAhead() } }
   // The rows in sight once a scroll stops on them, whose once-a-day figures
-  // are asked for together.
+  // are asked for together. An open's first rows need no wait.
   property var settledRows: []
-  Timer { id: rowsSettle; interval: 150; onTriggered: root.settledRows = root.rowsInSight() }
+  Timer { id: rowsSettle; interval: 150; onTriggered: root.settleRows() }
+  function settleRows() { rowsSettle.stop(); settledRows = rowsInSight() }
   function rowsInSight() { var out = []; sights.forEach(function(s) { out = out.concat(s.symbols) }); return out }
   function aheadRows() { return Asks.aheadRows(openSurfaces.length > 0, view.range, historyCharts(), sights, engine ? engine.historyKeep : 40) }
   readonly property var chartsInUse: {

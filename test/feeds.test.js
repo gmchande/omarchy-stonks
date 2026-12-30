@@ -773,6 +773,19 @@ describe("DataEngine.js unified store and runners", () => {
     engine.setFundamentalsWanted(["AAPL", "MSFT"], ["AAPL"])
     clock.flush()
     expect([asked.at(-1), figures().AAPL.status, figures().MSFT.status, figures().MSFT.fundamentals.cap.value]).toEqual([["AAPL", "MSFT"], "ok", "failed", 3e12])
+    // Left out, sent with no kind, or with one Stonks doesn't chart, a listing keeps the figures it had.
+    for (const odd of [null, { quoteType: undefined }, { quoteType: "OPTION" }]) {
+      clock.advance(25 * 3600 * 1000)
+      answer = symbols => {
+        const sent = JSON.parse(figuresFor(symbols).responseText), rows = sent.quoteResponse.result
+        sent.quoteResponse.result = rows.flatMap(q => q.symbol !== "MSFT" ? [q] : odd ? [{ ...q, ...odd }] : [])
+        return { status: 200, responseText: JSON.stringify(sent) }
+      }
+      engine.setFundamentalsWanted([], [])
+      engine.setFundamentalsWanted(["AAPL", "MSFT"], ["AAPL"])
+      clock.flush()
+      expect([figures().AAPL.status, figures().MSFT.status, figures().MSFT.fundamentals?.cap.value]).toEqual(["ok", "failed", 3e12])
+    }
     engine.destroy()
   })
 

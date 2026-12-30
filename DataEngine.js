@@ -1206,7 +1206,7 @@ function createEngine(cfg) {
   // A listing whose ask failed keeps the figures it had, and isn't asked for
   // again until it leaves the wanted, goes on show, or the reader refreshes.
   function noteFundFailed(sym) {
-    if (state.fundWanted.indexOf(sym) >= 0) state.fundFailed = state.fundFailed.concat([sym])
+    if (state.fundWanted.indexOf(sym) >= 0 && state.fundFailed.indexOf(sym) < 0) state.fundFailed = state.fundFailed.concat([sym])
     var l = ensureListing(sym, !state.symbolSet[sym]), prev = l.fundamentals
     l.fundamentals = prev && prev.fundamentals ? Object.assign({}, prev, { status: "failed" }) : { status: "failed", fundamentals: null, checkedAt: 0 }
   }
@@ -1263,7 +1263,9 @@ function createEngine(cfg) {
     var read = parseJson(answer, function(j) { return Quote.parseFundamentals(j, asked) })
     if (!read) { failFunds(asked); return }
     asked.forEach(function(sym) {
-      if (read[sym] === undefined) noteFundFailed(sym)
+      var had = listings[sym] && listings[sym].fundamentals
+      // An answer with none for a listing that has some isn't taken at its word.
+      if (read[sym] === undefined || (read[sym] === null && had && had.fundamentals)) noteFundFailed(sym)
       else ensureListing(sym, !state.symbolSet[sym]).fundamentals = { status: "ok", fundamentals: read[sym], checkedAt: host.now() }
     })
     syncFunds()
