@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Shapes
-import Quickshell
 import qs.Commons as Commons
 import qs.Commons
 import "Cells.js" as Cells
 import "Layout.js" as Layout
 
-// Named to dodge QtQuick.Sprite. Rendered as GPU vector geometry (ShapePath)
-// so pixel-art animals stay razor-sharp at every scale (1x–4x) and across live
-// display scale switches without allocating Canvas textures.
+// Named to dodge QtQuick.Sprite. Rendered as a single merged vector silhouette
+// with GPU analytic anti-aliasing (Shape.CurveRenderer) so pixel-art animals
+// keep exact logo proportions at fractional scales (1.25x, 1.5x) with zero
+// internal grid seams, and stay razor-sharp at whole scales (1x–4x) and across
+// live display scale switches.
 QtObject {
   component Sprite: Shape {
     id: sprite
@@ -20,45 +21,26 @@ QtObject {
     // Pixels to the window unit the cells snap to: the screen's ratio in the
     // screenshot, whose units are fractions of its pixels.
     property real pixelRatio: 1
-    // Device pixels to the window unit, which Screen.devicePixelRatio rounds up
-    // at a fractional scale.
-    readonly property var window: QsWindow.window
-    property real deviceRatio: window ? window.devicePixelRatio : 1
-    // The animals' eyes, whose cells keep their shape at every scale.
-    readonly property int eyeColumn: 6
-    readonly property int eyeRow: rows - 8
     readonly property bool painted: visible
 
     implicitWidth: width
     implicitHeight: height
+    preferredRendererType: Shape.CurveRenderer
 
     readonly property string svgPath: {
       if (!pixels || pixels.length === 0 || width <= 0 || height <= 0 || columns <= 0 || rows <= 0) return ""
       // A hair over, so 8 pixels reached through thirds stay 8, not 7.
       var size = Math.floor(Math.min(width / columns, height / rows) * pixelRatio + 1e-6) / pixelRatio
       if (size * pixelRatio < 1) return ""
-      var across = Cells.snappedEdges(columns, size * deviceRatio, eyeColumn, true)
-      var down = Cells.snappedEdges(rows, size * deviceRatio, eyeRow, false)
-      // Off the half pixel a centred sprite can start on, where an edge would
-      // run through pixels' middles and each cell round its own way.
-      var ox = Math.floor((width * deviceRatio - across[columns]) / 2 + 1e-6) + 1 / 32
-      var oy = Math.floor((height * deviceRatio - down[rows]) / 2 + 1e-6) + 1 / 32
-      var parts = []
-      for (var i = 0; i < pixels.length; i++) {
-        var p = pixels[i]
-        parts.push("M" + (ox + across[p.x]) + "," + (oy + down[p.y]) + "H" + (ox + across[p.x + 1])
-          + "V" + (oy + down[p.y + 1]) + "H" + (ox + across[p.x]) + "z")
-      }
-      return parts.join("")
+      var ox = Math.floor((width - size * columns) / 2 * pixelRatio + 1e-6) / pixelRatio
+      var oy = Math.floor((height - size * rows) / 2 * pixelRatio + 1e-6) / pixelRatio
+      return Cells.silhouettePath(pixels, size, ox, oy)
     }
-
-    // The path is in device pixels, since Qt rounds a path's points to 1/32 of
-    // its own unit.
-    transform: Scale { xScale: 1 / sprite.deviceRatio; yScale: 1 / sprite.deviceRatio }
 
     ShapePath {
       strokeWidth: -1
       strokeColor: "transparent"
+      fillRule: ShapePath.OddEvenFill
       fillColor: sprite.color
       PathSvg { path: sprite.svgPath }
     }

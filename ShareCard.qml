@@ -319,7 +319,6 @@ Rectangle {
       height: rows * cell
       pixels: Cells.spriteFor(true, 0)
       pixelRatio: root.dpr
-      deviceRatio: root.dpr
       color: root.look.dim
     }
     Word { id: signed; text: "Stonks"; font.pixelSize: root.tiny; font.bold: true; color: root.foreground }

@@ -512,20 +512,18 @@ test("the four Treasury yields show thousandths of a percent and move in points"
   expect(M.blockCells("4.186%").columns).toBeGreaterThan(M.blockCells("4.186").columns)
 })
 
-test("snappedEdges mirrors columns symmetrically at fractional scales and leaves whole scales exact", () => {
-  for (const scale of [1.25, 1.5, 1.6]) {
-    const across = M.snappedEdges(20, scale, 6, true)
-    expect(across.length).toBe(21)
-    expect(across.every(Number.isInteger)).toBe(true)
-    expect(across[7] - across[6]).toBe(Math.ceil(scale - 1e-6))
-    for (let i = 0; i < 20; i++) expect(across[i + 1] - across[i]).toBe(across[20 - i] - across[19 - i])
+test("silhouettePath merges sprites into closed, seam-free vector loops", () => {
+  for (const pixels of [M.barSpriteFor(true), M.barSpriteFor(false), M.spriteFor(true, 0), M.spriteFor(false, 0),
+      M.spriteFor(true, 1), M.spritePixels(M.PIN_SPRITE), M.spritePixels(M.REMOVE_SPRITE)]) {
+    const path = M.silhouettePath(pixels, 1, 0, 0)
+    expect(path.startsWith("M")).toBe(true)
+    expect(path.endsWith("Z")).toBe(true)
+    const loops = path.split("Z").filter(Boolean)
+    expect(loops.length).toBeGreaterThanOrEqual(1)
+    expect(loops.length).toBeLessThanOrEqual(pixels.length)
   }
-  for (const scale of [1, 2, 3, 4]) {
-    const across = M.snappedEdges(20, scale, 6, true)
-    const down = M.snappedEdges(13, scale, 5, false)
-    for (let i = 0; i <= 20; i++) expect(across[i]).toBe(i * scale)
-    for (let i = 0; i <= 13; i++) expect(down[i]).toBe(i * scale)
-  }
+  expect(M.silhouettePath(M.barSpriteFor(true), 1, 0, 0).split("Z").filter(Boolean).length).toBeLessThanOrEqual(10)
+  expect(M.silhouettePath(M.barSpriteFor(false), 1, 0, 0).split("Z").filter(Boolean).length).toBe(4)
 })
 
 test("FX trades across London midnight without a bell and rests over the New York weekend", () => {

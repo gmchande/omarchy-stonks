@@ -202,20 +202,66 @@ function fidgetMove(n) {
   return { wait: Math.min(4000 * Math.pow(2, n - 1), 60000), steps: FIDGET_AGAIN }
 }
 
-// The edges of `count` cells, `cell` device pixels each, on whole pixels: at
-// 1.25x a cell is 1 or 2, so the eye's rounds up and the rest count out from it.
-// `mirrored` columns match left to right.
-function snappedEdges(count, cell, eye, mirrored) {
-  var from = function(i) {
-    return i <= eye ? -Math.floor((eye - i) * cell + 1e-6) : Math.ceil(cell - 1e-6) + Math.floor((i - eye - 1) * cell + 1e-6)
+// Merges unit grid pixels into closed outer/hole silhouette loops (with
+// collinear steps collapsed) so a Shape renders one solid vector figure with
+// zero internal seams at fractional scales and exact integer edges at whole scales.
+function silhouettePath(pixels, size, ox, oy) {
+  if (!pixels || pixels.length === 0) return ""
+  var grid = Object.create(null)
+  for (var i = 0; i < pixels.length; i++) grid[pixels[i].x + "," + pixels[i].y] = true
+  var has = function(x, y) { return grid[x + "," + y] === true }
+  var out = Object.create(null)
+  function addEdge(x1, y1, x2, y2) {
+    var k = x1 + "," + y1
+    if (!out[k]) out[k] = []
+    out[k].push({ x1: x1, y1: y1, x2: x2, y2: y2, used: false })
   }
-  var edges = []
-  for (var i = 0; i <= count; i++) edges.push(from(i) - from(0))
-  if (!mirrored) return edges
-  var half = Math.floor(count / 2)
-  var middle = edges[half] + (count % 2 ? Math.max(1, Math.round(cell)) : 0)
-  for (var j = count - half; j <= count; j++) edges[j] = middle + edges[half] - edges[count - j]
-  return edges
+  for (var j = 0; j < pixels.length; j++) {
+    var x = pixels[j].x, y = pixels[j].y
+    if (!has(x, y - 1)) addEdge(x, y, x + 1, y)
+    if (!has(x + 1, y)) addEdge(x + 1, y, x + 1, y + 1)
+    if (!has(x, y + 1)) addEdge(x + 1, y + 1, x, y + 1)
+    if (!has(x - 1, y)) addEdge(x, y + 1, x, y)
+  }
+  var parts = []
+  for (var k in out) {
+    var list = out[k]
+    for (var e = 0; e < list.length; e++) {
+      if (list[e].used) continue
+      var start = list[e]
+      var pts = [{ x: start.x1, y: start.y1 }]
+      var cur = start
+      while (cur && !cur.used) {
+        cur.used = true
+        pts.push({ x: cur.x2, y: cur.y2 })
+        var nexts = out[cur.x2 + "," + cur.y2] || []
+        var dx = cur.x2 - cur.x1, dy = cur.y2 - cur.y1
+        var best = null, bestRank = 99
+        for (var n = 0; n < nexts.length; n++) {
+          if (nexts[n].used) continue
+          var ndx = nexts[n].x2 - nexts[n].x1, ndy = nexts[n].y2 - nexts[n].y1
+          var cross = dx * ndy - dy * ndx
+          var rank = cross > 0 ? 0 : (cross === 0 ? 1 : 2)
+          if (rank < bestRank) { bestRank = rank; best = nexts[n] }
+        }
+        cur = best
+      }
+      var count = pts.length - 1
+      var clean = []
+      for (var p = 0; p < count; p++) {
+        var prev = pts[(p - 1 + count) % count]
+        var curr = pts[p]
+        var nxt = pts[(p + 1) % count]
+        if ((curr.x - prev.x) * (nxt.y - curr.y) === (curr.y - prev.y) * (nxt.x - curr.x)) continue
+        clean.push(curr)
+      }
+      if (clean.length < 3) continue
+      var d = "M" + (ox + clean[0].x * size) + "," + (oy + clean[0].y * size)
+      for (var c = 1; c < clean.length; c++) d += "L" + (ox + clean[c].x * size) + "," + (oy + clean[c].y * size)
+      parts.push(d + "Z")
+    }
+  }
+  return parts.join("")
 }
 
 var spriteCache = Object.create(null)
