@@ -336,6 +336,7 @@ FocusScope {
     readonly property int clearance: Style.space(16) + 1
     readonly property bool naming: action === "Create"
     property real fieldX: 0
+    property real markX: Style.space(10)
     property real textX: Style.space(26)
     property real actionsRight: 0
     property string text: ""
@@ -439,7 +440,7 @@ FocusScope {
       look: row.look
       visible: row.naming && (row.separated || row.editing)
       color: row.editing ? look.dim : look.foreground
-      x: Style.space(10)
+      x: row.markX
       height: row.lineHeight
       text: "+"
     }

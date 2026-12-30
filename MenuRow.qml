@@ -22,6 +22,7 @@ Item {
   property color detailColor: look.dim
   readonly property int pad: Style.space(10)
   readonly property int labelX: boxed ? Style.space(34) : marks ? Style.space(22) : pad
+  readonly property real markX: boxed ? pad + Math.round((Style.space(16) - markWord.implicitWidth) / 2) : pad
   // What the row draws in place of a label.
   default property alias content: body.data
 
@@ -43,7 +44,7 @@ Item {
     font.family: row.look.fontFamily
     font.pixelSize: Style.font.body
   }
-  Word { x: row.pad; text: row.mark }
+  Word { id: markWord; x: row.markX; text: row.mark }
   Word {
     id: words
     x: row.labelX

@@ -52,7 +52,23 @@ PickerSheet {
   signal manageRequested()
   signal dismissed()
 
-  width: Style.space(272)
+  FontMetrics { id: rowMetrics; font.family: root.look.fontFamily; font.pixelSize: Style.font.body }
+  readonly property int naturalWidth: {
+    var left = root.ticks ? Style.space(34) : Style.space(22)
+    var pad = Style.space(10)
+    var gap = Style.space(18)
+    var minRow = root.ticks ? Style.space(204) : Math.ceil(newRow.implicitWidth + Style.space(12) + manageRow.implicitWidth)
+    var best = minRow
+    for (var i = 0; i < choices.length; i++) {
+      var c = choices[i]
+      if (!c) continue
+      var w = Math.ceil(left + rowMetrics.advanceWidth(c.label) + gap + rowMetrics.advanceWidth(String(c.count)) + pad)
+      if (w > best) best = w
+    }
+    return Math.min(Style.space(272), best + inset * 2)
+  }
+
+  width: naturalWidth
   height: pinnedHeight + listHeight + nameRow.problemHeight
 
   keysTo: naming ? null : root
@@ -219,7 +235,7 @@ PickerSheet {
       boxed: root.ticks
       mark: "+"
       label: "New watchlist"
-      width: implicitWidth
+      width: root.ticks ? parent.width : implicitWidth
       height: root.itemHeight
       onTaken: root.take(root.newIndex)
     }
@@ -248,6 +264,7 @@ PickerSheet {
       editing: root.naming
       problem: root.problem
       lineHeight: root.itemHeight
+      markX: newRow.markX
       textX: newRow.labelX
       fieldName: "listNameField"
       cancelName: "namingCancel"
