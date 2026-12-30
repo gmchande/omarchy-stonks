@@ -396,7 +396,9 @@ Item {
     Canvas {
       id: pen
       property bool dirty: false
+      readonly property real screenDpr: Screen.devicePixelRatio
       anchors.fill: parent
+      onScreenDprChanged: gridIcon.repaint()
       onWidthChanged: gridIcon.repaint()
       onHeightChanged: gridIcon.repaint()
       onPaint: {
@@ -451,9 +453,11 @@ Item {
     Canvas {
       id: curve
       property bool dirty: false
+      readonly property real screenDpr: Screen.devicePixelRatio
       anchors.fill: parent
       visible: lookIconItem.retro
       onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
+      onScreenDprChanged: lookIconItem.repaintCurve()
       onWidthChanged: lookIconItem.repaintCurve()
       onHeightChanged: lookIconItem.repaintCurve()
       onPaint: {

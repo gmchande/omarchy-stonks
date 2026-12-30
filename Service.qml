@@ -31,7 +31,9 @@ Item {
   readonly property bool retro: fileSettings.style === "retro"
   readonly property bool soundsOn: fileSettings.sounds
   readonly property int refreshIntervalSec: fileSettings.refreshIntervalSec
-  property var lastRemoval: null
+  property var removals: []
+  property bool inRemoval: false
+  readonly property var lastRemoval: removals.length > 0 ? removals[removals.length - 1] : null
   property string listsHeld: ""
   property var lastSymbolsRef: null
   property var lastListsRef: null
@@ -46,7 +48,7 @@ Item {
     listsHeld = held
     if (JSON.stringify(fileSettings.symbols) !== JSON.stringify(allSymbols)) allSymbols = fileSettings.symbols
     lists = Settings.listChoices(fileSettings)
-    lastRemoval = null
+    if (!inRemoval) removals = []
     forgetListKeys()
   }
 
@@ -419,14 +421,26 @@ Item {
   }
   function remove(symbol, change) {
     var before = fileSettings, quote = quotes[symbol] || null, entry = entries[symbol] || null
-    save(change)
-    lastRemoval = { symbol: symbol, before: before, left: fileSettings.featured, quote: quote, entry: entry }
+    inRemoval = true
+    try {
+      save(change)
+      var next = removals.concat([{ symbol: symbol, before: before, left: fileSettings.featured, quote: quote, entry: entry }])
+      removals = next.length > 20 ? next.slice(next.length - 20) : next
+    } finally {
+      inRemoval = false
+    }
   }
   function undoRemoval(symbol) {
     if (!lastRemoval || lastRemoval.symbol !== symbol) return
-    var r = lastRemoval; lastRemoval = null
-    if (r.quote && engine) engine.restore(symbol, r.quote, r.entry)
-    save(function(base) { return Settings.withRemovalUndone(base, r.before, symbol, r.left) })
+    var r = lastRemoval
+    inRemoval = true
+    try {
+      removals = removals.slice(0, removals.length - 1)
+      if (r.quote && engine && !quotes[symbol]) engine.restore(symbol, r.quote, r.entry)
+      save(function(base) { return Settings.withRemovalUndone(base, r.before, symbol, r.left) })
+    } finally {
+      inRemoval = false
+    }
     askDue(); if (engine) engine.askQuotes([symbol], wallSecond(), false)
   }
   function setManualOrder(rows) {
@@ -791,7 +805,9 @@ Item {
 
   function forgetLeft() {
     var removed = lastRemoval ? lastRemoval.symbol : ""
-    var keep = function(s) { return allSymbols.indexOf(s) >= 0 || s === previewSymbol || s === removed }
+    var keep = function(s) {
+      return allSymbols.indexOf(s) >= 0 || s === previewSymbol || removals.some(function(r) { return r.symbol === s })
+    }
     var missed = Object.keys(aheadMissed).filter(function(k) { return keep(k.split("|")[0]) })
     if (missed.length < Object.keys(aheadMissed).length) {
       var still = {}; missed.forEach(function(k) { still[k] = true }); aheadMissed = still

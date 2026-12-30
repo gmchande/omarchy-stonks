@@ -236,7 +236,7 @@ ListView {
     if (!notched) { takeOver(); setScrollY(to) }
     else if (to !== from) glideTo(to, 140)
     pointAtPointer(to !== from)
-    return true
+    return to !== from
   }
 
   NumberAnimation {

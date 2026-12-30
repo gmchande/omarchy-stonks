@@ -468,6 +468,9 @@ Item {
 
   component BlockDigits: Canvas {
     id: digits
+    smooth: false
+    readonly property real screenDpr: Screen.devicePixelRatio
+    onScreenDprChanged: repaint()
 
     property string text: ""
     property real cell: 8

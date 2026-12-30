@@ -486,10 +486,12 @@ Item {
       Canvas {
         id: sparkInk
         property bool dirty: false
+        readonly property real screenDpr: Screen.devicePixelRatio
         renderStrategy: Canvas.Immediate
         width: sparkline.width
         height: sparkline.height
         onAvailableChanged: if (available) sparkline.repaintSpark()
+        onScreenDprChanged: sparkline.repaintSpark()
         onWidthChanged: sparkline.repaintSpark()
         onHeightChanged: sparkline.repaintSpark()
         onPaint: {

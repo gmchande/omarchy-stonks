@@ -20,6 +20,8 @@ import "Settings.js" as Settings
 // enum + `popupMenu` enum, and hosts the Hero, Watchlist, Footer, and overlays.
 Item {
   id: root
+  LayoutMirroring.enabled: false
+  LayoutMirroring.childrenInherit: true
 
   property var service: null
   property var updates: null
@@ -366,6 +368,7 @@ Item {
   readonly property var fit: Layout.place(measured, windowHeight(), sectionsHeight)
   readonly property var rowsFit: Layout.rows(fit, layoutHeight(), rowsRoom)
   readonly property int rowPitch: fit.rowPitch
+  readonly property int rowCount: fit.rowCount
   readonly property int chromeHeight: fit.chromeHeight
   readonly property int smallestHeight: measured.smallestHeight
 
@@ -750,6 +753,7 @@ Item {
     service.undoRemoval(symbol)
     sound("undo")
     watchlist.select(symbol, pointed)
+    if (removal) offerUndo()
   }
 
   // ---- Timed note

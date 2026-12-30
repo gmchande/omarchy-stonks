@@ -1,12 +1,15 @@
 import QtQuick
+import QtQuick.Shapes
 import qs.Commons as Commons
 import qs.Commons
 import "Cells.js" as Cells
 import "Layout.js" as Layout
 
-// Named to dodge QtQuick.Sprite.
+// Named to dodge QtQuick.Sprite. Rendered as GPU vector geometry (ShapePath)
+// so pixel-art animals stay razor-sharp at every scale (1x–4x) and across live
+// display scale switches without allocating Canvas textures.
 QtObject {
-  component Sprite: Canvas {
+  component Sprite: Shape {
     id: sprite
 
     property var pixels: []
@@ -16,41 +19,34 @@ QtObject {
     // Pixels to the window unit the cells snap to: the screen's ratio in the
     // screenshot, whose units are fractions of its pixels.
     property real pixelRatio: 1
-
-    property bool dirty: false
-    property bool painted: false
-    function repaint() {
-      if (visible) { dirty = false; requestPaint() }
-      else dirty = true
-    }
+    readonly property bool painted: visible
 
     implicitWidth: width
     implicitHeight: height
 
-    onVisibleChanged: {
-      if (!visible) painted = false
-      else if (dirty) { dirty = false; requestPaint() }
-    }
-    onPixelsChanged: repaint()
-    onColorChanged: repaint()
-    onWidthChanged: repaint()
-    onHeightChanged: repaint()
-
-    onPaint: {
-      var ctx = getContext("2d")
-      ctx.clearRect(0, 0, width, height)
+    readonly property string svgPath: {
+      if (!pixels || pixels.length === 0 || width <= 0 || height <= 0 || columns <= 0 || rows <= 0) return ""
       // A hair over, so 8 pixels reached through thirds stay 8, not 7.
       var size = Math.floor(Math.min(width / columns, height / rows) * pixelRatio + 1e-6) / pixelRatio
-      if (size * pixelRatio < 1) return
+      if (size * pixelRatio < 1) return ""
       var ox = Math.floor((width - size * columns) / 2 * pixelRatio + 1e-6) / pixelRatio
       var oy = Math.floor((height - size * rows) / 2 * pixelRatio + 1e-6) / pixelRatio
-      ctx.fillStyle = color
+      var s = String(size)
+      var parts = []
       for (var i = 0; i < pixels.length; i++) {
-        ctx.fillRect(ox + pixels[i].x * size, oy + pixels[i].y * size, size, size)
+        var x = ox + pixels[i].x * size
+        var y = oy + pixels[i].y * size
+        parts.push("M" + x + "," + y + "h" + s + "v" + s + "h-" + s + "z")
       }
-      painted = true
+      return parts.join("")
     }
 
+    ShapePath {
+      strokeWidth: -1
+      strokeColor: "transparent"
+      fillColor: sprite.color
+      PathSvg { path: sprite.svgPath }
+    }
   }
 
   component Bar: Item {

@@ -14,6 +14,8 @@ import "Layout.js" as Layout
 // closed day ended sits in its hover.
 BarWidget {
   id: root
+  LayoutMirroring.enabled: false
+  LayoutMirroring.childrenInherit: true
   // `moduleName` is the bar entry's id, which the bar sets: the plugin's
   // id, the manifest's. The shell hands a plugin only its own service.
 

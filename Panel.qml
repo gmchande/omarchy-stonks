@@ -32,6 +32,13 @@ Panel {
     + maxRows * body.rowPitch - body.rowGap : 0
   readonly property int bodyRoom: Math.min(root.heightCap, panel.availableCardHeight > 0 ? panel.availableCardHeight : root.heightCap)
     - panel.verticalContentInset
+  readonly property int minBodyRoom: {
+    if (!body) return 0
+    var minRows = Math.min(body.rowCount, 3)
+    return body.chromeHeight + (minRows > 0 ? minRows * body.rowPitch - body.rowGap : 0)
+  }
+  readonly property int scrollRoom: Math.max(root.bodyRoom, root.minBodyRoom)
+  readonly property int bodyContentHeight: body ? body.fittedHeight(root.scrollRoom) : 0
   readonly property int fittedCardHeight: body ? panel.fittedContentHeight(body.fittedHeight(root.bodyRoom), root.heightCap) : 0
   // Omarchy 4.5's card eases its own height, as `drawnHeight`. Omarchy
   // 4.0's takes the height it's given at once, so there Stonks eases it, as
@@ -102,6 +109,7 @@ Panel {
     root.controller.show()
     if (updates) updates.check()
     if (opening) {
+      panelScroller.contentY = 0
       root.body.resetInteraction()
       if (!fading) heldAnchor.hold()
       // On 4.0, an open during the close's fade eases the edge from where
@@ -162,6 +170,10 @@ Panel {
 
     PanelKeyCatcher {
       id: keyCatcher
+      // Stonks is not yet mirrored for RTL locales; opting out here keeps both
+      // the layout and h/l/Left/Right chart scrubbing aligned left to right.
+      LayoutMirroring.enabled: false
+      LayoutMirroring.childrenInherit: true
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.top: parent.top
@@ -209,39 +221,52 @@ Panel {
         Keys.onPressed: function(event) { bodyKeys.pressKey(event) }
       }
 
-      Loader {
-        id: bodyLoader
-        active: false
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: panel.padding
-        anchors.rightMargin: panel.padding
-        anchors.top: parent.top
-        height: root.fittedCardHeight - panel.verticalContentInset
-        sourceComponent: StonksBody {
-          // The rows' view is judged by the rows' room while the card has
-          // shrunk to the key sheet or a view.
-          rowsRoom: root.bodyRoom
-          screenRoom: panel.availableCardHeight > 0 ? panel.availableCardHeight - panel.verticalContentInset : 0
-          edge: Math.round(root.shownHeight) - panel.verticalContentInset
-          service: root.service
-          windowHost: root.plugin?.windowHost ?? null
-          barPill: root.hostWidget
-          updates: root.updates
-          sounds: root.sounds
-          camera: root.camera
-          surfaceOpen: root.opened
-          onScreen: root.screenOn
-          switchesPanels: true
-          chartHeight: Style.space(172)
-          foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
-          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-          // Opaque: the theme's popup colour may carry an alpha.
-          ground: Util.alpha(Commons.Color.popups.background, 1)
-          upColor: root.trendColors ? root.trendColors.upOn(ground) : Commons.Color.foreground
-          downColor: root.trendColors ? root.trendColors.downOn(ground) : Commons.Color.urgent
-          onKeysReleased: root.refocusKeys()
-          onRefreshRequested: root.refresh()
+      Flickable {
+        id: panelScroller
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: Math.max(height, bodyLoader.height)
+        readonly property real maxScroll: Math.max(0, contentHeight - height)
+        readonly property bool overflowing: maxScroll > 1
+        interactive: overflowing
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        onMaxScrollChanged: if (contentY > maxScroll) contentY = maxScroll
+
+        Loader {
+          id: bodyLoader
+          active: false
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: panel.padding
+          anchors.rightMargin: panel.padding
+          y: 0
+          height: Math.max(root.fittedCardHeight - panel.verticalContentInset, root.bodyContentHeight)
+          sourceComponent: StonksBody {
+            // The rows' view is judged by the rows' room while the card has
+            // shrunk to the key sheet or a view.
+            rowsRoom: root.scrollRoom
+            screenRoom: panel.availableCardHeight > 0 ? panel.availableCardHeight - panel.verticalContentInset : 0
+            edge: panelScroller.overflowing ? root.bodyContentHeight : Math.round(root.shownHeight) - panel.verticalContentInset
+            service: root.service
+            windowHost: root.plugin?.windowHost ?? null
+            barPill: root.hostWidget
+            updates: root.updates
+            sounds: root.sounds
+            camera: root.camera
+            surfaceOpen: root.opened
+            onScreen: root.screenOn
+            switchesPanels: true
+            chartHeight: Style.space(172)
+            foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
+            fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+            // Opaque: the theme's popup colour may carry an alpha.
+            ground: Util.alpha(Commons.Color.popups.background, 1)
+            upColor: root.trendColors ? root.trendColors.upOn(ground) : Commons.Color.foreground
+            downColor: root.trendColors ? root.trendColors.downOn(ground) : Commons.Color.urgent
+            onKeysReleased: root.refocusKeys()
+            onRefreshRequested: root.refresh()
+          }
         }
       }
     }

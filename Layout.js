@@ -58,10 +58,11 @@ function measure(s) {
     if (!s.sectionGaps) aboveList = bandGap
   }
   var besideChart = fixed + aboveQuote + aboveList + headerHeight + 3 * bandGap
-  var screenChart = Math.max(1, Math.min(s.chartHeight, room - besideChart - threeRows))
+  var chartFitsSurface = s.minChartHeight > 0
+  var minPanelChart = chartFitsSurface ? 1 : Math.min(s.chartHeight, 100)
+  var screenChart = Math.max(minPanelChart, Math.min(s.chartHeight, room - besideChart - threeRows))
   // A text-size change can raise the minimum before the chart resizes.
   // The window must still reserve three rows throughout that change.
-  var chartFitsSurface = s.minChartHeight > 0
   var minChart = chartFitsSurface && s.screenRoom > 0 ? Math.min(s.minChartHeight, Math.max(least, screenChart)) : s.minChartHeight
 
   return {

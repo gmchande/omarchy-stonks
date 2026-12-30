@@ -106,10 +106,13 @@ Item {
     Canvas {
       id: sparkInk
       property bool dirty: false
+      readonly property real screenDpr: Screen.devicePixelRatio
+      smooth: false
       renderStrategy: Canvas.Immediate
       width: spark.width
       height: spark.height
       onAvailableChanged: if (available) spark.repaint()
+      onScreenDprChanged: spark.repaint()
       onWidthChanged: spark.repaint()
       onHeightChanged: spark.repaint()
       onPaint: {

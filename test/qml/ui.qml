@@ -1696,12 +1696,33 @@ Harness {
       var goesAtOnce = service.allSymbols.indexOf(multiSym) < 0 && !body.rowMenu && !!body.undoOffered
       service.undoRemoval(multiSym)
       rest(body)
+      var secondSym = service.allSymbols.filter(function(s) { return s !== multiSym })[0]
+      service.setMembership(secondSym, service.lists[1].name, true)
+      var secondHeldIn = service.lists.filter(function(l) { return l.symbols.indexOf(secondSym) >= 0 }).map(function(l) { return l.name }).join()
       body.watchlist.select(multiSym)
       keyInWindow(Qt.Key_Delete)
       var keyToo = service.allSymbols.indexOf(multiSym) < 0
+      body.watchlist.select(secondSym)
+      keyInWindow(Qt.Key_Delete)
+      var bothGone = service.allSymbols.indexOf(multiSym) < 0 && service.allSymbols.indexOf(secondSym) < 0
       keyInWindow(Qt.Key_Z, Qt.ControlModifier)
-      harness.check("Remove everywhere and Delete act at once, and Ctrl+Z takes it back",
-        goesAtOnce && keyToo && service.allSymbols.indexOf(multiSym) >= 0, [goesAtOnce, keyToo].join(" "))
+      var secondBack = service.lists.filter(function(l) { return l.symbols.indexOf(secondSym) >= 0 }).map(function(l) { return l.name }).join() === secondHeldIn
+      var offersFirst = !!body.undoOffered && body.undoOffered.symbol === multiSym
+      keyInWindow(Qt.Key_Z, Qt.ControlModifier)
+      var firstBack = service.allSymbols.indexOf(multiSym) >= 0
+      service.setMembership(secondSym, service.lists[1].name, false)
+      harness.check("Remove everywhere and Delete act at once, and Ctrl+Z takes back multiple removals in order",
+        goesAtOnce && keyToo && bothGone && secondBack && offersFirst && firstBack,
+        [goesAtOnce, keyToo, bothGone, secondBack, offersFirst, firstBack].join(" "))
+      // RTL locales mirror KeyboardPanel; Stonks opts out so text never overlaps and h/l keep chart direction.
+      var bodyHost = body.parent
+      bodyHost.LayoutMirroring.enabled = true
+      bodyHost.LayoutMirroring.childrenInherit = true
+      var rtlSafe = !body.LayoutMirroring.enabled && !harness.find(body, "changeText").LayoutMirroring.enabled
+        && !pill.LayoutMirroring.enabled
+      bodyHost.LayoutMirroring.enabled = false
+      bodyHost.LayoutMirroring.childrenInherit = false
+      harness.check("Stonks opts out of RTL LayoutMirroring on body and bar widget", rtlSafe)
 
       var extras = ["Income", "Growth", "Value"]
       extras.forEach(function(name) { service.createList(name) })
