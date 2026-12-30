@@ -700,7 +700,7 @@ function volumeFigures(o) {
   // A day held through the next one's first minutes has no count of its own.
   var volume = o.day && o.day.held ? o.day.volume : o.quote.volume
   var usual = o.fundamentals ? o.fundamentals.averageVolume : null
-  if (volume > 0) out.push(figure(o.quote.crypto ? "24h vol" : "Volume", volumeText(o.quote, volume)))
+  if (volume > 0) out.push(figure(o.quote.crypto ? "24h vol" : "1D vol", volumeText(o.quote, volume)))
   if (usual > 0) out.push(figure("Avg vol", volumeText(o.quote, usual)))
   if (o.fundamentals === undefined) out.push(awaited("Avg vol"))
   return out

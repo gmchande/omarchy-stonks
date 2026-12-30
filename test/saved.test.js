@@ -815,9 +815,9 @@ test("a day answer whose trading periods are one list of days has them as its re
 })
 
 const volumeOf = (q, day = q) => (M.figureColumns({ quote: q, day, history: null, price: 1, scrubT: 0, year: null, fundamentals: null })
-  .flat().find(f => f && f.label === "Volume") || { value: "" }).value
+  .flat().find(f => f && f.label === "1D vol") || { value: "" }).value
 
-test("Volume shows Yahoo's count for the day and leaves a missing volume blank", () => {
+test("1D vol shows Yahoo's count for the day and leaves a missing volume blank", () => {
   const nest = M.parseChart(fixture("nest-2026-09-11-day-prepost.json"))
   const cvr = M.parseChart(fixture("moments/power-user-2026-10-16/cvr.json"))
   const ftse = M.parseChart(fixture("ftse-day.json"))
