@@ -62,8 +62,10 @@ function measure(s) {
   // A text-size change can raise the minimum before the chart resizes.
   // The window must still reserve three rows throughout that change.
   var chartFitsSurface = s.minChartHeight > 0
+  var minChart = chartFitsSurface && s.screenRoom > 0 ? Math.min(s.minChartHeight, Math.max(least, screenChart)) : s.minChartHeight
 
   return {
+    rowHeight: s.rowHeight,
     rowPitch: rowPitch,
     rowGap: s.rowGap,
     rowCount: s.named ? Math.max(1, s.symbolCount) : s.symbolCount,
@@ -80,13 +82,14 @@ function measure(s) {
     aboveList: aboveList,
     bandBesideChart: s.bandBlocks + 3 * bandGap + aboveList,
     besideChart: besideChart,
-    chartHeight: Math.max(s.chartHeight, s.minChartHeight),
-    minChartHeight: s.minChartHeight,
+    chartHeight: Math.max(s.chartHeight, minChart),
+    minChartHeight: minChart,
+    leastChart: least,
     chartFitsSurface: chartFitsSurface,
     screenChart: screenChart,
     // Counted from the rows, not the chart's give: at a larger text size
     // each rounds on its own (275 less 170 is not two 53 px rows).
-    smallestHeight: chartFitsSurface ? besideChart + s.minChartHeight + threeRows
+    smallestHeight: chartFitsSurface ? besideChart + minChart + threeRows
       : besideChart + s.chartHeight + s.rowHeight
   }
 }
@@ -96,11 +99,17 @@ function measure(s) {
 // window and the chrome beside it, never the list or itself, so a list
 // switch moves nothing: it takes the spare height past whole rows, and
 // gives way first as the window gets short, so three rows still show.
+// In a tiled or short-screen window forced below `smallestHeight`, the chart
+// gives way further down to `leastChart` so rows and footer never collide.
 function chartHeight(m, windowHeight) {
   if (!m.chartFitsSurface) return m.screenChart
   var room = windowHeight - m.besideChart - m.chartHeight
-  return room < m.threeRows ? m.chartHeight - Math.min(m.chartHeight - m.minChartHeight, m.threeRows - room)
-    : m.chartHeight + room - rowsHeight(Infinity, room, m.rowPitch, m.rowGap)
+  if (room >= m.threeRows) return m.chartHeight + room - rowsHeight(Infinity, room, m.rowPitch, m.rowGap)
+  var shrunk = m.chartHeight - (m.threeRows - room)
+  var chart = shrunk >= m.minChartHeight ? shrunk
+    : Math.max(m.leastChart, Math.min(m.minChartHeight, windowHeight - m.besideChart - m.rowHeight))
+  var left = windowHeight - m.besideChart - chart
+  return chart + Math.max(0, left - rowsHeight(Infinity, left, m.rowPitch, m.rowGap))
 }
 
 // `m` from `measure`, with the chart and what stands under it, around the

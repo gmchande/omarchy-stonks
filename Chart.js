@@ -11,13 +11,12 @@
 // The chart a view shows, `symbol` on `range`, or null while it is on its way.
 // The day waits for its quote and, for a US stock or ETF, for Robinhood's
 // trades (`dayDrawn`); a range for its history and the quote, since the
-// headline is never the last bar. A range starts at the close before it, at
-// its time by the listing's calendar (`History.withStart`), and ends on the
-// day's newest price since the close, and never waits for it. `histories`
-// holds answers only, so what is drawn stays while a refetch is out and after
-// one fails. A failed first fetch is an answer: a quote's shows the symbol
-// alone, and a range's has the day stand in (`failed`). `latest` is the
-// newest trade of all, or null where the quote's own last trade is it.
+// headline is never the last bar. A range ends on the day's newest price
+// since the close, and never waits for it. `histories` holds answers only, so
+// what is drawn stays while a refetch is out and after one fails. A failed
+// first fetch is an answer: a quote's shows the symbol alone, and a range's
+// has the day stand in (`failed`). `latest` is the newest trade of all, or
+// null where the quote's own last trade is it.
 function viewChart(symbol, range, quotes, entries, histories, nights, calendars, dayClock, lastTrades) {
   if (!symbol) return null
   var quote = quotes[symbol] || null
@@ -46,10 +45,7 @@ function viewChart(symbol, range, quotes, entries, histories, nights, calendars,
     // On a listing's first day, Yahoo counts every range from its offer price.
     var offered = Quote.listingDay(quote) && Quote.sameClose(entry.history.baseline, quote.prevClose)
     var history = offered ? Object.assign({}, entry.history, { offered: true }) : entry.history
-    var first = history.bars[0]
-    var closeAt = first ? Calendar.closeBefore(Calendar.calendarFor(calendars, quote), first.t) : null
-    chart.history = History.withStart(History.withNewest(history, trade, trade ? Market.tradeClock(quote, trade.t, calendars) : null),
-      closeAt, closeAt !== null ? Market.tradeClock(quote, closeAt, calendars) : null)
+    chart.history = History.withNewest(history, trade, trade ? Market.tradeClock(quote, trade.t, calendars) : null)
   } else chart.failed = true
   return chart
 }
@@ -265,9 +261,10 @@ function ruleBetween(from, to, share) {
 }
 
 // Each bar's shares and its place along the chart. An empty list where Yahoo
-// counts none, as for a yield, a currency, or a coin within a day.
+// counts none, as for an index, a yield, a currency, or a coin within a day.
 function volumeBars(chart, history) {
-  var bars = history ? History.drawnBars(history) : chart.day.points
+  if (chart.quote && !Quote.countsVolume(chart.quote)) return []
+  var bars = history ? history.bars : chart.day.points
   return bars.map(function(bar, i) {
     return history ? { x: i / Math.max(1, bars.length - 1), v: History.barVolume(history, bar) }
       : { x: fractionAtTime(chart.day, bar.t), v: bar.v > 0 ? bar.v : null }
@@ -332,7 +329,7 @@ function sameGeometry(a, b, eps) {
     var x = pa[i], y = pb[i]
     if (Math.abs(x.x - y.x) > tol || Math.abs(x.y - y.y) > tol
         || !!x.ext !== !!y.ext || !!x.dim !== !!y.dim || !!x.faint !== !!y.faint
-        || !!x.brk !== !!y.brk || !!x.untraded !== !!y.untraded || !!x.rangeStart !== !!y.rangeStart) return false
+        || !!x.brk !== !!y.brk || !!x.untraded !== !!y.untraded) return false
   }
   return true
 }
@@ -401,9 +398,7 @@ function stepTime(quote, t, steps, last) {
 // it is on (`above`), the newest trade's column (`newest`), the baseline's
 // row, and the columns from `asideFrom` to before `asideTo`, which draw
 // aside (`chartGeometry`'s `aside`). The last trade in a column wins: the
-// price at the end of that stretch. A range's start (`rangeStart`) keeps
-// the first column to itself, so the column the line starts from is always
-// there (`ownStart`, `retroColumn`). A column between two trades the line
+// price at the end of that stretch. A column between two trades the line
 // joins holds the one before it; a break (`brk`) and a stretch with no trade
 // (`untraded`) leave columns dark. With no previous close known (`based`
 // false), the columns stand on the floor. A column's side is its own
@@ -413,7 +408,7 @@ function stepTime(quote, t, steps, last) {
 function retroGrid(geometry, width, height, pixel, gap) {
   var pitch = pixel + gap
   var columns = Math.max(1, Math.floor(width / pitch))
-  var g = { pitch: pitch, columns: columns, rows: Math.max(1, Math.floor(height / pixel)), baseRow: 0, asideFrom: columns, asideTo: columns, levels: [], above: [], dim: [], faint: [], newest: -1, ownStart: false, based: false, even: false, tickCols: [] }
+  var g = { pitch: pitch, columns: columns, rows: Math.max(1, Math.floor(height / pixel)), baseRow: 0, asideFrom: columns, asideTo: columns, levels: [], above: [], dim: [], faint: [], newest: -1, based: false, even: false, tickCols: [] }
   if (!geometry || !geometry.points) return g
   g.based = hasBaseline(geometry)
   g.baseRow = g.based ? Math.round(geometry.baselineY * (g.rows - 1)) : g.rows - 1
@@ -428,10 +423,6 @@ function retroGrid(geometry, width, height, pixel, gap) {
       g.tickCols.push({ col: Math.min(columns - 1, Math.floor(geometry.ticks[ti] * columns)), row: g.baseRow })
   }
   var pts = geometry.points
-  g.ownStart = pts.length > 1 && columns > 1 && !!pts[0].rangeStart
-  // Halfway to the next point, where a scrub, which reads the nearest
-  // point, leaves the start.
-  g.startReach = g.ownStart ? pts[1].x / 2 : 0
   var last = -1
   for (var i = 0; i < pts.length; i++) {
     var col = retroColumn(g, pts[i].x)
@@ -452,12 +443,9 @@ function retroGrid(geometry, width, height, pixel, gap) {
 }
 
 // The column a place `x` along the chart stands in: a point's, a scrub's or
-// a replay's. With the start in the first column alone, every place a scrub
-// reads as the start stands there, and every later one from the second on.
+// a replay's.
 function retroColumn(g, x) {
-  var col = Math.max(0, Math.min(g.columns - 1, Math.floor(x * g.columns)))
-  if (!g.ownStart) return col
-  return x < g.startReach ? 0 : Math.max(1, col)
+  return Math.max(0, Math.min(g.columns - 1, Math.floor(x * g.columns)))
 }
 
 // Where the dot sits: the newest trade, the one the price on top shows,

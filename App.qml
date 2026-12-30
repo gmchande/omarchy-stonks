@@ -161,6 +161,7 @@ Item {
           // Before the service is ready the empty hero's label says Loading.
           headerWhenMissing: root.ready ? "No data" : ""
           margins: Style.space(16)
+          screenRoom: window.screen && window.screen.height > 0 ? Math.max(0, window.screen.height - Style.space(52)) : 0
           chartHeight: Style.space(220)
           minChartHeight: Style.space(136)
           upColor: root.trendColors ? root.trendColors.upOn(ground) : Commons.Color.foreground

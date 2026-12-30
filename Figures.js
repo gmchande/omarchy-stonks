@@ -595,11 +595,6 @@ function barSaid(history, bar) {
   var day = History.barDay(history, bar)
   var clock = day.clock
   var at = clock ? " at " + Format.hhmm(bar.t, clock.offset) + " " + (clock.zone || Format.offsetName(clock.offset)) : ""
-  if (bar === history.start) {
-    if (bar.listed && history.offered) return "at the IPO price"
-    if (!bar.clock && !bar.listed) return "at the close before " + sentenceMonths(day.date.replace(/^CLOSE BEFORE /, ""))
-    return "on " + sentenceMonths(day.date) + at
-  }
   if (clock) return "on " + sentenceMonths(day.date) + at
   if (day.date.indexOf("WEEK OF ") === 0) return "for the week of " + sentenceMonths(day.date.slice(8))
   if (history.interval === "1mo" || history.interval === "3mo") return "for " + sentenceMonths(day.date)
@@ -688,7 +683,7 @@ function figure(label, value, tone) {
 function figureColumns(o) {
   if (!o.quote) return []
   var waiting = o.fundamentals === undefined
-  var counted = countsVolume(o.quote)
+  var counted = Quote.countsVolume(o.quote)
   var room = counted && o.roomy ? 4 : 2
   var busy = counted ? volumeFigures(o) : []
   var about = listingFigures(o.quote, o.fundamentals, o.now).slice(0, room)
@@ -712,12 +707,6 @@ function pairs(figures) {
   var out = []
   for (var i = 0; i < figures.length; i += 2) out.push([figures[i], figures[i + 1] || null])
   return out
-}
-
-// Yahoo's volume for an index is its members', and a yield or a currency has
-// none.
-function countsVolume(quote) {
-  return ["EQUITY", "ETF", "CRYPTOCURRENCY", "FUTURE"].indexOf(quote.instrumentType) >= 0
 }
 
 // A coin's volume is money, so it names its currency.
@@ -805,7 +794,7 @@ function sinceFigures(o) {
     var move = Quote.change({ prevClose: then }, o.price)
     out.push(figure("Since then", Format.pct(move.pct), Format.changeTone(move, "pct")))
   }
-  var volume = bar ? History.barVolume(o.history, bar) : dayBarVolume(o.day, o.scrubT)
+  var volume = !Quote.countsVolume(o.quote) ? null : bar ? History.barVolume(o.history, bar) : dayBarVolume(o.day, o.scrubT)
   if (volume !== null) out.push(figure(bar ? BAR_VOLUMES[o.history.interval] : "5 min vol", volumeText(o.quote, volume)))
   return out
 }

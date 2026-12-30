@@ -203,7 +203,7 @@ test("a young listing shows only what traded: on its first day the IPO price, na
     const history = M.viewChart("ANT", range, quotes, {}, { [`ANT|${range}`]: entry }, {}, undefined, calendars).history
     expect([range, M.historyRowModel(history, quotes.ANT, 0).periodLabel, history.bars.some(b => b.l === 83)])
       .toEqual([range, "SINCE IPO", false])
-    expect([range, M.barDay(history, history.start).date, M.baselineLegend(history, quotes.ANT)]).toEqual([range, "IPO PRICE", "┄ IPO PRICE 83.00"])
+    expect([range, M.baselineLegend(history, quotes.ANT)]).toEqual([range, "┄ IPO PRICE 83.00"])
   }
   for (const hhmm of ["1300", "1640"]) {
     const day2 = M.parseChart(fixture(`moments/ipoday-2026-11-20-${hhmm}/ant.json`), cents)
@@ -2171,7 +2171,7 @@ test("in every phase, a stock that has traded since its close shows that newest 
       const geometry = M.historyGeometry(history)
       const line = geometry.points
       expect([where, model.priceText, model.newest.t, line.at(-1).p]).toEqual([where, top.priceText, at.newest.NBIS.t, at.newest.NBIS.p])
-      expect([where, line[0].p, line[0].y]).toEqual([where, raw.baseline, geometry.baselineY])
+      expect([where, line[0].p]).toEqual([where, raw.bars[0].c])
       expect([where, M.heroLines(at.quotes.NBIS, model, chart.latest, at.now, chart.day, calendars, "pct", false).caption.label]).toEqual([where, range])
       expect([where, model.changeText]).toEqual([where, M.pct((at.newest.NBIS.p - raw.baseline) / raw.baseline * 100)])
       expect([where, M.historyRowModel(history, at.quotes.NBIS, at.newest.NBIS.t).priceText]).toEqual([where, top.priceText])
@@ -2179,26 +2179,19 @@ test("in every phase, a stock that has traded since its close shows that newest 
     }
   }
   {
+    // A range's line starts at its first real bar (as 1D does), so no drawn
+    // point sits above the Ruler's high or below its low, while the dashed
+    // baseline still marks the prior close the return counts from.
     const at = topsAt("ranges-2026-11-11-1800")
-    const start = range => {
-      const span = { "1W": "5d", "1M": "1mo", "3M": "3mo", "6M": "6mo", YTD: "ytd", "1Y": "1y", "5Y": "5y", All: "max" }[range]
+    for (const [range, span] of [["1W", "5d"], ["1M", "1mo"], ["3M", "3mo"], ["6M", "6mo"], ["YTD", "ytd"], ["1Y", "1y"], ["5Y", "5y"], ["All", "max"]]) {
       const raw = M.parseHistory(fixture(`history/nbis-2026-11-11-1800-${span}.json`), range)
-      const history = M.viewChart("NBIS", range, at.quotes, {}, { ["NBIS|" + range]: { status: "ok", history: raw } }, at.nights, calendars).history
-      const bar = M.historyBarAt(history, 0)
-      const geometry = M.historyGeometry(history)
-      const grid = M.retroGrid(geometry, 69 * 6, 120, 4, 2)
-      const scrubbed = M.retroColumn(grid, M.historyFraction(history, bar.t))
-      const replayed = [0, 0.4, 0.6, 1].map(k => k * geometry.points[1].x)
-        .every(x => M.retroColumn(grid, x) === M.retroColumn(grid, M.historyFraction(history, M.historyBarAt(history, x).t)))
-      return [range, M.historyScrubForms(history, bar)[0], load("Figures.js").barDate(history, bar), M.historyRowModel(history, at.quotes.NBIS, bar.t).changeText,
-        geometry.points[0].p === raw.baseline, grid.levels[0] === grid.baseRow, scrubbed, M.retroColumn(grid, geometry.points[1].x), replayed]
+      const chart = M.viewChart("NBIS", range, at.quotes, {}, { ["NBIS|" + range]: { status: "ok", history: raw } }, at.nights, calendars)
+      const geometry = M.heroGeometry(chart, calendars, 0)
+      const bar = M.historyBarAt(chart.history, 0)
+      expect([range, bar.t, bar.c, geometry.points[0].p]).toEqual([range, raw.bars[0].t, raw.bars[0].c, raw.bars[0].c])
+      expect(geometry.points.every(p => p.p <= geometry.ends.high.p + 1e-6 && p.p >= geometry.ends.low.p - 1e-6)).toBe(true)
+      expect(M.heightOf(geometry, raw.baseline)).toBeCloseTo(geometry.baselineY, 10)
     }
-    for (const [range, words, picture] of [["1W", "4 NOV 16:00 · 141.52", "4 NOV 2026, 16:00 EST"], ["1M", "9 OCT 16:00 · 221.07", "9 OCT 2026, 16:00 EDT"],
-      ["3M", "11 AUG · 193.23", "11 AUG 2026"], ["6M", "11 MAY · 186.10", "11 MAY 2026"],
-      ["YTD", "CLOSE BEFORE 2 JAN · 83.71", "CLOSE BEFORE 2 JAN 2026"], ["1Y", "CLOSE BEFORE 12 NOV 2025 · 102.22", "CLOSE BEFORE 12 NOV 2025"],
-      ["5Y", "21 OCT 2024 · 14.29", "21 OCT 2024"],
-      ["All", "21 OCT 2024 · 14.29", "21 OCT 2024"]])
-      expect(start(range)).toEqual([range, words, picture, "0.00%", true, true, 0, 1, true])
   }
   {
     const at23 = at("2026-10-25", "23:00")
@@ -3102,12 +3095,6 @@ test("a screenshot says when its price is from, a close as the close, and an ind
   const qHist = Object.assign({}, yHist, { range: "All", interval: "3mo" })
   expect(Share.words({ quote, day: quote, history: qHist, latest: null, scrubT: yBar.t, calendars }).said)
     .toBe("for Sep–Nov 2025")
-  const closeBefore = Object.assign({}, yHist, { start: { t: yHist.bars[0].t - 1, c: yHist.baseline, clock: null, listed: false } })
-  expect(Share.words({ quote, day: quote, history: closeBefore, latest: null, scrubT: closeBefore.start.t, calendars }).said)
-    .toBe("at the close before 12 Sep 2025")
-  const ipoStart = Object.assign({}, yHist, { offered: true, start: { t: yHist.bars[0].t - 1, c: yHist.baseline, clock: null, listed: true } })
-  expect(Share.words({ quote, day: quote, history: ipoStart, latest: null, scrubT: ipoStart.start.t, calendars }).said)
-    .toBe("at the IPO price")
   const fiveDay = M.parseHistory(fixture("history/nbis-2026-10-26-2005-5d.json"), "1W")
   const fiveBar = fiveDay.bars[5]
   expect(Share.words({ quote, day: quote, history: fiveDay, latest: null, scrubT: fiveBar.t, calendars }).said)

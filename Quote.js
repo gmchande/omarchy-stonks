@@ -283,6 +283,12 @@ function priceHint(meta) {
   return treasuryYield(meta) ? 3 : meta.priceHint
 }
 
+// Yahoo's volume for an index is its members', and a yield or a currency has
+// none.
+function countsVolume(quote) {
+  return !!quote && ["EQUITY", "ETF", "CRYPTOCURRENCY", "FUTURE"].indexOf(quote.instrumentType) >= 0
+}
+
 function priceText(quote, value) {
   if (!Format.isFiniteNumber(value)) return "—"
   return treasuryYield(quote) ? Format.money(value, 3) + "%" : Format.money(value, quote.priceDigits)

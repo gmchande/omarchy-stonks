@@ -340,7 +340,7 @@ Item {
 
   // A window resize lays out the chart and footer together. Only a change
   // in content at the same window height eases the edge.
-  property real edge: Math.min(height, fittedHeight(Infinity))
+  property real edge: minChartHeight > 0 ? Math.max(fit.chromeHeight, Math.min(height, fittedHeight(Infinity))) : Math.min(height, fittedHeight(Infinity))
   property real laidOutHeight: 0
   Behavior on edge {
     enabled: root.minChartHeight > 0 && root.seen && root.height === root.laidOutHeight
@@ -361,7 +361,7 @@ Item {
     bandBlocks: heroBand.blockHeight + listHeader.height, bandGap: Style.space(12),
     footerBarHeight: footer.barHeight, named: listName !== "", symbolCount: symbols.length
   })
-  function layoutHeight() { return minChartHeight > 0 ? Math.max(height, measured.smallestHeight) : height }
+  function layoutHeight() { return height > 0 ? height : (minChartHeight > 0 ? measured.smallestHeight : 0) }
   function windowHeight() { return minChartHeight > 0 ? layoutHeight() : 0 }
   readonly property int sectionsHeight: heroBand.implicitHeight + measured.aboveList + listHeader.height
   readonly property var fit: Layout.place(measured, windowHeight(), sectionsHeight)

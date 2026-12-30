@@ -1509,7 +1509,9 @@ Harness {
       click(body.rowMenuView, harness.findAll(body.rowMenuView, "rowMenuLine")[1])
       var sl = null
       var takesPlace = within(1500, function() { sl = harness.find(body, "symbolLists"); return !!sl && sl.active && sl.full })
-        && [sl.x, sl.y].join() === menuAt && sl.width === Style.space(272) && harness.find(body, "heroBand").visible
+        && [sl.x, sl.y].join() === menuAt && sl.width > 0 && sl.width < Style.space(272)
+        && harness.find(sl, "newListLine").width === sl.width - sl.inset * 2
+        && harness.find(body, "heroBand").visible
       wait(Application.styleHints.mouseDoubleClickInterval + 50)
       sl.light(0)
       sl.pressKey(typed(Qt.Key_J, "j"))

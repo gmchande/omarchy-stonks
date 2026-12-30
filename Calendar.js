@@ -249,14 +249,6 @@ function closeBeforeDate(cal, dayStart) {
   return null
 }
 
-// That day's regular close, an early one included, as a moment.
-function closeBefore(cal, dayStart) {
-  var date = closeBeforeDate(cal, dayStart)
-  if (date === null) return null
-  var segs = segmentsOn(cal, date)
-  return segs[segs.length - 1].end
-}
-
 // The after-hours last as long after a half day's 13:00 close as after a
 // full day's, so they end at 17:00. For a day the market trades.
 function postClose(cal, date) {

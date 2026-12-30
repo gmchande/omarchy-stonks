@@ -1117,7 +1117,7 @@ test("parseHistory drops null closes, and without a previous close the first clo
     meta: { symbol: "^GSPC", chartPreviousClose: 17.66, firstTradeDate: Date.parse("1927-12-30T14:30Z") / 1000, dataGranularity: "3mo" },
     timestamp: [first, first + 90 * DAY], quote: { close: [181.17999267578125, 189.5500030517578] }
   })
-  const all = M.withStart(M.parseHistory(quarters, "All"))
+  const all = M.parseHistory(quarters, "All")
   expect(all.baseline).toBe(all.bars[0].c)
   expect(M.historyBarAt(all, 0)).toEqual(all.bars[0])
   expect(M.parseHistory(quarters, "5Y").baseline).toBe(17.66)
@@ -2422,6 +2422,8 @@ test("a scrub turns the first figures to what has happened since, with that bar'
   const on = i => since(year.bars[i].t, { history: year })[0]
   expect([on(2), on(3)]).toEqual([["Since then +10.00%", "Day vol 2.0M"], ["Since then +10.00%"]])
   expect(columnsOf(listing("^VIX", "INDEX"), sent, { day, price: 90, scrubT: t - 3 * HOUR })).toEqual([["Since then +12.50%"], YEAR_CELLS])
+  expect(columnsOf(listing("^GSPC", "INDEX"), sent, { day, price: 90, scrubT: t })).toEqual([["Since then \u221210.00%"], YEAR_CELLS])
+  expect(columnsOf(listing("^GSPC", "INDEX"), sent, { day, history: year, price: 90, scrubT: year.bars[2].t })).toEqual([["Since then \u221210.00%"], YEAR_CELLS])
   const tone = M.figureColumns({ quote: company, day, history: null, price: 90, scrubT: t, fundamentals: null, year: null })[0][0].tone
   expect(tone).toBe("down")
 })
@@ -2480,10 +2482,47 @@ test("the day's chart holds the high and low its line falls short of, and its pr
   expect(M.volumeColumns([{ x: 0, v: 3 }, { x: 0.1, v: 3 }, { x: 1, v: 12 }], 2, x => x < 0.5 ? 0 : 1)).toEqual([0.5, 1])
 })
 
-test("a yield counts no volume, whatever Yahoo has on record", () => {
+test("a yield or index counts no volume, whatever Yahoo has on record", () => {
   const body = historyBody({ meta: { symbol: "^TNX" } })
   const yields = M.parseHistory(body, "All")
   expect(yields.bars.map(bar => M.barVolume(yields, bar))).toEqual([null, null, null])
+  const sp = M.parseHistory(historyBody({ meta: { symbol: "^GSPC", instrumentType: "INDEX", dataGranularity: "1d" } }), "1Y")
+  expect(sp.bars.map(bar => M.barVolume(sp, bar))).toEqual([null, null, null])
+  const open = at(WED, "09:30")
+  const indexQuote = { ...usStock("^GSPC"), instrumentType: "INDEX", price: 5000, marketTime: open + HOUR, prevClose: 5000,
+    points: [{ t: open, p: 5000, v: 4e8 }, { t: open + 300, p: 5010, v: 5e8 }] }
+  const g1d = M.heroGeometry({ symbol: "^GSPC", range: "1D", quote: indexQuote, day: indexQuote, latest: null, history: null }, calendars, 0.2)
+  const g1y = M.heroGeometry({ symbol: "^GSPC", range: "1Y", quote: indexQuote, day: indexQuote, latest: null, history: sp }, calendars, 0.2)
+  expect([g1d.volumes, g1d.foot, g1y.volumes, g1y.foot]).toEqual([[], 0, [], 0])
+})
+
+test("a short screen or tiled window tightens gaps and chart so rows never collide with the footer", () => {
+  const L = load("Layout.js")
+  const spec = screenRoom => ({
+    screenRoom, compact: false, margins: 20, groupGap: 7, sectionGaps: [17, 10, 4], footerGap: 15,
+    listMenuGap: 5, rowHeight: 49, rowGap: 2, chartHeight: 271, minChartHeight: 167,
+    headerTitledHeight: 45, headerBareHeight: 24, bandBlocks: 246, bandGap: 15,
+    footerBarHeight: 42, named: false, symbolCount: 7
+  })
+  // 720p monitor at text size 16: tightens gaps so 3 rows + footer fit inside 668 px.
+  const shortScreen = L.measure(spec(656))
+  expect(shortScreen.sectionGap).toBe(4)
+  expect(shortScreen.smallestHeight).toBeLessThanOrEqual(668)
+  const placedShort = L.place(shortScreen, 668, 246 + 3 * shortScreen.bandGap + L.chartHeight(shortScreen, 668))
+  const rowsShort = L.rows(placedShort, 668, 0)
+  expect(rowsShort.listHeight).toBe(shortScreen.threeRows)
+  expect(placedShort.chromeHeight + rowsShort.listHeight).toBeLessThanOrEqual(668)
+
+  // Tall monitor, forced into a short 600 px tiled pane: chart gives way below minChartHeight
+  // and absorbs spare sub-row height so rows sit snug above the footer with no dead gap.
+  const tallScreen = L.measure(spec(1376))
+  expect(tallScreen.sectionGap).toBe(17)
+  const chartTiled = L.chartHeight(tallScreen, 600)
+  expect(chartTiled).toBeLessThan(tallScreen.minChartHeight)
+  expect(chartTiled).toBeGreaterThanOrEqual(tallScreen.leastChart)
+  const placedTiled = L.place(tallScreen, 600, 246 + 3 * tallScreen.bandGap + chartTiled)
+  const rowsTiled = L.rows(placedTiled, 600, 0)
+  expect(placedTiled.chromeHeight + rowsTiled.listHeight).toBe(600)
 })
 
 test("the ruler's two prices never touch or leave the chart, however close its ends", () => {

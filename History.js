@@ -150,6 +150,7 @@ function parseHistory(json, range, centExchanges) {
     symbol: Format.validSymbol(rawSymbol) ? rawSymbol : "",
     range: range,
     interval: interval,
+    instrumentType: Format.fetchedText(meta.instrumentType, Format.MOST_CODE),
     crypto: meta.instrumentType === "CRYPTOCURRENCY",
     gmtoffset: Quote.isOffset(meta.gmtoffset) ? meta.gmtoffset : 0,
     zoneName: Format.fetchedText(meta.timezone, Format.MOST_CODE),
@@ -186,7 +187,7 @@ function keepToScale(bar) {
 // which counts the day so far. A coin's today is its last 24 hours instead,
 // and its bars within a day count in steps (`Quote.dayPoints`).
 function barVolume(history, bar) {
-  if (!bar || !Quote.traded(bar) || Quote.treasuryYield(history)) return null
+  if (!bar || !Quote.traded(bar) || Quote.treasuryYield(history) || (history.instrumentType && !Quote.countsVolume(history))) return null
   var span = historyIntervalSeconds(history.interval)
   var daily = history.interval === "1d"
   if (history.crypto && span < 24 * 60 * 60) return null
@@ -246,13 +247,12 @@ function periodStats(history) {
   }
 }
 
-// The line starts at the range's start, where `withStart` adds it, so the
-// move reads from its left end to its right. The log scale (5Y up) shows a
-// decade's growth as a slope, not a flat line and a wall; every price is
-// above zero. Given the range's `ends`, the scale runs to them, past the
-// closes the line joins, with only a hair to spare (`Chart.viewEnds`).
+// The log scale (5Y up) shows a decade's growth as a slope, not a flat line
+// and a wall; every price is above zero. Given the range's `ends`, the scale
+// runs to them, past the closes the line joins, with only a hair to spare
+// (`Chart.viewEnds`).
 function historyGeometry(history, ends) {
-  var bars = drawnBars(history)
+  var bars = history && history.bars ? history.bars : []
   var usable = []
   for (var i = 0; i < bars.length; i++) {
     if (Format.isFiniteNumber(bars[i].t) && Format.isFiniteNumber(bars[i].c)) usable.push(bars[i])
@@ -279,18 +279,15 @@ function historyGeometry(history, ends) {
   lo -= pad
   hi += pad
   var denominator = Math.max(1, usable.length - 1)
-  // The start is marked: retro keeps a column for it alone (`Chart.retroGrid`).
   var points = []
   for (var k = 0; k < usable.length; k++) {
-    var point = {
+    points.push({
       x: k / denominator,
       y: 1 - (scale(usable[k].c) - lo) / (hi - lo),
       t: usable[k].t,
       p: usable[k].c,
       ext: false
-    }
-    if (usable[k] === history.start) point.rangeStart = true
-    points.push(point)
+    })
   }
   return {
     points: points,
@@ -306,14 +303,14 @@ function historyGeometry(history, ends) {
 }
 
 function historyBarAt(history, fraction) {
-  var bars = drawnBars(history)
+  var bars = history && history.bars ? history.bars : []
   if (!bars.length || !Format.isFiniteNumber(fraction)) return null
   var index = Math.round(Format.clamp(fraction, 0, 1) * (bars.length - 1))
   return bars[index]
 }
 
 function historyFraction(history, t) {
-  var bars = drawnBars(history)
+  var bars = history && history.bars ? history.bars : []
   if (!bars.length || !Format.isFiniteNumber(t) || !Format.isFiniteNumber(bars[0].t) || !Format.isFiniteNumber(bars[bars.length - 1].t)) return -1
   if (t < bars[0].t || t > bars[bars.length - 1].t) return -1
   if (bars.length === 1) return 0
@@ -337,7 +334,6 @@ function historyFraction(history, t) {
 function barOffset(history, t) {
   var newest = newestBar(history)
   if (newest && newest.t === t) return newest.clock.offset
-  if (history.start && history.start.clock && history.start.t === t) return history.start.clock.offset
   if (history.clocks && history.clocks.length) return Quote.clockAt(history, t).offset
   var offset = history.gmtoffset || 0
   if (t === history.liveAt) return offset
@@ -357,7 +353,7 @@ function historyDateParts(history, t, clock) {
 }
 
 function historySpansYears(history) {
-  var bars = drawnBars(history)
+  var bars = history && history.bars ? history.bars : []
   if (!bars.length) return false
   var first = historyDateParts(history, bars[0].t)
   var last = historyDateParts(history, bars[bars.length - 1].t)
@@ -425,29 +421,6 @@ function withNewest(history, trade, clock) {
   return Object.assign({}, history, {
     bars: own.concat([{ t: trade.t, o: trade.p, h: trade.p, l: trade.p, c: trade.p, v: null, newest: trade.phase, closed: !!trade.closed, clock: clock }])
   })
-}
-
-// The range's line starts at its start, the price its move counts from
-// (`baseline`), where Yahoo's first bar doesn't already close on it. That is
-// the close before the range, at `closeAt` with the exchange's `clock` where
-// its calendar names that day, as 1D names its close; or, for a listing that
-// began inside the range, Yahoo's first price for it, which on its first day
-// is its offer price (`offered`, `Chart.viewChart`). Yahoo sends the start
-// rounded and the bar's close as a float, so they match to a millionth.
-function withStart(history, closeAt, clock) {
-  var first = history.bars[0]
-  if (!first || !Format.isFiniteNumber(history.baseline) || Math.abs(history.baseline - first.c) <= first.c * 1e-6) return history
-  var listed = isShortCoverage(history) || !!history.offered
-  var named = !listed && closeAt !== null
-  return Object.assign({}, history, {
-    start: { t: named ? closeAt : first.t - 1, c: history.baseline, clock: named ? clock : null, listed: listed }
-  })
-}
-
-// The bars the line draws: the start, then Yahoo's.
-function drawnBars(history) {
-  var bars = history && history.bars ? history.bars : []
-  return history && history.start ? [history.start].concat(bars) : bars
 }
 
 function barClock(history, bar) {
@@ -537,17 +510,9 @@ function rangeMarks(history, ends, quote, clockAt) {
 
 // A range bar's day as its scrub and its screenshot name it, with the clock
 // of a bar that has a time: `{ date, clock }`, `clock` null for a day's bar.
-// The start is the close before the range, by its own day where the
-// calendar names it, or as the close before the first bar; or a listing's
-// first day, or on that day its offer price.
 function barDay(history, bar, fullDate) {
   var years = fullDate || historySpansYears(history)
   var timed = !!bar.newest || history.interval === "15m" || history.interval === "30m" || history.interval === "1h"
-  if (bar === history.start) {
-    if (bar.clock) return { date: historyDateText(history, bar.t, years, "1d"), clock: timed ? bar.clock : null }
-    if (bar.listed) return { date: history.offered ? "IPO PRICE" : historyDateText(history, history.firstTradeDate, years, "1d"), clock: null }
-    return { date: "CLOSE BEFORE " + historyDateText(history, history.bars[0].t, years, "1d"), clock: null }
-  }
   var date = historyDateText(history, bar.t, years, bar.newest ? "1d" : history.interval)
   if (history.interval === "1wk" && !bar.newest) date = "WEEK OF " + date
   return { date: date, clock: timed ? barClock(history, bar) : null }

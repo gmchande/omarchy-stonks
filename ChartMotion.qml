@@ -192,13 +192,13 @@ Item {
     scrubT = Math.max(scrubStart, Math.min(t, scrubEnd))
   }
 
-  // A step on a range is one drawn point, the start among them.
+  // A step on a range is one bar.
   function nudgeScrub(steps) {
     if (loading) return
     // A scrub reads the chart it lands on.
     if (morphAnim.running || switchAnim.running) endBend()
     if (historyActive) {
-      var drawn = historyShown ? History.drawnBars(history).length : 0
+      var drawn = historyShown ? history.bars.length : 0
       if (drawn < 2) return
       var fraction = scrubT ? History.historyFraction(history, scrubT) : 1
       scrubTo(fraction + steps / (drawn - 1))
@@ -323,7 +323,7 @@ Item {
     drawInAnim.stop()
     endBend()
     reveal = 1
-    if (historyActive ? !historyShown || History.drawnBars(history).length < 2 : !geometry || !scrubEnd) return
+    if (historyActive ? !historyShown || history.bars.length < 2 : !geometry || !scrubEnd) return
     replayAnim.from = historyActive ? 0 : Chart.fractionAtTime(day, scrubStart)
     replayAnim.to = historyActive ? 1 : Chart.fractionAtTime(day, scrubEnd)
     // Its first moment at once, before the animation's first step.

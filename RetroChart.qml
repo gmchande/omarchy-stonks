@@ -187,11 +187,9 @@ Item {
   onGreyColorChanged: repaintInk()
 
   // How far along the columns `x` is: they stand short of the chart's edges
-  // where it holds no whole number of them (`gridX`). The start's own column
-  // reads the start.
+  // where it holds no whole number of them (`gridX`).
   function fractionAt(x) {
-    var along = x - gridX
-    return grid.ownStart && along < grid.pitch ? 0 : along / (grid.columns * grid.pitch)
+    return (x - gridX) / (grid.columns * grid.pitch)
   }
 
   // The column a point at `fraction` stands in (`Chart.retroColumn`).
@@ -261,13 +259,11 @@ Item {
     }
   }
 
-  // A replay that has left the start reveals the column after it, where
-  // every later point stands (`Chart.retroColumn`). The draw-in starts at the
-  // first trade's column.
+  // The draw-in starts at the first trade's column.
   Item {
     id: curtain
     x: root.gridX
-    width: (root.replayX >= 0 ? Math.max(Math.ceil(root.grid.columns * Math.min(1, root.replayX)), root.grid.ownStart ? Chart.retroColumn(root.grid, root.replayX) + 1 : 0)
+    width: (root.replayX >= 0 ? Math.ceil(root.grid.columns * Math.min(1, root.replayX))
       : root.reveal >= 1 ? root.grid.columns
       : root.firstColumn + Math.ceil((root.inkColumns - root.firstColumn) * Math.max(0, root.reveal))) * root.grid.pitch
     height: root.height
