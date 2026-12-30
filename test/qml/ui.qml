@@ -903,6 +903,26 @@ Harness {
       mouseMove(pill, pill.width / 2, pill.height / 2)
       mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
       var pillWheeled = within(1500, function() { return service.barSymbol !== beforeWheel })
+      // The old stock makes way at once, and only for a scroll you made: a pinned pill nudges, and nothing else moves.
+      var rolls = !Style.reduceMotion
+      var rolled = rolls ? !!pill.leaving && pill.leaving.symbol === beforeWheel && pill.onShow.symbol === service.barSymbol : pill.leaving === null
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      var latestAtOnce = pill.onShow.symbol === service.barSymbol
+      var settledAfterRoll = within(1000, function() { return pill.leaving === null && pill.arrived === 1 })
+      service.featureStep(1)
+      var stillWhenNotScrolled = pill.leaving === null && pill.arrived === 1
+      var held = service.barSymbol
+      service.persist({ pinned: held })
+      within(1000, function() { return pill.pinned })
+      mouseWheel(pill, pill.width / 2, pill.height / 2, 0, -120)
+      var nudged = !rolls || within(500, function() { return pill.nudged > 0 })
+      nudged = nudged && within(1000, function() { return pill.nudged === 0 }) && service.barSymbol === held && pill.leaving === null
+      service.persist({ pinned: "" })
+      within(1000, function() { return !pill.pinned })
+      harness.check("the bar's stock rolls over as you scroll, straight to the latest, and a pinned one nudges and stays",
+        rolled && latestAtOnce && settledAfterRoll && stillWhenNotScrolled && nudged,
+        JSON.stringify({ rolled: rolled, latestAtOnce: latestAtOnce, settledAfterRoll: settledAfterRoll, stillWhenNotScrolled: stillWhenNotScrolled, nudged: nudged }))
       var savesBefore = harness.entrySaves
       for (var rc = 0; rc < 5; rc++) mouseClick(pill, pill.width / 2, pill.height / 2, Qt.RightButton)
       var pillStyleSaved = within(1500, function() { return harness.entrySaves >= savesBefore + 5 && pill.barStyle === "sparkline" })

@@ -30,7 +30,7 @@ BarWidget {
   // What the pill has no room for: a price's session outside the regular one,
   // what its move covers, how the closed day ended, and the time of a late
   // price.
-  readonly property var pillNote: featured && freshness
+  readonly property var pillNote: service && featured && freshness
     ? Figures.pillNote(featuredQuote, featured, newest, freshness, service.changeMode, service.calendars, retro)
     : ({ session: "", move: "", rest: "" })
   // Before the first trade the hover price already names the IPO offer.
@@ -96,7 +96,7 @@ BarWidget {
   onFeaturedChanged: {
     var kind = Figures.animalKind(featured)
     var day = animalDay()
-    if (face.animal) {
+    if (face && face.animal) {
       if (day !== "" && day === shownDay) face.animal.turnTo(kind, shownKind)
       else face.animal.settle()
     }
@@ -150,17 +150,59 @@ BarWidget {
   property real wheelRemainder: 0
   property real wheelHeldWidth: 0
 
+  // What the pill draws. As the wheel walks to another stock, the one it
+  // leaves (`leaving`) moves off the way you scrolled and the next comes in
+  // after it. Another notch on the way changes what's coming in, so nothing
+  // queues, and a change you didn't make never moves.
+  readonly property var onShow: ({ symbol: featuredSymbol || (vertical ? "ST" : "STONKS"), quote: featuredQuote, stock: featured,
+    geometry: lineGeometry, waiting: moveText, old: newestOld, warns: warns })
+  property var leaving: null
+  property bool turned: false
+  readonly property PillFace face: turned ? two.face : one.face
+  readonly property real faceWidth: face ? face.implicitWidth : 0
+  readonly property real faceHeight: face ? face.implicitHeight : 0
+  property int rollBy: 0
+  property real gone: 1
+  property real arrived: 1
+  property real nudged: 0
+  // Retro moves in whole steps.
+  function rolled(share) { var y = share * Style.space(6) * rollBy; return retro ? Math.round(y / 3) * 3 : y }
+  ParallelAnimation {
+    id: roll
+    NumberAnimation { target: root; property: "gone"; from: 0; to: 1; duration: Layout.duration(Style, 80); easing.type: Easing.OutCubic }
+    NumberAnimation { target: root; property: "arrived"; from: 0; to: 1; duration: Layout.duration(Style, 120); easing.type: Easing.OutCubic }
+    onFinished: root.leaving = null
+  }
+  // A pinned pill has heard the wheel, and stays on its stock.
+  SequentialAnimation {
+    id: nudge
+    NumberAnimation { target: root; property: "nudged"; to: 1; duration: Layout.duration(Style, 56); easing.type: Easing.OutCubic }
+    NumberAnimation { target: root; property: "nudged"; to: 0; duration: Layout.duration(Style, 104); easing.type: Easing.OutCubic }
+  }
+
   readonly property bool pinned: !!service && service.pinned !== ""
   onPinnedChanged: { wheelRemainder = 0; wheelHeldWidth = 0 }
   onBarStyleChanged: wheelHeldWidth = 0
   function walk(angleDelta) {
-    if (!service || pinned) return
+    if (!service) return
     var notches = Util.wheelSteps(wheelRemainder, angleDelta)
     wheelRemainder = notches.remainder
-    if (notches.steps !== 0) {
-      wheelHeldWidth = Math.max(wheelHeldWidth, button.width)
-      service.featureStep(-notches.steps)
+    if (notches.steps === 0) return
+    var moves = Layout.duration(Style, 120) > 0
+    var by = notches.steps > 0 ? 1 : -1
+    if (pinned) {
+      rollBy = by
+      if (moves) nudge.restart()
+      return
     }
+    wheelHeldWidth = Math.max(wheelHeldWidth, button.width)
+    var before = onShow
+    service.featureStep(-notches.steps)
+    if (!moves || roll.running || onShow.symbol === before.symbol) return
+    rollBy = by
+    leaving = before
+    turned = !turned
+    roll.restart()
   }
 
   function acknowledgeRefresh() {
@@ -210,7 +252,7 @@ BarWidget {
   function close() { if (panel) panel.close() }
   function togglePanel() { var p = ensurePanel(); if (p) p.toggle() }
 
-  readonly property real openPanelIndicatorWidth: face.implicitWidth
+  readonly property real openPanelIndicatorWidth: faceWidth
   readonly property real openPanelIndicatorHeight: Math.max(Style.space(10), Math.round(Style.bar.iconSlot * 0.55))
 
   readonly property bool popoutSwitchClosing: panel ? panel.popoutSwitchClosing === true : false
@@ -257,11 +299,11 @@ BarWidget {
     onTooltipHoveredChanged: if (!tooltipHovered) root.wheelHeldWidth = 0
     readonly property int pillPad: Math.max(Style.space(10), Style.bar.iconSlot - Style.bar.iconCanvas)
     fixedWidth: root.vertical ? -1
-      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : face.implicitWidth + pillPad)
+      : Math.max(root.wheelHeldWidth, root.iconOnly ? Style.bar.iconSlot : root.faceWidth + pillPad)
     // The animal and the room under it for a "!", a pixel to spare each end,
     // and at least an icon slot.
-    fixedHeight: !root.vertical ? -1 : root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(face.implicitHeight) + 2)
-      : face.implicitHeight
+    fixedHeight: !root.vertical ? -1 : root.iconOnly ? Math.max(Style.bar.iconSlot, Math.ceil(root.faceHeight) + 2)
+      : root.faceHeight
     // Only what the pill can't say, on one line: the icon form's symbol and
     // change, the price with its session beside it, a listing's first day from
     // its IPO price, and what a "!" means. After hours the move is the whole
@@ -293,23 +335,34 @@ BarWidget {
     // icons do (BarIconButton): held down, it gives a little, while the hit
     // area and the bar's layout hold still. Omarchy 4.0's bar icons don't
     // give, and its button has no `pressScale`.
-    PillFace {
-      id: face
-      scale: button.pressScale || 1
-      x: Math.round((parent.width - width) / 2)
-      anchors.verticalCenter: parent.verticalCenter
-      width: form === "stacked" ? parent.width : implicitWidth
-      height: implicitHeight
+    Side { id: one; on: !root.turned }
+    Side { id: two; on: root.turned }
+  }
+
+  // The two take turns, so the stock leaving goes with its line as it's drawn.
+  component Side: Loader {
+    id: side
+    required property bool on
+    readonly property PillFace face: item as PillFace
+    readonly property var shows: on || !root.leaving ? root.onShow : root.leaving
+    active: on || root.leaving !== null
+    scale: button.pressScale || 1
+    opacity: on ? root.arrived : 1 - root.gone
+    anchors.centerIn: parent
+    anchors.verticalCenterOffset: on ? root.rolled(root.arrived - 1) + root.nudged * 3 * root.rollBy : root.rolled(root.gone)
+    width: root.vertical && !root.iconOnly ? parent.width : implicitWidth
+    height: implicitHeight
+    sourceComponent: PillFace {
       form: root.vertical && !root.iconOnly ? "stacked" : root.barStyle
       look: root.look
       fontSize: button.fontSize
-      symbol: root.featuredSymbol || (root.vertical ? "ST" : "STONKS")
-      quote: root.featuredQuote
-      stock: root.featured
-      geometry: root.lineGeometry
-      waiting: root.moveText
-      old: root.newestOld
-      warns: root.warns
+      symbol: side.shows.symbol
+      quote: side.shows.quote
+      stock: side.shows.stock
+      geometry: side.shows.geometry
+      waiting: side.shows.waiting
+      old: side.shows.old
+      warns: side.shows.warns
       onSide: root.vertical
       hidden: root.barHidden
     }
