@@ -78,17 +78,17 @@ Item {
   // Whether the hero's change is the day's, which a click cycles.
   property bool changeCycles: true
   readonly property alias chartItem: heroChart
-  readonly property var smoothChart: smoothSlot.chart
-  readonly property var retroChart: retroSlot.chart
+  readonly property var chart: chartLoader.item
+  readonly property bool inked: !!chart && chart.inkPainted
   // A replay's sound and retro wipe read the grid on demand, never eagerly in
   // smooth mode on geometry changes.
   function pixelGridNow() {
-    return retroChart ? retroChart.grid : Chart.retroGrid(root.geometry, plot.width, plot.height, 5, 1)
+    return chart && chart.grid ? chart.grid : Chart.retroGrid(root.geometry, plot.width, plot.height, 5, 1)
   }
   // The retro column a place on the chart stands in, which a scrub's chime
   // strikes.
   function pixelColumnAt(fraction) {
-    return retroChart ? retroChart.columnAt(fraction) : Chart.retroColumn(pixelGridNow(), fraction)
+    return chart && chart.grid ? chart.columnAt(fraction) : Chart.retroColumn(pixelGridNow(), fraction)
   }
 
   // The hero's change or the rows' unit, clicked: the unit steps.
@@ -102,97 +102,16 @@ Item {
     heroItem.settle()
     rangeRow.settle()
     infoBlock.settle()
-    settleLook()
-    if (smoothChart) smoothChart.settle()
+    if (chart && !chart.grid) chart.settle()
   }
 
-  // Remember the last price each look's live mark played for across lazy
-  // look switches, so switching smooth <-> retro doesn't replay the burst.
-  property string smoothPlayedFor: ""
-  property string retroPlayedFor: ""
+  // The last price a live mark played for, so a change of look doesn't play it again.
+  property string playedFor: ""
 
-  // Left-to-right column-pitch wipe on smooth ↔ retro, synced with LookIcon.
-  // Keep the outgoing chart painted on top until the newly loaded incoming
-  // chart finishes its first paint, so look toggles never flash a blank frame.
-  property bool settledRetro: false
-  property bool wipeReady: false
-  property real lookWipe: 1
-  readonly property bool lookPending: root.look ? root.look.retro !== root.settledRetro : false
-  readonly property bool lookWiping: lookWipe < 1 || lookPending
-  readonly property bool keepSmooth: !root.look || !root.look.retro || !root.settledRetro || root.lookWiping
-  readonly property bool keepRetro: !!root.look && (root.look.retro || root.settledRetro || root.lookWiping)
-  readonly property var incomingChart: root.look && root.look.retro ? root.retroChart : root.smoothChart
-  readonly property bool incomingReady: !!incomingChart && incomingChart.inkPainted
-  readonly property real wipeX: {
-    if (!lookWiping) return plot.width
-    if (!wipeReady) return 0
-    var grid = pixelGridNow()
-    // On the seams between retro's columns, which stand in from the edge.
-    return Math.min(plot.width, (retroChart ? retroChart.gridX : 0) + Math.round(lookWipe * grid.columns) * grid.pitch)
-  }
-  function beginWipe() {
-    wipeFallback.stop()
-    if (!lookWiping || wipeReady) return
-    wipeReady = true
-    lookWipe = 0
-    lookWipeAnim.restart()
-  }
-  function settleLook() {
-    wipeFallback.stop()
-    lookWipeAnim.stop()
-    wipeReady = false
-    lookWipe = 1
-    if (root.look) root.settledRetro = root.look.retro
-  }
-  onLookChanged: if (root.look && !lookWipeAnim.running && !wipeFallback.running) root.settledRetro = root.look.retro
-  Component.onCompleted: if (root.look) root.settledRetro = root.look.retro
-  onIncomingReadyChanged: if (incomingReady && lookWiping && !wipeReady && !root.still) beginWipe()
-  Timer {
-    id: wipeFallback
-    interval: 50
-    onTriggered: if (root.lookWiping && !root.wipeReady && !root.still) root.beginWipe()
-  }
-  Connections {
-    target: root.look
-    function onRetroChanged() {
-      if (root.still) return
-      if (!root.seen || !root.visible || Layout.duration(Style, 240) <= 0) {
-        root.settleLook()
-        return
-      }
-      wipeFallback.stop()
-      lookWipeAnim.stop()
-      root.settledRetro = !root.look.retro
-      root.wipeReady = false
-      root.lookWipe = 0
-      if (root.incomingReady) root.beginWipe()
-      else wipeFallback.restart()
-    }
-  }
-  Connections {
-    target: Style
-    ignoreUnknownSignals: true
-    function onReduceMotionChanged() { if (Style.reduceMotion) root.settleLook() }
-  }
-  onStillChanged: if (still && lookWipeAnim.running) lookWipeAnim.pause()
-  onSeenChanged: if (!seen) Qt.callLater(function() { if (!root.seen && !root.still) root.settleLook() })
-  NumberAnimation {
-    id: lookWipeAnim
-    target: root
-    property: "lookWipe"
-    to: 1
-    duration: Layout.duration(Style, 240)
-    easing.type: Easing.Linear
-    onFinished: {
-      root.wipeReady = false
-      if (root.look) root.settledRetro = root.look.retro
-    }
-  }
   // The market opened: the live dot blooms on the bell's beat.
   function opened() {
     if (!root.seen) return
-    if (root.look.retro) { if (retroChart) retroChart.bloom() }
-    else if (smoothChart) smoothChart.bloom()
+    if (chart) chart.bloom()
   }
 
   // Layout fits the gaps and chart around the three fixed blocks.
@@ -257,44 +176,15 @@ Item {
         id: plot
         width: parent.width - ruler.width
         height: parent.height
-        readonly property var chart: (root.lookWiping && !root.wipeReady ? root.settledRetro : root.look.retro) ? root.retroChart : root.smoothChart
 
-        // Shared smooth/retro wipe + clip + outgoing-ground slot so both looks
-        // share one chart chrome implementation.
-        component ChartSlot: Item {
-          id: slot
-          property bool active: false
-          property bool outgoing: false
-          property Component chartComponent: null
-          readonly property var chart: slotLoader.item
-          visible: active
-          z: root.lookWiping ? (outgoing ? (root.wipeReady ? 0 : 1) : (root.wipeReady ? 1 : 0)) : 0
-          x: root.lookWiping && root.wipeReady && outgoing ? root.wipeX : 0
-          width: root.lookWiping && root.wipeReady ? (outgoing ? Math.max(0, plot.width - root.wipeX) : root.wipeX) : plot.width
-          height: plot.height
-          clip: root.lookWiping && root.wipeReady
-
-          Rectangle {
-            anchors.fill: parent
-            visible: slot.outgoing && !root.wipeReady
-            color: root.look.ground
-          }
-
-          Loader {
-            id: slotLoader
-            active: slot.active
-            x: -slot.x
-            width: plot.width
-            height: plot.height
-            sourceComponent: slot.chartComponent
-          }
+        Loader {
+          id: chartLoader
+          anchors.fill: parent
+          sourceComponent: root.look.retro ? retroChart : smoothChart
         }
-
-        ChartSlot {
-          id: smoothSlot
-          active: root.keepSmooth
-          outgoing: root.lookWiping && root.look.retro
-          chartComponent: SmoothChart {
+        Component {
+          id: smoothChart
+          SmoothChart {
             objectName: "smoothChart"
             plotInset: Layout.PLOT_INSET * weight
             geometry: root.geometry
@@ -312,21 +202,18 @@ Item {
             bendRev: root.bendRev
             refreshing: root.refreshing
             switchProgress: root.switchProgress
-            live: root.live && !root.look.retro
+            live: root.live
             newestPrice: root.newestPrice
-            initialPlayedFor: root.smoothPlayedFor
-            onPlayed: function(price) { root.smoothPlayedFor = price }
+            initialPlayedFor: root.playedFor
+            onPlayed: function(price) { root.playedFor = price }
             surfaceOpen: !root.still
             seen: root.seen
             still: root.still || root.held
           }
         }
-
-        ChartSlot {
-          id: retroSlot
-          active: root.keepRetro
-          outgoing: root.lookWiping && !root.look.retro
-          chartComponent: RetroChart {
+        Component {
+          id: retroChart
+          RetroChart {
             objectName: "retroChart"
             geometry: root.geometry
             upColor: root.look.upColor
@@ -335,10 +222,10 @@ Item {
             baselineColor: root.look.dimmer
             glow: true
             fullSession: true
-            live: root.live && root.look.retro
+            live: root.live
             newestPrice: root.newestPrice
-            initialPlayedFor: root.retroPlayedFor
-            onPlayed: function(price) { root.retroPlayedFor = price }
+            initialPlayedFor: root.playedFor
+            onPlayed: function(price) { root.playedFor = price }
             surfaceOpen: !root.still
             seen: root.seen
             still: root.still || root.held
@@ -355,11 +242,10 @@ Item {
             switchProgress: root.switchProgress
           }
         }
-
         VolumeLane {
           objectName: "volumeLane"
           anchors.fill: parent
-          chart: plot.chart
+          chart: root.chart
           geometry: root.geometry
           morphFrom: root.morphFrom
           morph: root.morph
@@ -375,7 +261,7 @@ Item {
         x: plot.width
         width: Style.space(80)
         height: parent.height
-        chart: plot.chart
+        chart: root.chart
         geometry: root.geometry
         morphFrom: root.morphFrom
         morph: root.morph
@@ -438,10 +324,7 @@ Item {
         // Read where the chart is drawn, so the right edge reaches the last
         // trade.
         onPositionChanged: function(mouse) {
-          if (!root.replayRunning) {
-            var activeChart = root.look.retro ? root.retroChart : root.smoothChart
-            if (activeChart) root.scrubRequested(activeChart.fractionAt(mouse.x))
-          }
+          if (!root.replayRunning && root.chart) root.scrubRequested(root.chart.fractionAt(mouse.x))
         }
         onExited: if (!root.replayRunning) root.scrubCleared()
         onClicked: root.snapToNow()

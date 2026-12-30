@@ -44,7 +44,7 @@ Item {
   property color ground: Commons.Color.background
 
   readonly property Look look: Look {
-    retro: root.retro
+    retro: lookSweep.drawn
     fontFamily: root.fontFamily
     foreground: root.foreground
     ground: root.ground
@@ -944,12 +944,18 @@ Item {
     settleViews()
     motion.reset()
     watchlist.reopen(); watchlist.snapToRow()
-    header.settle(); heroBand.settle()
+    header.settle(); heroBand.settle(); lookSweep.settle()
     clearNote(); endUndo(); cameraLit = false; footer.settle()
     resumeTyped()
   }
 
   // ---- Visual pieces
+
+  LookSweep {
+    id: lookSweep
+    objectName: "lookSweep"
+    surface: root; ground: root.ground; retro: root.retro; inked: heroBand.inked; seen: root.seen; still: !root.surfaceOpen
+  }
 
   Header {
     id: header

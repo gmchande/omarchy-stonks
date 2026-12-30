@@ -832,14 +832,28 @@ Harness {
       keyInPanel(Qt.Key_Escape)
       var escClearedScrub = within(1000, function() { return pBody.scrubT === 0 && pBody.surfaceOpen })
       var pHero = harness.find(pBody, "heroBand")
-      var chartBeforeToggle = pHero ? pHero.smoothChart : null
+      // One picture of the old look goes over the whole panel, uncovered by one edge, and is gone after.
+      var sweep = harness.find(pBody.parent, "lookSweep")
+      var chartIs = function(name) { return !!harness.find(pHero, name) }
+      var sweeps = !Style.reduceMotion
+      var covered = []
+      var noteCover = function() { covered.push(sweep.active && sweep.pictured) }
+      pBody.look.retroChanged.connect(noteCover)
       keyInPanel(Qt.Key_S)
-      var noBlinkOnToggle = !!pHero && !!chartBeforeToggle && pHero.lookWiping && pHero.smoothChart === chartBeforeToggle
-      var styleToggled = within(1000, function() { return service.retro && !!pHero && !pHero.lookWiping && !!pHero.retroChart && pHero.smoothChart === null })
-      var retroBeforeBack = pHero ? pHero.retroChart : null
+      var crossed = !sweeps || within(1000, function() { return sweep.active && pBody.look.retro && sweep.edge > 0 })
+      var styleToggled = within(1000, function() { return service.retro && !sweep.active && pBody.look.retro && chartIs("retroChart") && !chartIs("smoothChart") })
+      pBody.look.retroChanged.disconnect(noteCover)
+      var coveredFirst = covered.length === 1 && covered[0] === sweeps
+      // Pressed twice, it turns round and lands on the look asked for last.
       keyInPanel(Qt.Key_S)
-      var noBlinkBack = !!pHero && !!retroBeforeBack && pHero.lookWiping && pHero.retroChart === retroBeforeBack
-      within(1000, function() { return !service.retro && !!pHero && !pHero.lookWiping && !!pHero.smoothChart && pHero.retroChart === null })
+      within(1000, function() { return !sweeps || sweep.edge > 0 && sweep.edge < 1 })
+      keyInPanel(Qt.Key_S)
+      var turnedRound = within(1500, function() { return service.retro && !sweep.active && pBody.look.retro && chartIs("retroChart") })
+      keyInPanel(Qt.Key_S)
+      within(1500, function() { return !service.retro && !sweep.active && !pBody.look.retro && chartIs("smoothChart") })
+      harness.check("a change of look crosses the whole panel on one edge, turns round when asked back, and leaves no picture behind",
+        coveredFirst && crossed && styleToggled && turnedRound && !sweep.active,
+        JSON.stringify({ coveredFirst: coveredFirst, crossed: crossed, styleToggled: styleToggled, turnedRound: turnedRound, left: sweep.active }))
       keyInPanel(Qt.Key_U)
       var unitToggled = within(1000, function() { return service.changeMode === "abs" })
       keyInPanel(Qt.Key_U)
@@ -892,10 +906,10 @@ Harness {
       harness.check("a row chosen by key holds the sort until the panel closes, and the ⋯ menu's bar looks draw the pinned stock",
         keyHolds && holdEnds && previewsPinned && previewsFollow, [keyHolds, holdEnds, previewsPinned, previewsFollow].join(" "))
       harness.check("panel keys navigate, feature, scrub/Esc, toggle style/unit/pin, show ? sheet with version, delete/undo, and Ctrl-move",
-        movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled && noBlinkOnToggle && noBlinkBack
+        movedDown && featuredByEnter && rangeMoved && rangeBack && scrubbed && escClearedScrub && styleToggled
           && unitToggled && pinnedOk && helpOpened && helpClosed && deleted && undone && reorderedByKey,
         JSON.stringify({ movedDown: movedDown, featuredByEnter: featuredByEnter, rangeMoved: rangeMoved, rangeBack: rangeBack,
-          scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled, noBlinkOnToggle: noBlinkOnToggle, noBlinkBack: noBlinkBack,
+          scrubbed: scrubbed, escClearedScrub: escClearedScrub, styleToggled: styleToggled,
           unitToggled: unitToggled, pinnedOk: pinnedOk, helpOpened: helpOpened, helpClosed: helpClosed, deleted: deleted, undone: undone, reorderedByKey: reorderedByKey }))
 
       // 4. Bar pill right-click style cycle (immediately fitting each chosen look without ghost padding) & wheel walk, plus the bar's looks at the top of the panel's ⋯ menu.

@@ -45,7 +45,6 @@ Item {
   signal rang(bool woke)
 
   function settle() {
-    lookIcon.settle()
     slot.settle()
     lensAnim.stop()
     lensBloom = cameraLit ? 1 : 0
@@ -343,8 +342,6 @@ Item {
     anchors.rightMargin: Style.space(14)
     anchors.verticalCenter: parent.verticalCenter
     retro: root.look.retro
-    seen: root.seen
-    still: root.still
     pixel: root.cell - 1
     color: lookPress.containsMouse ? root.look.foreground : root.look.dim
     Behavior on color { enabled: root.seen; ColorAnimation { duration: Layout.duration(Style, 120) } }
@@ -433,8 +430,6 @@ Item {
     id: lookIconItem
 
     property bool retro: false
-    property bool seen: true
-    property bool still: false
     property color color: Commons.Color.foreground
 
     // Left to right, 0 at the top.
@@ -443,93 +438,54 @@ Item {
     // the text.
     property int pixel: 2
     readonly property int gap: 1
-    // 0 is the curve, 1 the cells.
-    property real cells: 0
-    readonly property int cellColumns: Math.round(cells * points.length)
-
-    Component.onCompleted: settle()
-    // While still, nothing moves: a change waits for the open's `settle`.
-    onRetroChanged: {
-      if (still) return
-      if (!seen || Layout.duration(Style, 240) <= 0) {
-        settle()
-        return
-      }
-      step.stop()
-      step.to = retro ? 0 : 1
-      step.start()
-    }
-    onStillChanged: if (still && step.running) step.pause()
-    onSeenChanged: if (!seen) Qt.callLater(function() { if (!lookIconItem.seen && !lookIconItem.still) lookIconItem.settle() })
-    Connections {
-      target: Style
-      ignoreUnknownSignals: true
-      function onReduceMotionChanged() { if (Style.reduceMotion) lookIconItem.settle() }
-    }
-    NumberAnimation { id: step; target: lookIconItem; property: "cells"; duration: Layout.duration(Style, 240); easing.type: Easing.Linear }
-
-    function settle() {
-      step.stop()
-      cells = retro ? 0 : 1
-    }
 
     implicitWidth: mark.implicitWidth
     implicitHeight: mark.implicitHeight
 
     function repaintCurve() {
-      if (curveWrap.visible && lookIconItem.visible) { curve.dirty = false; curve.requestPaint() }
+      if (curve.visible) { curve.dirty = false; curve.requestPaint() }
       else curve.dirty = true
     }
-    onVisibleChanged: if (visible && curveWrap.visible && curve.dirty) { curve.dirty = false; curve.requestPaint() }
     onColorChanged: repaintCurve()
 
-    Item {
-      id: curveWrap
-      visible: lookIconItem.cellColumns < lookIconItem.points.length
-      onVisibleChanged: if (visible && curve.dirty) { curve.dirty = false; curve.requestPaint() }
-      x: lookIconItem.cellColumns * (lookIconItem.pixel + lookIconItem.gap)
-      width: Math.max(0, lookIconItem.width - x)
-      height: lookIconItem.height
-      clip: lookIconItem.cellColumns > 0 && lookIconItem.cellColumns < lookIconItem.points.length
-
-      Canvas {
-        id: curve
-        property bool dirty: false
-        x: -parent.x
-        width: lookIconItem.width
-        height: lookIconItem.height
-        onWidthChanged: lookIconItem.repaintCurve()
-        onHeightChanged: lookIconItem.repaintCurve()
-        onPaint: {
-          var ctx = getContext("2d")
-          ctx.clearRect(0, 0, width, height)
-          var pts = lookIconItem.points
-          var w = width
-          var h = height
-          var at = function(p) { return { x: 1 + p.x * (w - 2), y: 1 + p.y * (h - 2) } }
-          ctx.strokeStyle = lookIconItem.color
-          // 1.5 px on the header's smallest grid, thickening with it.
-          ctx.lineWidth = Math.max(1.5, (lookIconItem.pixel + lookIconItem.gap) / 2)
-          ctx.lineCap = "round"
-          ctx.lineJoin = "round"
-          ctx.beginPath()
-          var first = at(pts[0])
-          ctx.moveTo(first.x, first.y)
-          // Through the midpoints, each point a control: a curve, not a zigzag.
-          for (var i = 1; i < pts.length - 1; i++) {
-            var c = at(pts[i])
-            var next = at(pts[i + 1])
-            ctx.quadraticCurveTo(c.x, c.y, (c.x + next.x) / 2, (c.y + next.y) / 2)
-          }
-          var last = at(pts[pts.length - 1])
-          ctx.lineTo(last.x, last.y)
-          ctx.stroke()
+    Canvas {
+      id: curve
+      property bool dirty: false
+      anchors.fill: parent
+      visible: lookIconItem.retro
+      onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
+      onWidthChanged: lookIconItem.repaintCurve()
+      onHeightChanged: lookIconItem.repaintCurve()
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.clearRect(0, 0, width, height)
+        var pts = lookIconItem.points
+        var w = width
+        var h = height
+        var at = function(p) { return { x: 1 + p.x * (w - 2), y: 1 + p.y * (h - 2) } }
+        ctx.strokeStyle = lookIconItem.color
+        // 1.5 px on the header's smallest grid, thickening with it.
+        ctx.lineWidth = Math.max(1.5, (lookIconItem.pixel + lookIconItem.gap) / 2)
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        ctx.beginPath()
+        var first = at(pts[0])
+        ctx.moveTo(first.x, first.y)
+        // Through the midpoints, each point a control: a curve, not a zigzag.
+        for (var i = 1; i < pts.length - 1; i++) {
+          var c = at(pts[i])
+          var next = at(pts[i + 1])
+          ctx.quadraticCurveTo(c.x, c.y, (c.x + next.x) / 2, (c.y + next.y) / 2)
         }
+        var last = at(pts[pts.length - 1])
+        ctx.lineTo(last.x, last.y)
+        ctx.stroke()
       }
     }
 
     Item {
       id: mark
+      visible: !lookIconItem.retro
       readonly property var levels: Cells.markLevels(4)
       implicitWidth: levels.length * (lookIconItem.pixel + lookIconItem.gap) - lookIconItem.gap
       implicitHeight: 4 * (lookIconItem.pixel + lookIconItem.gap) - lookIconItem.gap
@@ -541,7 +497,6 @@ Item {
           id: col
           required property int index
           readonly property int level: mark.levels[index]
-          visible: index < lookIconItem.cellColumns
           x: index * (lookIconItem.pixel + lookIconItem.gap)
           width: lookIconItem.pixel
           height: mark.height
