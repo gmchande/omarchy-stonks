@@ -77,7 +77,7 @@ Item {
     var item = lifted
     if (from < minIndex || to < minIndex || to >= items.length) { cancel(); return }
     var targetY = to * pitch
-    var instant = Math.abs(liftedY - targetY) < 0.5 || Layout.duration(Style, 160) <= 0
+    var instant = Layout.duration(Style, 160) <= 0
     if (from !== to) committed(item, from, to)
     if (instant) {
       liftedY = targetY

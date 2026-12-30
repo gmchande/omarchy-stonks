@@ -1615,8 +1615,11 @@ Harness {
       for (var wn = 0; wn < 6; wn++) mouseWheel(list, 140, 2.5 * list.rowPitch, 0, -120)
       waitForRendering(body)
       var liftedItem = list.rowItem(dragSym)
-      var liftedY = liftedItem ? liftedItem.mapToItem(list, 0, 0).y : -999
-      var liftedStayedDrawn = !!liftedItem && liftedItem.overlay && liftedItem.parent && liftedItem.parent.parent === list
+      var liftedY = -999
+      var pickedUp = !!liftedItem && within(500, function() { return liftedItem.parent.rise === 1 })
+        && (list.look.retro ? liftedItem.y < 0 : liftedItem.parent.scale > 1)
+      liftedY = liftedItem ? liftedItem.parent.mapToItem(list, 0, 0).y : -999
+      var liftedStayedDrawn = pickedUp && liftedItem.overlay
         && liftedItem.visible && liftedItem.opacity === 1 && liftedY >= 0 && liftedY < list.height
       mouseRelease(list, 140, 2.5 * list.rowPitch)
       within(1500, function() { return list.reorder.lifted === "" && !list.settling })

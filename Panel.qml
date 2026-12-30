@@ -165,6 +165,9 @@ Panel {
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.top: parent.top
+      // Out to the card's sides, which a row picked up reaches past its own.
+      anchors.leftMargin: -panel.padding
+      anchors.rightMargin: -panel.padding
       // The body takes its new height at once; the edge eases over it, and
       // rows end at the edge's inner side, never in its padding.
       height: Math.round(root.shownHeight) - panel.verticalContentInset
@@ -211,6 +214,8 @@ Panel {
         active: false
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.leftMargin: panel.padding
+        anchors.rightMargin: panel.padding
         anchors.top: parent.top
         height: root.fittedCardHeight - panel.verticalContentInset
         sourceComponent: StonksBody {

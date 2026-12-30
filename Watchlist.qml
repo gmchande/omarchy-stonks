@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Controls as Controls
 import qs.Commons
 import qs.Commons as Commons
@@ -393,14 +394,14 @@ ListView {
   }
   function rowItem(symbol) {
     if (!symbol) return null
-    if (symbol === dragCtl.lifted && liftedLoader.item) return liftedLoader.item
+    if (symbol === dragCtl.lifted && liftedLoader.item) return (liftedLoader.item as HeldRow).row
     return liveDelegates[symbol] || foldingRows[symbol] || null
   }
   function rowItems() {
     var out = {}
     for (var s in liveDelegates) if (liveDelegates[s]) out[s] = liveDelegates[s]
     for (var f in foldingRows) if (foldingRows[f] && !out[f]) out[f] = foldingRows[f]
-    if (dragCtl.lifted !== "" && liftedLoader.item) out[dragCtl.lifted] = liftedLoader.item
+    if (dragCtl.lifted !== "" && liftedLoader.item) out[dragCtl.lifted] = (liftedLoader.item as HeldRow).row
     return out
   }
   function rowResting(symbol) {
@@ -802,19 +803,55 @@ ListView {
     scrubX: day && sightScrub ? Chart.tradeFraction(day, sightScrub) : -1
   }
 
-  // Dedicated lifted-row overlay parented to root (outside ListView delegate
-  // culling) so a held row keeps drawing crisply while wheel or edge scrolling
-  // takes its original slot far off-screen.
+  // The held row, picked up: it's beside the list rather than in it, so the
+  // list's edge cuts neither the row nor its shadow, and scrolling its place
+  // away leaves it drawn. Letting go sets it down as it glides home.
   Loader {
     id: liftedLoader
-    parent: root
-    z: 100
-    x: 0
-    y: dragCtl.liftedY - root.scrollY
+    objectName: "liftedRow"
+    parent: root.parent
+    z: 1
+    x: root.x
+    y: root.y + Math.max(0, Math.min(root.sightHeight - root.rowHeight, dragCtl.liftedY - root.scrollY))
     width: root.width
     height: root.rowHeight
     active: dragCtl.lifted !== ""
-    sourceComponent: BoundRow {
+    sourceComponent: HeldRow {}
+  }
+
+  component HeldRow: Item {
+    id: held
+    readonly property alias row: heldRow
+    property bool up: false
+    property real rise: up && !dragCtl.gliding ? 1 : 0
+    Component.onCompleted: up = true
+    Behavior on rise { NumberAnimation { duration: Layout.duration(Style, dragCtl.gliding ? 160 : root.look.retro ? 0 : 120); easing.type: Easing.OutCubic } }
+    // Smooth comes 2% nearer over a soft shadow. Retro steps up over a hard block.
+    readonly property int step: root.look.retro ? Math.round(Style.space(2) * rise) : 0
+    scale: root.look.retro ? 1 : 1 + 0.02 * rise
+
+    RectangularShadow {
+      anchors.fill: parent
+      visible: !root.look.retro
+      offset.y: Style.space(6)
+      radius: heldRow.radius
+      blur: Style.space(16)
+      color: Util.alpha(Layout.shade(root.look.ground, 0.85), 0.5 * held.rise)
+    }
+    Rectangle {
+      visible: held.step > 0
+      x: Math.round(held.step / 2)
+      y: x
+      width: parent.width
+      height: parent.height
+      color: Layout.shade(root.look.ground, 0.55)
+    }
+    BoundRow {
+      id: heldRow
+      x: -held.step
+      y: -held.step
+      width: parent.width
+      height: parent.height
       overlay: true
       lifted: true
       symbol: dragCtl.lifted

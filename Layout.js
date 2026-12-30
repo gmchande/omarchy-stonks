@@ -647,6 +647,11 @@ function dimmer(foreground, ground) {
   return secondary(foreground, ground, DIMMER)
 }
 
+// What lifts off the ground throws a shadow of it, dark on every theme.
+function shade(ground, share) {
+  return hexOf(mixed(ground, { r: 0, g: 0, b: 0 }, share))
+}
+
 // At one alpha a dark red adds far less light than a light blue, so a down
 // day's wash would look half as present as an up day's. Each side's alpha is
 // the one at which its colour adds the lightness (OKLab's L) the up colour
