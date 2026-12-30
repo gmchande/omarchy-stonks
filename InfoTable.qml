@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
 import "Format.js" as Format
 
@@ -18,6 +19,9 @@ Item {
   readonly property real columnWidth: (width - gap * (columns.length - 1)) / Math.max(1, columns.length)
   FontMetrics { id: caption; font.family: root.look.fontFamily; font.pixelSize: Style.font.caption }
   FontMetrics { id: strong; font.family: root.look.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
+  readonly property var hostWindow: QsWindow.window
+  readonly property real dpr: hostWindow && hostWindow.devicePixelRatio > 0 ? hostWindow.devicePixelRatio : 1
+  readonly property real hairline: Math.max(1, Math.round(dpr)) / dpr
   readonly property int lineHeight: Math.ceil(strong.ascent) + Math.ceil(strong.descent)
   implicitHeight: Math.ceil(caption.height) + Style.space(4) + lineHeight
 
@@ -39,7 +43,7 @@ Item {
       Rectangle {
         y: Math.round((column.height - height) / 2)
         width: column.width
-        height: 1
+        height: root.hairline
         color: Util.alpha(root.look.foreground, 0.1)
       }
       Figure { y: column.height - height; figure: column.pair[1] }

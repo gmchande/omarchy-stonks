@@ -202,6 +202,22 @@ function fidgetMove(n) {
   return { wait: Math.min(4000 * Math.pow(2, n - 1), 60000), steps: FIDGET_AGAIN }
 }
 
+// The edges of `count` cells, `cell` device pixels each, on whole pixels: at
+// 1.25x a cell is 1 or 2, so the eye's rounds up and the rest count out from it.
+// `mirrored` columns match left to right.
+function snappedEdges(count, cell, eye, mirrored) {
+  var from = function(i) {
+    return i <= eye ? -Math.floor((eye - i) * cell + 1e-6) : Math.ceil(cell - 1e-6) + Math.floor((i - eye - 1) * cell + 1e-6)
+  }
+  var edges = []
+  for (var i = 0; i <= count; i++) edges.push(from(i) - from(0))
+  if (!mirrored) return edges
+  var half = Math.floor(count / 2)
+  var middle = edges[half] + (count % 2 ? Math.max(1, Math.round(cell)) : 0)
+  for (var j = count - half; j <= count; j++) edges[j] = middle + edges[half] - edges[count - j]
+  return edges
+}
+
 var spriteCache = Object.create(null)
 
 function barSpriteFor(up) {

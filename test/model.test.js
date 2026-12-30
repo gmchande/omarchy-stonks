@@ -512,6 +512,22 @@ test("the four Treasury yields show thousandths of a percent and move in points"
   expect(M.blockCells("4.186%").columns).toBeGreaterThan(M.blockCells("4.186").columns)
 })
 
+test("snappedEdges mirrors columns symmetrically at fractional scales and leaves whole scales exact", () => {
+  for (const scale of [1.25, 1.5, 1.6]) {
+    const across = M.snappedEdges(20, scale, 6, true)
+    expect(across.length).toBe(21)
+    expect(across.every(Number.isInteger)).toBe(true)
+    expect(across[7] - across[6]).toBe(Math.ceil(scale - 1e-6))
+    for (let i = 0; i < 20; i++) expect(across[i + 1] - across[i]).toBe(across[20 - i] - across[19 - i])
+  }
+  for (const scale of [1, 2, 3, 4]) {
+    const across = M.snappedEdges(20, scale, 6, true)
+    const down = M.snappedEdges(13, scale, 5, false)
+    for (let i = 0; i <= 20; i++) expect(across[i]).toBe(i * scale)
+    for (let i = 0; i <= 13; i++) expect(down[i]).toBe(i * scale)
+  }
+})
+
 test("FX trades across London midnight without a bell and rests over the New York weekend", () => {
   const start = Date.parse("2026-12-22T00:00:00Z") / 1000
   const end = start + DAY - 60

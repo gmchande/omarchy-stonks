@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Shapes
+import Quickshell
 import qs.Commons as Commons
 import qs.Commons
 import "Cells.js" as Cells
@@ -19,6 +20,13 @@ QtObject {
     // Pixels to the window unit the cells snap to: the screen's ratio in the
     // screenshot, whose units are fractions of its pixels.
     property real pixelRatio: 1
+    // Device pixels to the window unit, which Screen.devicePixelRatio rounds up
+    // at a fractional scale.
+    readonly property var window: QsWindow.window
+    property real deviceRatio: window ? window.devicePixelRatio : 1
+    // The animals' eyes, whose cells keep their shape at every scale.
+    readonly property int eyeColumn: 6
+    readonly property int eyeRow: rows - 8
     readonly property bool painted: visible
 
     implicitWidth: width
@@ -29,17 +37,24 @@ QtObject {
       // A hair over, so 8 pixels reached through thirds stay 8, not 7.
       var size = Math.floor(Math.min(width / columns, height / rows) * pixelRatio + 1e-6) / pixelRatio
       if (size * pixelRatio < 1) return ""
-      var ox = Math.floor((width - size * columns) / 2 * pixelRatio + 1e-6) / pixelRatio
-      var oy = Math.floor((height - size * rows) / 2 * pixelRatio + 1e-6) / pixelRatio
-      var s = String(size)
+      var across = Cells.snappedEdges(columns, size * deviceRatio, eyeColumn, true)
+      var down = Cells.snappedEdges(rows, size * deviceRatio, eyeRow, false)
+      // Off the half pixel a centred sprite can start on, where an edge would
+      // run through pixels' middles and each cell round its own way.
+      var ox = Math.floor((width * deviceRatio - across[columns]) / 2 + 1e-6) + 1 / 32
+      var oy = Math.floor((height * deviceRatio - down[rows]) / 2 + 1e-6) + 1 / 32
       var parts = []
       for (var i = 0; i < pixels.length; i++) {
-        var x = ox + pixels[i].x * size
-        var y = oy + pixels[i].y * size
-        parts.push("M" + x + "," + y + "h" + s + "v" + s + "h-" + s + "z")
+        var p = pixels[i]
+        parts.push("M" + (ox + across[p.x]) + "," + (oy + down[p.y]) + "H" + (ox + across[p.x + 1])
+          + "V" + (oy + down[p.y + 1]) + "H" + (ox + across[p.x]) + "z")
       }
       return parts.join("")
     }
+
+    // The path is in device pixels, since Qt rounds a path's points to 1/32 of
+    // its own unit.
+    transform: Scale { xScale: 1 / sprite.deviceRatio; yScale: 1 / sprite.deviceRatio }
 
     ShapePath {
       strokeWidth: -1

@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 import "Cells.js" as Cells
 import "Figures.js" as Figures
@@ -469,7 +470,8 @@ Item {
   component BlockDigits: Canvas {
     id: digits
     smooth: false
-    readonly property real screenDpr: Screen.devicePixelRatio
+    readonly property var hostWindow: QsWindow.window
+    readonly property real screenDpr: hostWindow ? hostWindow.devicePixelRatio : Screen.devicePixelRatio
     onScreenDprChanged: repaint()
 
     property string text: ""

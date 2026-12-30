@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import "Chart.js" as Chart
@@ -106,7 +107,8 @@ Item {
     Canvas {
       id: sparkInk
       property bool dirty: false
-      readonly property real screenDpr: Screen.devicePixelRatio
+      readonly property var hostWindow: QsWindow.window
+      readonly property real screenDpr: hostWindow ? hostWindow.devicePixelRatio : Screen.devicePixelRatio
       smooth: false
       renderStrategy: Canvas.Immediate
       width: spark.width

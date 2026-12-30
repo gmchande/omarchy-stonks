@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -974,9 +975,14 @@ Item {
     onRang: function(woke) { if (woke) heroBand.opened() }
   }
 
+  readonly property var hostWindow: QsWindow.window
+  readonly property real dpr: hostWindow && hostWindow.devicePixelRatio > 0 ? hostWindow.devicePixelRatio : 1
+  readonly property real hairline: Math.max(1, Math.round(dpr)) / dpr
+
   PanelSeparator {
     id: headerRule
     x: root.margins; y: header.y + header.height + root.measured.sectionGap; width: header.width
+    height: root.hairline
     foreground: root.foreground; strength: 0.12
   }
 
@@ -1016,6 +1022,7 @@ Item {
     id: quoteRule
     visible: heroBand.visible
     x: root.margins; y: heroBand.y + heroBand.height + root.measured.sectionGap; width: header.width
+    height: root.hairline
     foreground: root.foreground; strength: 0.12
   }
 

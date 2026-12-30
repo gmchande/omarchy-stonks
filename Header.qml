@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -396,7 +397,8 @@ Item {
     Canvas {
       id: pen
       property bool dirty: false
-      readonly property real screenDpr: Screen.devicePixelRatio
+      readonly property var hostWindow: QsWindow.window
+      readonly property real screenDpr: hostWindow ? hostWindow.devicePixelRatio : Screen.devicePixelRatio
       anchors.fill: parent
       onScreenDprChanged: gridIcon.repaint()
       onWidthChanged: gridIcon.repaint()
@@ -453,7 +455,8 @@ Item {
     Canvas {
       id: curve
       property bool dirty: false
-      readonly property real screenDpr: Screen.devicePixelRatio
+      readonly property var hostWindow: QsWindow.window
+      readonly property real screenDpr: hostWindow ? hostWindow.devicePixelRatio : Screen.devicePixelRatio
       anchors.fill: parent
       visible: lookIconItem.retro
       onVisibleChanged: if (visible && dirty) { dirty = false; requestPaint() }
